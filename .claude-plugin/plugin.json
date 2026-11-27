@@ -1,0 +1,42 @@
+{
+  "name": "khala",
+  "description": "Khala (by P4F) — memória do time por projeto para o Claude Code, com governança multi-tenant (papéis, acesso por projeto, auditoria, chaves revogáveis). Destila as sessões em observações com os arquivos que as sustentam, busca por RAG e autentica por device-flow com /khala:login.",
+  "version": "0.5.0",
+  "types": "./types/index.d.ts",
+  "icon": "./.claude-plugin/khala-icon.png",
+  "author": {
+    "name": "P4F Backend Engineering"
+  },
+  "homepage": "https://github.com/protonss4fun/khala-plugin",
+  "repository": "https://github.com/protonss4fun/khala-plugin",
+  "license": "MIT",
+  "userConfig": {
+    "api_key": {
+      "type": "string",
+      "title": "API key do Khala",
+      "description": "A api-key do seu tenant. Guardada no armazenamento seguro do Claude Code. Vazia: vale KHALA_API_KEY do ambiente ou ~/.khala/credentials, que o /khala:login escreve.",
+      "sensitive": true,
+      "default": ""
+    },
+    "url": {
+      "type": "string",
+      "title": "URL do Khala",
+      "description": "Base da API para a chave desta opção. Vazia: o padrão (produção).",
+      "default": ""
+    }
+  },
+  "mcpServers": {
+    "khala": {
+      "command": "node",
+      "args": [
+        "${CLAUDE_PLUGIN_ROOT}/mcp/server.js"
+      ],
+      "env": {
+        "KHALA_API_KEY": "${KHALA_API_KEY:-}",
+        "KHALA_URL": "${KHALA_URL:-}",
+        "CLAUDE_PLUGIN_OPTION_API_KEY": "${user_config.api_key}",
+        "CLAUDE_PLUGIN_OPTION_URL": "${user_config.url}"
+      }
+    }
+  }
+}

@@ -1,0 +1,143 @@
+"use strict";
+
+// Testes do check de versão do plugin (rule 05, AAA). A promessa: um PR que muda o que o plugin
+// instalado executa só passa com a versão do plugin.json maior que a da base — senão o
+// `claude plugin update` não entrega a mudança a ninguém.
+
+const check = require("../scripts/check-plugin-version");
+
+function sink() {
+    let text = "";
+    return { write: (chunk) => (text += chunk), text: () => text };
+}
+
+/** Um git de mentira: diff e os dois manifestos. */
+function fakeGit({ files, head, base }) {
+    return (args) => {
+        if (args[0] === "diff") return `${files.join("\n")}\n`;
+        if (args[1] === "HEAD:.claude-plugin/plugin.json") return JSON.stringify({ version: head });
+        if (args[1] === "origin/main:.claude-plugin/plugin.json") return JSON.stringify({ version: base });
+        throw new Error(`git inesperado: ${args.join(" ")}`);
+    };
+}
+
+describe("check-plugin-version — o que conta como plugin", () => {
+    it("hooks, commands, manifests, types, the MCP and the scripts the commands call", () => {
+        // Arrange
+        const files = [
+            "hooks/session-bar.tsx",
+            "commands/login.md",
+            ".claude-plugin/plugin.json",
+            "types/index.d.ts",
+            "mcp/tools.js",
+            "scripts/device-login.js",
+            "scripts/khala-share.js",
+        ];
+
+        // Act / Assert
+        expect(check.pluginChanges(files)).toEqual(files);
+    });
+
+    it("dev tooling, tests, CI and docs do not", () => {
+        // Act
+        const touched = check.pluginChanges(["scripts/check-plugin-version.js", "tests/x.test.js", ".github/workflows/ci.yml", "package.json", "README.md", "hooksfoo.js"]);
+
+        // Assert
+        expect(touched).toEqual([]);
+    });
+});
+
+describe("check-plugin-version — comparar versões", () => {
+    it("compares x.y.z numerically, not as text", () => {
+        expect(check.isNewer("0.10.0", "0.9.9")).toBe(true);
+        expect(check.isNewer("0.2.0", "0.1.0")).toBe(true);
+        expect(check.isNewer("1.0.0", "0.99.99")).toBe(true);
+        expect(check.isNewer("0.1.0", "0.1.0")).toBe(false);
+        expect(check.isNewer("0.1.0", "0.2.0")).toBe(false);
+    });
+
+    it("an invalid version is never newer", () => {
+        expect(check.isNewer("0.2", "0.1.0")).toBe(false);
+        expect(check.isNewer("v0.2.0", "0.1.0")).toBe(false);
+        expect(check.isNewer("0.2.0", null)).toBe(false);
+        expect(check.parseVersion("1.2.3")).toEqual([1, 2, 3]);
+    });
+});
+
+describe("check-plugin-version — veredito", () => {
+    it("fails a plugin change that keeps the version, listing the files", () => {
+        // Act
+        const result = check.verdict({ files: ["hooks/session-bar.tsx", "web/x.ts"], headVersion: "0.1.0", baseVersion: "0.1.0" });
+
+        // Assert
+        expect(result.ok).toBe(false);
+        expect(result.message).toContain("(0.1.0) precisa ser maior que a da base (0.1.0)");
+        expect(result.message).toContain("  - hooks/session-bar.tsx");
+        expect(result.message).not.toContain("web/x.ts");
+    });
+
+    it("passes a plugin change with a higher version", () => {
+        expect(check.verdict({ files: ["hooks/a.js"], headVersion: "0.2.0", baseVersion: "0.1.0" })).toEqual({ ok: true, message: "plugin 0.1.0 → 0.2.0" });
+    });
+
+    it("passes a PR that does not touch the plugin, with the version unchanged", () => {
+        expect(check.verdict({ files: ["tests/x.test.js"], headVersion: "0.1.0", baseVersion: "0.1.0" }).ok).toBe(true);
+    });
+
+    it("fails a plugin change whose version is not x.y.z", () => {
+        expect(check.verdict({ files: ["hooks/a.js"], headVersion: "dois", baseVersion: "0.1.0" }).message).toContain('"dois"');
+    });
+});
+
+describe("check-plugin-version — run()", () => {
+    it("asks git for the diff WITHOUT rename detection, so a hook moved out of hooks/ still counts", () => {
+        // Arrange
+        const calls = [];
+        const git = (args) => {
+            calls.push(args);
+            // Sem detecção de rename, o hook movido aparece como removido em hooks/ (e criado fora).
+            if (args[0] === "diff") return "tests/read-gate.test.js\nhooks/read-gate.js\n";
+            return JSON.stringify({ version: "0.1.0" });
+        };
+
+        // Act
+        const code = check.run("origin/main", sink(), sink(), git);
+
+        // Assert
+        expect(calls[0]).toEqual(["diff", "--name-only", "--no-renames", "origin/main...HEAD"]);
+        expect(code).toBe(1);
+    });
+
+    it("exit 1 with the reason on stderr when the plugin changed and the version did not", () => {
+        // Arrange
+        const out = sink();
+        const errOut = sink();
+
+        // Act
+        const code = check.run("origin/main", out, errOut, fakeGit({ files: ["hooks/a.js"], head: "0.1.0", base: "0.1.0" }));
+
+        // Assert
+        expect(code).toBe(1);
+        expect(errOut.text()).toContain("✗ o PR mexe no plugin instalado");
+        expect(out.text()).toBe("");
+    });
+
+    it("exit 0 when the version went up", () => {
+        const out = sink();
+        expect(check.run("origin/main", out, sink(), fakeGit({ files: ["hooks/a.js"], head: "0.2.0", base: "0.1.0" }))).toBe(0);
+        expect(out.text()).toBe("✓ plugin 0.1.0 → 0.2.0\n");
+    });
+
+    it("exit 2 without a base ref, or when git fails", () => {
+        // Arrange
+        const errOut = sink();
+        const brokenGit = () => {
+            throw new Error("unknown revision");
+        };
+
+        // Act / Assert
+        expect(check.run(undefined, sink(), errOut)).toBe(2);
+        expect(check.run("origin/main", sink(), errOut, brokenGit)).toBe(2);
+        expect(errOut.text()).toContain("não consegui ler o git: unknown revision");
+    });
+});

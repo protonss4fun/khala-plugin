@@ -1,0 +1,353 @@
+"use strict";
+
+// Testes da cópia local do Khala (hooks/local-store.js). O que trava aqui:
+//   · o digest guardado volta com a data, e some quando passa da idade máxima;
+//   · a fila de reenvio é FIFO, o drain para no primeiro erro e remove só o aceito;
+//   · arquivo corrompido não derruba nada (e a fila ruim é posta de lado, não apagada);
+//   · permissões 0600/0700 e nenhum segredo no disco.
+//
+// Tudo num diretório temporário (`baseDir` injetado) — nada toca o `~/.khala` de verdade.
+
+const fs = require("fs");
+const os = require("os");
+const path = require("path");
+
+const { createLocalStore, safeProjectDir } = require("../hooks/local-store");
+
+const DAY_MS = 24 * 60 * 60 * 1000;
+const T0 = Date.parse("2026-10-20T12:00:00.000Z");
+
+function makeStore(clock = { t: T0 }) {
+    const baseDir = fs.mkdtempSync(path.join(os.tmpdir(), "khala-local-store-"));
+    const store = createLocalStore({ baseDir, now: () => clock.t });
+    return { store, baseDir, clock };
+}
+
+const modeOf = (p) => fs.statSync(p).mode & 0o777;
+
+describe("digest — a última cópia, com data", () => {
+    it("saves and loads the digest with its date", () => {
+        // Arrange
+        const { store } = makeStore();
+        const observations = [{ title: "Decisão A" }, { title: "Bug B" }];
+
+        // Act
+        expect(store.saveDigest("khala", observations)).toBe(true);
+        const loaded = store.loadDigest("khala");
+
+        // Assert
+        expect(loaded).toEqual({ savedAt: "2026-10-20T12:00:00.000Z", ageMs: 0, observations });
+    });
+
+    it("returns the copy while it is within maxAgeDays and null after", () => {
+        const { store, clock } = makeStore();
+        store.saveDigest("khala", [{ title: "A" }]);
+
+        clock.t = T0 + 6 * DAY_MS;
+        expect(store.loadDigest("khala").ageMs).toBe(6 * DAY_MS);
+
+        clock.t = T0 + 8 * DAY_MS;
+        expect(store.loadDigest("khala")).toBeNull();
+        expect(store.loadDigest("khala", { maxAgeDays: 10 }).observations).toEqual([{ title: "A" }]);
+    });
+
+    it("returns null with no copy, for another project, or for a corrupted file", () => {
+        const { store, baseDir } = makeStore();
+        expect(store.loadDigest("khala")).toBeNull();
+
+        store.saveDigest("khala", [{ title: "A" }]);
+        expect(store.loadDigest("outro")).toBeNull();
+
+        fs.writeFileSync(path.join(baseDir, "khala", "digest.json"), "{quebrado");
+        expect(store.loadDigest("khala")).toBeNull();
+        fs.writeFileSync(path.join(baseDir, "khala", "digest.json"), JSON.stringify({ savedAt: "lixo", observations: [] }));
+        expect(store.loadDigest("khala")).toBeNull();
+    });
+
+    it("overwrites the previous copy (keeps only the last one)", () => {
+        const { store, clock } = makeStore();
+        store.saveDigest("khala", [{ title: "velho" }]);
+        clock.t = T0 + 1000;
+        store.saveDigest("khala", [{ title: "novo" }]);
+        expect(store.loadDigest("khala").observations).toEqual([{ title: "novo" }]);
+    });
+});
+
+describe("permissões e segredo", () => {
+    it("creates the project dir with 0700 and the files with 0600", () => {
+        const { store, baseDir } = makeStore();
+        store.saveDigest("khala", []);
+        store.enqueueIngest("khala", { projectId: "khala", observations: [] });
+
+        expect(modeOf(path.join(baseDir, "khala"))).toBe(0o700);
+        expect(modeOf(path.join(baseDir, "khala", "digest.json"))).toBe(0o600);
+        expect(modeOf(path.join(baseDir, "khala", "queue.json"))).toBe(0o600);
+    });
+
+    it("tightens a project dir that already existed with loose permissions", () => {
+        const { store, baseDir } = makeStore();
+        fs.mkdirSync(path.join(baseDir, "khala"), { mode: 0o755 });
+        store.saveDigest("khala", []);
+        expect(modeOf(path.join(baseDir, "khala"))).toBe(0o700);
+    });
+
+    it("never writes the API key or the URL to the queue", () => {
+        const { store, baseDir } = makeStore();
+        store.enqueueIngest("khala", { apiKey: "p4f_live_SEGREDO", url: "http://localhost:5001", projectId: "khala", observations: [{ title: "A" }], sessionId: "s1" });
+
+        const text = fs.readFileSync(path.join(baseDir, "khala", "queue.json"), "utf8");
+        expect(text).not.toContain("p4f_live_SEGREDO");
+        expect(text).not.toContain("localhost:5001");
+        expect(JSON.parse(text)[0].payload).toEqual({ projectId: "khala", observations: [{ title: "A" }], sessionId: "s1" });
+    });
+
+    it("refuses a projectId that would escape the base dir", () => {
+        const { store, baseDir } = makeStore();
+        expect(safeProjectDir("..")).toBe("");
+        expect(safeProjectDir("../../etc")).toBe(".._.._etc");
+        expect(store.saveDigest("..", [])).toBe(false);
+        expect(store.saveDigest("", [])).toBe(false);
+        store.saveDigest("../fora", []);
+        expect(fs.readdirSync(baseDir)).toEqual([".._fora"]);
+    });
+});
+
+describe("fila de reenvio", () => {
+    const payload = (n) => ({ projectId: "khala", observations: [{ title: `obs ${n}` }], sessionId: `s${n}` });
+
+    it("drains in FIFO order and empties the queue when everything is accepted", async () => {
+        // Arrange
+        const { store, baseDir } = makeStore();
+        [1, 2, 3].forEach((n) => store.enqueueIngest("khala", payload(n)));
+        const seen = [];
+
+        // Act
+        const result = await store.drainQueue("khala", async (p) => {
+            seen.push(p.sessionId);
+            return true;
+        });
+
+        // Assert
+        expect(seen).toEqual(["s1", "s2", "s3"]);
+        expect(result).toEqual({ sent: 3, remaining: 0 });
+        expect(store.queueSize("khala")).toBe(0);
+        expect(fs.existsSync(path.join(baseDir, "khala", "queue.json"))).toBe(false);
+    });
+
+    it("stops at the first error and keeps the rest in the same order (partial drain)", async () => {
+        const { store } = makeStore();
+        [1, 2, 3, 4].forEach((n) => store.enqueueIngest("khala", payload(n)));
+        const seen = [];
+
+        const result = await store.drainQueue("khala", async (p) => {
+            seen.push(p.sessionId);
+            if (p.sessionId === "s3") throw new Error("ECONNREFUSED");
+            return true;
+        });
+
+        // s4 nem é tentado: a ordem das sessões se mantém
+        expect(seen).toEqual(["s1", "s2", "s3"]);
+        expect(result).toEqual({ sent: 2, remaining: 2 });
+
+        const rest = [];
+        await store.drainQueue("khala", async (p) => rest.push(p.sessionId) > 0);
+        expect(rest).toEqual(["s3", "s4"]);
+    });
+
+    it("a false answer also stops the drain and removes nothing", async () => {
+        const { store } = makeStore();
+        [1, 2].forEach((n) => store.enqueueIngest("khala", payload(n)));
+        const send = jest.fn(async () => false);
+
+        expect(await store.drainQueue("khala", send)).toEqual({ sent: 0, remaining: 2 });
+        expect(send).toHaveBeenCalledTimes(1);
+        expect(store.queueSize("khala")).toBe(2);
+    });
+
+    it("keeps what was enqueued while the drain was sending", async () => {
+        const { store } = makeStore();
+        store.enqueueIngest("khala", payload(1));
+        await store.drainQueue("khala", async () => {
+            store.enqueueIngest("khala", payload(2));
+            return true;
+        });
+        const left = [];
+        await store.drainQueue("khala", async (p) => left.push(p.sessionId) > 0);
+        expect(left).toEqual(["s2"]);
+    });
+
+    it("an empty or missing queue drains to nothing without calling send", async () => {
+        const { store } = makeStore();
+        const send = jest.fn();
+        expect(await store.drainQueue("khala", send)).toEqual({ sent: 0, remaining: 0 });
+        expect(send).not.toHaveBeenCalled();
+    });
+
+    it("a corrupted queue is set aside (not deleted) and the queue starts over", async () => {
+        // Arrange
+        const { store, baseDir } = makeStore();
+        const dir = path.join(baseDir, "khala");
+        fs.mkdirSync(dir, { recursive: true });
+        fs.writeFileSync(path.join(dir, "queue.json"), "[{quebrado");
+
+        // Act
+        expect(store.queueSize("khala")).toBe(0);
+        expect(store.enqueueIngest("khala", payload(1))).toBe(true);
+
+        // Assert — a cópia ruim fica de lado para quem quiser salvar algo dela
+        expect(fs.readdirSync(dir).some((f) => f.startsWith("queue.json.corrupt-"))).toBe(true);
+        expect(store.queueSize("khala")).toBe(1);
+    });
+
+    it("caps the queue, dropping the oldest entries", () => {
+        const { store } = makeStore();
+        const { MAX_QUEUE_ENTRIES } = require("../hooks/local-store");
+        for (let n = 0; n < MAX_QUEUE_ENTRIES + 5; n += 1) store.enqueueIngest("khala", payload(n));
+        expect(store.queueSize("khala")).toBe(MAX_QUEUE_ENTRIES);
+    });
+
+    it("never throws when the base dir cannot be written", async () => {
+        const blocker = path.join(fs.mkdtempSync(path.join(os.tmpdir(), "khala-ro-")), "arquivo");
+        fs.writeFileSync(blocker, "não é diretório");
+        const store = createLocalStore({ baseDir: blocker });
+
+        expect(store.enqueueIngest("khala", payload(1))).toBe(false);
+        expect(store.saveDigest("khala", [])).toBe(false);
+        expect(store.loadDigest("khala")).toBeNull();
+        await expect(store.drainQueue("khala", async () => true)).resolves.toEqual({ sent: 0, remaining: 0 });
+    });
+});
+
+describe("dono da cópia — uma conta nunca lê nem reenvia o que é de outra", () => {
+    const { ownerOf } = require("../hooks/local-store");
+    const A = ownerOf({ url: "http://localhost:5001", apiKey: "p4f_live_a" });
+    const B = ownerOf({ url: "http://localhost:5001", apiKey: "p4f_live_b" });
+
+    it("ownerOf is a sha256 of url + key: stable, per account, and never the key itself", () => {
+        expect(A).toMatch(/^[0-9a-f]{64}$/);
+        expect(ownerOf({ url: "http://localhost:5001/", apiKey: "p4f_live_a" })).toBe(A);
+        expect(B).not.toBe(A);
+        expect(A).not.toContain("p4f_live_a");
+    });
+
+    it("loadDigest returns the copy only to the account that saved it", () => {
+        // Arrange
+        const { store } = makeStore();
+        store.saveDigest("khala", [{ title: "do tenant A" }], { owner: A });
+
+        // Act + Assert
+        expect(store.loadDigest("khala", { owner: A }).observations).toEqual([{ title: "do tenant A" }]);
+        expect(store.loadDigest("khala", { owner: B })).toBeNull();
+    });
+
+    it("never writes the key to the digest file, only the fingerprint", () => {
+        const { store, baseDir } = makeStore();
+        store.saveDigest("khala", [{ title: "X" }], { owner: A });
+        const raw = fs.readFileSync(path.join(baseDir, "khala", "digest.json"), "utf8");
+        expect(raw).toContain(A);
+        expect(raw).not.toContain("p4f_live_a");
+    });
+
+    it("clearDigest removes the copy (revoked key)", () => {
+        const { store } = makeStore();
+        store.saveDigest("khala", [{ title: "X" }], { owner: A });
+        expect(store.clearDigest("khala")).toBe(true);
+        expect(store.loadDigest("khala", { owner: A })).toBeNull();
+    });
+
+    it("clearDigest with an owner removes that account's copy", () => {
+        // Arrange
+        const { store } = makeStore();
+        store.saveDigest("khala", [{ title: "X" }], { owner: A });
+
+        // Act
+        const cleared = store.clearDigest("khala", { owner: A });
+
+        // Assert
+        expect(cleared).toBe(true);
+        expect(store.loadDigest("khala", { owner: A })).toBeNull();
+    });
+
+    it("clearDigest with an owner and no copy reports nothing left", () => {
+        // Arrange
+        const { store } = makeStore();
+
+        // Act + Assert
+        expect(store.clearDigest("khala", { owner: A })).toBe(true);
+    });
+
+    it("clearDigest with an owner removes a corrupt copy", () => {
+        // Arrange
+        const { store, baseDir } = makeStore();
+        store.saveDigest("khala", [{ title: "X" }], { owner: A });
+        const file = path.join(baseDir, "khala", "digest.json");
+        fs.writeFileSync(file, "{not json");
+
+        // Act
+        const cleared = store.clearDigest("khala", { owner: B });
+
+        // Assert
+        expect(cleared).toBe(true);
+        expect(fs.existsSync(file)).toBe(false);
+    });
+
+    it("clearDigest with an owner keeps another account's copy (a key refused elsewhere)", () => {
+        // Arrange
+        const { store } = makeStore();
+        store.saveDigest("khala", [{ title: "X" }], { owner: A });
+
+        // Act
+        const cleared = store.clearDigest("khala", { owner: B });
+
+        // Assert
+        expect(cleared).toBe(true);
+        expect(store.loadDigest("khala", { owner: A })).not.toBeNull();
+    });
+
+    it("drains only the entries of the current account and keeps the others in order", async () => {
+        // Arrange
+        const { store } = makeStore();
+        store.enqueueIngest("khala", { sessionId: "a1" }, { owner: A });
+        store.enqueueIngest("khala", { sessionId: "b1" }, { owner: B });
+        store.enqueueIngest("khala", { sessionId: "a2" }, { owner: A });
+        const sent = [];
+
+        // Act
+        const result = await store.drainQueue("khala", async (p) => sent.push(p.sessionId) > 0, { owner: A });
+
+        // Assert
+        expect(sent).toEqual(["a1", "a2"]);
+        expect(result).toEqual({ sent: 2, remaining: 1 });
+        const left = [];
+        await store.drainQueue("khala", async (p) => left.push(p.sessionId) > 0, { owner: B });
+        expect(left).toEqual(["b1"]);
+    });
+
+    it("an entry with no owner (written before this change) is never sent under an owner", async () => {
+        const { store } = makeStore();
+        store.enqueueIngest("khala", { sessionId: "legado" });
+        const sent = [];
+        await store.drainQueue("khala", async (p) => sent.push(p.sessionId) > 0, { owner: A });
+        expect(sent).toEqual([]);
+        expect(store.queueSize("khala")).toBe(1);
+    });
+});
+
+describe("dono ausente nunca vê o que é de uma conta (fail-closed)", () => {
+    const { ownerOf } = require("../hooks/local-store");
+    const A = ownerOf({ url: "http://localhost:5001", apiKey: "p4f_live_a" });
+
+    it("loadDigest without owner does not return a copy saved by an account", () => {
+        const { store } = makeStore();
+        store.saveDigest("khala", [{ title: "X" }], { owner: A });
+        expect(store.loadDigest("khala")).toBeNull();
+    });
+
+    it("drainQueue without owner does not send an account's entries", async () => {
+        const { store } = makeStore();
+        store.enqueueIngest("khala", { sessionId: "a1" }, { owner: A });
+        const sent = [];
+        await store.drainQueue("khala", async (p) => sent.push(p.sessionId) > 0);
+        expect(sent).toEqual([]);
+    });
+});

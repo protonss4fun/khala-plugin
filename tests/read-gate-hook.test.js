@@ -1,0 +1,299 @@
+"use strict";
+
+// Testes do portão de leitura (rule 05, AAA). O que trava aqui é a promessa do hook: NEGAR
+// só quando a memória cobre o arquivo como ele está, e deixar ler em qualquer dúvida.
+
+const gate = require("../hooks/read-gate");
+const files = require("../hooks/session-files");
+const fileOutline = require("../hooks/file-outline");
+
+const ENV = { KHALA_API_KEY: "p4f_live_x", KHALA_URL: "http://localhost:5001", KHALA_PROJECT: "khala" };
+const CWD = "/repo/khala";
+const MTIME = Date.parse("2026-10-16T10:00:00Z");
+
+function event(input = {}, extra = {}) {
+    return JSON.stringify({ session_id: "s1", cwd: CWD, tool_name: "Read", tool_input: { file_path: `${CWD}/hooks/big.js`, ...input }, ...extra });
+}
+
+function harness({ size = 40000, mtimeMs = MTIME, items, seen = [] } = {}) {
+    const store = { "/tmp/state/khala-read-gate-s1.json": JSON.stringify(seen) };
+    const out = { data: "", write(text) { this.data += text; } };
+    const deps = {
+        stateDir: "/tmp/state",
+        stat: () => ({ isFile: () => true, size, mtimeMs }),
+        readFile: (p) => {
+            if (!(p in store)) throw new Error("ENOENT");
+            return store[p];
+        },
+        writeFile: (p, text) => { store[p] = text; },
+        fetchByFile: jest.fn(async () => items),
+    };
+    return { out, deps, store };
+}
+
+const FRESH = [{ id: "o1", type: "decision", title: "Corte de relevância 0,85", text: "trechos sem relação vieram com 0,81", createdAt: "2026-10-16T12:00:00Z" }];
+
+describe("read-gate — quando nega", () => {
+    it("denies a full read of a big file the memory covers, with the summary and a way out", async () => {
+        // Arrange
+        const { out, deps } = harness({ items: FRESH });
+
+        // Act
+        await gate.run(ENV, out, { ...deps, input: event() });
+
+        // Assert
+        const res = JSON.parse(out.data).hookSpecificOutput;
+        expect(res.hookEventName).toBe("PreToolUse");
+        expect(res.permissionDecision).toBe("deny");
+        expect(res.permissionDecisionReason).toContain("hooks/big.js");
+        expect(res.permissionDecisionReason).toContain("Corte de relevância 0,85");
+        expect(res.permissionDecisionReason).toMatch(/offset\/limit/);
+        // A memória entra como EVIDÊNCIA — uma resposta antiga já virou "fato" uma vez (16/10).
+        expect(res.permissionDecisionReason).toMatch(/evidência, não fato/);
+        expect(deps.fetchByFile.mock.calls[0][0]).toMatchObject({ projectId: "khala", file: "hooks/big.js" });
+    });
+
+    it("lets the SAME read through the second time in the session (escape hatch, e.g. before an Edit)", async () => {
+        const { out, deps } = harness({ items: FRESH });
+        await gate.run(ENV, out, { ...deps, input: event() });
+        const second = { data: "", write(text) { this.data += text; } };
+        await gate.run(ENV, second, { ...deps, input: event() });
+        expect(out.data).not.toBe("");
+        expect(second.data).toBe("");
+    });
+
+    it("keeps the seen state in the session-seen module's file for the read-gate kind", async () => {
+        const { out, deps, store } = harness({ items: FRESH });
+        await gate.run(ENV, out, { ...deps, input: event() });
+        expect(gate.seenPath("s1", "/tmp/state")).toBe("/tmp/state/khala-read-gate-s1.json");
+        expect(JSON.parse(store["/tmp/state/khala-read-gate-s1.json"])).toEqual(["hooks/big.js"]);
+    });
+
+    it("denies on a corrupted state file (treated as nothing seen)", async () => {
+        const { out, deps, store } = harness({ items: FRESH });
+        store["/tmp/state/khala-read-gate-s1.json"] = "{quebrado";
+        await gate.run(ENV, out, { ...deps, input: event() });
+        expect(out.data).not.toBe("");
+    });
+
+    it("lets it read when the seen state cannot be written — otherwise the repeat would be denied too", async () => {
+        const { out, deps } = harness({ items: FRESH });
+        await gate.run(ENV, out, { ...deps, input: event(), writeFile: () => { throw new Error("EACCES"); } });
+        expect(out.data).toBe("");
+    });
+});
+
+describe("read-gate — quando deixa ler", () => {
+    it.each([
+        ["the file changed after the newest observation", { mtimeMs: Date.parse("2026-10-17T00:00:00Z"), items: FRESH }],
+        ["the file is small (cheap to read)", { size: 2000, items: FRESH }],
+        // 17,6 KB: medido em 16/10, negar forçou voltas extras e encareceu — abaixo de 32 KB, lê.
+        ["the file is medium-sized (a denial costs more than the read)", { size: 17650, items: FRESH }],
+        ["the memory has nothing on the file", { items: [] }],
+        ["the lookup failed", { items: null }],
+    ])("lets it read when %s", async (_label, opts) => {
+        const { out, deps } = harness(opts);
+        await gate.run(ENV, out, { ...deps, input: event() });
+        expect(out.data).toBe("");
+    });
+
+    it.each([
+        ["a partial read (offset)", event({ offset: 40 })],
+        ["a partial read (limit)", event({ limit: 50 })],
+        ["a subagent (gate for subagents is opt-in)", event({}, { agent_id: "a1" })],
+        ["another tool", event({}, { tool_name: "Grep" })],
+        ["a file outside the project", event({ file_path: "/etc/hosts" })],
+    ])("does not even ask the memory for %s", async (_label, input) => {
+        const { out, deps } = harness({ items: FRESH });
+        await gate.run(ENV, out, { ...deps, input });
+        expect(deps.fetchByFile).not.toHaveBeenCalled();
+        expect(out.data).toBe("");
+    });
+
+    it("gates a subagent's full read only with KHALA_READ_GATE_SUBAGENTS=1", async () => {
+        // Arrange
+        const { out, deps } = harness({ items: FRESH });
+
+        // Act
+        await gate.run({ ...ENV, KHALA_READ_GATE_SUBAGENTS: "1" }, out, { ...deps, input: event({}, { agent_id: "a1" }) });
+
+        // Assert
+        expect(deps.fetchByFile).toHaveBeenCalledTimes(1);
+        expect(JSON.parse(out.data).hookSpecificOutput.permissionDecision).toBe("deny");
+    });
+
+    it("is off with KHALA_READ_GATE=0 and silent without credentials", async () => {
+        const { out, deps } = harness({ items: FRESH });
+        await gate.run({ ...ENV, KHALA_READ_GATE: "0" }, out, { ...deps, input: event() });
+        await gate.run({}, out, { ...deps, input: event() });
+        expect(deps.fetchByFile).not.toHaveBeenCalled();
+        expect(out.data).toBe("");
+    });
+
+    it("never throws on a broken event", async () => {
+        const { out, deps } = harness({ items: FRESH });
+        await expect(gate.run(ENV, out, { ...deps, input: "não é json" })).resolves.toBeUndefined();
+        expect(out.data).toBe("");
+    });
+});
+
+describe("session-files — os arquivos que a sessão tocou", () => {
+    const line = (name, input) => JSON.stringify({ type: "assistant", message: { role: "assistant", content: [{ type: "tool_use", name, input }] } });
+
+    it("collects reads and edits relative to the project, ignoring outside paths and broken lines", () => {
+        const jsonl = [
+            line("Read", { file_path: `${CWD}/hooks/a.js` }),
+            line("Edit", { file_path: `${CWD}/hooks/a.js` }),
+            line("Write", { file_path: `${CWD}/docs/b.md` }),
+            line("Read", { file_path: "/etc/hosts" }),
+            line("Bash", { command: "ls" }),
+            "{corrompida",
+        ].join("\n");
+        expect(files.touchedFiles(jsonl, CWD)).toEqual({ read: ["hooks/a.js"], modified: ["hooks/a.js", "docs/b.md"] });
+    });
+
+    it("keeps only paths the session touched — an invented path never covers a file", () => {
+        const touched = { read: ["hooks/a.js"], modified: ["docs/b.md"] };
+        const out = files.attachFiles([{ type: "decision", title: "T", files: ["hooks/a.js", "./docs/b.md", "inventado.js"] }], touched);
+        expect(out[0]).toEqual({ type: "decision", title: "T", filesRead: ["hooks/a.js"], filesModified: ["docs/b.md"] });
+    });
+
+    it("lists the touched files for the distiller prompt, and nothing when there are none", () => {
+        expect(files.filesPromptBlock({ read: ["a.js"], modified: ["b.js"] })).toContain("- b.js\n- a.js");
+        expect(files.filesPromptBlock({ read: [], modified: [] })).toBe("");
+    });
+});
+
+describe("raiz do projeto — o caminho não pode depender de um `cd`", () => {
+    it("uses CLAUDE_PROJECT_DIR, not the cwd the agent moved to", async () => {
+        // Arrange — o agente fez `cd api`; o arquivo é api/services/x.js na raiz do projeto
+        const { out, deps } = harness({ items: FRESH });
+        const moved = JSON.stringify({ session_id: "s1", cwd: `${CWD}/api`, tool_name: "Read", tool_input: { file_path: `${CWD}/api/services/x.js` } });
+
+        // Act
+        await gate.run({ ...ENV, KHALA_PROJECT: undefined, CLAUDE_PROJECT_DIR: CWD }, out, { ...deps, input: moved });
+
+        // Assert
+        expect(deps.fetchByFile.mock.calls[0][0]).toMatchObject({ projectId: "khala", file: "api/services/x.js" });
+    });
+
+    it("falls back to the event cwd when the env has no project dir", () => {
+        expect(files.projectRoot({ cwd: "/r" }, {})).toBe("/r");
+        expect(files.projectRoot({ cwd: "/r/api" }, { CLAUDE_PROJECT_DIR: "/r" })).toBe("/r");
+    });
+});
+
+describe("portão no Bash — por onde a leitura passa de fato", () => {
+    // Medido em 16/10/2026: nas tarefas de exploração o agente leu TODOS os arquivos por
+    // `wc -l X && cat -n X`, e o portão (só no Read) foi contornado em 100% das execuções.
+    it.each([
+        ["wc -l api/a.js && cat -n api/a.js", ["/r/api/a.js"]],
+        ["cd /r/api && cat -n services/x.js", ["/r/api/services/x.js"]],
+        ["cd api; less x.js", ["/r/api/x.js"]],
+        ["sed -n 1,60p api/a.js", []],
+        ["grep -n foo api/a.js | head", []],
+        ["cat a.js | grep x", []],
+        ["", []],
+    ])("%s → %j", (command, expected) => {
+        expect(gate.bashWholeFileReads(command, "/r")).toEqual(expected);
+    });
+
+    it("denies `cat -n` of a covered file with the memory AND the file map, pointing to sed ranges", async () => {
+        // Arrange
+        const { out, deps } = harness({ items: FRESH });
+        deps.readSource = () => "const a = 1;\nasync function listDocuments({ tenantId }) {\n  return [];\n}\nfunction ping() {}\n";
+        const bash = JSON.stringify({ session_id: "s1", cwd: CWD, tool_name: "Bash", tool_input: { command: "wc -l hooks/big.js && cat -n hooks/big.js" } });
+
+        // Act
+        await gate.run(ENV, out, { ...deps, input: bash });
+
+        // Assert
+        const reason = JSON.parse(out.data).hookSpecificOutput.permissionDecisionReason;
+        expect(reason).toContain("Corte de relevância 0,85");
+        expect(reason).toContain("Mapa de hooks/big.js");
+        expect(reason).toMatch(/2–4\s+listDocuments/);
+        expect(reason).toContain("sed -n INÍCIO,FIMp hooks/big.js");
+    });
+
+    it("lets a partial Bash read through without asking the memory", async () => {
+        const { out, deps } = harness({ items: FRESH });
+        const bash = JSON.stringify({ session_id: "s1", cwd: CWD, tool_name: "Bash", tool_input: { command: "sed -n 40,80p hooks/big.js" } });
+        await gate.run(ENV, out, { ...deps, input: bash });
+        expect(deps.fetchByFile).not.toHaveBeenCalled();
+        expect(out.data).toBe("");
+    });
+});
+
+describe("file-outline — o mapa do arquivo, montado na hora", () => {
+    it("finds functions, arrow functions, classes and methods with their line ranges", () => {
+        const src = [
+            "const X = 1;",                       // 1
+            "class Box {",                        // 2
+            "  async open({ a }) {",              // 3
+            "    if (a) {",                       // 4
+            "    }",                              // 5
+            "  }",                                // 6
+            "}",                                  // 7
+            "const run = async (x) => x;",        // 8
+            "function helper() {}",               // 9
+        ].join("\n");
+        expect(fileOutline.outline(src, "a.js")).toEqual([
+            { name: "Box", kind: "class", start: 2, end: 2 },
+            { name: "open", kind: "method", start: 3, end: 7 },
+            { name: "run", kind: "function", start: 8, end: 8 },
+            { name: "helper", kind: "function", start: 9, end: 9 },
+        ]);
+    });
+
+    it("maps python and returns nothing for unknown languages", () => {
+        expect(fileOutline.outline("class A:\n    def go(self):\n        pass\n", "a.py").map((s) => s.name)).toEqual(["A", "go"]);
+        expect(fileOutline.outline("anything", "a.rb")).toEqual([]);
+    });
+
+    it("formats one line per symbol", () => {
+        expect(fileOutline.formatOutline([{ name: "listDocuments", start: 225, end: 281 }])).toBe("   225–281  listDocuments");
+        expect(fileOutline.formatOutline([])).toBe("");
+    });
+});
+
+
+describe("read-gate — o que fica para a barra da sessão", () => {
+    it("adds what the denial saved: the whole file minus the summary given instead", async () => {
+        // Arrange
+        const { out, deps } = harness({ items: FRESH, size: 40000 });
+        const barState = { recordSaved: jest.fn() };
+
+        // Act
+        await gate.run(ENV, out, { ...deps, barState, input: event() });
+
+        // Assert
+        const reason = JSON.parse(out.data).hookSpecificOutput.permissionDecisionReason;
+        const expected = Math.ceil(40000 / 3.5) - Math.ceil(reason.length / 3.5);
+        expect(barState.recordSaved).toHaveBeenCalledWith("s1", { projectId: "khala", tokens: expected });
+    });
+
+    it("records nothing when the read goes through", async () => {
+        const { out, deps } = harness({ items: FRESH, size: 100 });
+        const barState = { recordSaved: jest.fn() };
+
+        await gate.run(ENV, out, { ...deps, barState, input: event() });
+
+        expect(out.data).toBe("");
+        expect(barState.recordSaved).not.toHaveBeenCalled();
+    });
+
+    it("still denies when writing for the bar throws", async () => {
+        const { out, deps } = harness({ items: FRESH });
+        const barState = { recordSaved: () => { throw new Error("EACCES"); } };
+
+        await gate.run(ENV, out, { ...deps, barState, input: event() });
+
+        expect(JSON.parse(out.data).hookSpecificOutput.permissionDecision).toBe("deny");
+    });
+
+    it("savedTokens never goes below zero", () => {
+        expect(gate.savedTokens(35, "x".repeat(700))).toBe(0);
+        expect(gate.savedTokens(3500, "")).toBe(1000);
+        expect(gate.savedTokens(undefined, "abc")).toBe(0);
+    });
+});

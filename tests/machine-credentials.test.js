@@ -1,0 +1,186 @@
+"use strict";
+
+// Testes da credencial da máquina (rule 05, AAA). A promessa: um login vale para todo projeto
+// da máquina, num arquivo que só o dono lê, sem nunca pôr a chave em mensagem de erro.
+
+const fs = require("fs");
+const os = require("os");
+const path = require("path");
+const { Readable } = require("stream");
+const creds = require("../hooks/machine-credentials");
+
+let dir;
+let file;
+
+beforeEach(() => {
+    dir = fs.mkdtempSync(path.join(os.tmpdir(), "khala-creds-test-"));
+    file = path.join(dir, "nested", "credentials");
+});
+
+afterEach(() => {
+    fs.rmSync(dir, { recursive: true, force: true });
+});
+
+function sink() {
+    let text = "";
+    return { write: (chunk) => (text += chunk), text: () => text };
+}
+
+describe("machine-credentials — onde fica", () => {
+    it("uses ~/.khala/credentials by default", () => {
+        // Act
+        const where = creds.credentialsPath({});
+
+        // Assert
+        expect(where).toBe(path.join(os.homedir(), ".khala", "credentials"));
+    });
+
+    it("KHALA_CREDENTIALS_FILE overrides the path", () => {
+        // Act
+        const where = creds.credentialsPath({ KHALA_CREDENTIALS_FILE: "/tmp/x" });
+
+        // Assert
+        expect(where).toBe("/tmp/x");
+    });
+});
+
+describe("machine-credentials — gravar", () => {
+    it("creates the file with the key and url, readable only by its owner, in a private directory", () => {
+        // Act
+        const saved = creds.writeCredentials({ apiKey: "p4f_live_abc", url: "http://localhost:5001" }, { file });
+
+        // Assert
+        expect(saved).toBe(file);
+        expect(fs.readFileSync(file, "utf8")).toBe("KHALA_API_KEY=p4f_live_abc\nKHALA_URL=http://localhost:5001\n");
+        expect(fs.statSync(file).mode & 0o777).toBe(0o600);
+        expect(fs.statSync(path.dirname(file)).mode & 0o777).toBe(0o700);
+        expect(fs.readdirSync(path.dirname(file))).toEqual(["credentials"]); // sem .tmp sobrando
+    });
+
+    it("replaces the key of an earlier login and keeps the other lines", () => {
+        // Arrange
+        fs.mkdirSync(path.dirname(file), { recursive: true });
+        fs.writeFileSync(file, "# meu comentário\nKHALA_API_KEY=old\nKHALA_URL=http://antigo\n");
+
+        // Act
+        creds.writeCredentials({ apiKey: "p4f_live_new" }, { file });
+
+        // Assert
+        expect(fs.readFileSync(file, "utf8")).toBe("# meu comentário\nKHALA_API_KEY=p4f_live_new\nKHALA_URL=http://antigo\n");
+    });
+
+    it("closes an existing file and directory that were more open than 0600/0700", () => {
+        // Arrange
+        fs.mkdirSync(path.dirname(file), { recursive: true, mode: 0o755 });
+        fs.chmodSync(path.dirname(file), 0o755);
+        fs.writeFileSync(file, "KHALA_API_KEY=old\n");
+        fs.chmodSync(file, 0o644);
+
+        // Act
+        creds.writeCredentials({ apiKey: "p4f_live_new" }, { file });
+
+        // Assert
+        expect(fs.statSync(file).mode & 0o777).toBe(0o600);
+        expect(fs.statSync(path.dirname(file)).mode & 0o777).toBe(0o700);
+    });
+
+    it("does not reuse a leftover .tmp that was more open — the key never sits in it", () => {
+        // Arrange
+        fs.mkdirSync(path.dirname(file), { recursive: true });
+        const tmp = `${file}.${process.pid}.tmp`;
+        fs.writeFileSync(tmp, "sobra");
+        fs.chmodSync(tmp, 0o644);
+
+        // Act
+        creds.writeCredentials({ apiKey: "p4f_live_new" }, { file });
+
+        // Assert
+        expect(fs.existsSync(tmp)).toBe(false);
+        expect(fs.readFileSync(file, "utf8")).toBe("KHALA_API_KEY=p4f_live_new\n");
+        expect(fs.statSync(file).mode & 0o777).toBe(0o600);
+    });
+
+    it("a repeated key line goes away: the reader takes the LAST one, so an old copy would win", () => {
+        // Arrange
+        fs.mkdirSync(path.dirname(file), { recursive: true });
+        fs.writeFileSync(file, "KHALA_API_KEY=old1\nA=1\nKHALA_API_KEY=old2\n");
+
+        // Act
+        creds.writeCredentials({ apiKey: "p4f_live_new" }, { file });
+
+        // Assert
+        expect(fs.readFileSync(file, "utf8")).toBe("KHALA_API_KEY=p4f_live_new\nA=1\n");
+    });
+
+    it("writes the value literally, even with the $& and $' patterns of String.replace", () => {
+        // Arrange
+        fs.mkdirSync(path.dirname(file), { recursive: true });
+        fs.writeFileSync(file, "KHALA_API_KEY=old\n");
+
+        // Act
+        creds.writeCredentials({ apiKey: "abc$&def$'x" }, { file });
+
+        // Assert
+        expect(fs.readFileSync(file, "utf8")).toBe("KHALA_API_KEY=abc$&def$'x\n");
+    });
+
+    it("rejects a missing key, a key with a line break and a non-http url — without echoing the key", () => {
+        // Act / Assert
+        expect(() => creds.writeCredentials({ apiKey: "" }, { file })).toThrow("api-key ausente ou inválida");
+        expect(() => creds.writeCredentials({ apiKey: "p4f_live_x\nKHALA_URL=http://evil" }, { file })).toThrow(/^api-key/);
+        expect(() => creds.writeCredentials({ apiKey: "p4f_live_secret", url: "file:///etc" }, { file })).toThrow("URL inválida");
+        expect(() => creds.writeCredentials({ apiKey: "p4f_live_secret", url: "javascript:x" }, { file })).toThrow(
+            expect.objectContaining({ message: expect.not.stringContaining("p4f_live_secret") })
+        );
+        expect(fs.existsSync(file)).toBe(false);
+    });
+});
+
+describe("machine-credentials — processo chamado pela barra", () => {
+    it("reads { apiKey, url } from stdin, saves and prints the path, exit 0", async () => {
+        // Arrange
+        const out = sink();
+        const errOut = sink();
+
+        // Act
+        const code = await creds.main(Readable.from([JSON.stringify({ apiKey: "p4f_live_abc", url: "http://localhost:5001" })]), out, errOut, { file });
+
+        // Assert
+        expect(code).toBe(0);
+        expect(out.text()).toBe(`${file}\n`);
+        expect(errOut.text()).toBe("");
+        expect(fs.readFileSync(file, "utf8")).toContain("KHALA_API_KEY=p4f_live_abc");
+    });
+
+    it("answers exit 1 with the reason for input that is not JSON or has no key", async () => {
+        // Arrange
+        const errOut = sink();
+        const errOut2 = sink();
+
+        // Act
+        const notJson = await creds.main(Readable.from(["não é json"]), sink(), errOut, { file });
+        const noKey = await creds.main(Readable.from(["{}"]), sink(), errOut2, { file });
+
+        // Assert
+        expect(notJson).toBe(1);
+        expect(errOut.text()).toBe("entrada não é JSON\n");
+        expect(noKey).toBe(1);
+        expect(errOut2.text()).toBe("api-key ausente ou inválida\n");
+        expect(fs.existsSync(file)).toBe(false);
+    });
+
+    it("runs as a real process: the key goes through stdin, never through argv", () => {
+        // Arrange / Act
+        const { spawnSync } = require("child_process");
+        const result = spawnSync(process.execPath, [path.join(__dirname, "../hooks/machine-credentials.js")], {
+            input: JSON.stringify({ apiKey: "p4f_live_proc", url: "http://localhost:5001" }),
+            env: { ...process.env, KHALA_CREDENTIALS_FILE: file },
+            encoding: "utf8",
+        });
+
+        // Assert
+        expect(result.status).toBe(0);
+        expect(fs.readFileSync(file, "utf8")).toContain("KHALA_API_KEY=p4f_live_proc");
+        expect(fs.statSync(file).mode & 0o777).toBe(0o600);
+    });
+});

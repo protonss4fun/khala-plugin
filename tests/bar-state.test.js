@@ -1,0 +1,148 @@
+"use strict";
+
+// Testes do estado da barra por sessão (rule 05, AAA). A promessa: os hooks de comando deixam
+// para a barra o projeto, o que a memória entregou no último pedido e o que o portão de leitura
+// poupou — sem vazar entre sessões, sem guardar segredo e sem nunca quebrar um hook.
+
+const fs = require("fs");
+const os = require("os");
+const path = require("path");
+const bar = require("../hooks/bar-state");
+
+let dir;
+
+beforeEach(() => {
+    dir = fs.mkdtempSync(path.join(os.tmpdir(), "khala-bar-test-"));
+});
+
+afterEach(() => {
+    fs.rmSync(dir, { recursive: true, force: true });
+});
+
+describe("bar-state — gravar e ler", () => {
+    it("starts empty for a session nobody wrote", () => {
+        // Arrange / Act
+        const state = bar.load("s1", { dir });
+
+        // Assert
+        expect(state).toEqual({ projectId: null, memory: null, saved: { tokens: 0, reads: 0 } });
+    });
+
+    it("records what memory delivered on the last prompt, with the project", () => {
+        // Act
+        bar.recordMemory("s1", { projectId: "khala", kind: "fact" }, { dir, now: () => 1000 });
+
+        // Assert
+        expect(bar.load("s1", { dir })).toEqual({ projectId: "khala", memory: { kind: "fact", at: 1000 }, saved: { tokens: 0, reads: 0 } });
+    });
+
+    it("the last prompt wins: a fact followed by nothing shows nothing", () => {
+        bar.recordMemory("s1", { projectId: "khala", kind: "fact" }, { dir, now: () => 1 });
+        bar.recordMemory("s1", { projectId: "khala", kind: "none" }, { dir, now: () => 2 });
+
+        expect(bar.load("s1", { dir }).memory).toEqual({ kind: "none", at: 2 });
+    });
+
+    it("adds up what the read gate saved across the session", () => {
+        bar.recordSaved("s1", { projectId: "khala", tokens: 5000 }, { dir });
+        bar.recordSaved("s1", { projectId: "khala", tokens: 1200 }, { dir });
+
+        expect(bar.load("s1", { dir }).saved).toEqual({ tokens: 6200, reads: 2 });
+    });
+
+    it("keeps the memory when the saving is recorded, and vice versa", () => {
+        bar.recordMemory("s1", { projectId: "khala", kind: "hint" }, { dir, now: () => 7 });
+        bar.recordSaved("s1", { projectId: "khala", tokens: 100 }, { dir });
+
+        expect(bar.load("s1", { dir })).toEqual({ projectId: "khala", memory: { kind: "hint", at: 7 }, saved: { tokens: 100, reads: 1 } });
+    });
+
+    it("records the project alone (session start)", () => {
+        bar.recordProject("s1", "khala", { dir });
+
+        expect(bar.load("s1", { dir }).projectId).toBe("khala");
+    });
+
+    it("isolates sessions", () => {
+        bar.recordSaved("s1", { projectId: "khala", tokens: 100 }, { dir });
+
+        expect(bar.load("s2", { dir }).saved).toEqual({ tokens: 0, reads: 0 });
+    });
+});
+
+describe("bar-state — entrada ruim não quebra nada", () => {
+    it("ignores an unknown memory kind and a negative or non-numeric saving", () => {
+        bar.recordMemory("s1", { projectId: "khala", kind: "segredo" }, { dir });
+        bar.recordSaved("s1", { projectId: "khala", tokens: -5 }, { dir });
+        bar.recordSaved("s1", { projectId: "khala", tokens: "muito" }, { dir });
+
+        expect(bar.load("s1", { dir })).toEqual({ projectId: null, memory: null, saved: { tokens: 0, reads: 0 } });
+    });
+
+    it("treats a corrupted file as empty and recovers on the next write", () => {
+        // Arrange
+        fs.writeFileSync(bar.statePath("s1", dir), "{nao é json");
+
+        // Act
+        const before = bar.load("s1", { dir });
+        bar.recordSaved("s1", { projectId: "khala", tokens: 10 }, { dir });
+
+        // Assert
+        expect(before.saved.tokens).toBe(0);
+        expect(bar.load("s1", { dir }).saved).toEqual({ tokens: 10, reads: 1 });
+    });
+
+    it("never throws when the write fails", () => {
+        const writeFile = () => {
+            throw new Error("EACCES");
+        };
+
+        expect(bar.recordMemory("s1", { projectId: "khala", kind: "fact" }, { dir, writeFile })).toBe(false);
+        expect(bar.recordSaved("s1", { projectId: "khala", tokens: 1 }, { dir, writeFile })).toBe(false);
+        expect(bar.recordProject("s1", "khala", { dir, writeFile })).toBe(false);
+    });
+
+    it("keeps a hostile session id inside the directory", () => {
+        expect(path.dirname(bar.statePath("../../etc/passwd", dir))).toBe(dir);
+    });
+
+    it("writes the file readable only by its owner", () => {
+        bar.recordProject("s1", "khala", { dir });
+
+        expect(fs.statSync(bar.statePath("s1", dir)).mode & 0o777).toBe(0o600);
+    });
+});
+
+describe("bar-state — limpeza", () => {
+    it("removes session files older than a week, and keeps the recent ones", () => {
+        // Arrange
+        const now = Date.parse("2026-11-12T12:00:00Z");
+        bar.recordProject("velha", "khala", { dir });
+        bar.recordProject("nova", "khala", { dir });
+        const old = (now - 8 * 24 * 60 * 60 * 1000) / 1000;
+        fs.utimesSync(bar.statePath("velha", dir), old, old);
+
+        // Act
+        const removed = bar.prune({ dir, now: () => now });
+
+        // Assert
+        expect(removed).toBe(1);
+        expect(fs.existsSync(bar.statePath("velha", dir))).toBe(false);
+        expect(fs.existsSync(bar.statePath("nova", dir))).toBe(true);
+    });
+
+    it("also removes a week-old .tmp left by an interrupted write", () => {
+        const now = Date.parse("2026-11-12T12:00:00Z");
+        const tmp = path.join(dir, "s1.json.123.tmp");
+        fs.writeFileSync(tmp, "{");
+        const old = (now - 8 * 24 * 60 * 60 * 1000) / 1000;
+        fs.utimesSync(tmp, old, old);
+
+        expect(bar.prune({ dir, now: () => now })).toBe(1);
+        expect(fs.existsSync(tmp)).toBe(false);
+    });
+
+    it("prune of a missing directory removes nothing and does not throw", () => {
+        expect(bar.prune({ dir: path.join(dir, "nao-existe") })).toBe(0);
+    });
+});

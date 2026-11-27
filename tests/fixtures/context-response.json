@@ -1,0 +1,18 @@
+{
+    "context": "## [code] client-ip\napi/utils/client-ip.js:1-20 (score 0.92)\n\nconta o hop da direita",
+    "sources": [
+        {
+            "id": "c1",
+            "kind": "code",
+            "projectId": "khala",
+            "path": "api/utils/client-ip.js",
+            "startLine": 1,
+            "endLine": 20,
+            "title": "client-ip",
+            "score": 0.92
+        }
+    ],
+    "count": 1,
+    "contextTokens": 21,
+    "baselineTokens": 6
+}

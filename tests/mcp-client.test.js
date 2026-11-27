@@ -1,0 +1,227 @@
+"use strict";
+
+// Testes do cliente REST do MCP de gestão (rule 05, AAA). Cobre: fallback de
+// config (.env), montagem de URL/query, desembrulho de payload (objeto vs.
+// coleção) e o GET autenticado (sucesso, HTTP não-2xx, erro de rede, corpo
+// não-JSON) — nunca vaza a api-key nas mensagens de erro.
+
+const fs = require("node:fs");
+
+jest.mock("node:fs");
+
+const {
+    DEFAULT_URL,
+    loadEnvFallback,
+    getConfig,
+    buildUrl,
+    unwrapObject,
+    unwrapCollection,
+    getJson,
+    postJson,
+} = require("../mcp/client");
+
+beforeEach(() => {
+    jest.resetAllMocks();
+});
+
+describe("loadEnvFallback", () => {
+    it("does nothing when KHALA_API_KEY is already in the environment", () => {
+        // Arrange
+        const env = { KHALA_API_KEY: "p4f_live_already" };
+
+        // Act
+        loadEnvFallback(env);
+
+        // Assert
+        expect(fs.readFileSync).not.toHaveBeenCalled();
+        expect(env.KHALA_API_KEY).toBe("p4f_live_already");
+    });
+
+    it("reads KHALA_* vars from the repo .env when the key is missing", () => {
+        // Arrange
+        const env = {};
+        fs.readFileSync.mockReturnValue('KHALA_API_KEY="p4f_live_fromenv"\nKHALA_URL=http://localhost:5001\n');
+
+        // Act
+        loadEnvFallback(env);
+
+        // Assert
+        expect(env.KHALA_API_KEY).toBe("p4f_live_fromenv");
+        expect(env.KHALA_URL).toBe("http://localhost:5001");
+    });
+
+    it("tolerates a missing/unreadable .env (no throw)", () => {
+        // Arrange
+        const env = {};
+        fs.readFileSync.mockImplementation(() => {
+            throw new Error("ENOENT");
+        });
+
+        // Act & Assert
+        expect(() => loadEnvFallback(env)).not.toThrow();
+        expect(env.KHALA_API_KEY).toBeUndefined();
+    });
+});
+
+describe("getConfig", () => {
+    it("resolves url/apiKey from the environment (no .env needed)", () => {
+        // Arrange
+        const env = { KHALA_API_KEY: "p4f_live_x", KHALA_URL: "https://khala.p4f.app" };
+
+        // Act
+        const config = getConfig(env);
+
+        // Assert
+        expect(config).toEqual({ url: "https://khala.p4f.app", apiKey: "p4f_live_x" });
+    });
+
+    it("falls back to DEFAULT_URL and null apiKey when nothing is configured", () => {
+        // Arrange
+        fs.readFileSync.mockImplementation(() => {
+            throw new Error("ENOENT");
+        });
+
+        // Act
+        const config = getConfig({});
+
+        // Assert
+        expect(config).toEqual({ url: DEFAULT_URL, apiKey: null });
+    });
+});
+
+describe("buildUrl", () => {
+    it("joins base + path and appends a querystring, skipping empty/undefined values", () => {
+        // Act
+        const url = buildUrl("http://localhost:5001/", "/observations", {
+            projectId: "checkout",
+            userId: undefined,
+            limit: "",
+        });
+
+        // Assert
+        expect(url).toBe("http://localhost:5001/observations?projectId=checkout");
+    });
+
+    it("returns just the endpoint when there is no query", () => {
+        // Act
+        const url = buildUrl("http://localhost:5001", "/knowledge/projects", {});
+
+        // Assert
+        expect(url).toBe("http://localhost:5001/knowledge/projects");
+    });
+});
+
+describe("unwrapObject", () => {
+    it("returns the flat body as-is when there is no data wrapper", () => {
+        const body = { userId: "u1", role: "TENANT_ADMIN" };
+        expect(unwrapObject(body)).toBe(body);
+    });
+
+    it("unwraps a single-object data envelope", () => {
+        const inner = { userId: "u1", role: "TENANT_ADMIN" };
+        expect(unwrapObject({ data: inner })).toBe(inner);
+    });
+
+    it("does not unwrap when data is an array (that is a collection, not an object)", () => {
+        const body = { data: ["a", "b"] };
+        expect(unwrapObject(body)).toBe(body);
+    });
+
+    it("returns null for a non-object payload", () => {
+        expect(unwrapObject(null)).toBeNull();
+        expect(unwrapObject("oops")).toBeNull();
+    });
+});
+
+describe("unwrapCollection", () => {
+    it("returns the envelope as-is when data is already an array", () => {
+        const envelope = { data: [{ id: 1 }], pagination: { limit: 25, count: 1 } };
+        expect(unwrapCollection(envelope)).toBe(envelope);
+    });
+
+    it("unwraps one level of double-wrap ({ data: { data, pagination } })", () => {
+        const inner = { data: [{ id: 1 }], pagination: { limit: 25, count: 1 } };
+        expect(unwrapCollection({ data: inner })).toBe(inner);
+    });
+
+    it("falls back to an empty envelope for a non-object payload", () => {
+        expect(unwrapCollection(null)).toEqual({ data: [], pagination: { limit: 0, count: 0 } });
+    });
+});
+
+describe("getJson", () => {
+    it("GETs with the x-api-key header and returns the parsed JSON body", async () => {
+        // Arrange
+        const fetchImpl = jest.fn().mockResolvedValue({
+            ok: true,
+            json: jest.fn().mockResolvedValue({ data: [], pagination: { limit: 25, count: 0 } }),
+        });
+
+        // Act
+        const body = await getJson({
+            url: "http://localhost:5001",
+            apiKey: "p4f_live_x",
+            path: "/observations",
+            query: { projectId: "checkout" },
+            fetchImpl,
+        });
+
+        // Assert
+        expect(fetchImpl).toHaveBeenCalledWith(
+            "http://localhost:5001/observations?projectId=checkout",
+            expect.objectContaining({
+                method: "GET",
+                headers: { "x-api-key": "p4f_live_x", "x-khala-source": "mcp", accept: "application/json" },
+            })
+        );
+        expect(body).toEqual({ data: [], pagination: { limit: 25, count: 0 } });
+    });
+
+    it("throws a clear error (without the api-key) on a non-2xx response", async () => {
+        // Arrange
+        const fetchImpl = jest.fn().mockResolvedValue({ ok: false, status: 401 });
+
+        // Act & Assert
+        await expect(
+            getJson({ url: "http://localhost:5001", apiKey: "p4f_live_secret", path: "/me", fetchImpl })
+        ).rejects.toThrow(/HTTP 401/);
+    });
+
+    it("wraps a network failure in a clear error", async () => {
+        // Arrange
+        const fetchImpl = jest.fn().mockRejectedValue(new Error("ECONNREFUSED"));
+
+        // Act & Assert
+        await expect(
+            getJson({ url: "http://localhost:5001", apiKey: "p4f_live_x", path: "/me", fetchImpl })
+        ).rejects.toThrow(/Falha de rede/);
+    });
+
+    it("throws a clear error when the body is not valid JSON", async () => {
+        // Arrange
+        const fetchImpl = jest.fn().mockResolvedValue({
+            ok: true,
+            json: jest.fn().mockRejectedValue(new Error("Unexpected token")),
+        });
+
+        // Act & Assert
+        await expect(
+            getJson({ url: "http://localhost:5001", apiKey: "p4f_live_x", path: "/me", fetchImpl })
+        ).rejects.toThrow(/não-JSON/);
+    });
+});
+
+describe("origem das chamadas do cliente MCP", () => {
+    it("cliente MCP manda x-khala-source: mcp (GET e POST)", async () => {
+        // Arrange
+        const fetchImpl = jest.fn().mockResolvedValue({ ok: true, json: jest.fn().mockResolvedValue({}) });
+
+        // Act
+        await getJson({ url: "http://localhost:5001", apiKey: "p4f_live_x", path: "/me", fetchImpl });
+        await postJson({ url: "http://localhost:5001", apiKey: "p4f_live_x", path: "/knowledge/search", body: { query: "q" }, fetchImpl });
+
+        // Assert
+        expect(fetchImpl.mock.calls[0][1].headers["x-khala-source"]).toBe("mcp");
+        expect(fetchImpl.mock.calls[1][1].headers["x-khala-source"]).toBe("mcp");
+    });
+});
