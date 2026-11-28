@@ -1,12 +1,13 @@
 "use strict";
 
-// Testes do CLI scripts/khala-share.js (rule 05, AAA). Cobre: sem api-key (erro
-// claro, sugere /khala:login), consulta (GET /me sem argumento), toggle on/off
-// (PATCH /me), argumento inválido, e HTTP != 2xx. Mocka fetch — nunca toca rede real.
+// Tests of the scripts/khala-share.js CLI (rule 05, AAA). They cover: no api-key (a clear
+// error that suggests /khala:login), reading (GET /me with no argument), the on/off toggle
+// (PATCH /me), an invalid argument, non-2xx HTTP and the Portuguese output. They mock fetch: no
+// real network.
 
 const khalaShare = require("../scripts/khala-share");
 
-/** Cria um sink de stdout/stderr que acumula as linhas escritas (pra assert). */
+/** A stdout/stderr sink that accumulates the lines written (for assertions). */
 function createSink() {
     const lines = [];
     return { write: (s) => lines.push(s), text: () => lines.join("") };
@@ -44,17 +45,17 @@ describe("khala-share — parseArg", () => {
     });
 
     it("throws a clear error for an unknown argument", () => {
-        expect(() => khalaShare.parseArg(["maybe"])).toThrow(/Argumento inválido/);
+        expect(() => khalaShare.parseArg(["maybe"])).toThrow(/Invalid argument/);
     });
 });
 
 describe("khala-share — statusLine", () => {
     it("describes the ACTIVATED state with the tenant", () => {
-        expect(khalaShare.statusLine({ sharedConsciousness: true, tenantId: "aurora" })).toContain("ATIVADA");
+        expect(khalaShare.statusLine({ sharedConsciousness: true, tenantId: "aurora" })).toContain("ON");
     });
 
     it("describes the DEACTIVATED (isolated) state", () => {
-        expect(khalaShare.statusLine({ sharedConsciousness: false })).toContain("DESATIVADA");
+        expect(khalaShare.statusLine({ sharedConsciousness: false })).toContain("OFF");
     });
 });
 
@@ -92,7 +93,7 @@ describe("khala-share — run()", () => {
         expect(url).toBe(`${BASE_URL}/me`);
         expect(init.method).toBe("GET");
         expect(init.headers["x-api-key"]).toBe("p4f_live_x");
-        expect(out.text()).toContain("ATIVADA");
+        expect(out.text()).toContain("ON");
         expect(out.text()).not.toContain("p4f_live_x");
     });
 
@@ -118,7 +119,7 @@ describe("khala-share — run()", () => {
         expect(url).toBe(`${BASE_URL}/me`);
         expect(init.method).toBe("PATCH");
         expect(JSON.parse(init.body)).toEqual({ sharedConsciousness: true });
-        expect(out.text()).toContain("ATIVADA");
+        expect(out.text()).toContain("ON");
     });
 
     it("with 'off', PATCHes /me with sharedConsciousness=false", async () => {
@@ -139,7 +140,7 @@ describe("khala-share — run()", () => {
         expect(code).toBe(0);
         const [, init] = fetchImpl.mock.calls[0];
         expect(JSON.parse(init.body)).toEqual({ sharedConsciousness: false });
-        expect(out.text()).toContain("DESATIVADA");
+        expect(out.text()).toContain("OFF");
     });
 
     it("rejects an invalid argument without calling fetch", async () => {
@@ -154,7 +155,7 @@ describe("khala-share — run()", () => {
 
         // Assert
         expect(code).toBe(1);
-        expect(errOut.text()).toContain("Argumento inválido");
+        expect(errOut.text()).toContain("Invalid argument");
         expect(fetchImpl).not.toHaveBeenCalled();
     });
 
@@ -197,7 +198,7 @@ describe("khala-share — unresolved ${...} placeholders", () => {
 
         // Assert
         expect(code).toBe(1);
-        expect(errOut.text()).toContain("rode /khala:login");
+        expect(errOut.text()).toContain("Run /khala:login");
         expect(fetchImpl).not.toHaveBeenCalled();
     });
 
@@ -217,5 +218,38 @@ describe("khala-share — unresolved ${...} placeholders", () => {
         // Assert
         expect(code).toBe(0);
         expect(fetchImpl.mock.calls[0][0]).toBe("https://console.khala.p4f.app/api/me");
+    });
+});
+
+describe("khala-share — Portuguese output (KHALA_LANG=pt-BR)", () => {
+    const PT = { KHALA_LANG: "pt-BR" };
+
+    it("describes both states in Portuguese", () => {
+        // Act
+        const on = khalaShare.statusLine({ sharedConsciousness: true, tenantId: "aurora" }, PT);
+        const off = khalaShare.statusLine({ sharedConsciousness: false }, PT);
+
+        // Assert
+        expect(on).toContain("ATIVADA");
+        expect(on).toContain("aurora");
+        expect(off).toContain("DESATIVADA");
+    });
+
+    it("prints the missing key, the invalid argument and the HTTP failure in Portuguese", async () => {
+        // Arrange
+        const noKey = createSink();
+        const badArg = createSink();
+        const http = createSink();
+        const env = { ...PT, KHALA_API_KEY: "p4f_live_x", KHALA_URL: "http://localhost:5001" };
+
+        // Act
+        await khalaShare.run([], PT, createSink(), noKey, {});
+        await khalaShare.run(["maybe"], env, createSink(), badArg, {});
+        await khalaShare.run([], env, createSink(), http, { fetchImpl: jest.fn().mockResolvedValue(jsonResponse({}, false, 401)) });
+
+        // Assert
+        expect(noKey.text()).toContain("KHALA_API_KEY não configurada. Rode /khala:login primeiro.");
+        expect(badArg.text()).toContain('Argumento inválido: "maybe"');
+        expect(http.text()).toContain("Falha ao consultar /me (HTTP 401)");
     });
 });

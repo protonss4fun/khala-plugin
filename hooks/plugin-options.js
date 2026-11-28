@@ -1,35 +1,36 @@
 "use strict";
 
 /**
- * As opções do plugin (`userConfig` no `.claude-plugin/plugin.json`) viram as variáveis
- * que hooks e MCP já leem.
+ * The plugin options (`userConfig` in `.claude-plugin/plugin.json`) become the variables that
+ * hooks and the MCP server already read.
  *
- * O Claude Code guarda a `api_key` no armazenamento seguro dele (é `sensitive`) e a
- * entrega aos hooks como `CLAUDE_PLUGIN_OPTION_API_KEY` — o nome da chave vai em
- * MAIÚSCULAS. Ao servidor MCP, o `plugin.json` repassa o mesmo nome via
- * `${user_config.api_key}`. Assim um helper só serve aos três leitores.
+ * Claude Code keeps `api_key` in its secure storage (it is `sensitive`) and hands it to hooks as
+ * `CLAUDE_PLUGIN_OPTION_API_KEY`: the option name goes in UPPERCASE. For the MCP server,
+ * `plugin.json` forwards the same name through `${user_config.api_key}`. One helper therefore
+ * serves all three readers.
  *
- * Precedência: ambiente (`KHALA_API_KEY`) → opção do plugin → arquivos (`env-fallback.js`). Quem já
- * exporta a variável continua mandando; a opção só preenche o que falta. Placeholder
- * `${...}` não substituído conta como ausente em qualquer degrau.
+ * Precedence: environment (`KHALA_API_KEY`) → plugin option → files (`env-fallback.js`). Whoever
+ * already exports the variable keeps control; the option only fills in what is missing. An
+ * unsubstituted `${...}` placeholder counts as absent at every step.
  */
 
 const OPTIONS = Object.freeze({ API_KEY: "KHALA_API_KEY", URL: "KHALA_URL" });
 const OPTIONS_KEY = "API_KEY";
 const OPTIONS_URL = "URL";
 
-// `${VAR}` que o Claude Code não substituiu. O `plugin.json` repassa ao MCP
-// `"KHALA_URL": "${KHALA_URL}"`; sem a variável no ambiente, o texto chega CRU ao processo.
+// A `${VAR}` that Claude Code did not substitute. `plugin.json` forwards
+// `"KHALA_URL": "${KHALA_URL}"` to the MCP server; without the variable in the environment, the
+// text reaches the process RAW.
 const UNRESOLVED_PLACEHOLDER = /^\$\{[^}]+\}$/;
 
-// Tudo o que o `plugin.json` repassa ao MCP — e que, portanto, pode chegar cru.
+// Everything `plugin.json` forwards to the MCP server, which can therefore arrive raw.
 const FORWARDED_VARS = Object.freeze([
     ...Object.values(OPTIONS),
     ...Object.keys(OPTIONS).map((option) => `CLAUDE_PLUGIN_OPTION_${option}`),
 ]);
 
 /**
- * Diz se o valor é um placeholder `${...}` que ninguém substituiu.
+ * Tells whether the value is a `${...}` placeholder that nobody substituted.
  * @param {unknown} value
  * @returns {boolean}
  */
@@ -38,7 +39,7 @@ function isUnresolvedPlaceholder(value) {
 }
 
 /**
- * Valor utilizável: string não vazia e que não seja placeholder cru. Senão, `undefined`.
+ * A usable value: a non-empty string that is not a raw placeholder. Otherwise `undefined`.
  * @param {unknown} value
  * @returns {(string|undefined)}
  */
@@ -48,10 +49,11 @@ function configuredValue(value) {
 }
 
 /**
- * Remove do ambiente as variáveis repassadas que ainda são placeholder cru. Sem isso,
- * `env.KHALA_URL || DEFAULT_URL` nunca cai no padrão e o fallback do `.env` é pulado.
- * @param {object} env - normalmente `process.env` (mutado in-place)
- * @returns {object} o mesmo `env`
+ * Removes from the environment the forwarded variables that are still a raw placeholder.
+ * Without that, `env.KHALA_URL || DEFAULT_URL` never falls back to the default and the `.env`
+ * fallback is skipped.
+ * @param {object} env - usually `process.env` (mutated in place)
+ * @returns {object} the same `env`
  */
 function dropUnresolvedPlaceholders(env) {
     for (const name of FORWARDED_VARS) {
@@ -61,12 +63,12 @@ function dropUnresolvedPlaceholders(env) {
 }
 
 /**
- * Copia as opções do plugin para `KHALA_*` quando o ambiente ainda não tem a chave. A chave da
- * opção vai só para a URL da opção (ou, sem ela, o padrão): nunca para uma `KHALA_URL` do
- * ambiente, que um `.claude/settings.json` de projeto pode definir. Com a chave no ambiente, a
- * URL da opção só preenche a que faltar.
- * @param {object} env - normalmente `process.env` (mutado in-place)
- * @returns {object} o mesmo `env`
+ * Copies the plugin options into `KHALA_*` when the environment does not have the key yet. The
+ * option's key goes only to the option's URL (or, without one, the default): never to a
+ * `KHALA_URL` from the environment, which a project `.claude/settings.json` can set. With the key
+ * in the environment, the option's URL only fills in a missing one.
+ * @param {object} env - usually `process.env` (mutated in place)
+ * @returns {object} the same `env`
  */
 function applyPluginOptions(env) {
     dropUnresolvedPlaceholders(env);
@@ -84,14 +86,14 @@ function applyPluginOptions(env) {
 }
 
 /**
- * De onde veio a credencial — para o `/khala debug` dizer, sem mostrar o valor.
+ * Where the credential came from, so `/khala debug` can say so without showing the value.
  * @param {object} env
- * @returns {"ambiente"|"opção do plugin"|"nenhuma"}
+ * @returns {"environment"|"plugin option"|"none"}
  */
 function credentialSource(env) {
-    if (configuredValue(env.KHALA_API_KEY)) return "ambiente";
-    if (configuredValue(env.CLAUDE_PLUGIN_OPTION_API_KEY)) return "opção do plugin";
-    return "nenhuma";
+    if (configuredValue(env.KHALA_API_KEY)) return "environment";
+    if (configuredValue(env.CLAUDE_PLUGIN_OPTION_API_KEY)) return "plugin option";
+    return "none";
 }
 
 module.exports = {

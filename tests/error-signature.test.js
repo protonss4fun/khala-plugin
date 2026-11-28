@@ -1,8 +1,8 @@
 "use strict";
 
-// Testes da assinatura de erro (hooks/error-signature.js), rule 05, AAA. A assinatura tem de
-// ser a MESMA para a mesma falha em máquinas, pastas, linhas e horários diferentes — senão o
-// erro repetido nunca casa — e DIFERENTE para falhas diferentes.
+// Tests for the error signature (hooks/error-signature.js), rule 05, AAA. The signature has to
+// be the SAME for the same failure across different machines, folders, lines and times — or the
+// repeated error never matches — and DIFFERENT for different failures.
 
 const {
     normalizeError,
@@ -65,7 +65,7 @@ describe("normalizeError", () => {
         for (const leaked of ["s3nh4", "ana:", "eyJhbGci", "p4f_live_AbC", "hk_live_example", "sk-ant-api03", "ghp_A1b2", "hunter2", "9f8e7d6c", "secret=abc"]) {
             expect(out).not.toContain(leaked);
         }
-        expect(out).toContain("<redigido>");
+        expect(out).toContain("<redacted>");
         expect(out).toContain("github.com");
     });
 
@@ -73,6 +73,16 @@ describe("normalizeError", () => {
         ["a key name with a suffix", "AWS_SECRET_ACCESS_KEY=wJalrXUtnFEMI/K7MDENG", "wJalrXUt"],
         ["a token name with a suffix", "GITHUB_TOKEN_VALUE=ghs_xyz123abc", "ghs_xyz"],
         ["a multi-word value", "password = my secret pass", "secret pass"],
+        ["a JSON body with a quoted key", 'Request failed: {"password":"hunter2","user":"ana"}', "hunter2"],
+        ["a Portuguese key name", "senha: hunter2", "hunter2"],
+        ["a pwd key", "PWD=hunter2", "hunter2"],
+        ["a signed URL", "GET https://bucket.example.com/f?X-Amz-Signature=abc123def&x=1 403", "abc123def"],
+        ["a sig query parameter", "403 https://cdn.example.com/a?sig=Zx9Yw8&exp=1", "Zx9Yw8"],
+        ["an e-mail address", "user ana.souza@example.com.br not found", "ana.souza"],
+        ["a CPF", "invalid document 123.456.789-09", "123.456.789-09"],
+        ["an unformatted CPF", "cpf 12345678909 invalid", "12345678909"],
+        ["an unformatted CPF after a colon", "CPF: 12345678909", "12345678909"],
+        ["a CNPJ", "invalid document 12.345.678/0001-95", "12.345.678/0001-95"],
         ["an Authorization header without scheme", "Authorization: abc123token", "abc123token"],
         ["an x-api-key header", "x-api-key: zz9yy8xx7", "zz9yy8xx7"],
         ["an unknown long token", "falhou com Qm9iOmhvbGFob2xhaG9sYTEyMzQ1Ng e saiu", "Qm9iOmhvbGFob2xh"],
@@ -81,9 +91,9 @@ describe("normalizeError", () => {
         ["a glued -p password", "mysql -uroot -psupersecret123 failed", "supersecret123"],
         ["a URL with empty user", "redis://:hunterpw@cache:6379 refused", "hunterpw"],
         ["a lower-case bearer", "bearer abc.def rejected", "abc.def"],
-        ["a short Stripe-style key", "chave sk_live_51Ha recusada", "sk_live_51Ha"],
+        ["a short Stripe-style key", "key sk_live_51Ha rejected", "sk_live_51Ha"],
         ["a short JWT", "token eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxIn0.sig expirado", "eyJhbGci"],
-        ["a hyphenated key", "licença ABCD-1234-EFGH-5678 inválida", "ABCD-1234"],
+        ["a hyphenated key", "license ABCD-1234-EFGH-5678 invalid", "ABCD-1234"],
         ["a value on the next line", "password:\nhunter2", "hunter2"],
     ])("redacts %s", (_label, raw, leaked) => {
         expect(normalizeError(raw)).not.toContain(leaked);
@@ -189,15 +199,15 @@ describe("describeOutputFailure — falha anunciada num Bash que saiu com 0 (Pos
 
     it("reads stderr too, and keeps only the first failure lines", () => {
         // Arrange
-        const many = Array.from({ length: MAX_FAILURE_LINES + 3 }, (_, i) => `Error: falha número ${String.fromCharCode(97 + i)}`).join("\n");
+        const many = Array.from({ length: MAX_FAILURE_LINES + 3 }, (_, i) => `Error: failure number ${String.fromCharCode(97 + i)}`).join("\n");
 
         // Act
-        const failure = describeOutputFailure(out("tudo certo até aqui", { tool_response: { stdout: "linha comum", stderr: many } }));
+        const failure = describeOutputFailure(out("all fine so far", { tool_response: { stdout: "plain line", stderr: many } }));
 
         // Assert
-        expect(failure.normalized).toContain("falha número a");
-        expect(failure.normalized).toContain(`falha número ${String.fromCharCode(97 + MAX_FAILURE_LINES - 1)}`);
-        expect(failure.normalized).not.toContain(`falha número ${String.fromCharCode(97 + MAX_FAILURE_LINES)}`);
+        expect(failure.normalized).toContain("failure number a");
+        expect(failure.normalized).toContain(`failure number ${String.fromCharCode(97 + MAX_FAILURE_LINES - 1)}`);
+        expect(failure.normalized).not.toContain(`failure number ${String.fromCharCode(97 + MAX_FAILURE_LINES)}`);
     });
 
     it.each([
@@ -211,7 +221,7 @@ describe("describeOutputFailure — falha anunciada num Bash que saiu com 0 (Pos
 
     it("ignores output that only looks like a failure: zero counts and passing tests named after errors", () => {
         // Arrange
-        const passing = "  ✓ returns an error when the key is missing (2 ms)\nPASS test/x.test.js\nok — 3 verificações\n0 errors, 0 warnings\nno failures\nTests: 0 failed";
+        const passing = "  ✓ returns an error when the key is missing (2 ms)\nPASS test/x.test.js\nok — 3 checks\n0 errors, 0 warnings\nno failures\nTests: 0 failed";
 
         // Act
         const failure = describeOutputFailure(out(passing));
@@ -226,7 +236,7 @@ describe("describeOutputFailure — falha anunciada num Bash que saiu com 0 (Pos
     });
 
     it("does not take a path or file name containing 'error' as a failure (a green lint run)", () => {
-        // Arrange — a saída real de um `npm run lint:ci` verde, com o worktree `error-recall-pipe`
+        // Arrange — the real output of a green `npm run lint:ci`, with the worktree `error-recall-pipe`
         const lint = [
             "/Users/ana/khala-wt/feat/error-recall-pipe/hooks/session-files.js",
             "  52:1  warning  Function 'touchedFiles' has a complexity of 12  complexity",
@@ -270,7 +280,7 @@ describe("describeOutputFailure — falha anunciada num Bash que saiu com 0 (Pos
         ["TypeError: x is not a function", "node a.js | tail"],
         ["ModuleNotFoundError: No module named 'x'", "python3 -m app | tail"],
         ['Exception in thread "main" java.lang.NullPointerException', "java -jar app.jar | tail"],
-        ["ValidationError: campo obrigatório", "npm start | head"],
+        ["ValidationError: required field", "npm start | head"],
     ])("recognizes a typed error line: %s", (stdout, command) => {
         expect(describeOutputFailure(out(stdout, { tool_input: { command } }))).not.toBeNull();
     });
@@ -323,7 +333,7 @@ describe("describeOutputFailure — falha anunciada num Bash que saiu com 0 (Pos
         // Act
         const results = [describeOutputFailure(out(vitest)), describeOutputFailure(out(mocha, { tool_input: { command: "npx mocha | tail" } }))];
 
-        // Assert — perder um recall custa menos que injetar ruído numa execução verde
+        // Assert — missing a recall costs less than injecting noise into a green run
         expect(results).toEqual([null, null]);
     });
 

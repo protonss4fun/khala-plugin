@@ -31,9 +31,10 @@ describe("plugin compliance", () => {
     });
 
     it("the MCP server starts without KHALA_* in the shell: every env var has a default", () => {
-        // 16/11/2026: sem o `:-`, o Claude Code recusava subir o MCP ("Missing environment
-        // variables: KHALA_API_KEY, KHALA_URL") para quem fez login pela máquina — a chave mora em
-        // ~/.khala/credentials, não no ambiente, e o servidor já a busca lá (mcp/client.js).
+        // 16/11/2026: without the `:-`, Claude Code refused to start the MCP server ("Missing
+        // environment variables: KHALA_API_KEY, KHALA_URL") for whoever logged in per machine: the
+        // key lives in ~/.khala/credentials, not in the environment, and the server already looks
+        // there (mcp/client.js).
         const { mcpServers } = JSON.parse(read(".claude-plugin/plugin.json"));
         const envVars = Object.values(mcpServers).flatMap((server) => Object.values(server.env || {}));
         const shellRefs = envVars.flatMap((value) => value.match(/\$\{(?!user_config\.|CLAUDE_PLUGIN_)[^}]+\}/g) || []);
@@ -61,8 +62,8 @@ describe("plugin compliance", () => {
     });
 
     it("the icon points to a PNG inside the plugin, and only the manifest carries it", () => {
-        // 16/11/2026: `icon` é lido pelo diretório de plugins da Anthropic. Caminho fora do plugin
-        // (ou arquivo sumido) quebra a listagem; no marketplace.json o campo é desconhecido.
+        // 16/11/2026: `icon` is read by Anthropic's plugin directory. A path outside the plugin (or
+        // a missing file) breaks the listing; in marketplace.json the field is unknown.
         const { icon } = JSON.parse(read(".claude-plugin/plugin.json"));
         expect(icon).toMatch(/^\.\/.+\.png$/);
         const file = path.join(ROOT, icon);

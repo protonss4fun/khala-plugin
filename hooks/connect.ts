@@ -1,14 +1,14 @@
 /**
- * As peças PURAS do Conectar (as que usam o motor ficam em `session-bar.tsx`: o
- * `claude plugin validate` não segue `$` através de um import).
+ * The PURE pieces of Connect (the ones that use the engine stay in `session-bar.tsx`:
+ * `claude plugin validate` does not follow `$` through an import).
  *
- * Conectar ao Khala SEM sair do terminal: o botão da barra faz o device-flow (RFC 8628)
- * que o `/khala:login` fazia por um script em segundo plano.
+ * Connect to Khala WITHOUT leaving the terminal: the bar's button runs the device flow
+ * (RFC 8628) that `/khala:login` used to run through a background script.
  *
- * O Conectar (em `session-bar.tsx`) pede o código, abre o navegador já com ele, consulta o
- * status no relógio da sessão e, aprovado, grava a api-key na credencial da MÁQUINA
- * (`~/.khala/credentials`, por `hooks/machine-credentials.js`) — o mesmo lugar do
- * `scripts/device-login.js`. Aqui ficam só as peças puras que ele usa.
+ * Connect (in `session-bar.tsx`) asks for the code, opens the browser already on it, polls the
+ * status on the session clock and, once approved, writes the api-key to the MACHINE credential
+ * (`~/.khala/credentials`, through `hooks/machine-credentials.js`), the same place as
+ * `scripts/device-login.js`. Only the pure pieces it uses live here.
  */
 
 // Same value as hooks/default-url.js (pinned by a test).
@@ -29,7 +29,7 @@ export type Waiting = {
 }
 export type Login = Waiting | { stage: 'failed'; why: string } | null
 
-/** O corpo útil de uma resposta do backend: `{ data }` da heimdall ou o próprio objeto. */
+/** The useful body of a backend response: heimdall's `{ data }`, or the object itself. */
 export function unwrap(text: unknown): Record<string, unknown> | null {
   try {
     const body = JSON.parse(String(text)) as Record<string, unknown>
@@ -40,15 +40,16 @@ export function unwrap(text: unknown): Record<string, unknown> | null {
   }
 }
 
-/** O que fazer com o login neste tique do relógio. */
+/** What to do with the login on this clock tick. */
 export function loginStep(state: Login, now: number): 'idle' | 'wait' | 'poll' | 'expired' {
   if (!state || state.stage !== 'waiting') return 'idle'
   if (now >= state.expiresAt) return 'expired'
   return now >= state.nextPollAt ? 'poll' : 'wait'
 }
 
-/** Só o começo da chave, para a mensagem: `p4f_live_…`. */
+/** Only a recognizable key prefix, for messages: `p4f_live_…`; any other key shows just `…`. */
 export function maskKey(key: string): string {
-  return `${String(key).slice(0, 9)}…`
+  const prefix = /^([a-zA-Z0-9]{1,8}_[a-zA-Z0-9]{1,8}_)/.exec(String(key ?? ''))
+  return prefix ? `${prefix[1]}…` : '…'
 }
 

@@ -1,24 +1,31 @@
 ---
-description: Consulta ou alterna a "consciência compartilhada" (memória coletiva do time) do seu usuário no Khala.
-argument-hint: [on|off]
-allowed-tools: Bash
+description: Show or toggle your Khala "shared consciousness" (the team's collective memory).
+argument-hint: "[on|off]"
+allowed-tools: Bash(node:*)
+disable-model-invocation: true
 ---
 
-Consulte ou altere o toggle de **consciência compartilhada** do usuário atual no Khala.
+Show or change the current user's **shared consciousness** toggle in Khala. Talk to the user in the
+language they use.
 
-- **Ativado (default):** sua sessão CONTRIBUI (`SessionEnd`/`PreCompact` grava observations por inferência) e CONSOME (`SessionStart` injeta o digest) a memória coletiva do tenant.
-- **Desativado ("Dark Templar"):** sua sessão fica ISOLADA — o `SessionStart` não injeta nada do coletivo e o servidor não grava as observations que a captura envia (o descarte é no servidor: o envio continua saindo da máquina).
+- **On (default):** your sessions CONTRIBUTE to the team memory (`SessionEnd`/`PreCompact` send
+  observations) and CONSUME it (`SessionStart` injects the digest).
+- **Off ("Dark Templar"):** your sessions are ISOLATED. `SessionStart` injects nothing from the team,
+  and the server discards the observations the capture sends (the upload still leaves the machine).
 
-## Passos que você executa
+## Steps
 
-1. Rode o script, repassando o argumento recebido (`$ARGUMENTS` — vazio, `on` ou `off`):
+1. The argument is `$ARGUMENTS`. Accept only empty, `on` or `off`. For anything else, tell the user
+   the accepted values and stop without running anything.
+2. Run the script with that argument (omit it when empty):
 
    ```bash
-   node "${CLAUDE_PLUGIN_ROOT}/scripts/khala-share.js" $ARGUMENTS
+   node "${CLAUDE_PLUGIN_ROOT}/scripts/khala-share.js" on
    ```
 
-2. **Sem argumento** → o script mostra o estado ATUAL (`GET /me`). Com `on`/`off` → altera (`PATCH /me`) e confirma o novo estado.
-3. Se faltar `KHALA_API_KEY` (usuário ainda não logado pelo CLI), o script avisa e sugere rodar `/khala:login` primeiro — repasse essa orientação ao usuário.
-4. Mostre a saída do script tal como veio (já está em pt-BR e pronta para exibição).
+3. **No argument** → the script shows the current state (`GET /me`). With `on`/`off` it changes the
+   state (`PATCH /me`) and confirms it.
+4. If there is no credential yet, the script says so and suggests `/khala:login`. Pass that on.
+5. Show the script's output as it is.
 
-A lógica de consulta/atualização vive em `scripts/khala-share.js` (`GET`/`PATCH /me`); você só a executa e relata o resultado.
+The logic lives in `scripts/khala-share.js`. You only run it and report the result.

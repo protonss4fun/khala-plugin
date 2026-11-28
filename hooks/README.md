@@ -1,540 +1,323 @@
 ---
-title: Hooks do Claude Code — Khala
-date: 2026-10-19
-status: ativo
-tags: [khala, claude-code, hooks, rag, session-start]
+title: Claude Code hooks — Khala
+date: 2026-11-28
+status: active
+tags: [khala, claude-code, hooks, rag, mcp]
 ---
 
-# Hooks do Claude Code — Khala
+**English** · [Português](README.pt-BR.md)
 
-> [!abstract] TL;DR
-> A memória do Khala fecha o loop com dois lados:
-> **`session-start.js`** (`SessionStart`) mostra um **resumo em pt-BR** com a **timeline de
-> observações recentes** do projeto;
-> **`session-distill.js`** (`SessionEnd` **e** `PreCompact`) **coleta** — destila a sessão em
-> observations tipadas com o `claude` da sua assinatura e as envia, **sem você fazer nada**.
-> Todos **falham em silêncio** (nunca quebram a sessão), têm **zero dependência externa** (usam
-> o `fetch` do Node 20) e usam a **mesma credencial** (`KHALA_API_KEY`, configurada por
-> **`/khala:login`**).
+# Claude Code hooks — Khala
 
-## Para quem é
+> [!NOTE]
+> **TL;DR:** Khala closes a loop. At session start, `session-start.js` shows you the project's
+> memory and gives the model a few recent facts. During the session, three hooks answer from memory
+> instead of making the agent explore again. At session end and before compaction,
+> `session-distill.js` distills the session into typed observations with the `claude` CLI of your
+> own subscription and uploads them. Every hook fails silently, has no external dependency (it uses
+> Node 20's `fetch`) and reads the same credential, written by `/khala:login`.
 
-Quem usa o plugin do Khala no Claude Code e quer entender ou ajustar cada hook.
-Ao terminar de ler você sabe **como autenticar com `/khala:login`**, **o que aparece no
-console**, **como funciona por baixo**,
-e **quais variáveis de ambiente** controlam tudo.
+**Who this is for:** people who use the Khala plugin and want to understand or tune each hook. When
+you finish reading, you know what each hook does, what you see versus what the model receives, and
+which settings control it. Installation, the full settings table and what leaves your machine are in
+the [main README](../README.md).
 
-## Conectar pela barra (o jeito mais curto)
+## The hooks at a glance
 
-Sem credencial, a barra da sessão vira a porta de entrada:
+`hooks.json` registers these hooks and one module:
 
-```text
-khala · não conectado  [conectar]
-```
+| Event | Matcher | Script | Timeout | What it does |
+| --- | --- | --- | --- | --- |
+| `SessionStart` | `startup`, `resume`, `compact` | `session-start.js` | 10 s | Shows the memory summary; gives the model recent facts. |
+| `UserPromptSubmit` | any prompt | `prompt-context.js` | 8 s | Injects matching snippets. Off by default. |
+| `UserPromptSubmit` | any prompt | `memory-answer.js` | 5 s | Injects one verified fact that answers the prompt. On by default. |
+| `PreToolUse` | `Read`, `Bash` | `read-gate.js` | 5 s | Replaces a whole-file read with memory's summary when memory is fresh. On by default. |
+| `PostToolUseFailure` | any tool | `error-recall.js` | 5 s | Recalls how the team fixed this error before. Off by default. |
+| `PostToolUse` | `Bash` | `error-recall.js` | 5 s | The same recall, for a piped test or build run that exited 0 but printed a failure. Off by default. |
+| `SessionEnd` | any | `session-distill.js` | 60 s | Hands the session to a detached distillation worker. |
+| `PreCompact` | `manual`, `auto` | `session-distill.js` | 60 s | The same, before compaction. |
+| module | — | `session-bar.tsx` | — | The session bar above the prompt, and `/khala debug`. |
 
-Um clique pede o código ao backend, **abre o navegador já nele** e acompanha a aprovação no
-relógio da sessão. Aprovado, a api-key vai para `~/.khala/credentials` e aparece o aviso
-`Khala conectado — <e-mail> · org <org>`. **Não precisa reabrir a sessão:** hooks e MCP leem a
-credencial a cada execução. Negado ou expirado, a barra diz o motivo e oferece **tentar de novo**.
-Se a credencial não puder ser gravada (o `node` não rodou), o login falha com aviso: a chave
-nunca vai para um arquivo do projeto.
+> [!IMPORTANT]
+> **Silent failure is a rule.** No credential, API down, timeout, `4xx`/`5xx`, malformed response:
+> each hook prints nothing and exits `0`. A session never breaks because of memory, and compaction
+> is never blocked.
 
-É o mesmo device-flow do `/khala:login` (abaixo), sem script em segundo plano.
+## Sign in
 
-## Autenticar com `/khala:login`
+Two ways, one device flow (RFC 8628):
 
-> [!tip] Estilo `gh auth login`
-> `/khala:login` faz o **device-flow (RFC 8628)**: mostra um link + código, você aprova no
-> navegador (já logado no console) e a api-key vai **direto para `~/.khala/credentials`** —
-> sem copiar/colar token nenhum. Um login vale para todo projeto da máquina.
+- **The bar.** Without a credential, the bar shows a **connect** button. One click requests the
+  code, opens the browser on it and follows the approval on the session clock. When you approve, the
+  key goes to `~/.khala/credentials` and the bar confirms your e-mail and organization. You do not
+  need to reopen the session: hooks and MCP read the credential on every run. When the approval is
+  denied or expires, the bar says why and offers to try again. If the credential cannot be written
+  (`node` did not run), the login fails with a warning: the key never goes to a project file.
+- **`/khala:login`.** Claude runs `scripts/device-login.js` in the background, shows you the link and
+  the code, and follows the progress. The script talks to `POST /device/code` and
+  `POST /device/token`, never prints the full key, and exits non-zero when the code expires, is
+  denied or the server is down.
 
-Rode o comando em qualquer sessão:
+Both write `KHALA_API_KEY` and `KHALA_URL` to `~/.khala/credentials` (directory `0700`, file `0600`,
+atomic write) through `machine-credentials.js`. The URL is stored even when it is the default,
+because a key only works on the server that issued it. To switch servers, export the new
+`KHALA_URL` and sign in again.
 
-```text
-/khala:login
-```
+> [!TIP]
+> For CI or automation without a browser, you can export `KHALA_API_KEY` instead. Read the
+> [credential warning](../README.md#where-the-credential-comes-from) first: a key in the environment
+> goes to the environment's `KHALA_URL`.
 
-```text
-Solicitando código de acesso ao Khala...
+## Session start — `session-start.js`
 
-Abra: https://console.khala.p4f.app/device?code=WXYZ-1234   (código: WXYZ-1234)
+The hook calls `GET /context/session-start` for the session's project (`KHALA_PROJECT`, else the
+repository name) and answers in JSON with two separate parts:
 
-Aguardando aprovação no navegador...
-
-✓ Autenticado: ana@example.com — org Acme
-✓ Token salvo em ~/.khala/credentials (p4f_live_…) — vale para todo projeto desta máquina, já na próxima mensagem (o resumo de abertura chega na próxima sessão)
-```
-
-1. Abra o link mostrado (ou cole o código em `verificationUri`) e aprove no navegador,
-   já logado na sua organização.
-2. O comando fica em **polling** até a aprovação — não precisa apertar nada de novo.
-3. Ao aprovar, ele grava **`KHALA_API_KEY`** e **`KHALA_URL`** em `~/.khala/credentials`
-   (arquivo `0600`). A api-key resolve a organização sozinha.
-4. Hooks e MCP usam a chave já na próxima mensagem; o resumo de abertura aparece na próxima sessão.
-
-O comando **nunca imprime o token completo** (só o prefixo mascarado, ex.: `p4f_live_…`).
-Se o código expirar, for negado no navegador, ou o backend estiver fora do ar, o comando
-sai com erro claro e código de saída ≠ 0 — rode `/khala:login` de novo.
-
-Sob o capô, o comando roda `node scripts/device-login.js`, que fala com
-`POST /device/code` e `POST /device/token` no backend (`KHALA_URL`, default
-`https://console.khala.p4f.app/api`, a produção). Zero dependência externa (usa o `fetch` do Node 20).
-
-> [!note] Ainda funciona configurar manualmente
-> Se preferir não usar `/khala:login` (ex.: CI, automação), exporte `KHALA_API_KEY` no ambiente
-> onde o Claude Code roda — ver **Variáveis de ambiente** abaixo.
-
-## O que aparece no console
-
-> [!warning] O que você vê ≠ o que o modelo recebe — e é isso que mantém o custo baixo
-> O hook responde em JSON. O **resumo** vai em `systemMessage`: só você o vê. O modelo recebe
-> apenas a **timeline de observações** em `additionalContext`, que só muda quando nasce
-> observação nova — assim o começo do prompt se repete entre sessões e o cache não é reescrito.
-
-O que você vê no console — sempre do **projeto da sessão** (`KHALA_PROJECT`, senão a pasta do
-repo), o mesmo para onde a destilação grava. Fora de um projeto, cai na memória do time e lista
-os projetos. O formato segue o do claude-mem: cabeçalho, como buscar mais, e a timeline inteira.
-
-```text
-[meu-app] memória do Khala · 19/10/2026 19:30
-────────────────────────────────────────────────────────────
-Carregado  5 observações · ~400 tokens no contexto
-Buscar     peça ao Claude para procurar na memória (search_memory)
-
-Legenda: ◆ Feature · ● Correção · ⚖ Decisão · ○ Descoberta
-
-19 de outubro de 2026
-  ▸ meu-app
-    » Data sem ano no PDF virava o ano errado; as duas tarefas que leem documento passaram a receber a data de hoje
-      src/documents/parse-receipt.js +1
-        #1 18:05  ● Correção    PDF sem ano — IA completava o ano errado (2025 em vez de 2026)  (~212t)
-        #2        ○ Descoberta  Dois caminhos leem documento — ambos precisavam da correção  (~164t)
-      src/documents/identify-document.js
-        #3        ○ Descoberta  Guarda de segurança no identify-document conta aspas do prompt  (~141t)
-      e2e/receipt-link.spec.js
-        #4        ◆ Feature     E2E novo — confirmar → achar dia → reordenar  (~133t)
-    geral
-      #5 16:18  ⚖ Decisão     Khala não economiza custo após $41,54 em medições  (~145t)
-```
-
-### No app (desktop e celular)
-
-Fora do terminal o app mostra cada linha do `systemMessage` como um balão separado, então
-régua, colunas e timeline viram ruído. Lá o resumo cabe em **duas linhas planas**: a primeira
-traz o escopo, a contagem, as desatualizadas (só quando existem) e o que foi ao modelo; a
-segunda, os três títulos mais recentes (cada um cortado em 60 caracteres).
-
-```text
-Khala · meu-app · 5 observações · ~400 tokens no contexto
-Recentes: E2E novo — confirmar → achar dia → reordenar · Dois caminhos leem documento · Khala não economiza custo
-```
-
-O hook decide pelo `CLAUDE_CODE_ENTRYPOINT` do processo que roda a sessão: `cli` (ou vazio, hook
-rodado à mão) é terminal; qualquer outro valor (`claude-desktop`, `claude-vscode`, SDK) recebe as
-duas linhas. O que vai ao **modelo** não muda.
-
-> [!note] Decide quem roda a sessão, não quem olha
-> Uma sessão aberta com `claude` no terminal e acompanhada pelo celular (Remote Control) mostra
-> a versão completa no celular também.
-
-| Linha | O que é | De onde vem |
+| Part | Who sees it | What it holds |
 | --- | --- | --- |
-| `» …` | o que a pessoa pediu na sessão e o que saiu dali | o `pedido` da destilação (desde 19/10/2026) |
-| caminho esmaecido | o arquivo que as observações abaixo explicam; `+1` = cita mais um | `filesModified` primeiro, depois `filesRead` |
-| `geral` | observação sem arquivo | — |
-| `(~212t)` | quanto custa ler a observação inteira (`get_context`/`search_memory`) | tamanho do texto ÷ 3,5 |
-| `~400 tokens no contexto` | quanto a timeline custa no prompt desta sessão | medido no texto que vai ao modelo |
+| `systemMessage` | you | The summary: project, how many observations were loaded, how many tokens they cost in context, how to search for more, and the timeline grouped by day, project, request and file. |
+| `additionalContext` | the model | The recent facts, per `KHALA_SESSION_CONTEXT`. |
 
-Observações gravadas antes de 19/10/2026 não têm pedido e quase nunca têm arquivo: aparecem no
-formato simples (`#5` acima) até serem substituídas por sessões novas.
+`KHALA_SESSION_CONTEXT` decides what the model receives:
 
-No terminal o resumo sai colorido: cabeçalho e datas em ciano, pedido e tipo em amarelo, custo
-em verde, o resto esmaecido. `NO_COLOR=1` desliga as cores ([no-color.org](https://no-color.org)).
+| Value | The model receives |
+| --- | --- |
+| `compact` (default) | Up to 8 fresh facts, at most 1,200 characters. |
+| `full` | The whole timeline, without colors and without the per-item cost. |
+| `none` | Nothing; the summary stays on your screen only. |
 
-O modelo recebe a **mesma timeline sem cor e sem o custo por item** — o pedido e os arquivos
-ficam, porque é por eles que ele sabe onde conferir:
+The timeline only changes when a new observation is born, so the start of the prompt repeats
+across sessions and the prompt cache is not rewritten.
 
-```text
-Legenda: ● Correção · ○ Descoberta
-19 de outubro de 2026
-  ▸ meu-app
-    » Data sem ano no PDF virava o ano errado — …
-      src/documents/parse-receipt.js +1
-        #1 18:05  ● Correção    PDF sem ano — IA completava o ano errado (2025 em vez de 2026)
-        #2        ○ Descoberta  Dois caminhos leem documento — ambos precisavam da correção
-```
+What you see depends on who runs the session, read from `CLAUDE_CODE_ENTRYPOINT`:
 
-> [!note] O resumo só mostra o que se mede
-> Quantas observações, de quantos projetos, e quantos tokens elas ocupam no contexto (~3,5
-> caracteres por token, medido em pt-BR). Nenhuma estimativa de ganho: cinco rodadas de
-> benchmark (16 a 18/10/2026) não mediram redução de custo.
+- **Terminal** (`cli`, or empty when you run the hook by hand): the full summary, colored. `NO_COLOR`
+  turns colors off.
+- **Anything else** (`claude-desktop`, `claude-vscode`, the SDK): two plain lines, because the app
+  shows each line of `systemMessage` as a separate bubble. The first line has the scope, the count,
+  stale observations (when there are any) and what went to the model; the second has the three
+  most recent titles, each cut at 60 characters.
 
-> [!note] O que vai ao modelo: `compact` por padrão
-> A variável **`KHALA_SESSION_CONTEXT`** (`compact` padrão · `none` · `full`) decide o que vai ao
-> modelo. `compact` manda até 8 fatos frescos (≤ 1.200 caracteres). É a configuração do
-> benchmark de 2026-11-03, em que o Khala acertou 55/56 perguntas de memória com custo fixo de
-> US$ 0,0008 por sessão sem nada a lembrar.
-> Com a API fora (rede, timeout, 5xx), o hook mostra a última cópia local (até 7 dias), avisando a data.
+A session started with `claude` in a terminal and followed from a phone (Remote Control) shows the
+full summary on the phone too: the process that runs the session decides, not the screen.
 
-- **Números no formato Brasil:** milhar com ponto (`169.821`) via `Intl.NumberFormat('pt-BR')`.
-- **Datas por extenso:** `17 de julho de 2026` via `Intl.DateTimeFormat('pt-BR')`.
-- **Horas 24h** no fuso `America/Sao_Paulo` (o backend guarda tudo em UTC).
-- **Glifos:** `✓` = trabalho concluído/aplicado (`feature`/`bugfix`/`change`/`refactor`/`security`);
-  `○` = exploratório (`discovery`/`decision`).
+Formatting follows your [language](../README.md#language): numbers and dates use the locale, times
+show in 24-hour format in your time zone (`TZ` when it names a valid IANA zone, else the machine's; the API stores UTC). With no
+observations, the summary says the memory fills as you work. Outside a project, it falls back to
+the team's memory and lists the projects.
 
-> [!note] Estado vazio
-> Sem observations no projeto, o hook mostra
-> `Sem observações recentes — a memória será preenchida conforme você trabalha.`
+**Offline copy.** After each successful load, the hook saves the digest to
+`~/.khala/projects/<project>/digest.json`. When the API is unreachable (network, timeout, `5xx`), it
+shows that copy for up to 7 days and says when it was saved. A revoked key (`401`/`403`) deletes the
+copy of that account. The hook also prunes bar state and scratch files older than 7 days.
 
-## Como funciona
+## Memory answer — `memory-answer.js`
+
+On each prompt of 12 characters or more, the hook searches the project's observations
+(`POST /knowledge/search`) and injects **one** fact into `additionalContext` only when all of this
+holds:
+
+- its score reaches `KHALA_MEMORY_ANSWER_SHARP` (default `0.78`);
+- it lists files, and none of them changed after the fact was recorded (a fact without files cannot
+  be checked and is skipped);
+- it has not been injected in this session yet.
+
+Between `KHALA_MEMORY_ANSWER_SPLIT` and the sharp score, the model gets only a hint to consult
+`search_memory`. The split defaults to the sharp value, so that band ships closed. When nothing
+matches, the hook injects nothing. The bar shows what the last lookup delivered. `KHALA_MEMORY_ANSWER=0`
+turns the hook off.
+
+## Per-prompt context — `prompt-context.js` (off by default)
+
+With `KHALA_CONTEXT_ON_PROMPT=1`, each prompt of 12 characters or more searches
+`POST /knowledge/context` and injects up to `KHALA_CONTEXT_MAX_SNIPPETS` (default `4`) snippets
+scoring at least `KHALA_CONTEXT_MIN_SCORE` (default `0.85`).
+
+It ships off because every injected snippet stays in the history and is read again on every later
+prompt.
+
+## Read gate — `read-gate.js` (`PreToolUse` on `Read` and `Bash`)
+
+When the agent is about to read a whole file that memory already covers, and the file has not
+changed since the newest observation about it, the hook denies the read and hands the model the
+observations plus an outline of the file. Measured against the real backend, a 17.6 KB file
+(about 4,400 tokens) became 675 characters.
+
+Besides `Read`, the hook watches `Bash` commands that dump a whole file as the last stage of a
+pipeline: `cat`, `bat`, `less`, `more` and `nl`. `sed -n`, `head`, `tail` and `grep` read a slice and
+pass. The body of a heredoc never counts as a read.
+
+| The read passes when | Why |
+| --- | --- |
+| it is a slice (`offset` or `limit`) | a slice is already cheap |
+| a subagent reads (unless `KHALA_READ_GATE_SUBAGENTS=1`) | the cost of denying a subagent has not been measured |
+| the file is smaller than `KHALA_READ_GATE_MIN_BYTES` (32 KB) | each denial forces an extra turn that resends the whole context; below this size reading is cheaper (measured) |
+| the file is outside the project | memory is per project |
+| the file changed after the newest observation | memory is stale |
+| it is the second read of the same file in the session | escape hatch, for example before an `Edit` |
+| the lookup fails or takes longer than `KHALA_READ_GATE_TIMEOUT_MS` (2 s) | when in doubt, read |
+
+The bar adds up the tokens each denial saved (the whole file minus the summary, at 3.5 characters
+per token). `KHALA_READ_GATE=0` turns the gate off.
+
+Where the files come from: `session-distill.js` extracts from the transcript what the session read
+and edited (`session-files.js`), the model assigns each observation to some of them, and a path
+outside that list is dropped.
+
+## Error recall — `error-recall.js` (off by default)
+
+When a tool fails, the hook asks the team's memory how that failure was fixed before and hands the
+fix to the agent, with the files behind it. Turn it on with `KHALA_ERROR_RECALL=1`.
+
+1. **Two entry points.** `PostToolUseFailure` fires when a tool fails. `PostToolUse` on `Bash`
+   catches a failure hidden by a pipe: `npm test 2>&1 | tail -40` exits with `tail`'s code (0). The
+   hook reads the output only when the command calls a build or test runner (`npm`, `npx`, `node`,
+   `jest`, `pytest`, `go`, `mvn`, `tsc`, `cargo`, a `.sh` script, and others) **and** hides that
+   runner's exit code (a pipe, `|| …`, or the runner before a `;`). Otherwise the 0 is the runner's own.
+2. **Failure lines.** In that output, the first failure lines count as the error: a line that
+   **starts** with a failure marker (`Error:`, `TypeError:`, `FAIL`, `npm ERR!`, `[ERROR]`, `panic:`,
+   `Traceback (most recent call last)`, `✕`, `Tests: 1 failed`, `BUILD FAILED`, and similar), after
+   an optional log prefix, or one with a compiler marker mid-line (`error TS2304`, `a.c:12:5: error:`).
+   "error" in the middle of a test, crate or path name does not count, nor does a zero count
+   (`0 errors`). A run whose summary is green (`N passed`, `BUILD SUCCESS`, with no failed count) is
+   a success as a whole.
+3. **Signature.** `error-signature.js` normalizes the error: it redacts credentials and personal data,
+   and removes absolute paths, line and column, timestamps, UUIDs, hex ids, durations and summary
+   counts. The result plus the tool (`Bash:npm`, `Edit`…) becomes a 16-hex signature, so the same
+   problem gets the same signature across sessions and machines.
+4. **State.** The per-session state in `~/.khala/tmp` keeps the signature, the count and the tool,
+   **never the error text**.
+5. **Search.** At the **first** occurrence of a failure in the session, the hook searches
+   `POST /knowledge/search` (observations of the session's project only). A hit scoring at least
+   `KHALA_ERROR_RECALL_SHARP` (`0.78`) injects the fix; between `KHALA_ERROR_RECALL_SPLIT` (`0.71`)
+   and the sharp score, only a hint to consult the MCP; below, nothing. Among the hits above the
+   sharp score, a `bugfix` wins over a higher-scoring observation of another type. The hook does not
+   search the same failure twice in a session.
+6. **Distillation.** At session end, `session-distill.js` passes the session's errors (up to 5, most
+   frequent first) to the distiller, with the text taken again from the transcript. When the session
+   fixed one, the observation comes out as a `bugfix` with the error in `facts` and
+   `error:<signature>` in `concepts`. A signature the model invents is dropped.
+
+"Repeated" means **across sessions**: the agent usually runs the test once and goes to read the
+code, so waiting for a second occurrence in the same session would rarely fire. Cost: one search
+per distinct failure, and the turn waits for it, up to `KHALA_ERROR_RECALL_TIMEOUT_MS` (3 s). When
+the recall is off, the hook still starts a `node` process on every `Bash` call (about 30 ms),
+because the switch may come from a `.env` file that only the process reads.
+
+> [!WARNING]
+> **Redaction is best-effort.** The error text goes only to the Khala search. `error-signature.js`
+> masks common secret formats and personal data (e-mail, CPF, CNPJ), but it cannot recognize every
+> format: a bare password with nothing naming it is only removed when it looks like a long token with
+> letters and digits.
+
+Known limits (the hook prefers missing a recall to injecting noise):
+
+- The same failure run with and without a pipe yields two signatures, counted separately.
+- A run with a green summary counts as a success as a whole: a crash with no count after
+  `2 passing` is missed.
+- Only the first 8 KB of each line go through the rules; a word cut at the limit is dropped whole,
+  so no piece of a secret escapes redaction.
+- A piped script that logs `Error: …` without failing counts as a failure. The search runs once per
+  failure and injects only above the sharp score, which limits the noise.
+- A line that starts with a warning (`Warning: Test failed…`) or with `error` without a colon does
+  not count.
+
+## Distillation — `session-distill.js` (`SessionEnd` and `PreCompact`)
 
 ```mermaid
 sequenceDiagram
     participant CC as Claude Code
-    participant Hook as hooks/session-start.js
-    participant API as API do Khala
-    CC->>Hook: SessionStart (node hooks/session-start.js)
-    Hook->>API: GET /context/session-start (x-api-key)
-    API-->>Hook: { observations } (JSON, datas ISO)
-    Hook->>Hook: formata pt-BR (milhar, data, hora)
-    Hook-->>CC: stdout (injetado como contexto da sessão)
+    participant Hook as session-distill.js (hook)
+    participant Worker as session-distill.js (worker)
+    participant CLI as claude -p (your subscription)
+    participant API as Khala API
+    CC->>Hook: SessionEnd / PreCompact (transcript_path, cwd, session_id)
+    Hook->>Worker: event file in ~/.khala/tmp, detached process
+    Hook-->>CC: exit 0 at once
+    Worker->>API: resend queued uploads (POST /observations/ingest)
+    Worker->>CLI: transcript + files touched
+    CLI-->>Worker: { request, observations }
+    Worker->>API: POST /observations/ingest
+    Note over Worker,API: only if local distillation fails or the API refuses:<br/>POST /observations/infer (transcript)
 ```
 
-A API monta a timeline da sua organização; o hook **só formata** — a formatação pt-BR vive
-nele, o contrato REST devolve datas ISO.
+- **The hook only dispatches.** Claude Code gives `SessionEnd` a short time limit and a distillation
+  takes about 25 s. The hook writes the event to a private file and starts a detached worker
+  (`node session-distill.js`) that outlives Claude Code.
+- **Worth distilling.** The worker runs `claude -p` only when the session touched a file, or when you
+  wrote an explicit "record this" marker (such as "we decided" or "from now on") and enough text.
+  Otherwise nothing runs and nothing leaves the machine.
+- **Isolated child.** The distiller runs with `--model $KHALA_DISTILL_MODEL` (default `haiku`), no
+  tools, no MCP servers, and without any `KHALA_*` variable or credential in its environment. It
+  stops after `KHALA_DISTILL_TIMEOUT_MS` (45 s). `CLAUDE_CODE_PATH` points at the binary when it is
+  not in `~/.claude/local/claude` or on `PATH`.
+- **Per repository.** The session is distilled once; observations go to the repository of the files
+  they explain (`project-id.js`), or to `KHALA_PROJECT` when set.
+- **Fallback.** With no `claude` CLI, no subscription, a timeout or unreadable output, or when the
+  API refuses the observations, `session-capture.js` sends the transcript (up to 48,000 characters)
+  to `POST /observations/infer`, and the server distills it.
+- **Queue.** An upload that does not reach the API waits in `~/.khala/projects/<project>/queue.json`
+  (up to 200 entries, never the key or the URL) and goes first at the next distillation.
+- **Recursion guard.** The child session carries `KHALA_DISTILLING=1`, and every Khala hook stays
+  quiet inside it.
 
-> [!warning] Falha em silêncio (inegociável)
-> Serviço fora do ar, sem api-key, timeout ou resposta `4xx/5xx` → o hook **não imprime
-> nada** e sai com `0`. O início da sessão nunca pode quebrar por causa da memória.
+## Session bar — `session-bar.tsx`
 
-## A barra da sessão — `session-bar.tsx`
+A Claude Code **module** (`"modules"` in `hooks.json`), not a command hook: it draws above the
+prompt and reacts to clicks. The idea and the mechanics come from
+[effortless](https://github.com/HeyCubit/effortless) (MIT); the memory pieces are Khala's.
 
-> [!abstract] TL;DR
-> Acima do prompt, a barra inteira, colorida no estilo escolhido, com a pasta e a branch na
-> frente e os botões **[compactar] [handoff]**:
-> **`khala · ~/…/p4f/khala (main) · khala ● · cache 42m · próx. msg ~$0.06 · memória 1 fato ✓ · poupou ~18k tok`**.
-> No terminal, a mesma linha também vai **embaixo do prompt**, em texto, ao lado da statusline
-> (sem a pasta), quando você escolher em Preferências — por padrão, só em alerta.
-> Com o cache frio, a próxima mensagem relê o chat inteiro a preço cheio — a barra mostra o
-> relógio e o preço para você compactar ou passar para um chat limpo **antes**.
-
-| Peça | O que faz |
+| Piece | What it shows |
 | --- | --- |
-| `~/…/p4f/khala (main)` | a pasta atual e a branch do git (a statusline do terminal mostra isso, o app desktop não) |
-| `khala ●` / `○ fora` | o projeto da sessão e se o Khala responde ao `/health/ready` (checado a cada 60 s, só com credencial) |
-| `cache 42m` / `❄ cache frio` | conta a partir da última resposta do chat principal; o TTL (5 min ou 1 h) vem da própria resposta (`usage.cache_creation`), e assume 1 h até ela dizer |
-| `próx. msg ~$0.06` | o piso do que a próxima mensagem paga para reenviar o contexto: tokens do contexto × leitura de cache (quente) ou × escrita de cache no TTL (frio). Preço por modelo na tabela `MODEL_PRICES`; modelo fora dela → a peça some |
-| `memória 1 fato ✓` / `~ dica` / `–` | o que o `memory-answer` entregou no último pedido que buscou: um fato verificado, só o aviso de memória possível, ou nada relevante |
-| `poupou ~18k tok` | soma da sessão do que o `read-gate` evitou: o arquivo inteiro menos o resumo entregue no lugar (estimativa, chars / 3,5) |
-| `∞ time` / `⊘ isolado` | se você compartilha o que aprende com o time ou está isolado (`sharedConsciousness` do `GET /me`) |
-| `🏆 #2` | sua posição no ranking de economia da semana (`me.rank` do `GET /ranking?limit=1`); fora do ranking, a peça some |
-| **compactar** | roda o `/compact` do app — o `PreCompact` do Khala destila a sessão antes |
-| **handoff** | escreve o resumo por *fork* (o mesmo modelo sobre o chat, sem turno nem ferramentas), roda `/clear` e manda o resumo para o chat limpo. O `/clear` dispara o `SessionEnd`, e o `session-capture` guarda a sessão na memória — o handoff não perde o aprendido. Acende a partir de 60% de contexto, ou com o cache frio e 20%+ |
+| folder and branch | The current folder and git branch (the desktop app does not draw the terminal status line). |
+| project | The session's project, and whether Khala answers `/health/ready` (checked every 60 s, only with a credential). |
+| cache | Time left on the prompt cache, counted from the last main-chat response; the TTL (5 min or 1 h) comes from the response itself. |
+| next message cost | The floor of what the next message pays to resend the context, per model price; hidden for unknown models. |
+| memory | What `memory-answer` delivered on the last lookup: a verified fact, a hint, or nothing. |
+| saved | The session's sum of what the read gate saved (an estimate). |
+| sharing | Whether you share with the team or are isolated (`sharedConsciousness` from `GET /me`). |
+| ranking | Your position in the week's savings ranking (`GET /ranking?limit=1`); hidden when you are not in it. |
+| **compact** | Runs `/compact`; Khala's `PreCompact` distills the session first. |
+| **handoff** | Writes a summary by forking the model over the chat, runs `/clear` and sends the summary to the clean chat. `/clear` fires `SessionEnd`, so the session still reaches memory. Lights up from 60% context, or from 20% with a cold cache. |
 
-> [!note] Os dois lugares, em teste
-> A linha de baixo é a do plugin (`$.ui.status`): fica junto da statusline, que já mostra
-> pasta, branch, modelo e contexto, então ali a barra não repete a pasta. O Claude Code a
-> desenha como aviso (`⚠ khala:` em amarelo) e só em texto, sem a cor do estilo. Ela é refeita
-> pelo relógio (15 s) e a cada redesenho, e só vai ao app quando o texto muda. A barra de cima
-> (`AbovePrompt`) tem as cores do estilo e os botões. A troca de estilo no portal chega aos dois
-> em até 1 minuto, sem reabrir a sessão.
+In the portal, **account menu → Preferences** (`/preferences`), each person picks a style
+(`classic`, `mainframe`, `hacker` or `win95`), which pieces to show, and when a copy of the bar
+appears below the prompt next to the status line (`never`, `alerts` or `always`). The choice lives
+on the user and applies on every machine; the bar reads it from `GET /me` with the hooks' key, sent
+only to the host paired with that key. A narrow terminal drops pieces in a fixed order; cache and
+memory stay.
 
-O `% contexto` saiu da barra: a statusline do Claude Code já mostra. Ele continua decidindo
-quando o Handoff acende. Em terminal estreito, as peças saem nesta ordem: pasta, compartilhamento,
-economia, ranking, custo, projeto — cache e memória ficam.
+The bar learns project, memory and savings from the command hooks through
+`~/.khala/bar/<session>.json` (`bar-state.js`: file `0600`, atomic write, no secret and no text you
+wrote), read every 15 s and at the end of each response.
 
-> [!note] De onde vêm projeto, memória e economia
-> Só os hooks de comando sabem isso, e cada um roda num processo novo. Eles gravam em
-> `~/.khala/bar/<sessão>.json` (`hooks/bar-state.js`: arquivo `0600`, escrita atômica, sem
-> segredo nem texto do usuário) e a barra lê de lá a cada 15 s e ao fim de cada resposta.
-> O `session-start` grava o projeto e apaga os arquivos com mais de 7 dias.
-> `KHALA_BAR_DIR` troca o diretório (a suíte Jest aponta para um tmp).
+**`/khala debug`** prints one line with the plugin version, where the credential comes from, the
+context percentage, the cache state and TTL, and the last handoff. It never prints a secret. If the
+module has not loaded, the command tells you to restart Claude Code or run `/reload-plugins`.
 
-### Estilos da barra — cada dev escolhe o seu
-
-No portal, **menu da conta → Preferências** (`/preferences`), cada dev escolhe um de 4 estilos.
-A escolha fica no usuário (`users.bar_style`) e vale em todas as máquinas dele.
-
-| Estilo | Como fica |
-| --- | --- |
-| **Clássico** (`classic`) | a barra de sempre, acima |
-| **Mainframe 3270** (`mainframe`) | `ready ▏ ~/…/p4f/khala ⎇ main  ⌂ khala ●  ◷ 59m  ¢ .06  ⛁ 1✓  ⇣ 18k  [pf3⤓] [pf4⇄]` — fósforo verde, frio em âmbar |
-| **H4x0r 1995** (`hacker`) | `[k}{4l4] :: ⌂ kh4l4 ● :: ◷ 59m :: $.06 :: ⛁ h1t :: ⇣ 18k pwn3d  [<⤓>] [<⇄>]` — neon, frio em vermelho |
-| **Khala 95** (`win95`) | `▣ khala.exe │ ⌂ khala ● │ ◷ 59 min │ ¢ 0,06 │ ⛁ 1 ✓ │ ⇣ 18k  [⤓] [⇄]` — e, com o Handoff aceso, *⌕ parece que você está tentando economizar tokens.* |
-
-A barra abre com a **pasta atual e a branch** (`~/…/nodejs/portal (main)` no clássico,
-`~/…/nodejs/portal ⎇ main` nos retrô): o app desktop não desenha a statusline do terminal, então
-o caminho vem aqui. `~` no lugar da home; fundo demais, só as duas últimas pastas. A branch vem de
-`git branch --show-current` (teto de 2 s) a cada 15 s e ao fim de cada resposta; fora de
-repositório, só a pasta. Faltando espaço, ela é a primeira a sair. Caminho e branch ficam como
-vieram (fora das minúsculas).
-
-Todo estilo sai em **minúsculas**, texto e botões (`compactar`, `pf3⤓`); só o código do login
-fica como veio, porque tem que bater com o do navegador. Nome de projeto acima de 16 caracteres vira curto na última palavra inteira
-(`acme-billing-services` → `acme-billing…`), em todo estilo. O leet do H4x0r troca só
-`a`/`e`/`o`: `1` ao lado de `l` não se lê.
-
-Os retrôs trocam palavras por ícones para caber mais na linha: `⌂` projeto, `◷` cache, `¢`/`$`
-custo da próxima mensagem, `⛁` memória, `⇣` economia, `⤓` Compactar, `⇄` Handoff. Cortam na
-mesma ordem do clássico (o ajudante do Khala 95 sai primeiro).
-
-A barra lê o estilo no **`GET /me`** junto com a checagem de saúde (a cada 60 s, só com o Khala
-de pé), com a chave dos hooks no `x-api-key` e para o host que acompanha essa chave — a mesma
-regra do `env-fallback.js`: uma `KHALA_URL` de um arquivo sem chave nunca recebe a chave de
-outro lugar. O último estilo fica no `$.store` e a sessão seguinte já nasce nele. `/me` fora do
-ar, com erro ou com estilo desconhecido: a barra fica como estava (sem estilo lido, clássico).
-
-### Peças e linha de baixo — também nas Preferências
-
-O mesmo `GET /me` traz as **peças** que você ligou (`barParts`) e **quando a linha de baixo
-aparece** (`barBottom`). A barra desenha só as peças ligadas, na ordem fixa `pasta · projeto ·
-compartilhamento · cache · custo · memória · economia · ranking`; os botões aparecem sempre.
-Quem nunca escolheu vê tudo menos a economia. Os textos de cada estilo são os da prévia do
-portal (`web/src/features/preferences/constants.ts`):
-
-| Estilo | Compartilhando / isolado | Ranking |
-| --- | --- | --- |
-| Clássico | `∞ time` / `⊘ isolado` | `🏆 #2` |
-| Mainframe 3270 | `∞ time` / `⊘ só` | `♛ #2` |
-| H4x0r 1995 | `∞ h1v3` / `⊘ l0n3r` | `#2 3l1t3` |
-| Khala 95 | `∞ time` / `⊘ isolado` | `🏆 #2` |
-
-| `barBottom` | A linha embaixo do prompt |
-| --- | --- |
-| `never` | nunca: só a barra de cima |
-| `alerts` (padrão) | só com algo a fazer: cache frio, chat pesado (o Handoff aceso) ou o Khala fora do ar |
-| `always` | o tempo todo |
-
-O ranking só é pedido (`GET /ranking?limit=1`, mesma chave e host do `/me`) se a peça estiver
-ligada. As escolhas ficam no `$.store`: a sessão seguinte já nasce com elas. API anterior a
-estes campos: a barra de sempre (sem as peças novas) e a linha de baixo o tempo todo.
-
-
-É um **módulo** do Claude Code (`"modules"` no `hooks.json`), não um hook de comando: ele
-desenha na tela e reage a clique. A ideia e a mecânica vêm do
-[effortless](https://github.com/HeyCubit/effortless) (MIT); o atalho de memória é do Khala.
+Test the module with the Claude Code CLI (the repository's Jest does not run `hooks/`):
 
 ```bash
-# testes do módulo — o Jest do repo não olha hooks/ (testMatch é tests/**)
 CLAUDE_CODE_ENABLE_FUNCTION_HOOKS=1 claude plugin test .
 ```
 
-## Credencial: um login por máquina
+## Run a hook by hand
 
-O `/khala:login` e o botão **conectar** da barra gravam a api-key em
-**`~/.khala/credentials`** (diretório 0700, arquivo 0600, formato `KHALA_API_KEY=…` /
-`KHALA_URL=…`), por `hooks/machine-credentials.js`. Um login vale para todo projeto e toda
-sessão da máquina. `KHALA_CREDENTIALS_FILE` troca o caminho.
-
-O login grava a URL junto com a chave, mesmo quando ela é o padrão: a chave só vale no
-servidor que a emitiu. Por isso, mudar o padrão no código não muda a URL de quem já fez
-login. Para trocar de servidor, faça o login de novo com a nova `KHALA_URL`.
-
-A alternativa é guardar a chave no
-**armazenamento seguro do Claude Code**: o `plugin.json` declara `api_key` (sensível) e
-`url` como opções do plugin, pedidas ao habilitar e editáveis com:
+Every hook reads its event as JSON on stdin and resolves the credential like a real session. To see
+the session-start output for the current repository with your machine credential:
 
 ```bash
-claude plugin configure khala@khala
+echo '{"session_id":"manual","cwd":"'"$PWD"'"}' | node hooks/session-start.js
 ```
 
-| Ordem | De onde vem | Quem lê |
+## Internal variables
+
+The plugin sets these itself; you do not need them:
+
+| Variable | Set by | Purpose |
 | --- | --- | --- |
-| 1 | `KHALA_API_KEY` / `KHALA_URL` no ambiente | hooks e MCP |
-| 2 | opção do plugin (chega como `CLAUDE_PLUGIN_OPTION_API_KEY`) | `hooks/plugin-options.js`, usado pelos hooks e pelo `mcp/client.js` |
-| 3 | `.env` do projeto, **só com `KHALA_PROJECT_ENV=1` no ambiente** — para usar outra conta num repositório que você controla | `hooks/env-fallback.js`, usado pelos hooks, pelo MCP e pelo `/khala:share` |
-| 4 | **`~/.khala/credentials`**, a credencial da máquina (onde o login grava) | idem, e a barra |
-| 5 | `.env` da raiz do plugin (só em desenvolvimento do plugin) | idem |
+| `KHALA_DISTILLING` | `session-distill.js` | Marks the distiller's child session so every Khala hook stays quiet inside it. |
+| `KHALA_DISTILL_WORKER`, `KHALA_DISTILL_EVENT_FILE` | `session-distill.js` | Start the detached worker and point it at its event file, which must sit in the private scratch directory. |
+| `KHALA_BAR_DIR`, `KHALA_CREDENTIALS_FILE` | the test suite | Move bar state and the machine credential to a temporary directory. |
 
-> [!warning] Por que o `.env` do projeto precisa de opt-in
-> Sem o opt-in, um repositório clonado com `KHALA_API_KEY` e `KHALA_URL` no `.env` mandaria seus
-> pedidos e sessões para o servidor que ele escolheu. O opt-in só vale vindo do ambiente
-> (`export KHALA_PROJECT_ENV=1`), nunca de um arquivo. Com ele, o `.env` do projeto vence a
-> credencial da máquina naquele projeto.
-
-> [!note] Placeholder não substituído conta como ausente
-> O `plugin.json` repassa ao MCP `"KHALA_URL": "${KHALA_URL}"`. Sem a variável no ambiente,
-> o Claude Code entrega o texto cru `${KHALA_URL}`. Qualquer valor no formato `${...}` é
-> tratado como não configurado em todos os degraus: a URL cai no padrão
-> (`https://console.khala.p4f.app/api`) e a api-key é buscada nos arquivos. Sem nenhum, a tool responde
-> "rode /khala:login".
-
-## `/khala debug`
-
-Uma linha com o estado, **sem nenhum segredo**:
-
-```text
-Khala v0.1.0 | credencial: opção do plugin | contexto: 38% | cache: cache 42m (TTL 1h) | último handoff: nenhum nesta sessão
-```
-
-## Portão de leitura — `read-gate.js` (PreToolUse em `Read`)
-
-Quando o agente vai ler um arquivo **inteiro** que a memória já cobre, e o arquivo **não mudou**
-depois da observação mais nova, o hook **nega a leitura** e entrega o resumo no lugar. Medido
-contra o backend real: `opensearch-connector.js` (17,6 KB, ~4.400 tokens) virou 675 caracteres.
-
-| Deixa ler quando | Por quê |
-| --- | --- |
-| é leitura de trecho (`offset`/`limit`) | trecho já é barato |
-| é subagente | ele trabalha isolado |
-| o arquivo tem menos de 32 KB (`KHALA_READ_GATE_MIN_BYTES`) | negar força uma volta extra, que reenvia o contexto inteiro: abaixo disso, ler sai mais barato (medido) |
-| o arquivo mudou depois da observação mais nova | a memória está velha |
-| é a 2ª vez do mesmo arquivo na sessão | válvula de escape — por exemplo, antes de um `Edit` |
-| a consulta falhou ou demorou mais de 2 s | em dúvida, lê |
-
-`KHALA_READ_GATE=0` desliga. De onde vêm os arquivos: o `session-distill` extrai do transcript
-o que a sessão leu e editou (`hooks/session-files.js`), o modelo atribui cada observação a
-alguns deles, e caminho fora dessa lista é descartado.
-
-## Recall de erro repetido — `error-recall.js` (PostToolUseFailure e PostToolUse do Bash), desligado por padrão
-
-Quando a mesma falha de ferramenta aparece **duas vezes** na sessão, o hook pergunta à memória do
-time como ela foi resolvida antes e entrega a correção ao agente, com os arquivos que a sustentam.
-
-1. A cada `PostToolUseFailure`, `error-signature.js` normaliza o `error` (redige credenciais,
-   tira caminho absoluto, linha e coluna, horário, uuid, id hex e duração) e gera uma assinatura
-   de 16 hex com a ferramenta (`Bash:npm`, `Edit`…).
-   **Falha escondida pelo pipe:** `npm test 2>&1 | tail -40` sai com o código do `tail` (0), então
-   o Claude Code chama `PostToolUse`, não `PostToolUseFailure`. A saída só é lida quando o comando
-   esconde o código de saída do executor (pipe, `|| …`, executor antes de `;`); sem isso o 0 vale.
-   Para um Bash assim, que chamou um executor
-   de build/teste (`npm`, `npx`, `node`, `jest`, `pytest`, `go`, `mvn`/`mvnw`, `tsc`, script `.sh`…),
-   as até 5 primeiras linhas da saída que **começam** com um marcador de falha viram o erro, com a
-   mesma normalização (mais posição → `<pos>` e contagem de resumo → `<n>`, para que mexer no
-   arquivo ou ganhar um teste não mude a assinatura). Marcadores, depois de um prefixo de log
-   opcional (horário, `[app]`): `Error:`, `TypeError:`, `java.io.IOException:`, `error[E…]:`,
-   `FAIL`, `FAILED`, `FAILURE`, `FALHOU`, `FALHA`, `ERRO` (não `FAIL-SAFE`), `npm ERR!`, `[ERROR]`,
-   `[FATAL]`, `panic:`, `fatal:`, `--- FAIL`, `Exception in thread`, `Caused by:`,
-   `Traceback (most recent call last)`, `E   AssertionError`, `3:5 error` (eslint), `✕`/`✗`/`✖`/`×`,
-   `Tests: 1 failed`, `1 failing`, `BUILD FAILED`, `make: ***`, `ERROR in`, `failures:`; e, no meio da linha, `error TS2304` (tsc), `a.c:12:5: error:` (gcc) e
-   `test_x.py:12: AssertionError` (pytest).
-   "error" no meio da linha não conta — nome de teste (`TestValidationError`), de crate
-   (`error-chain`) ou de caminho. Contagem zerada (`0 errors`) não conta, e execução com resumo
-   verde (`N passed`, `Tests run: N, Failures: 0, Errors: 0` ou `BUILD SUCCESS`, sem nenhum `N failed`,
-   `Failures: N`/`Errors: N` ou `BUILD FAILURE`) é sucesso inteira. `grep`/`cat` de log sem executor no
-   comando ficam de fora.
-2. A contagem fica no estado da sessão (`khala-error-recall-<sessão>.json` no tmp, 0600): só
-   assinatura, contagem e ferramenta, **nunca o texto do erro**.
-3. Na **1ª ocorrência** da falha nesta sessão, busca no `POST /knowledge/search` (tenant pela
-   api-key, projeto da sessão, só observations) e passa pelo gate sharp/split
-   (`confidence-gate.js`): score ≥ 0,78 injeta a correção em `additionalContext`; entre 0,71 e
-   0,78, só o aviso para consultar o MCP do Khala; abaixo, nada. Depois da 1ª, não repete.
-   Entre os hits ≥ 0,78, injeta o 1º de tipo `bugfix`, mesmo com nota menor, e só sem nenhum fica
-   com o de maior nota: no smoke de 09/11 uma `discovery` que citava o mesmo script do erro venceu
-   o `bugfix` por 0,009 e o agente recebeu a dica errada. A busca devolve o `type` de cada observation.
-   "Repetido" é **entre sessões**: o agente costuma rodar o teste uma vez e ir ler o código, então
-   esperar a 2ª vez na mesma sessão não disparava nunca (smoke de 06/11). Custo: uma busca por
-   falha distinta da sessão, e o turno espera por ela — 53 ms numa API local (06/11), teto
-   de 3 s (`KHALA_ERROR_RECALL_TIMEOUT_MS`). Por isso o recall segue desligado por padrão até o
-   run A medir o custo (H4d).
-4. No fim da sessão, `session-distill.js` passa ao destilador os erros da sessão (até 5, os mais
-   frequentes primeiro), com o texto recalculado do próprio transcript (que já vai ao destilador
-   inteiro). Erro de uma ocorrência entra quando a sessão já vai ser destilada; sozinho, só um erro
-   que se repetiu paga um `claude -p` (um `grep` sem resultado sai com 1). Se a
-   sessão os resolveu, a observação sai como `bugfix` com o erro em `facts` e a assinatura em
-   `concepts` (`error:<assinatura>`; até 18/11/2026, `erro:`), que viram `tags` no índice. Assinatura inventada pelo modelo
-   é descartada.
-
-> [!note] Para onde o texto do erro vai
-> Só para a busca no Khala, redigido (best-effort) — a API não registra a query em log. O estado
-> da sessão não guarda o texto, e o destilador o tira do transcript que já recebe. Nenhuma cópia
-> nova do erro vai para disco ou para um modelo.
-
-Interrupção, subagente, evento sem erro, rede fora ou resposta abaixo do corte → silêncio. Sem
-LLM no hook; timeout de 5 s no `hooks.json` e 3 s na busca. Desligado, o hook ainda sobe um
-`node` a cada Bash (~30 ms), porque a chave pode vir do `.env` e só o processo a lê.
-
-> [!warning] Limites conhecidos (escolha de precisão: perder um recall custa menos que injetar ruído)
-> - A mesma falha rodada com e sem pipe gera duas assinaturas (o `error` do `PostToolUseFailure`
->   traz `Exit code N` e a saída inteira; a porta do `PostToolUse`, só as linhas de falha). As
->   duas contam em separado.
-> - Execução com resumo verde (`N passed`, `BUILD SUCCESS`… sem resumo vermelho) conta como sucesso
->   inteira: um crash sem contagem depois do `2 passing` fica de fora.
-> - Só os primeiros 8 KB de cada linha passam pelas regras (teto de tempo do hook); a palavra
->   cortada no limite sai inteira, para nenhum pedaço de segredo escapar da redação.
-> - A redação é best-effort: depois de `password`/`secret`/`api_key` some a palavra seguinte (ou o
->   resto da linha, com `:`/`=`); senha solta sem nome ao lado só sai se for token longo com
->   letras e dígitos.
-> - Um script cuja saída é lida (comando com pipe) e que loga `Error: …` sem falhar conta como
->   falha. A busca dispara uma vez por falha e só injeta com score ≥ 0,78, o que limita o ruído.
-> - Linha que começa com aviso (`Warning: Test failed…`, `warn: … failed`) ou com `error` sem `:`
->   (`error failed to connect`) não conta.
-> - Posição (`3:5`, `(3,1)`) e contagem de resumo saem da assinatura; mexer no arquivo não a muda. **Não medido.**
-
-## Contexto por mensagem — desligado por padrão
-
-O `prompt-context.js` (`UserPromptSubmit`) **não injeta nada** a menos que você ligue:
-
-| Variável | Padrão | O que faz |
-| --- | --- | --- |
-| `KHALA_CONTEXT_ON_PROMPT` | desligado | `1` liga a busca por mensagem |
-| `KHALA_CONTEXT_MIN_SCORE` | `0.85` | só injeta trecho com relevância a partir daqui |
-
-Por quê: todo trecho injetado fica no histórico e é relido em cada pedido seguinte, e o
-claude-mem não injeta nada por mensagem.
-
-## Ferramenta MCP de custo — `memory_cost`
-
-
-## Variáveis de ambiente
-
-| Variável | Obrigatória | Default | Descrição |
-|---|---|---|---|
-| `KHALA_API_KEY` | **sim** (senão o hook fica desabilitado) | — | **Única credencial da via headless.** API key por tenant (`p4f_live_…`), emitida pelo **device flow** (`/khala:login`) e **atrelada ao usuário real**. Enviada no header `x-api-key`; a chave **resolve o tenant e o usuário sozinha** e funciona em **qualquer ambiente**. **Nunca commitar o valor real.** |
-| `KHALA_URL` | não | `https://console.khala.p4f.app/api` | Base da API do Khala (hooks, MCP e login). Para um servidor próprio, a URL dele. |
-| `KHALA_PROJECT_ENV` | não | desligado | `1` faz os hooks lerem `KHALA_*` do `.env` do projeto aberto. Só vale vindo do ambiente. |
-| `KHALA_READ_GATE` | não | ligado | `0` desliga o portão de leitura (`read-gate.js`). |
-| `KHALA_SESSION_CONTEXT` | não | `compact` | O que o `SessionStart` manda ao modelo: `compact` (até 8 fatos frescos), `none` (nada; o resumo fica só no console) ou `full`. |
-| `KHALA_MEMORY_ANSWER` | não | ligado | `0` desliga a resposta da memória por pedido (`memory-answer.js`). Gate sharp/split em `KHALA_MEMORY_ANSWER_SHARP` (padrão `0.78`) e `KHALA_MEMORY_ANSWER_SPLIT` (padrão = sharp: faixa fechada). |
-| `KHALA_READ_GATE_SUBAGENTS` | não | desligado | `1` põe os subagentes no portão de leitura (não medido). |
-| `KHALA_ERROR_RECALL` | não | desligado | `1` liga o recall de erro repetido (`error-recall.js`, `PostToolUseFailure`). Gate em `KHALA_ERROR_RECALL_SHARP` (padrão `0.78`) e `KHALA_ERROR_RECALL_SPLIT` (padrão `0.71`); timeout em `KHALA_ERROR_RECALL_TIMEOUT_MS` (padrão `3000`). |
-
-O hook só age se houver **`KHALA_API_KEY`**. Sem ela, ele não faz nada (fica desabilitado —
-não polui o console de quem não usa a memória).
-
-> [!note] A chave é do seu usuário
-> A api-key (`x-api-key`) vem do device flow (`/khala:login`) e fica atrelada ao seu usuário:
-> as observations ficam atribuídas a você. Revogue chaves no console do Khala.
-
-## Testar manualmente
-
-```bash
-# Auth headless — api-key por tenant (funciona em qualquer ambiente):
-KHALA_API_KEY=p4f_live_<sua-chave> \
-node hooks/session-start.js
-```
-
-## Coleta automática (SessionEnd / PreCompact) — `session-distill.js`
-
-> [!abstract] O outro lado do loop
-> Enquanto o `session-start.js` **injeta** memória no começo, o `session-distill.js`
-> **escreve** memória no fim: ao **encerrar** a sessão (`SessionEnd`) ou **antes de compactar**
-> (`PreCompact`), ele lê o transcript e roda o `claude -p` da **sua assinatura**, na sua
-> máquina, para destilar observations tipadas (decisões, features, bugfixes, descobertas). Só as
-> observations vão à API.
-
-```mermaid
-sequenceDiagram
-    participant CC as Claude Code
-    participant Dis as hooks/session-distill.js
-    participant CLI as claude -p (sua assinatura)
-    participant API as API do Khala
-    CC->>Dis: SessionEnd / PreCompact (stdin: transcript_path, cwd, session_id)
-    Dis->>CLI: transcript + arquivos tocados
-    CLI-->>Dis: { request, observations }
-    Dis->>API: POST /observations/ingest (x-api-key · projectId · observations)
-    Note over Dis,API: só se a destilação local falhar:<br/>session-capture.js → POST /observations/infer (transcript)
-```
-
-- **`projectId`** = `KHALA_PROJECT` (se setado) ou o nome do repositório.
-- **Nada durável, nada enviado:** se a destilação roda e não acha nada, a transcrição não sai da
-  máquina.
-- **Fallback:** sem o CLI `claude`, sem assinatura, com tempo esgotado ou saída ilegível — ou
-  quando a API recusa as observations — o `session-capture.js` envia a transcrição (recortada) e o
-  servidor destila.
-- **Fila:** o que a API não aceitou fica em `~/.khala/<projeto>/queue.json` (até 200 envios) e
-  sai antes na sessão seguinte.
-
-> [!warning] Falha em silêncio + nunca bloqueia a compactação
-> Sem credencial, transcript ilegível, timeout ou `4xx/5xx` → o hook **não faz nada** e sai com
-> `0`. **Sempre exit 0** — o `PreCompact` nunca é bloqueado, o fim da sessão nunca quebra.
+None of them is ever read from a `.env` file.

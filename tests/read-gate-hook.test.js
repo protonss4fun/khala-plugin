@@ -1,7 +1,7 @@
 "use strict";
 
-// Testes do portão de leitura (rule 05, AAA). O que trava aqui é a promessa do hook: NEGAR
-// só quando a memória cobre o arquivo como ele está, e deixar ler em qualquer dúvida.
+// Tests for the read gate (rule 05, AAA). What is pinned here is the hook's promise: DENY only
+// when memory covers the file as it is, and let the read through in any doubt.
 
 const gate = require("../hooks/read-gate");
 const files = require("../hooks/session-files");
@@ -31,9 +31,9 @@ function harness({ size = 40000, mtimeMs = MTIME, items, seen = [] } = {}) {
     return { out, deps, store };
 }
 
-const FRESH = [{ id: "o1", type: "decision", title: "Corte de relevância 0,85", text: "trechos sem relação vieram com 0,81", createdAt: "2026-10-16T12:00:00Z" }];
+const FRESH = [{ id: "o1", type: "decision", title: "Relevance cutoff 0.85", text: "unrelated snippets scored 0.81", createdAt: "2026-10-16T12:00:00Z" }];
 
-describe("read-gate — quando nega", () => {
+describe("read-gate — when it denies", () => {
     it("denies a full read of a big file the memory covers, with the summary and a way out", async () => {
         // Arrange
         const { out, deps } = harness({ items: FRESH });
@@ -46,10 +46,10 @@ describe("read-gate — quando nega", () => {
         expect(res.hookEventName).toBe("PreToolUse");
         expect(res.permissionDecision).toBe("deny");
         expect(res.permissionDecisionReason).toContain("hooks/big.js");
-        expect(res.permissionDecisionReason).toContain("Corte de relevância 0,85");
+        expect(res.permissionDecisionReason).toContain("Relevance cutoff 0.85");
         expect(res.permissionDecisionReason).toMatch(/offset\/limit/);
-        // A memória entra como EVIDÊNCIA — uma resposta antiga já virou "fato" uma vez (16/10).
-        expect(res.permissionDecisionReason).toMatch(/evidência, não fato/);
+        // Memory goes in as EVIDENCE — an old answer once became "fact" (10-16).
+        expect(res.permissionDecisionReason).toMatch(/evidence, not fact/);
         expect(deps.fetchByFile.mock.calls[0][0]).toMatchObject({ projectId: "khala", file: "hooks/big.js" });
     });
 
@@ -83,11 +83,11 @@ describe("read-gate — quando nega", () => {
     });
 });
 
-describe("read-gate — quando deixa ler", () => {
+describe("read-gate — when it lets the read through", () => {
     it.each([
         ["the file changed after the newest observation", { mtimeMs: Date.parse("2026-10-17T00:00:00Z"), items: FRESH }],
         ["the file is small (cheap to read)", { size: 2000, items: FRESH }],
-        // 17,6 KB: medido em 16/10, negar forçou voltas extras e encareceu — abaixo de 32 KB, lê.
+        // 17.6 KB: measured 10-16, denying forced extra turns and cost more — below 32 KB, it reads.
         ["the file is medium-sized (a denial costs more than the read)", { size: 17650, items: FRESH }],
         ["the memory has nothing on the file", { items: [] }],
         ["the lookup failed", { items: null }],
@@ -132,12 +132,12 @@ describe("read-gate — quando deixa ler", () => {
 
     it("never throws on a broken event", async () => {
         const { out, deps } = harness({ items: FRESH });
-        await expect(gate.run(ENV, out, { ...deps, input: "não é json" })).resolves.toBeUndefined();
+        await expect(gate.run(ENV, out, { ...deps, input: "not json" })).resolves.toBeUndefined();
         expect(out.data).toBe("");
     });
 });
 
-describe("session-files — os arquivos que a sessão tocou", () => {
+describe("session-files — the files the session touched", () => {
     const line = (name, input) => JSON.stringify({ type: "assistant", message: { role: "assistant", content: [{ type: "tool_use", name, input }] } });
 
     it("collects reads and edits relative to the project, ignoring outside paths and broken lines", () => {
@@ -164,9 +164,9 @@ describe("session-files — os arquivos que a sessão tocou", () => {
     });
 });
 
-describe("raiz do projeto — o caminho não pode depender de um `cd`", () => {
+describe("project root — the path cannot depend on a `cd`", () => {
     it("uses CLAUDE_PROJECT_DIR, not the cwd the agent moved to", async () => {
-        // Arrange — o agente fez `cd api`; o arquivo é api/services/x.js na raiz do projeto
+        // Arrange — the agent ran `cd api`; the file is api/services/x.js at the project root
         const { out, deps } = harness({ items: FRESH });
         const moved = JSON.stringify({ session_id: "s1", cwd: `${CWD}/api`, tool_name: "Read", tool_input: { file_path: `${CWD}/api/services/x.js` } });
 
@@ -183,9 +183,9 @@ describe("raiz do projeto — o caminho não pode depender de um `cd`", () => {
     });
 });
 
-describe("portão no Bash — por onde a leitura passa de fato", () => {
-    // Medido em 16/10/2026: nas tarefas de exploração o agente leu TODOS os arquivos por
-    // `wc -l X && cat -n X`, e o portão (só no Read) foi contornado em 100% das execuções.
+describe("Bash gate — where the read really goes through", () => {
+    // Measured 2026-10-16: in the exploration tasks the agent read EVERY file with
+    // `wc -l X && cat -n X`, and the gate (on Read only) was bypassed in 100% of the runs.
     it.each([
         ["wc -l api/a.js && cat -n api/a.js", ["/r/api/a.js"]],
         ["cd /r/api && cat -n services/x.js", ["/r/api/services/x.js"]],
@@ -193,6 +193,40 @@ describe("portão no Bash — por onde a leitura passa de fato", () => {
         ["sed -n 1,60p api/a.js", []],
         ["grep -n foo api/a.js | head", []],
         ["cat a.js | grep x", []],
+        // Output redirected to a file never reaches the agent.
+        ["cat big.js > copy.js", []],
+        ["cat big.js >> copy.js", []],
+        ["cat big.js &> log.txt", []],
+        // Only the errors are redirected: the file still reaches the agent.
+        ["cat big.js 2>/dev/null", ["/r/big.js"]],
+        ["cat big.js 2> /dev/null", ["/r/big.js"]],
+        // Reading the file from stdin still hands the agent all of it.
+        ["cat < big.js", ["/r/big.js"]],
+        ["cat <big.js", ["/r/big.js"]],
+        // Output moved to another stream still reaches the agent.
+        ["cat big.js >&2", ["/r/big.js"]],
+        ["cat big.js 1>&2", ["/r/big.js"]],
+        // A shift inside arithmetic and a quote inside a comment open nothing.
+        ["echo $((1<<n))\ncat big.js", ["/r/big.js"]],
+        ["# don't\ncat big.js", ["/r/big.js"]],
+        ["cat big.js # note", ["/r/big.js"]],
+        ["grep x <<<foo\ncat big.js", ["/r/big.js"]],
+        ["cat <<EOF\nEOF\ncat big.js", ["/r/big.js"]],
+        // A heredoc writes a file; a line inside it is data, not a command.
+        ["cat > big.js <<'EOF'\ncat secret.js\nEOF", []],
+        ["cat > big.js <<EOF\nless other.js\nEOF\ncat -n real.js", ["/r/real.js"]],
+        // A newline inside quotes is part of the argument, not a new command.
+        ['git commit -m "x\nmore big.js tests"', []],
+        ["echo 'a;cat b.js'", []],
+        // `<<` inside quotes is no heredoc: the next command still counts.
+        ['echo "x <<EOF"\ncat big.js', ["/r/big.js"]],
+        // A here-string feeds a string, not a file.
+        ["cat <<< big.js", []],
+        // An escaped quote does not close the string; an escaped `;` is no separator.
+        ['echo "a\\"; cat b.js"', []],
+        ["echo a\\; cat b.js", []],
+        // Two heredocs in a row, then a real read.
+        ["cat > f <<A\nx\nA\ncat <<B\ncat in.js\nB\ncat real.js", ["/r/real.js"]],
         ["", []],
     ])("%s → %j", (command, expected) => {
         expect(gate.bashWholeFileReads(command, "/r")).toEqual(expected);
@@ -209,10 +243,10 @@ describe("portão no Bash — por onde a leitura passa de fato", () => {
 
         // Assert
         const reason = JSON.parse(out.data).hookSpecificOutput.permissionDecisionReason;
-        expect(reason).toContain("Corte de relevância 0,85");
-        expect(reason).toContain("Mapa de hooks/big.js");
+        expect(reason).toContain("Relevance cutoff 0.85");
+        expect(reason).toContain("Map of hooks/big.js");
         expect(reason).toMatch(/2–4\s+listDocuments/);
-        expect(reason).toContain("sed -n INÍCIO,FIMp hooks/big.js");
+        expect(reason).toContain("sed -n START,ENDp hooks/big.js");
     });
 
     it("lets a partial Bash read through without asking the memory", async () => {
@@ -224,7 +258,7 @@ describe("portão no Bash — por onde a leitura passa de fato", () => {
     });
 });
 
-describe("file-outline — o mapa do arquivo, montado na hora", () => {
+describe("file-outline — the file map, built on the spot", () => {
     it("finds functions, arrow functions, classes and methods with their line ranges", () => {
         const src = [
             "const X = 1;",                       // 1
@@ -257,7 +291,7 @@ describe("file-outline — o mapa do arquivo, montado na hora", () => {
 });
 
 
-describe("read-gate — o que fica para a barra da sessão", () => {
+describe("read-gate — what is left for the session bar", () => {
     it("adds what the denial saved: the whole file minus the summary given instead", async () => {
         // Arrange
         const { out, deps } = harness({ items: FRESH, size: 40000 });

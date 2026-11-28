@@ -1,8 +1,8 @@
 "use strict";
 
-// Testes do check de versão do plugin (rule 05, AAA). A promessa: um PR que muda o que o plugin
-// instalado executa só passa com a versão do plugin.json maior que a da base — senão o
-// `claude plugin update` não entrega a mudança a ninguém.
+// Tests of the plugin version check (rule 05, AAA). The promise: a PR that changes what the
+// installed plugin executes only passes with a plugin.json version greater than the base's;
+// otherwise `claude plugin update` delivers the change to nobody.
 
 const check = require("../scripts/check-plugin-version");
 
@@ -11,7 +11,7 @@ function sink() {
     return { write: (chunk) => (text += chunk), text: () => text };
 }
 
-/** Um git de mentira: diff e os dois manifestos. */
+/** A fake git: the diff and both manifests. */
 function fakeGit({ files, head, base }) {
     return (args) => {
         if (args[0] === "diff") return `${files.join("\n")}\n`;
@@ -21,7 +21,7 @@ function fakeGit({ files, head, base }) {
     };
 }
 
-describe("check-plugin-version — o que conta como plugin", () => {
+describe("check-plugin-version — what counts as the plugin", () => {
     it("hooks, commands, manifests, types, the MCP and the scripts the commands call", () => {
         // Arrange
         const files = [
@@ -47,7 +47,7 @@ describe("check-plugin-version — o que conta como plugin", () => {
     });
 });
 
-describe("check-plugin-version — comparar versões", () => {
+describe("check-plugin-version — comparing versions", () => {
     it("compares x.y.z numerically, not as text", () => {
         expect(check.isNewer("0.10.0", "0.9.9")).toBe(true);
         expect(check.isNewer("0.2.0", "0.1.0")).toBe(true);
@@ -64,14 +64,14 @@ describe("check-plugin-version — comparar versões", () => {
     });
 });
 
-describe("check-plugin-version — veredito", () => {
+describe("check-plugin-version — verdict", () => {
     it("fails a plugin change that keeps the version, listing the files", () => {
         // Act
         const result = check.verdict({ files: ["hooks/session-bar.tsx", "web/x.ts"], headVersion: "0.1.0", baseVersion: "0.1.0" });
 
         // Assert
         expect(result.ok).toBe(false);
-        expect(result.message).toContain("(0.1.0) precisa ser maior que a da base (0.1.0)");
+        expect(result.message).toContain("(0.1.0) must be greater than the base's (0.1.0)");
         expect(result.message).toContain("  - hooks/session-bar.tsx");
         expect(result.message).not.toContain("web/x.ts");
     });
@@ -85,7 +85,7 @@ describe("check-plugin-version — veredito", () => {
     });
 
     it("fails a plugin change whose version is not x.y.z", () => {
-        expect(check.verdict({ files: ["hooks/a.js"], headVersion: "dois", baseVersion: "0.1.0" }).message).toContain('"dois"');
+        expect(check.verdict({ files: ["hooks/a.js"], headVersion: "two", baseVersion: "0.1.0" }).message).toContain('"two"');
     });
 });
 
@@ -95,7 +95,7 @@ describe("check-plugin-version — run()", () => {
         const calls = [];
         const git = (args) => {
             calls.push(args);
-            // Sem detecção de rename, o hook movido aparece como removido em hooks/ (e criado fora).
+            // Without rename detection, the moved hook shows up as removed in hooks/ (and created elsewhere).
             if (args[0] === "diff") return "tests/read-gate.test.js\nhooks/read-gate.js\n";
             return JSON.stringify({ version: "0.1.0" });
         };
@@ -118,7 +118,7 @@ describe("check-plugin-version — run()", () => {
 
         // Assert
         expect(code).toBe(1);
-        expect(errOut.text()).toContain("✗ o PR mexe no plugin instalado");
+        expect(errOut.text()).toContain("✗ the PR touches the installed plugin");
         expect(out.text()).toBe("");
     });
 
@@ -138,6 +138,6 @@ describe("check-plugin-version — run()", () => {
         // Act / Assert
         expect(check.run(undefined, sink(), errOut)).toBe(2);
         expect(check.run("origin/main", sink(), errOut, brokenGit)).toBe(2);
-        expect(errOut.text()).toContain("não consegui ler o git: unknown revision");
+        expect(errOut.text()).toContain("could not read git: unknown revision");
     });
 });

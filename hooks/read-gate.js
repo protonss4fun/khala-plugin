@@ -1,53 +1,62 @@
 #!/usr/bin/env node
 "use strict";
-// PORTÃO DE LEITURA (PreToolUse em Read) — onde o Khala passa a ECONOMIZAR, e não a somar.
+// READ GATE (PreToolUse on Read) — where Khala starts to SAVE tokens instead of adding them.
 //
-// O benchmark de 16/10/2026 deu empate: o Khala acrescentava contexto e não tirava nenhuma
-// leitura. O claude-mem economiza fazendo o contrário — quando o agente vai ler um arquivo
-// inteiro que a memória já cobre, ele NEGA a leitura e entrega o resumo no lugar.
-// Este hook é a versão do Khala disso.
+// The 2026-10-16 benchmark was a tie: Khala added context and removed no reads at all. claude-mem
+// saves by doing the opposite — when the agent is about to read a whole file that memory already
+// covers, it DENIES the read and hands over the summary instead. This hook is Khala's version.
 //
-// Nega o `Read` SÓ quando tudo isto vale (em dúvida, deixa ler):
-//   · leitura do arquivo inteiro (sem `offset` > 1 e sem `limit`) — trecho sempre passa;
-//   · agente principal (subagente lê livre);
-//   · arquivo dentro do projeto e com pelo menos MIN_BYTES (arquivo pequeno é barato de ler);
-//   · há observations que cobrem o arquivo, e a mais nova é POSTERIOR à última mudança dele;
-//   · é a primeira vez nesta sessão — repetir o mesmo Read passa (a válvula de escape, por
-//     exemplo antes de um Edit, que exige o arquivo lido).
+// It denies the `Read` ONLY when all of this holds (when in doubt, it lets the read through):
+//   · the whole file is read (no `offset` > 1 and no `limit`) — a slice always passes;
+//   · main agent (a subagent reads freely);
+//   · the file is inside the project and at least KHALA_READ_GATE_MIN_BYTES long (32 KB by default) (a small file is cheap to read);
+//   · observations cover the file, and the newest is LATER than the file's last change;
+//   · it is the first time in this session — repeating the same Read passes (the escape hatch, for
+//     example before an Edit, which requires the file to have been read).
 //
-// Liga por padrão; KHALA_READ_GATE=0 desliga. Falha de rede, timeout, resposta torta →
-// deixa ler. Um Read nunca pode falhar por causa da memória.
+// On by default; KHALA_READ_GATE=0 turns it off. Network failure, timeout, malformed response →
+// let the read through. A Read can never fail because of memory.
 //
-// Só módulos nativos (o diretório hooks/ não tem node_modules).
+// Native modules only (the hooks/ directory has no node_modules).
 
 const fs = require("fs");
 const path = require("path");
+const { positiveIntEnv } = require("./env-int");
 const capture = require("./session-capture");
 const sessionSeen = require("./session-seen");
 const { toRelative, projectRoot } = require("./session-files");
 const { outline, formatOutline } = require("./file-outline");
 const barState = require("./bar-state");
+const { cleanLine } = require("./sanitize");
 
-// O agente está parado esperando a ferramenta: consulta lenta é pior que nenhuma.
-const REQUEST_TIMEOUT_MS = parseInt(process.env.KHALA_READ_GATE_TIMEOUT_MS || "2000", 10);
-// Abaixo disto, NEGAR SAI MAIS CARO que ler. Medido em 16/10/2026: cada negação força ao menos
-// uma volta extra de ferramenta, e cada volta reenvia o contexto inteiro (~50–70 mil tokens, mesmo
-// em cache). Num arquivo de 17,6 KB (~5 mil tokens) as execuções negadas ficaram MAIS longas
-// (`cat → negado → sed → cat`). É o mesmo corte do claude-mem (32 KB) — agora com o porquê.
-const MIN_BYTES = parseInt(process.env.KHALA_READ_GATE_MIN_BYTES || "32768", 10);
-// Quantas observations entram no motivo da negação.
+// The agent is idle waiting for the tool: a slow lookup is worse than none.
+// Read when used, not when the module loads: the `.env` fallback fills `process.env` only
+// after every module is required, and a value set there must still apply.
+const DEFAULT_REQUEST_TIMEOUT_MS = 2000;
+const requestTimeoutMs = () => positiveIntEnv("KHALA_READ_GATE_TIMEOUT_MS", DEFAULT_REQUEST_TIMEOUT_MS);
+// Below this, DENYING COSTS MORE than reading. Measured 2026-10-16: every denial forces at least
+// one extra tool turn, and every turn resends the whole context (~50–70 thousand tokens, even
+// cached). On a 17.6 KB file (~5 thousand tokens) the denied runs got LONGER
+// (`cat → denied → sed → cat`). It is the same cutoff as claude-mem (32 KB) — now with the reason.
+const DEFAULT_MIN_BYTES = 32768;
+const minBytes = () => positiveIntEnv("KHALA_READ_GATE_MIN_BYTES", DEFAULT_MIN_BYTES);
+// How many observations go into the deny reason.
 const MAX_SHOWN = 5;
-// A régua de tokens do Khala inteiro (hooks/session-start.js e a API).
+// Caps for each observation line in the deny reason (characters).
+const PREVIEW_MAX = 240;
+const TYPE_MAX = 40;
+const TITLE_MAX = 200;
+// The token ruler used across Khala (hooks/session-start.js and the API).
 const CHARS_PER_TOKEN = 3.5;
 
-/** Ligado por padrão; só `KHALA_READ_GATE=0` desliga. */
+/** On by default; only `KHALA_READ_GATE=0` turns it off. */
 function isEnabled(env) {
     return env.KHALA_READ_GATE !== "0";
 }
 
 /**
- * Subagente lê sem portão, salvo `KHALA_READ_GATE_SUBAGENTS=1`. Não foi medido: cada negação
- * custa ao menos uma volta extra, e no subagente essa conta ainda não foi feita.
+ * A subagent reads without the gate, unless `KHALA_READ_GATE_SUBAGENTS=1`. Not measured: every
+ * denial costs at least one extra turn, and that cost has not been worked out for a subagent.
  * @param {object} event
  * @param {{ subagents?: boolean }} [opts]
  * @returns {boolean}
@@ -57,8 +66,8 @@ function skipsAgent(event, { subagents = false } = {}) {
 }
 
 /**
- * O pedido é a leitura do arquivo INTEIRO, pelo agente principal (ou subagente, se ligado)?
- * @param {object} event - o evento PreToolUse
+ * Is the request a read of the WHOLE file, by the main agent (or a subagent, when enabled)?
+ * @param {object} event - the PreToolUse event
  * @param {{ subagents?: boolean }} [opts]
  * @returns {boolean}
  */
@@ -71,43 +80,197 @@ function isFullFileRead(event, opts = {}) {
     return input.limit === undefined || input.limit === null;
 }
 
-// Comandos que despejam o ARQUIVO INTEIRO. `sed -n A,Bp`, `head`, `tail` e `grep` leem
-// pedaço — e é exatamente o que o portão quer que o agente faça — então passam.
+// Commands that dump the WHOLE FILE. `sed -n A,Bp`, `head`, `tail` and `grep` read a slice —
+// which is exactly what the gate wants the agent to do — so they pass.
 const WHOLE_FILE_COMMANDS = new Set(["cat", "bat", "less", "more", "nl"]);
 
-/** Quebra um trecho de shell em palavras, respeitando aspas simples e duplas (o bastante para isto). */
+/** Splits a shell segment into words, honouring single and double quotes (enough for this). */
 function words(segment) {
     return (segment.match(/'[^']*'|"[^"]*"|\S+/g) || []).map((w) => w.replace(/^['"]|['"]$/g, ""));
 }
 
 /**
- * Os arquivos que um comando Bash lê INTEIROS (`cat -n X`, `less X`…), já resolvidos para
- * caminho absoluto — acompanhando um `cd` anterior no mesmo comando. Medido em 16/10/2026: nas
- * tarefas de exploração o agente leu TODOS os arquivos por `wc -l X && cat -n X`, e o portão,
- * que só vigiava `Read`, foi contornado em 100% das execuções.
+ * Splits a shell command at `separators` that sit OUTSIDE quotes, and drops heredoc bodies.
+ *
+ * - A newline inside `git commit -m "…"` is part of the message, not a new command.
+ * - A backslash escapes the next character (`\"` does not close a string, `\;` is no separator).
+ * - A heredoc (`cat > f <<'EOF'` … `EOF`) is data written somewhere: its body is skipped, so a
+ *   line inside it such as `cat big.js` never counts as a read. `<<<` (a here-string) and `<<`
+ *   inside quotes are not heredocs.
+ * @param {string} text
+ * @param {string[]} separators - longest first (`&&` before `&`)
+ * @returns {string[]}
+ */
+function splitOutsideQuotes(text, separators) {
+    const parts = [];
+    const pendingHeredocs = [];
+    let current = "";
+    for (let i = 0; i < text.length; i += 1) {
+        const literal = literalLength(text, i);
+        if (literal > 0) {
+            current += text.slice(i, i + literal);
+            i += literal - 1;
+            continue;
+        }
+        const opaque = opaqueLength(text, i, pendingHeredocs);
+        if (opaque > 0) {
+            i += opaque - 1;
+            continue;
+        }
+        if (text[i] === "\n" && pendingHeredocs.length) i = skipHeredocBodies(text, i, pendingHeredocs.splice(0));
+        const sep = separators.find((candidate) => text.startsWith(candidate, i));
+        if (sep) {
+            parts.push(current);
+            current = "";
+            i += sep.length - 1;
+        } else if (i < text.length) {
+            current += text[i];
+        }
+    }
+    parts.push(current);
+    return parts;
+}
+
+/**
+ * How many characters at `i` are literal text that no separator can split: an escaped character
+ * (`\;`) or a whole quoted string (`"a; b"`, `'x'`, with `\"` not closing a double-quoted one).
+ * 0 when `i` starts neither. An unclosed quote runs to the end of the text.
+ */
+function literalLength(text, i) {
+    const ch = text[i];
+    if (ch === "\\") return Math.min(2, text.length - i);
+    // `$(( 1 << n ))` is arithmetic: its `<<` is a shift, not a heredoc.
+    if (text.startsWith("$((", i)) {
+        const end = text.indexOf("))", i + 3);
+        return end === -1 ? text.length - i : end + 2 - i;
+    }
+    if (ch !== "'" && ch !== '"') return 0;
+    for (let j = i + 1; j < text.length; j += 1) {
+        if (ch === '"' && text[j] === "\\") j += 1;
+        else if (text[j] === ch) return j - i + 1;
+    }
+    return text.length - i;
+}
+
+/**
+ * How many characters at `i` are neither kept nor split: a comment (`# don't …` to the end of
+ * the line — its quote opens nothing, its words run nothing) or a heredoc operator, whose
+ * delimiter is queued in `pendingHeredocs` so the body is skipped at the next newline.
+ * 0 when `i` starts neither.
+ */
+function opaqueLength(text, i, pendingHeredocs) {
+    if (startsComment(text, i)) {
+        const end = text.indexOf("\n", i);
+        return (end === -1 ? text.length : end) - i;
+    }
+    const heredoc = heredocAt(text, i);
+    if (!heredoc) return 0;
+    pendingHeredocs.push(heredoc.delimiter);
+    return heredoc.length;
+}
+
+/** True when a shell comment starts at `i`: a `#` at the start of a word. */
+function startsComment(text, i) {
+    return text[i] === "#" && (i === 0 || /\s/.test(text[i - 1]));
+}
+
+/** A heredoc operator at `i` (`<<EOF`, `<<-'EOF'`), or null. `<<<` is a here-string, not one. */
+function heredocAt(text, i) {
+    if (text[i] !== "<" || text[i - 1] === "<" || text[i + 2] === "<") return null;
+    const match = /^<<-?[ \t]*(['"]?)([A-Za-z_][A-Za-z0-9_]*)\1/.exec(text.slice(i, i + 80));
+    return match ? { delimiter: match[2], length: match[0].length } : null;
+}
+
+/**
+ * Skips the bodies of the heredocs opened on the line that ends at `newlineAt`, one delimiter
+ * after the other. Returns the index of the newline that ends the last delimiter line (or the
+ * end of the text when a body is never closed).
+ */
+function skipHeredocBodies(text, newlineAt, delimiters) {
+    let at = newlineAt;
+    for (const delimiter of delimiters) {
+        const closing = new RegExp(`\\n[ \\t]*${delimiter}[ \\t]*(?=\\n|$)`, "g");
+        closing.lastIndex = at;
+        const found = closing.exec(text);
+        if (!found) return text.length;
+        at = found.index + found[0].length;
+    }
+    return at;
+}
+
+// A redirect of standard output to a FILE (`> f`, `>> f`, `1> f`, `&> f`): the output does not
+// reach the agent. `2>` only moves the errors, and `>&2` / `1>&2` move the output to another
+// stream the agent still sees: neither counts.
+const STDOUT_REDIRECT = /^(?:1|&)?>>?(?!&)/;
+// An input redirect (`< f`, `<f`, `0< f`): the command reads the WHOLE file from stdin.
+const INPUT_REDIRECT = /^0?<(?![<&])/;
+// Any redirect token (`<`, `2>`, `>>`), with or without its target glued on.
+const REDIRECT_TOKEN = /^\d*[<>]|^&>/;
+
+/**
+ * The files one pipeline stage hands WHOLE to the agent, or [] when the stage redirects its
+ * standard output elsewhere.
+ * @param {string[]} stageWords
+ * @returns {string[]}
+ */
+function wholeFileArgs(stageWords) {
+    const [cmd, ...args] = stageWords;
+    if (!WHOLE_FILE_COMMANDS.has(cmd)) return [];
+    if (args.some((arg) => STDOUT_REDIRECT.test(arg))) return [];
+    const files = [];
+    for (let i = 0; i < args.length; ) {
+        const redirect = redirectAt(args, i);
+        if (redirect) {
+            if (redirect.reads) files.push(redirect.reads);
+            i += redirect.words;
+            continue;
+        }
+        if (!args[i].startsWith("-")) files.push(args[i]);
+        i += 1;
+    }
+    return files;
+}
+
+/**
+ * A redirect at `args[i]`: the file it reads whole (`< f`, `<f`), if any, and how many words it
+ * takes (a bare `2>` or `<` takes the next word as its target). null when it is no redirect.
+ * @returns {({ reads: (string|undefined), words: number }|null)}
+ */
+function redirectAt(args, i) {
+    const arg = args[i];
+    if (INPUT_REDIRECT.test(arg)) {
+        const glued = arg.replace(INPUT_REDIRECT, "");
+        return glued ? { reads: glued, words: 1 } : { reads: args[i + 1], words: 2 };
+    }
+    if (!REDIRECT_TOKEN.test(arg)) return null;
+    return { reads: undefined, words: /^\d*[<>]+&?$|^&>$/.test(arg) ? 2 : 1 };
+}
+
+/**
+ * The files a Bash command reads WHOLE (`cat -n X`, `less X`…), already resolved to an absolute
+ * path — following an earlier `cd` in the same command. Measured 2026-10-16: in the exploration
+ * tasks the agent read EVERY file with `wc -l X && cat -n X`, and the gate, which only watched
+ * `Read`, was bypassed in 100% of the runs.
  * @param {string} command
- * @param {string} cwd - pasta onde o comando começa
+ * @param {string} cwd - directory where the command starts
  * @returns {string[]}
  */
 function bashWholeFileReads(command, cwd) {
     if (typeof command !== "string" || !command) return [];
     let dir = cwd;
     const found = [];
-    for (const pipeline of command.split(/&&|\|\||;|\n/)) {
-        const stages = pipeline.split("|");
-        const [first] = words(stages[0].trim());
-        if (first === "cd") dir = path.resolve(dir, words(stages[0].trim())[1] || ".");
-        // Só o ÚLTIMO estágio despeja no agente: `cat X | grep y` lê pedaço, não o arquivo.
-        const [cmd, ...args] = words(stages[stages.length - 1].trim());
-        if (!WHOLE_FILE_COMMANDS.has(cmd)) continue;
-        const files = args.filter((a) => !a.startsWith("-") && !a.startsWith(">") && !a.startsWith("<"));
-        for (const file of files) found.push(path.resolve(dir, file));
+    for (const pipeline of splitOutsideQuotes(command, ["&&", "||", ";", "\n"])) {
+        const stages = splitOutsideQuotes(pipeline, ["|"]);
+        const firstWords = words(stages[0].trim());
+        if (firstWords[0] === "cd") dir = path.resolve(dir, firstWords[1] || ".");
+        // Only the LAST stage dumps into the agent: `cat X | grep y` reads a slice, not the file.
+        for (const file of wholeFileArgs(words(stages[stages.length - 1].trim()))) found.push(path.resolve(dir, file));
     }
     return found;
 }
 
 /**
- * O arquivo candidato do evento: o `Read` inteiro, ou o 1º arquivo que um Bash lê inteiro.
+ * The event's candidate file: the whole `Read`, or the first file a Bash command reads whole.
  * @returns {({ file: string, via: "Read"|"Bash" }|null)}
  */
 function candidateOf(event, opts = {}) {
@@ -120,17 +283,17 @@ function candidateOf(event, opts = {}) {
     return null;
 }
 
-// O estado "já mostrado nesta sessão" mora em session-seen.js, comum aos hooks.
+// The "already shown in this session" state lives in session-seen.js, shared by the hooks.
 const SEEN_KIND = "read-gate";
 
-/** Onde ficam os arquivos já mostrados nesta sessão (um por sessão, no tmp do sistema). */
+/** Where the files already shown in this session are kept (one per session, in the system tmp). */
 function seenPath(sessionId, dir) {
     return sessionSeen.seenPath(sessionId, SEEN_KIND, dir);
 }
 
 /**
- * A mais nova das observations é posterior à última mudança do arquivo? Só então a memória
- * descreve o arquivo como ele está agora.
+ * Is the newest observation later than the file's last change? Only then does the memory
+ * describe the file as it is now.
  * @param {Array<{createdAt: string}>} items
  * @param {number} mtimeMs
  * @returns {boolean}
@@ -141,36 +304,36 @@ function memoryIsFresh(items, mtimeMs) {
 }
 
 /**
- * O motivo da negação: o que a memória sabe, o MAPA do arquivo e como ler só o necessário.
- * @param {string} rel - caminho relativo ao projeto
- * @param {Array<object>} items - observations que cobrem o arquivo
- * @param {Array<object>} [symbols] - o mapa (`file-outline`)
+ * The deny reason: what memory knows, the file's MAP and how to read only what is needed.
+ * @param {string} rel - path relative to the project
+ * @param {Array<object>} items - observations that cover the file
+ * @param {Array<object>} [symbols] - the map (`file-outline`)
  * @param {"Read"|"Bash"} [via]
  */
 function denyReason(rel, items, symbols = [], via = "Read") {
     const shown = items.slice(0, MAX_SHOWN).map((o) => {
-        const preview = String(o.text || "").replace(/\s+/g, " ").trim().slice(0, 240);
-        return `- [${o.type || "observação"}] ${o.title || "(sem título)"}${preview ? ` — ${preview}` : ""}`;
+        const preview = cleanLine(o.text, PREVIEW_MAX);
+        return `- [${cleanLine(o.type, TYPE_MAX) || "observation"}] ${cleanLine(o.title, TITLE_MAX) || "(untitled)"}${preview ? ` — ${preview}` : ""}`;
     });
     const map = formatOutline(symbols);
-    const howTo = via === "Bash" ? `leia só as faixas que importam (\`sed -n INÍCIO,FIMp ${rel}\`)` : "leia só as faixas que importam (Read com offset/limit)";
+    const howTo = via === "Bash" ? `read only the ranges that matter (\`sed -n START,ENDp ${rel}\`)` : "read only the ranges that matter (Read with offset/limit)";
     return [
-        `Khala: ${rel} já tem ${items.length} observação(ões) do time, mais novas que a última mudança do arquivo. Use isto em vez de ler o arquivo inteiro:`,
+        `Khala: ${rel} already has ${items.length} team observation(s), newer than the file's last change. Use this instead of reading the whole file:`,
         ...shown,
-        ...(map ? ["", `Mapa de ${rel} (linhas):`, map, ""] : []),
-        // A instrução vai SEMPRE — sem mapa (linguagem desconhecida), ela é tudo que resta.
-        `${map ? "Com o mapa, l" : "L"}${howTo.slice(1)}.`,
-        "É memória de sessões anteriores — evidência, não fato. Para afirmar algo ou editar, confira o trecho; repetir o mesmo comando passa: o aviso aparece uma vez por arquivo nesta sessão.",
+        ...(map ? ["", `Map of ${rel} (lines):`, map, ""] : []),
+        // The instruction ALWAYS goes — without a map (unknown language) it is all that is left.
+        `${map ? "With the map, r" : "R"}${howTo.slice(1)}.`,
+        "This is memory from earlier sessions — evidence, not fact. Before asserting something or editing, check the excerpt; repeating the same command passes: the notice appears once per file in this session.",
     ].join("\n");
 }
 
-/** GET /observations/by-file. Qualquer falha → null (deixa ler). */
+/** GET /observations/by-file. Any failure → null (let the read through). */
 async function fetchByFile({ url, apiKey, projectId, file }) {
     try {
         const query = new URLSearchParams({ projectId, path: file, limit: String(MAX_SHOWN) });
         const response = await fetch(`${url.replace(/\/+$/, "")}/observations/by-file?${query}`, {
             headers: { accept: "application/json", ...capture.buildAuthHeaders({ apiKey }) },
-            signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
+            signal: AbortSignal.timeout(requestTimeoutMs()),
         });
         if (!response.ok) return null;
         const body = await response.json();
@@ -182,10 +345,10 @@ async function fetchByFile({ url, apiKey, projectId, file }) {
 }
 
 /**
- * Tokens que a negação evitou: o arquivo inteiro menos o resumo entregue no lugar. Estimativa,
- * pela mesma régua do resto do Khala (chars / 3,5; o tamanho em bytes vale como chars).
+ * Tokens the denial avoided: the whole file minus the summary handed over in its place. An
+ * estimate, by the same ruler as the rest of Khala (chars / 3.5; the size in bytes counts as chars).
  * @param {number} fileBytes
- * @param {string} reason - o texto que substitui a leitura
+ * @param {string} reason - the text that replaces the read
  * @returns {number} ≥ 0
  */
 function savedTokens(fileBytes, reason) {
@@ -194,20 +357,20 @@ function savedTokens(fileBytes, reason) {
     return Math.max(0, file - summary);
 }
 
-/** Soma na barra o que esta negação poupou. Falha aqui nunca muda a decisão. */
+/** Adds what this denial saved to the bar. A failure here never changes the decision. */
 function recordForBar(sessionId, projectId, tokens, deps) {
     try {
         (deps.barState || barState).recordSaved(sessionId, { projectId, tokens });
     } catch {
-        // a barra perde um número; a negação vale do mesmo jeito
+        // the bar loses one number; the denial stands all the same
     }
 }
 
 /**
- * Fluxo do hook. Escreve a negação no formato do Claude Code, ou nada (deixa ler).
+ * Hook flow. Writes the denial in Claude Code's format, or nothing (lets the read through).
  * @param {object} [env=process.env]
  * @param {{ write: Function }} [out=process.stdout]
- * @param {object} [deps] - `input`, `fetchByFile`, `stat`, `readFile`, `writeFile`, `stateDir` (teste; os três últimos vão para o session-seen), `barState` (teste da barra)
+ * @param {object} [deps] - `input`, `fetchByFile`, `stat`, `readFile`, `writeFile`, `stateDir` (tests; the last three go to session-seen), `barState` (bar tests)
  */
 async function run(env = process.env, out = process.stdout, deps = {}) {
     if (capture.isInsideDistill(env)) return;
@@ -225,9 +388,9 @@ async function run(env = process.env, out = process.stdout, deps = {}) {
         const rel = toRelative(candidate.file, root);
         if (!rel) return;
         const info = stat(path.resolve(root, rel));
-        if (!info.isFile() || info.size < MIN_BYTES) return;
+        if (!info.isFile() || info.size < minBytes()) return;
 
-        // já mostrado nesta sessão → a repetição passa
+        // already shown in this session → the repeat passes
         if (sessionSeen.hasSeen(event.session_id, SEEN_KIND, rel, seenOpts)) return;
 
         const projectId = capture.resolveProjectId(root, env);
@@ -239,9 +402,9 @@ async function run(env = process.env, out = process.stdout, deps = {}) {
         try {
             symbols = outline((deps.readSource || ((p) => fs.readFileSync(p, "utf8")))(path.resolve(root, rel)), rel);
         } catch {
-            symbols = []; // sem mapa, a negação segue só com a memória
+            symbols = []; // without a map, the denial goes ahead with memory alone
         }
-        // Sem gravar, a repetição também seria negada e o arquivo ficaria ilegível: deixa ler.
+        // Without recording it, the repeat would be denied too and the file would be unreadable: let it through.
         if (!sessionSeen.markSeen(event.session_id, SEEN_KIND, rel, seenOpts)) return;
         const reason = denyReason(rel, items, symbols, candidate.via);
         out.write(
@@ -255,13 +418,13 @@ async function run(env = process.env, out = process.stdout, deps = {}) {
         );
         recordForBar(event.session_id, projectId, savedTokens(info.size, reason), deps);
     } catch {
-        // Silêncio: deixa ler.
+        // Silence: let the read through.
     }
 }
 
-module.exports = { isEnabled, isFullFileRead, bashWholeFileReads, candidateOf, seenPath, memoryIsFresh, denyReason, fetchByFile, savedTokens, run, MIN_BYTES };
+module.exports = { isEnabled, isFullFileRead, bashWholeFileReads, candidateOf, seenPath, memoryIsFresh, denyReason, fetchByFile, savedTokens, run, MIN_BYTES: DEFAULT_MIN_BYTES, minBytes };
 
-// Execução direta (o Claude Code roda `node hooks/read-gate.js`).
+// Direct execution (Claude Code runs `node hooks/read-gate.js`).
 if (require.main === module) {
     capture.loadEnvFallback(process.env);
     run();

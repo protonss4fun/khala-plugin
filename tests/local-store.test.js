@@ -1,12 +1,12 @@
 "use strict";
 
-// Testes da cópia local do Khala (hooks/local-store.js). O que trava aqui:
-//   · o digest guardado volta com a data, e some quando passa da idade máxima;
-//   · a fila de reenvio é FIFO, o drain para no primeiro erro e remove só o aceito;
-//   · arquivo corrompido não derruba nada (e a fila ruim é posta de lado, não apagada);
-//   · permissões 0600/0700 e nenhum segredo no disco.
+// Tests for Khala's local copy (hooks/local-store.js). What is locked down here:
+//   · the stored digest comes back with its date, and disappears past the maximum age;
+//   · the retry queue is FIFO, the drain stops at the first error and removes only what was accepted;
+//   · a corrupt file brings nothing down (and a bad queue is set aside, not deleted);
+//   · 0600/0700 permissions and no secret on disk.
 //
-// Tudo num diretório temporário (`baseDir` injetado) — nada toca o `~/.khala` de verdade.
+// Everything in a temporary directory (injected `baseDir`) — nothing touches the real `~/.khala`.
 
 const fs = require("fs");
 const os = require("os");
@@ -25,11 +25,11 @@ function makeStore(clock = { t: T0 }) {
 
 const modeOf = (p) => fs.statSync(p).mode & 0o777;
 
-describe("digest — a última cópia, com data", () => {
+describe("digest — the latest copy, with its date", () => {
     it("saves and loads the digest with its date", () => {
         // Arrange
         const { store } = makeStore();
-        const observations = [{ title: "Decisão A" }, { title: "Bug B" }];
+        const observations = [{ title: "Decision A" }, { title: "Bug B" }];
 
         // Act
         expect(store.saveDigest("khala", observations)).toBe(true);
@@ -73,7 +73,7 @@ describe("digest — a última cópia, com data", () => {
     });
 });
 
-describe("permissões e segredo", () => {
+describe("permissions and secrets", () => {
     it("creates the project dir with 0700 and the files with 0600", () => {
         const { store, baseDir } = makeStore();
         store.saveDigest("khala", []);
@@ -112,7 +112,7 @@ describe("permissões e segredo", () => {
     });
 });
 
-describe("fila de reenvio", () => {
+describe("retry queue", () => {
     const payload = (n) => ({ projectId: "khala", observations: [{ title: `obs ${n}` }], sessionId: `s${n}` });
 
     it("drains in FIFO order and empties the queue when everything is accepted", async () => {
@@ -145,7 +145,7 @@ describe("fila de reenvio", () => {
             return true;
         });
 
-        // s4 nem é tentado: a ordem das sessões se mantém
+        // s4 is not even tried: the order of the sessions is kept
         expect(seen).toEqual(["s1", "s2", "s3"]);
         expect(result).toEqual({ sent: 2, remaining: 2 });
 
@@ -194,7 +194,7 @@ describe("fila de reenvio", () => {
         expect(store.queueSize("khala")).toBe(0);
         expect(store.enqueueIngest("khala", payload(1))).toBe(true);
 
-        // Assert — a cópia ruim fica de lado para quem quiser salvar algo dela
+        // Assert — the bad copy is set aside for whoever wants to salvage something from it
         expect(fs.readdirSync(dir).some((f) => f.startsWith("queue.json.corrupt-"))).toBe(true);
         expect(store.queueSize("khala")).toBe(1);
     });
@@ -207,8 +207,8 @@ describe("fila de reenvio", () => {
     });
 
     it("never throws when the base dir cannot be written", async () => {
-        const blocker = path.join(fs.mkdtempSync(path.join(os.tmpdir(), "khala-ro-")), "arquivo");
-        fs.writeFileSync(blocker, "não é diretório");
+        const blocker = path.join(fs.mkdtempSync(path.join(os.tmpdir(), "khala-ro-")), "blocker-file");
+        fs.writeFileSync(blocker, "not a directory");
         const store = createLocalStore({ baseDir: blocker });
 
         expect(store.enqueueIngest("khala", payload(1))).toBe(false);
@@ -218,7 +218,7 @@ describe("fila de reenvio", () => {
     });
 });
 
-describe("dono da cópia — uma conta nunca lê nem reenvia o que é de outra", () => {
+describe("copy owner — an account never reads or resends what belongs to another", () => {
     const { ownerOf } = require("../hooks/local-store");
     const A = ownerOf({ url: "http://localhost:5001", apiKey: "p4f_live_a" });
     const B = ownerOf({ url: "http://localhost:5001", apiKey: "p4f_live_b" });
@@ -233,10 +233,10 @@ describe("dono da cópia — uma conta nunca lê nem reenvia o que é de outra",
     it("loadDigest returns the copy only to the account that saved it", () => {
         // Arrange
         const { store } = makeStore();
-        store.saveDigest("khala", [{ title: "do tenant A" }], { owner: A });
+        store.saveDigest("khala", [{ title: "of tenant A" }], { owner: A });
 
         // Act + Assert
-        expect(store.loadDigest("khala", { owner: A }).observations).toEqual([{ title: "do tenant A" }]);
+        expect(store.loadDigest("khala", { owner: A }).observations).toEqual([{ title: "of tenant A" }]);
         expect(store.loadDigest("khala", { owner: B })).toBeNull();
     });
 
@@ -333,7 +333,7 @@ describe("dono da cópia — uma conta nunca lê nem reenvia o que é de outra",
     });
 });
 
-describe("dono ausente nunca vê o que é de uma conta (fail-closed)", () => {
+describe("a missing owner never sees what belongs to an account (fail-closed)", () => {
     const { ownerOf } = require("../hooks/local-store");
     const A = ownerOf({ url: "http://localhost:5001", apiKey: "p4f_live_a" });
 

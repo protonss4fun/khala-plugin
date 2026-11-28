@@ -1,46 +1,44 @@
 "use strict";
 
 /**
- * Identidade de projeto do Khala: projeto = REPOSITÓRIO, não a pasta de onde a sessão
- * foi aberta.
+ * Khala's project identity: project = REPOSITORY, not the folder the session was opened from.
  *
- * Antes, o projectId era `path.basename(cwd)`. Trabalhar no repo `khala` com a sessão
- * aberta na pasta `meu-app` gravava tudo como projeto `meu-app`. Aqui a pergunta é
- * feita ao git: qual a raiz do repositório que contém este caminho, e qual o nome do
- * remote `origin` dele.
+ * The projectId used to be `path.basename(cwd)`. Working on the `khala` repo with the session
+ * opened in the `my-app` folder stored everything as project `my-app`. Here git is asked: what is
+ * the root of the repository that holds this path, and what is the name of its `origin` remote.
  *
- * Ordem de decisão (a primeira que responde vence):
- *   1. `env.KHALA_PROJECT` — override explícito de quem configura;
- *   2. slug do remote `origin` da raiz git (`git@github.com:org/khala.git` → `khala`);
- *   3. basename da raiz git (repo sem remote);
- *   4. basename do diretório (sem git) — IGUAL ao comportamento antigo, para não
- *      renomear projetos que já existem;
- *   5. entrada vazia → "".
+ * Order of decision (the first one that answers wins):
+ *   1. `env.KHALA_PROJECT`: explicit override by whoever configures it;
+ *   2. slug of the git root's `origin` remote (`git@github.com:org/khala.git` → `khala`);
+ *   3. basename of the git root (repo without a remote);
+ *   4. basename of the directory (no git), THE SAME as the old behaviour, so existing projects
+ *      are not renamed;
+ *   5. empty input → "".
  *
- * Nada aqui lança: hook que quebra por causa de git ausente/lento derruba a sessão do
- * usuário. Toda falha do git cai no degrau seguinte.
+ * Nothing here throws: a hook that breaks because git is missing or slow takes down the user's
+ * session. Every git failure falls to the next step.
  */
 
 const fs = require("fs");
 const path = require("path");
 const childProcess = require("child_process");
 
-// Timeout curto: o hook roda no caminho da sessão; git travado não pode segurá-la.
+// Short timeout: the hook runs in the session's path; a stuck git must not hold it.
 const GIT_TIMEOUT_MS = 1500;
 
-// Cache em memória do processo do hook. Duas tabelas porque são perguntas diferentes:
-// "de que raiz é este diretório?" (por diretório) e "qual o nome desta raiz?" (por raiz).
-// Assim dois subdiretórios do mesmo repo consultam o remote uma vez só.
+// In-memory cache of the hook process. Two tables because they are different questions:
+// "which root is this directory in?" (per directory) and "what is this root's name?" (per root).
+// That way two subdirectories of the same repo look up the remote only once.
 const rootByDir = new Map();
 const slugByRoot = new Map();
 
-/** Limpa o cache — para testes (cada processo de hook nasce com ele vazio). */
+/** Clears the cache, for tests (every hook process starts with it empty). */
 function clearProjectIdCache() {
   rootByDir.clear();
   slugByRoot.clear();
 }
 
-/** Roda git e devolve stdout aparado, ou null em qualquer falha (sem lançar). */
+/** Runs git and returns the trimmed stdout, or null on any failure (never throws). */
 function runGit(exec, args) {
   try {
     const out = exec("git", args, {
@@ -58,8 +56,8 @@ function runGit(exec, args) {
 }
 
 /**
- * Normaliza a entrada para um diretório: arquivo → diretório dele. Caminho inexistente
- * é usado como veio (o git vai falhar e cai no basename, como antes).
+ * Normalizes the input to a directory: file → its directory. A path that does not exist is used
+ * as given (git will fail and it falls to the basename, as before).
  */
 function toDirectory(dirOrFile) {
   if (typeof dirOrFile !== "string" || dirOrFile.length === 0) return "";
@@ -72,9 +70,9 @@ function toDirectory(dirOrFile) {
 }
 
 /**
- * Extrai o nome do repositório de uma URL de remote.
- * Cobre scp-like (`git@host:org/repo.git`), https/ssh/file URLs e caminho local.
- * Devolve "" quando não há nome aproveitável.
+ * Extracts the repository name from a remote URL.
+ * Covers scp-like (`git@host:org/repo.git`), https/ssh/file URLs and local paths.
+ * Returns "" when there is no usable name.
  */
 function slugFromRemoteUrl(url) {
   if (typeof url !== "string") return "";
@@ -83,7 +81,7 @@ function slugFromRemoteUrl(url) {
   return lastSegment.replace(/\.git$/i, "");
 }
 
-/** Raiz git que contém `dirOrFile`, ou null (sem git, git ausente, erro). */
+/** The git root that holds `dirOrFile`, or null (no git, git missing, error). */
 function repoRootForPath(dirOrFile, { exec = childProcess.execFileSync } = {}) {
   const dir = toDirectory(dirOrFile);
   if (!dir) return null;
@@ -94,7 +92,7 @@ function repoRootForPath(dirOrFile, { exec = childProcess.execFileSync } = {}) {
   return root;
 }
 
-/** Nome do projeto para uma raiz git: slug do `origin`, senão o basename da raiz. */
+/** Project name for a git root: the `origin` slug, else the root's basename. */
 function slugForRoot(root, exec) {
   if (slugByRoot.has(root)) return slugByRoot.get(root);
   const remote = runGit(exec, [
@@ -110,10 +108,10 @@ function slugForRoot(root, exec) {
 }
 
 /**
- * projectId de um caminho (diretório ou arquivo). Ver a ordem de decisão no topo.
+ * projectId of a path (directory or file). See the order of decision at the top.
  * @param {string} dirOrFile
- * @param {{ env?: object, exec?: Function }} [opts] `exec` tem a assinatura de
- *   `child_process.execFileSync` (injetável para teste).
+ * @param {{ env?: object, exec?: Function }} [opts] `exec` has the signature of
+ *   `child_process.execFileSync` (injectable for tests).
  * @returns {string}
  */
 function projectIdForPath(

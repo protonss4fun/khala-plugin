@@ -1,7 +1,7 @@
 "use strict";
 
-// Testes da credencial da máquina (rule 05, AAA). A promessa: um login vale para todo projeto
-// da máquina, num arquivo que só o dono lê, sem nunca pôr a chave em mensagem de erro.
+// Tests of the machine credential (rule 05, AAA). The promise: one login covers every project on
+// the machine, in a file only its owner can read, and the key never goes into an error message.
 
 const fs = require("fs");
 const os = require("os");
@@ -26,7 +26,7 @@ function sink() {
     return { write: (chunk) => (text += chunk), text: () => text };
 }
 
-describe("machine-credentials — onde fica", () => {
+describe("machine-credentials — location", () => {
     it("uses ~/.khala/credentials by default", () => {
         // Act
         const where = creds.credentialsPath({});
@@ -44,7 +44,7 @@ describe("machine-credentials — onde fica", () => {
     });
 });
 
-describe("machine-credentials — gravar", () => {
+describe("machine-credentials — writing", () => {
     it("creates the file with the key and url, readable only by its owner, in a private directory", () => {
         // Act
         const saved = creds.writeCredentials({ apiKey: "p4f_live_abc", url: "http://localhost:5001" }, { file });
@@ -54,19 +54,19 @@ describe("machine-credentials — gravar", () => {
         expect(fs.readFileSync(file, "utf8")).toBe("KHALA_API_KEY=p4f_live_abc\nKHALA_URL=http://localhost:5001\n");
         expect(fs.statSync(file).mode & 0o777).toBe(0o600);
         expect(fs.statSync(path.dirname(file)).mode & 0o777).toBe(0o700);
-        expect(fs.readdirSync(path.dirname(file))).toEqual(["credentials"]); // sem .tmp sobrando
+        expect(fs.readdirSync(path.dirname(file))).toEqual(["credentials"]); // no leftover .tmp
     });
 
     it("replaces the key of an earlier login and keeps the other lines", () => {
         // Arrange
         fs.mkdirSync(path.dirname(file), { recursive: true });
-        fs.writeFileSync(file, "# meu comentário\nKHALA_API_KEY=old\nKHALA_URL=http://antigo\n");
+        fs.writeFileSync(file, "# my comment\nKHALA_API_KEY=old\nKHALA_URL=http://old\n");
 
         // Act
         creds.writeCredentials({ apiKey: "p4f_live_new" }, { file });
 
         // Assert
-        expect(fs.readFileSync(file, "utf8")).toBe("# meu comentário\nKHALA_API_KEY=p4f_live_new\nKHALA_URL=http://antigo\n");
+        expect(fs.readFileSync(file, "utf8")).toBe("# my comment\nKHALA_API_KEY=p4f_live_new\nKHALA_URL=http://old\n");
     });
 
     it("closes an existing file and directory that were more open than 0600/0700", () => {
@@ -126,9 +126,9 @@ describe("machine-credentials — gravar", () => {
 
     it("rejects a missing key, a key with a line break and a non-http url — without echoing the key", () => {
         // Act / Assert
-        expect(() => creds.writeCredentials({ apiKey: "" }, { file })).toThrow("api-key ausente ou inválida");
-        expect(() => creds.writeCredentials({ apiKey: "p4f_live_x\nKHALA_URL=http://evil" }, { file })).toThrow(/^api-key/);
-        expect(() => creds.writeCredentials({ apiKey: "p4f_live_secret", url: "file:///etc" }, { file })).toThrow("URL inválida");
+        expect(() => creds.writeCredentials({ apiKey: "" }, { file })).toThrow("missing or invalid api-key");
+        expect(() => creds.writeCredentials({ apiKey: "p4f_live_x\nKHALA_URL=http://evil" }, { file })).toThrow(/invalid api-key/);
+        expect(() => creds.writeCredentials({ apiKey: "p4f_live_secret", url: "file:///etc" }, { file })).toThrow("invalid URL");
         expect(() => creds.writeCredentials({ apiKey: "p4f_live_secret", url: "javascript:x" }, { file })).toThrow(
             expect.objectContaining({ message: expect.not.stringContaining("p4f_live_secret") })
         );
@@ -136,7 +136,7 @@ describe("machine-credentials — gravar", () => {
     });
 });
 
-describe("machine-credentials — processo chamado pela barra", () => {
+describe("machine-credentials — process called by the bar", () => {
     it("reads { apiKey, url } from stdin, saves and prints the path, exit 0", async () => {
         // Arrange
         const out = sink();
@@ -158,15 +158,47 @@ describe("machine-credentials — processo chamado pela barra", () => {
         const errOut2 = sink();
 
         // Act
-        const notJson = await creds.main(Readable.from(["não é json"]), sink(), errOut, { file });
+        const notJson = await creds.main(Readable.from(["not json"]), sink(), errOut, { file });
         const noKey = await creds.main(Readable.from(["{}"]), sink(), errOut2, { file });
 
         // Assert
         expect(notJson).toBe(1);
-        expect(errOut.text()).toBe("entrada não é JSON\n");
+        expect(errOut.text()).toBe("input is not JSON\n");
         expect(noKey).toBe(1);
-        expect(errOut2.text()).toBe("api-key ausente ou inválida\n");
+        expect(errOut2.text()).toBe("missing or invalid api-key\n");
         expect(fs.existsSync(file)).toBe(false);
+    });
+
+    it("answers the reason in Portuguese when KHALA_LANG is pt-BR", async () => {
+        // Arrange
+        const notJson = sink();
+        const noKey = sink();
+        const badUrl = sink();
+        const env = { KHALA_LANG: "pt-BR" };
+
+        // Act
+        await creds.main(Readable.from(["not json"]), sink(), notJson, { file, env });
+        await creds.main(Readable.from(["{}"]), sink(), noKey, { file, env });
+        await creds.main(Readable.from([JSON.stringify({ apiKey: "p4f_live_x", url: "ftp://x" })]), sink(), badUrl, { file, env });
+
+        // Assert
+        expect(notJson.text()).toBe("a entrada não é JSON\n");
+        expect(noKey.text()).toBe("api-key ausente ou inválida\n");
+        expect(badUrl.text()).toBe("URL inválida\n");
+        expect(fs.existsSync(file)).toBe(false);
+    });
+
+    it("prints an unexpected failure as is, in English", async () => {
+        // Arrange
+        const errOut = sink();
+        const fsImpl = { ...fs, mkdirSync: () => { throw new Error("EACCES: permission denied"); } };
+
+        // Act
+        const code = await creds.main(Readable.from([JSON.stringify({ apiKey: "p4f_live_x" })]), sink(), errOut, { file, fsImpl, env: { KHALA_LANG: "pt-BR" } });
+
+        // Assert
+        expect(code).toBe(1);
+        expect(errOut.text()).toBe("EACCES: permission denied\n");
     });
 
     it("runs as a real process: the key goes through stdin, never through argv", () => {

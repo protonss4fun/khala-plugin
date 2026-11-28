@@ -1,23 +1,23 @@
 "use strict";
 
-// Testes da resposta da memória antes da exploração (rule 05, AAA). A promessa: oferecer UM
-// fato só quando ele é muito relevante E nenhum arquivo dele mudou depois — e calar em qualquer
-// dúvida, porque o custo de calar é zero e o de errar é uma resposta errada.
+// Tests for the memory answer before exploration (rule 05, AAA). The promise: offer ONE fact only
+// when it is highly relevant AND none of its files changed afterwards — and stay quiet in any
+// doubt, because the cost of staying quiet is zero and the cost of being wrong is a wrong answer.
 
 const hook = require("../hooks/memory-answer");
 
 const ENV = { KHALA_MEMORY_ANSWER: "1", KHALA_API_KEY: "p4f_live_x", KHALA_URL: "http://localhost:5001", KHALA_PROJECT: "khala", CLAUDE_PROJECT_DIR: "/repo" };
-const PROMPT = "qual é o corte de relevância da busca de contexto?";
+const PROMPT = "what is the relevance cutoff of the context search?";
 const CREATED = "2026-10-16T12:00:00Z";
 const BEFORE = Date.parse("2026-10-16T10:00:00Z");
 const AFTER = Date.parse("2026-10-17T10:00:00Z");
 
 const hit = (extra = {}) => ({
-    id: "o1", score: 0.93, kind: "observation", title: "Corte de relevância 0,85",
-    text: "trechos sem relação vieram com 0,81", filesRead: ["api/config/validate-env.js"], createdAt: CREATED, ...extra,
+    id: "o1", score: 0.93, kind: "observation", title: "Relevance cutoff 0.85",
+    text: "unrelated snippets scored 0.81", filesRead: ["api/config/validate-env.js"], createdAt: CREATED, ...extra,
 });
 
-// Estado da sessão em memória: nada de tocar o tmp de verdade (e um teste não vaza no outro).
+// Session state in memory: never touch the real tmp (and one test does not leak into the next).
 function memoryStore(initial = {}) {
     const store = { ...initial };
     return {
@@ -50,7 +50,7 @@ function harness({ hits = [hit()], mtimes = { "/repo/api/config/validate-env.js"
 
 const injected = (out) => JSON.parse(out.data).hookSpecificOutput.additionalContext;
 
-describe("memory-answer — quando oferece o fato", () => {
+describe("memory-answer — when it offers the fact", () => {
     it("injects ONE fresh, highly relevant fact with its files, framed as evidence", async () => {
         // Arrange
         const { out, deps } = harness();
@@ -60,9 +60,9 @@ describe("memory-answer — quando oferece o fato", () => {
 
         // Assert
         const text = injected(out);
-        expect(text).toContain("Corte de relevância 0,85");
+        expect(text).toContain("Relevance cutoff 0.85");
         expect(text).toContain("api/config/validate-env.js");
-        expect(text).toMatch(/evidência, não fato/);
+        expect(text).toMatch(/evidence, not truth/);
         expect(deps.search.mock.calls[0][0]).toMatchObject({ query: PROMPT, projectId: "khala", minScore: 0.78 });
     });
 
@@ -99,7 +99,7 @@ describe("memory-answer — sessionId e origem", () => {
         expect(deps.search.mock.calls[0][0].sessionId).toBe("s1");
     });
 
-    it("search leva sessionId no body, a origem hook no header, e omite o campo sem sessão", async () => {
+    it("search sends sessionId in the body, the hook origin in the header, and omits the field without a session", async () => {
         // Arrange
         global.fetch = jest.fn(async () => ({ ok: true, json: async () => ({ data: [] }) }));
         const base = { url: "http://k", apiKey: "p4f_live_x", query: "q", projectId: "khala", minScore: 0.78 };
@@ -114,7 +114,7 @@ describe("memory-answer — sessionId e origem", () => {
         expect(global.fetch.mock.calls[1][1].body).not.toContain("sessionId");
     });
 
-    it("evento sem session_id não manda o campo", async () => {
+    it("an event without session_id does not send the field", async () => {
         // Arrange
         const { out, deps } = harness();
         deps.input = JSON.stringify({ prompt: PROMPT, cwd: "/repo/api" });
@@ -127,7 +127,7 @@ describe("memory-answer — sessionId e origem", () => {
     });
 });
 
-describe("memory-answer — quando cala", () => {
+describe("memory-answer — when it stays quiet", () => {
     it.each([
         ["a file changed after the fact", { mtimes: { "/repo/api/config/validate-env.js": AFTER } }],
         ["a file no longer exists", { mtimes: {} }],
@@ -155,7 +155,7 @@ describe("memory-answer — quando cala", () => {
     it("ignores a short prompt and a broken event", async () => {
         const { out, deps } = harness();
         await hook.run(ENV, out, { ...deps, input: JSON.stringify({ prompt: "ok", cwd: "/repo" }) });
-        await hook.run(ENV, out, { ...deps, input: "não é json" });
+        await hook.run(ENV, out, { ...deps, input: "not json" });
         expect(deps.search).not.toHaveBeenCalled();
         expect(out.data).toBe("");
     });
@@ -167,7 +167,7 @@ describe("memory-answer — quando cala", () => {
     });
 });
 
-describe("memory-answer — o mesmo fato não se repete na sessão", () => {
+describe("memory-answer — the same fact is not repeated in the session", () => {
     const outFor = () => ({ data: "", write(text) { this.data += text; } });
 
     it("injects the same fact only once across two prompts of the same session", async () => {
@@ -178,10 +178,10 @@ describe("memory-answer — o mesmo fato não se repete na sessão", () => {
 
         // Act
         await hook.run(ENV, first, { ...deps, input: promptEvent("s1") });
-        await hook.run(ENV, second, { ...deps, input: promptEvent("s1", "e o corte de relevância, qual é mesmo?") });
+        await hook.run(ENV, second, { ...deps, input: promptEvent("s1", "and the relevance cutoff, what is it again?") });
 
         // Assert
-        expect(injected(first)).toContain("Corte de relevância 0,85");
+        expect(injected(first)).toContain("Relevance cutoff 0.85");
         expect(second.data).toBe("");
         expect(deps.search).toHaveBeenCalledTimes(2);
     });
@@ -192,7 +192,7 @@ describe("memory-answer — o mesmo fato não se repete na sessão", () => {
         const second = outFor();
         await hook.run(ENV, first, deps);
         await hook.run(ENV, second, deps);
-        expect(injected(first)).toContain("Corte de relevância 0,85");
+        expect(injected(first)).toContain("Relevance cutoff 0.85");
         expect(injected(second)).toContain("Outro fato");
     });
 
@@ -202,26 +202,26 @@ describe("memory-answer — o mesmo fato não se repete na sessão", () => {
         const b = outFor();
         await hook.run(ENV, a, { ...deps, input: promptEvent("s1") });
         await hook.run(ENV, b, { ...deps, input: promptEvent("s2") });
-        expect(injected(a)).toContain("Corte de relevância 0,85");
-        expect(injected(b)).toContain("Corte de relevância 0,85");
+        expect(injected(a)).toContain("Relevance cutoff 0.85");
+        expect(injected(b)).toContain("Relevance cutoff 0.85");
     });
 
     it("still injects when the session state file is corrupted", async () => {
-        const state = memoryStore({ "/tmp/state/khala-memory-answer-s1.json": "{não é json" });
+        const state = memoryStore({ "/tmp/state/khala-memory-answer-s1.json": "{not json" });
         const { out, deps } = harness({ state });
         await hook.run(ENV, out, deps);
-        expect(injected(out)).toContain("Corte de relevância 0,85");
+        expect(injected(out)).toContain("Relevance cutoff 0.85");
     });
 
     it("still injects when the state cannot be written (costs one repeat, never the fact)", async () => {
         const { out, deps } = harness();
         await hook.run(ENV, out, { ...deps, writeFile: () => { throw new Error("EACCES"); } });
-        expect(injected(out)).toContain("Corte de relevância 0,85");
+        expect(injected(out)).toContain("Relevance cutoff 0.85");
     });
 
     it("keys a fact by its id, and falls back to title + date without one", () => {
         expect(hook.factKey(hit())).toBe("o1");
-        expect(hook.factKey(hit({ id: undefined }))).toBe(`Corte de relevância 0,85@${CREATED}`);
+        expect(hook.factKey(hit({ id: undefined }))).toBe(`Relevance cutoff 0.85@${CREATED}`);
     });
 
     it("stays off with KHALA_MEMORY_ANSWER=0 and writes no session state", async () => {
@@ -242,11 +242,11 @@ describe("memory-answer — o mesmo fato não se repete na sessão", () => {
         // Assert
         expect(KHALA_MEMORY_ANSWER).toBe("1");
         expect(deps.search).toHaveBeenCalledTimes(1);
-        expect(injected(out)).toContain("Corte de relevância 0,85");
+        expect(injected(out)).toContain("Relevance cutoff 0.85");
     });
 });
 
-describe("memory-answer — gate de confiança sharp/split", () => {
+describe("memory-answer — sharp/split confidence gate", () => {
     const SPLIT_ENV = { ...ENV, KHALA_MEMORY_ANSWER_SPLIT: "0.71" };
 
     it("keeps the split band CLOSED by default: a 0,75 hit stays silent (default unchanged)", async () => {
@@ -270,22 +270,22 @@ describe("memory-answer — gate de confiança sharp/split", () => {
 
         // Assert
         const text = injected(out);
-        expect(text).toMatch(/possivelmente relacionada/);
+        expect(text).toMatch(/possibly related/);
         expect(text).toMatch(/search_memory/);
-        expect(text).not.toContain("Corte de relevância 0,85");
+        expect(text).not.toContain("Relevance cutoff 0.85");
         expect(deps.search.mock.calls[0][0].minScore).toBe(0.71);
     });
 
     it("a sharp hit still injects the fact when the split band is open", async () => {
         const { out, deps } = harness({ hits: [hit({ score: 0.93 })] });
         await hook.run(SPLIT_ENV, out, deps);
-        expect(injected(out)).toContain("Corte de relevância 0,85");
+        expect(injected(out)).toContain("Relevance cutoff 0.85");
     });
 
     it("prefers a sharp fresh fact over a split hit that comes first", async () => {
         const { out, deps } = harness({ hits: [hit({ id: "s", score: 0.74, title: "Talvez" }), hit({ id: "o1", score: 0.9 })] });
         await hook.run(SPLIT_ENV, out, deps);
-        expect(injected(out)).toContain("Corte de relevância 0,85");
+        expect(injected(out)).toContain("Relevance cutoff 0.85");
     });
 
     it("does not repeat the same hint in the session", async () => {
@@ -299,7 +299,7 @@ describe("memory-answer — gate de confiança sharp/split", () => {
         await hook.run(SPLIT_ENV, second, deps);
 
         // Assert
-        expect(injected(first)).toMatch(/possivelmente relacionada/);
+        expect(injected(first)).toMatch(/possibly related/);
         expect(second.data).toBe("");
     });
 
@@ -310,7 +310,7 @@ describe("memory-answer — gate de confiança sharp/split", () => {
     });
 });
 
-describe("memory-answer — o que fica para a barra da sessão", () => {
+describe("memory-answer — what is left for the session bar", () => {
     const fakeBar = () => ({ recordMemory: jest.fn() });
 
     it.each([
@@ -356,7 +356,7 @@ describe("memory-answer — o que fica para a barra da sessão", () => {
         await hook.run(ENV, out, { ...deps, barState });
 
         // Assert
-        expect(injected(out)).toContain("Corte de relevância 0,85");
+        expect(injected(out)).toContain("Relevance cutoff 0.85");
     });
 
     it("memoryKind maps the answer to the bar's kind", () => {

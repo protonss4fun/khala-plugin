@@ -1,41 +1,41 @@
 #!/usr/bin/env node
 "use strict";
 
-// Hook SessionEnd / PreCompact do Claude Code — o lado da COLETA da memória do Khala
-// (o par do session-start.js, que faz a INJEÇÃO). Ao ENCERRAR uma sessão (SessionEnd)
-// ou ANTES de COMPACTAR (PreCompact), lê o transcript da sessão, extrai um texto
-// legível (mensagens user/assistant) e o manda ao backend em POST /observations/infer,
-// que resume POR INFERÊNCIA (LLM) em observations tipadas e as grava — sem o usuário
-// fazer nada. Fecha o loop: escrever memória automaticamente ao fim de cada sessão.
+// Claude Code SessionEnd / PreCompact hook: the COLLECTION side of Khala's memory (the pair of
+// session-start.js, which does the INJECTION). When a session ENDS (SessionEnd) or BEFORE it is
+// COMPACTED (PreCompact), it reads the session transcript, extracts readable text (user/assistant
+// messages) and sends it to the backend at POST /observations/infer, which summarizes it BY
+// INFERENCE (LLM) into typed observations and stores them, with nothing for the user to do. It
+// closes the loop: memory is written automatically at the end of every session.
 //
-// Princípios (iguais ao session-start.js):
-//   - Zero dependência externa: usa o `fetch` global do Node 20.
-//   - FALHA EM SILÊNCIO: serviço fora do ar, sem credencial, timeout, transcript
-//     ilegível ou 4xx/5xx → não faz nada e sai com 0. NUNCA quebra o fim da sessão
-//     (e NUNCA bloqueia a compactação — sempre exit 0).
-//   - NUNCA loga o transcript nem a credencial.
+// Principles (same as session-start.js):
+//   - No external dependency: uses Node 20's global `fetch`.
+//   - FAILS SILENTLY: service down, no credential, timeout, unreadable transcript or 4xx/5xx →
+//     does nothing and exits 0. It NEVER breaks the end of the session (and NEVER blocks the
+//     compaction: always exit 0).
+//   - NEVER logs the transcript or the credential.
 //
-// PRIVACIDADE: o transcript vai a um LLM externo no backend → o recurso é OPT-IN lá
-// (só age com KHALA_INFERENCE_API_KEY configurada no backend). Aqui, o hook só age se
-// houver a api-key do Khala (KHALA_API_KEY) — a auth headless é exclusivamente a api-key
-// do device flow, atrelada ao usuário real.
+// PRIVACY: the transcript goes to an external LLM on the backend, so the feature is OPT-IN there
+// (it only acts with KHALA_INFERENCE_API_KEY configured on the backend). Here, the hook only acts
+// when there is a Khala api-key (KHALA_API_KEY): headless auth is exclusively the device-flow
+// api-key, bound to the real user.
 
 const fs = require("node:fs");
 const envFallback = require("./env-fallback");
 const { projectIdForPath } = require("./project-id");
 
 const { DEFAULT_URL } = require("./default-url");
-// Timeout curto: o fim da sessão não pode ficar preso esperando a inferência. A
-// inferência de fato roda no backend (assíncrona ao usuário); aqui só disparamos.
+// Short timeout: the end of the session must not hang waiting for the inference. The inference
+// itself runs on the backend (asynchronous to the user); here it is only triggered.
 const REQUEST_TIMEOUT_MS = 8000;
-// Teto de caracteres do transcript enviado (recorta o FINAL — mensagens recentes). O
-// backend re-trunca ao seu próprio teto; este é só um limite de rede defensivo.
+// Character cap of the transcript sent (keeps the END: the most recent messages). The backend
+// truncates again to its own cap; this is only a defensive network limit.
 const MAX_TRANSCRIPT_CHARS = 48000;
 
 /**
- * Extrai o texto legível de uma mensagem do transcript. `content` pode ser string
- * (mensagens de usuário) ou um array de blocos (assistente: text/tool_use/thinking).
- * Só aproveitamos os blocos `type=text` — tool calls e thinking viram ruído.
+ * Extracts the readable text of a transcript message. `content` may be a string (user messages)
+ * or an array of blocks (assistant: text/tool_use/thinking). Only `type=text` blocks are kept:
+ * tool calls and thinking are noise.
  * @param {object} message
  * @returns {string}
  */
@@ -53,9 +53,9 @@ function textFromMessage(message) {
 }
 
 /**
- * Converte UMA linha do .jsonl na string `role: texto`, ou "" se a linha for
- * corrompida, de outro tipo, ou sem texto legível. Isola o parsing (mantém o
- * extractTranscript simples e a complexidade baixa).
+ * Turns ONE .jsonl line into the string `role: text`, or "" when the line is broken, of another
+ * type, or has no readable text. Keeps the parsing apart (extractTranscript stays simple and its
+ * complexity low).
  * @param {string} line
  * @returns {string}
  */
@@ -66,7 +66,7 @@ function lineToText(line) {
     try {
         entry = JSON.parse(trimmed);
     } catch {
-        return ""; // linha corrompida/parcial (o transcript é escrito de forma assíncrona)
+        return ""; // broken or partial line (the transcript is written asynchronously)
     }
     if (entry.type !== "user" && entry.type !== "assistant") return "";
     const role = entry.message?.role || entry.type;
@@ -75,10 +75,10 @@ function lineToText(line) {
 }
 
 /**
- * Converte o conteúdo do transcript (.jsonl — uma mensagem por linha) num texto
- * legível `role: texto`, só com as mensagens user/assistant, e RECORTA o final ao
- * teto (mensagens mais recentes). Linhas não-JSON ou de outros tipos são ignoradas.
- * @param {string} jsonl - conteúdo bruto do arquivo
+ * Turns the transcript content (.jsonl, one message per line) into readable `role: text`, with
+ * only the user/assistant messages, and KEEPS the end up to the cap (the most recent messages).
+ * Non-JSON lines and lines of other types are ignored.
+ * @param {string} jsonl - raw file content
  * @param {number} [maxChars=MAX_TRANSCRIPT_CHARS]
  * @returns {string}
  */
@@ -93,19 +93,19 @@ function extractTranscript(jsonl, maxChars = MAX_TRANSCRIPT_CHARS) {
 }
 
 /**
- * Deriva o projectId: projeto = REPOSITÓRIO, não a pasta de onde a sessão foi aberta.
- * Delega a `projectIdForPath` (hooks/project-id.js), na ordem:
- *   1. `env.KHALA_PROJECT` (override explícito);
- *   2. slug do remote `origin` da raiz git que contém `cwd` (subpasta do repo → nome do repo);
- *   3. basename da raiz git (repo sem remote);
- *   4. basename de `cwd` (fora de git) — o comportamento antigo;
- *   5. `cwd` vazio → "".
- * Nunca lança: erro/timeout do git cai no degrau seguinte.
- * Todos os hooks (session-start, session-distill, read-gate, prompt-context,
- * memory-answer) passam por aqui, então mudam juntos.
- * @param {string} cwd - diretório (ou arquivo) do evento
+ * Derives the projectId: project = REPOSITORY, not the folder the session was opened from.
+ * Delegates to `projectIdForPath` (hooks/project-id.js), in this order:
+ *   1. `env.KHALA_PROJECT` (explicit override);
+ *   2. slug of the `origin` remote of the git root that holds `cwd` (repo subfolder → repo name);
+ *   3. basename of the git root (repo without a remote);
+ *   4. basename of `cwd` (outside git), the old behaviour;
+ *   5. empty `cwd` → "".
+ * Never throws: a git error or timeout falls to the next step.
+ * Every hook (session-start, session-distill, read-gate, prompt-context, memory-answer) goes
+ * through here, so they change together.
+ * @param {string} cwd - the event's directory (or file)
  * @param {object} [env=process.env]
- * @param {{ exec?: Function }} [opts] `exec` com a assinatura de `execFileSync` (teste)
+ * @param {{ exec?: Function }} [opts] `exec` with the signature of `execFileSync` (tests)
  * @returns {string}
  */
 function resolveProjectId(cwd, env = process.env, { exec } = {}) {
@@ -115,16 +115,16 @@ function resolveProjectId(cwd, env = process.env, { exec } = {}) {
 }
 
 /**
- * Headers de auth do hook (mesmo esquema do session-start.js). A auth headless é
- * EXCLUSIVAMENTE a API KEY por tenant (`x-api-key`), emitida pelo device flow e atrelada
- * ao usuário — resolve o tenant sozinha. Nunca loga.
+ * The hook's auth headers (same scheme as session-start.js). Headless auth is EXCLUSIVELY the
+ * per-tenant API KEY (`x-api-key`), issued by the device flow and bound to the user: it resolves
+ * the tenant on its own. Never logged.
  */
 function buildAuthHeaders({ apiKey }) {
     return { "x-api-key": apiKey, "x-khala-source": "hook" };
 }
 
 /**
- * Lê o stdin por completo (o Claude Code passa o JSON do evento por stdin).
+ * Reads stdin to the end (Claude Code passes the event JSON on stdin).
  * @param {NodeJS.ReadableStream} stream
  * @returns {Promise<string>}
  */
@@ -136,14 +136,14 @@ function readStdin(stream) {
             data += chunk;
         });
         stream.on("end", () => resolve(data));
-        stream.on("error", () => resolve("")); // erro de stdin → trata como vazio (silêncio)
+        stream.on("error", () => resolve("")); // stdin error → treated as empty (silence)
     });
 }
 
 /**
- * Dispara a inferência no backend. Resolve sem valor em qualquer falha (fora do ar,
- * timeout, status != 2xx) — o chamador trata como no-op. Não lê/loga a resposta.
- * @returns {Promise<void>}
+ * Triggers the inference on the backend. Resolves `false` on a non-2xx status; a network error
+ * or timeout rejects, and `run` turns it into `false`. The response is never logged.
+ * @returns {Promise<boolean>} true when the backend accepted the transcript
  */
 async function postInference({ url, apiKey, projectId, transcript, sessionId }) {
     const endpoint = `${String(url).replace(/\/+$/, "")}/observations/infer`;
@@ -157,18 +157,19 @@ async function postInference({ url, apiKey, projectId, transcript, sessionId }) 
         body: JSON.stringify({ projectId, transcript, sessionId }),
         signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
     });
-    // Não nos importa o corpo — a coleta é best-effort. Só drenamos p/ liberar o socket.
-    if (!response.ok) return;
+    // The body does not matter (collection is best-effort); it is drained to free the socket.
+    if (!response.ok) return false;
     try {
         await response.json();
     } catch {
-        // corpo inesperado é irrelevante aqui
+        // an unexpected body is irrelevant here
     }
+    return true;
 }
 
 /**
- * Resolve a credencial do hook a partir do ambiente. Retorna null quando não há a
- * api-key (`KHALA_API_KEY`) — o hook então não age (desabilitado).
+ * Resolves the hook's credential from the environment. Returns null when there is no api-key
+ * (`KHALA_API_KEY`): the hook then does nothing (disabled).
  */
 function resolveAuth(env) {
     const apiKey = env.KHALA_API_KEY;
@@ -176,19 +177,19 @@ function resolveAuth(env) {
     return { apiKey, url: env.KHALA_URL || DEFAULT_URL };
 }
 
-/** Faz o parse do JSON do evento; corpo vazio/inválido → null (silêncio). */
+/** Parses the event JSON; an empty or invalid body → null (silence). */
 function parseEvent(raw) {
     if (!raw || raw.trim().length === 0) return null;
     try {
         return JSON.parse(raw);
     } catch {
-        return null; // stdin não-JSON → nada a fazer
+        return null; // non-JSON stdin → nothing to do
     }
 }
 
 /**
- * Lê e extrai o transcript legível a partir do evento. Retorna "" (silêncio) quando
- * não há `transcript_path`, o arquivo é ilegível, ou não há mensagem aproveitável.
+ * Reads the event's transcript and extracts its readable text. Returns "" (silence) when there is
+ * no `transcript_path`, the file is unreadable, or there is no usable message.
  */
 function loadTranscript(event, readFile) {
     const transcriptPath = event.transcript_path;
@@ -197,28 +198,18 @@ function loadTranscript(event, readFile) {
     try {
         jsonl = readFile(transcriptPath);
     } catch {
-        return ""; // transcript ilegível → silêncio
+        return ""; // unreadable transcript → silence
     }
     return extractTranscript(jsonl);
 }
 
 /**
- * Ponto de entrada testável. Lê a config do ambiente e o evento do stdin, extrai o
- * transcript e dispara a inferência. Sem credencial → silêncio (não age). Qualquer
- * exceção é engolida — o fim da sessão nunca pode quebrar por causa do hook.
- * @param {object} [env=process.env]
- * @param {object} [deps]
- * @param {string} [deps.input] - JSON cru do evento (default: lê do stdin)
- * @param {Function} [deps.readFile] - leitor do transcript (default: fs.readFileSync)
- * @returns {Promise<void>}
- */
-/**
- * TRAVA DE RECURSÃO. O `session-distill` roda `claude -p` para destilar a sessão — e essa
- * sessão-filha carrega o próprio Khala: o SessionEnd dela dispararia OUTRA destilação, que
- * abriria outra sessão, e assim por diante até o timeout matar a cadeia inteira (medido em
- * 16/10/2026: dezenas de SessionStart em 3 minutos, e a destilação original voltando vazia).
- * O destilador marca o ambiente da filha com `KHALA_DISTILLING=1`, e todo hook do Khala fica
- * quieto quando vê a marca.
+ * RECURSION GUARD. `session-distill` runs `claude -p` to distill the session, and that child
+ * session loads Khala itself: its SessionEnd would trigger ANOTHER distillation, which would open
+ * another session, and so on until the timeout killed the whole chain (measured on 16/10/2026:
+ * dozens of SessionStart in 3 minutes, and the original distillation coming back empty). The
+ * distiller marks the child's environment with `KHALA_DISTILLING=1`, and every Khala hook stays
+ * quiet when it sees the mark.
  * @param {object} env
  * @returns {boolean}
  */
@@ -226,28 +217,39 @@ function isInsideDistill(env) {
     return Boolean(env && env.KHALA_DISTILLING === "1");
 }
 
+/**
+ * Testable entry point. Reads the config from the environment and the event from stdin, extracts
+ * the transcript and triggers the inference. No credential → silence (does nothing). Any
+ * exception is swallowed: the end of the session must never break because of the hook.
+ * @param {object} [env=process.env]
+ * @param {object} [deps]
+ * @param {string} [deps.input] - raw event JSON (default: read from stdin)
+ * @param {Function} [deps.readFile] - transcript reader (default: fs.readFileSync)
+ * @returns {Promise<boolean>} true only when the server accepted the transcript
+ */
 async function run(env = process.env, deps = {}) {
-    if (isInsideDistill(env)) return;
-    // Hook não configurado → silêncio total (não age em quem não usa a memória).
+    if (isInsideDistill(env)) return false;
+    // Hook not configured → full silence (does nothing for whoever does not use the memory).
     const auth = resolveAuth(env);
-    if (!auth) return;
+    if (!auth) return false;
 
     const readFile = deps.readFile || ((p) => fs.readFileSync(p, "utf8"));
 
     try {
         const raw = typeof deps.input === "string" ? deps.input : await readStdin(process.stdin);
         const event = parseEvent(raw);
-        if (!event) return;
+        if (!event) return false;
 
         const transcript = loadTranscript(event, readFile);
-        if (transcript.length === 0) return; // nada legível → não dispara
+        if (transcript.length === 0) return false; // nothing readable → nothing to send
 
         const projectId = resolveProjectId(event.cwd, env);
-        if (!projectId) return; // sem projeto não há onde gravar
+        if (!projectId) return false; // no project, nowhere to store it
 
-        await postInference({ ...auth, projectId, transcript, sessionId: event.session_id });
+        return await postInference({ ...auth, projectId, transcript, sessionId: event.session_id });
     } catch {
-        // Falha em silêncio — NUNCA quebrar o fim da sessão / a compactação.
+        // Fail silently: NEVER break the end of the session or the compaction.
+        return false;
     }
 }
 
@@ -260,23 +262,18 @@ module.exports = {
     readStdin,
     postInference,
     run,
-    // Reusados pelo session-distill.js (destilação sob assinatura), que compartilha a
-    // mesma credencial e o mesmo fallback de .env — duplicar convidaria a divergir.
+    // Reused by session-distill.js (distillation under the subscription), which shares the same
+    // credential and the same .env fallback: duplicating them would invite drift.
     resolveAuth,
     loadEnvFallback,
 };
 
-// Fallback de config: o Claude Code NÃO carrega .env ao rodar hooks. A lógica (ordem
-// dos arquivos, placeholder `${...}` cru) mora em hooks/env-fallback.js. O ambiente vence.
+// Config fallback: Claude Code does NOT load .env when running hooks. The logic (file order, raw
+// `${...}` placeholder) lives in hooks/env-fallback.js. The environment wins.
 function loadEnvFallback(env) {
-    // Ambiente → opção do plugin → `.env` do projeto (só com KHALA_PROJECT_ENV=1) → credencial
-    // da máquina → `.env` da raiz do plugin, com placeholder `${...}` cru tratado como ausente.
-    // Ver hooks/env-fallback.js.
+    // Environment → plugin option → the project's `.env` (only with KHALA_PROJECT_ENV=1) → the
+    // machine credential → the `.env` at the plugin root, a raw `${...}` placeholder counting as
+    // missing. See hooks/env-fallback.js.
     envFallback.loadEnvFallback(env);
 }
 
-// Execução direta (o Claude Code roda `node hooks/session-capture.js`).
-if (require.main === module) {
-    loadEnvFallback(process.env);
-    run();
-}

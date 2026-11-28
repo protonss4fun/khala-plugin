@@ -1,6 +1,6 @@
 {
   "name": "khala",
-  "description": "Marketplace do Khala — memória e contexto de IA para times de engenharia (P4F).",
+  "description": "Khala marketplace: team memory and AI context for engineering teams, by P4F.",
   "owner": {
     "name": "P4F Backend Engineering"
   },
@@ -8,7 +8,9 @@
     {
       "name": "khala",
       "source": "./",
-      "description": "Memória coletiva do time: captura observações da sessão (destiladas sob a sua assinatura), injeta contexto relevante antes do turno e expõe busca semântica por MCP. Autenticação por device-flow com /khala:login."
+      "description": "Your team's shared memory in Claude Code: distills sessions into observations (on your own subscription), brings relevant context back before each turn and exposes semantic search through MCP. Device-flow sign-in with /khala:login.",
+      "version": "0.6.0",
+      "category": "productivity"
     }
   ]
 }

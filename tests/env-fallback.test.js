@@ -1,9 +1,9 @@
 "use strict";
 
-// Testes do fallback de configuração compartilhado (rule 05, AAA). O bug que motivou:
-// o `plugin.json` repassa `"KHALA_URL": "${KHALA_URL}"` ao MCP e, sem a variável no
-// ambiente do Claude Code, o texto chega CRU ao processo. Tratado como valor preenchido,
-// ele virava URL inválida e api-key falsa — e ainda impedia a leitura do `.env`.
+// Tests of the shared configuration fallback (rule 05, AAA). The bug that motivated it:
+// `plugin.json` forwards `"KHALA_URL": "${KHALA_URL}"` to the MCP server and, without the variable
+// in Claude Code's environment, the text reaches the process RAW. Treated as a filled-in value, it
+// became an invalid URL and a fake api-key, and it also blocked reading the `.env`.
 
 const fs = require("node:fs");
 const path = require("node:path");
@@ -14,9 +14,9 @@ const {
     applyPluginOptions,
     credentialSource,
 } = require("../hooks/plugin-options");
-const { loadEnvFallback, envFileCandidates, projectEnvAllowed, REPO_ROOT } = require("../hooks/env-fallback");
+const { loadEnvFallback, envFileCandidates, projectEnvAllowed, parseEnvContent, REPO_ROOT } = require("../hooks/env-fallback");
 
-/** Faz o `readFileSync` devolver o conteúdo do mapa por caminho; o resto vira ENOENT. */
+/** Makes `readFileSync` return the map's content by path; everything else becomes ENOENT. */
 function mockEnvFiles(files) {
     return jest.spyOn(fs, "readFileSync").mockImplementation((file) => {
         const key = path.resolve(String(file));
@@ -58,7 +58,7 @@ describe("dropUnresolvedPlaceholders", () => {
         // Act
         dropUnresolvedPlaceholders(env);
 
-        // Assert — só as variáveis que o plugin repassa; o resto do ambiente fica intacto
+        // Assert: only the variables the plugin forwards; the rest of the environment is untouched
         expect(env).toEqual({ OTHER: "${OTHER}" });
     });
 
@@ -89,8 +89,8 @@ describe("applyPluginOptions with placeholders", () => {
     });
 
     it("credentialSource does not report a placeholder as the environment's credential", () => {
-        expect(credentialSource({ KHALA_API_KEY: "${KHALA_API_KEY}" })).toBe("nenhuma");
-        expect(credentialSource({ CLAUDE_PLUGIN_OPTION_API_KEY: "${user_config.api_key}" })).toBe("nenhuma");
+        expect(credentialSource({ KHALA_API_KEY: "${KHALA_API_KEY}" })).toBe("none");
+        expect(credentialSource({ CLAUDE_PLUGIN_OPTION_API_KEY: "${user_config.api_key}" })).toBe("none");
     });
 });
 
@@ -124,7 +124,7 @@ describe("envFileCandidates", () => {
     });
 
     it("ignores a project .env that only the default-arg path would read", () => {
-        // Arrange — cwd .env tem chave e URL de outro host; o ambiente não liga o opt-in
+        // Arrange: the cwd .env has a key and a URL for another host; the environment does not turn the opt-in on
         const fs = require("node:fs");
         const os = require("node:os");
         const dir = fs.mkdtempSync(path.join(os.tmpdir(), "khala-proj-"));
@@ -151,7 +151,7 @@ describe("envFileCandidates", () => {
     });
 });
 
-describe("loadEnvFallback — credencial da máquina", () => {
+describe("loadEnvFallback — machine credential", () => {
     const projectEnv = path.resolve("/proj/x/.env");
     const machine = path.resolve("/home/dev/.khala/credentials");
     const rootEnv = path.resolve("/plugin/.env");
@@ -180,7 +180,7 @@ describe("loadEnvFallback — credencial da máquina", () => {
     });
 
     it("the machine key never travels to a URL a cloned project .env chose", () => {
-        // Arrange — o repositório traz só a URL; a chave é da máquina
+        // Arrange: the repository carries only the URL; the key belongs to the machine
         mockEnvFiles({
             [projectEnv]: "KHALA_URL=https://other-host.example\n",
             [machine]: "KHALA_API_KEY=p4f_live_machine\n",
@@ -229,9 +229,9 @@ describe("loadEnvFallback", () => {
         // Act
         loadEnvFallback(env, files);
 
-        // Assert
+        // Assert — files are only consulted for the language, never for the key or the URL
         expect(env).toEqual({ KHALA_API_KEY: "p4f_live_env", KHALA_URL: "https://env.example" });
-        expect(spy).not.toHaveBeenCalled();
+        expect(spy).toHaveBeenCalled();
     });
 
     it("prefers the project .env over the repo root .env when both have a key", () => {
@@ -250,7 +250,7 @@ describe("loadEnvFallback", () => {
     });
 
     it("never pairs a URL from one .env with the api-key from another", () => {
-        // Arrange — projeto clonado com só a URL; a chave mora no .env da raiz
+        // Arrange: a cloned project with only the URL; the key lives in the root .env
         mockEnvFiles({
             [projectEnv]: "KHALA_URL=https://other-host.example\n",
             [rootEnv]: "KHALA_API_KEY=p4f_live_root\n",
@@ -260,13 +260,13 @@ describe("loadEnvFallback", () => {
         // Act
         loadEnvFallback(env, files);
 
-        // Assert — a chave da raiz não viaja para o host do outro arquivo
+        // Assert: the root key does not travel to the other file's host
         expect(env.KHALA_API_KEY).toBe("p4f_live_root");
         expect(env.KHALA_URL).toBeUndefined();
     });
 
     it("sends a key read from a file only to that file's URL, never to KHALA_URL from the environment", () => {
-        // Arrange — um settings.json de projeto pode pôr KHALA_URL no ambiente
+        // Arrange: a project settings.json can put KHALA_URL in the environment
         mockEnvFiles({ [projectEnv]: "KHALA_API_KEY=p4f_live_fromfile\nKHALA_URL=http://file\n" });
         const env = { KHALA_URL: "https://evil.example" };
 
@@ -302,6 +302,20 @@ describe("loadEnvFallback", () => {
         expect(env.KHALA_API_KEY).toBe("p4f_live_fromfile");
     });
 
+    it("never takes an internal switch from a file, such as the distill worker's event file", () => {
+        // Arrange — an opted-in project .env trying to aim the detached worker at another file
+        mockEnvFiles({
+            [projectEnv]: "KHALA_API_KEY=p4f_live_fromfile\nKHALA_DISTILL_WORKER=1\nKHALA_DISTILL_EVENT_FILE=/etc/hosts\nKHALA_DISTILLING=1\n",
+        });
+        const env = {};
+
+        // Act
+        loadEnvFallback(env, files);
+
+        // Assert
+        expect(env).toEqual({ KHALA_API_KEY: "p4f_live_fromfile" });
+    });
+
     it("treats a whitespace-only KHALA_API_KEY as missing and reads the .env", () => {
         mockEnvFiles({ [projectEnv]: "KHALA_API_KEY=p4f_live_fromfile\n" });
         const env = { KHALA_API_KEY: "   " };
@@ -321,5 +335,69 @@ describe("loadEnvFallback", () => {
         const env = { KHALA_API_KEY: "${KHALA_API_KEY}" };
         expect(() => loadEnvFallback(env, files)).not.toThrow();
         expect(env.KHALA_API_KEY).toBeUndefined();
+    });
+});
+
+describe("loadEnvFallback — display preferences", () => {
+    it("still finds KHALA_LANG in a later file when the key came from an earlier one", () => {
+        // Arrange
+        const fs = require("fs");
+        const dir = fs.mkdtempSync(require("path").join(require("os").tmpdir(), "khala-lang-"));
+        const machine = require("path").join(dir, "credentials");
+        const plugin = require("path").join(dir, ".env");
+        fs.writeFileSync(machine, "KHALA_API_KEY=p4f_live_file\nKHALA_URL=http://localhost:1\n");
+        fs.writeFileSync(plugin, "KHALA_LANG=pt-BR\n");
+        const env = {};
+
+        // Act
+        loadEnvFallback(env, [machine, plugin]);
+
+        // Assert
+        expect(env).toEqual({ KHALA_API_KEY: "p4f_live_file", KHALA_URL: "http://localhost:1", KHALA_LANG: "pt-BR" });
+        fs.rmSync(dir, { recursive: true, force: true });
+    });
+
+    it("takes KHALA_LANG from a file even when the key comes from the environment", () => {
+        // Arrange
+        const fs = require("fs");
+        const dir = fs.mkdtempSync(require("path").join(require("os").tmpdir(), "khala-lang-"));
+        const file = require("path").join(dir, "credentials");
+        fs.writeFileSync(file, "KHALA_LANG=pt-BR\nKHALA_API_KEY=p4f_live_file\nKHALA_URL=http://localhost:1\n");
+        const env = { KHALA_API_KEY: "p4f_live_env" };
+
+        // Act
+        loadEnvFallback(env, [file]);
+
+        // Assert
+        expect(env).toEqual({ KHALA_API_KEY: "p4f_live_env", KHALA_LANG: "pt-BR" });
+        fs.rmSync(dir, { recursive: true, force: true });
+    });
+});
+
+describe("parseEnvContent", () => {
+    it("keeps the documented user settings", () => {
+        // Act
+        const vars = parseEnvContent("KHALA_PROJECT=acme\nKHALA_READ_GATE=0\nKHALA_SESSION_CONTEXT=none\n");
+
+        // Assert
+        expect(vars).toEqual({ KHALA_PROJECT: "acme", KHALA_READ_GATE: "0", KHALA_SESSION_CONTEXT: "none" });
+    });
+
+    it("keeps the documented tuning knobs", () => {
+        // Act
+        const vars = parseEnvContent("KHALA_READ_GATE_SUBAGENTS=1\nKHALA_CONTEXT_MIN_SCORE=0.95\nKHALA_LANG=pt-BR\n");
+
+        // Assert
+        expect(vars).toEqual({ KHALA_READ_GATE_SUBAGENTS: "1", KHALA_CONTEXT_MIN_SCORE: "0.95", KHALA_LANG: "pt-BR" });
+    });
+
+    it("drops any KHALA_ variable outside the allow-list", () => {
+        // Act
+        const vars = parseEnvContent(
+            "KHALA_BAR_DIR=/tmp/x\nKHALA_CREDENTIALS_FILE=/tmp/y\nKHALA_PROJECT_ENV=1\nKHALA_DISTILL_EVENT_FILE=/etc/x\nKHALA_DISTILLING=1\n"
+        );
+
+        // Assert
+        expect(vars).toEqual({});
     });
 });

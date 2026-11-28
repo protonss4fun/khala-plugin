@@ -1,25 +1,27 @@
 #!/usr/bin/env node
 "use strict";
 
-// O PLUGIN MUDOU? ENTÃO A VERSÃO SOBE.
+// DID THE PLUGIN CHANGE? THEN THE VERSION GOES UP.
 //
-// O `claude plugin update khala@khala` só reinstala quando a `version` do
-// `.claude-plugin/plugin.json` muda. Com ela parada em 0.1.0, a barra nova e o login por
-// máquina entraram na main e ninguém recebeu: o update respondia "already at the latest
-// version" e o plugin seguia no commit antigo.
+// `claude plugin update khala@khala` only reinstalls when the `version` in
+// `.claude-plugin/plugin.json` changes. With it stuck at 0.1.0, the new bar and the per-machine
+// login reached main and nobody received them: the update answered "already at the latest
+// version" and the plugin stayed on the old commit.
 //
-// Este check roda no CI de cada PR: se o diff contra a base toca o que o plugin instalado executa
-// (hooks, comandos, MCP, scripts que os comandos chamam, manifestos, tipos), a versão do
-// plugin.json tem que ser MAIOR que a da base. Mudança só de API, portal ou docs não exige.
+// This check runs in each PR's CI: if the diff against the base touches what the installed plugin
+// executes (hooks, commands, MCP, scripts the commands call, manifests, types), the plugin.json
+// version must be GREATER than the base's. A change to the API, the portal or docs alone does not
+// require it.
 //
-// Uso: node scripts/check-plugin-version.js <ref-da-base>   (ex.: origin/main)
-// Script de CI: stdout/stderr são a saída esperada, não log de serviço. Só módulos nativos.
+// Usage: node scripts/check-plugin-version.js <base-ref>   (e.g. origin/main)
+// CI script (English only: no person sees it outside CI): stdout/stderr are the expected output,
+// not service logging. Native modules only.
 
 const { execFileSync } = require("node:child_process");
 
 const MANIFEST = ".claude-plugin/plugin.json";
 
-// O que o plugin instalado executa ou lê. Prefixo terminado em "/" = a pasta toda.
+// What the installed plugin executes or reads. A prefix ending in "/" means the whole folder.
 const PLUGIN_PATHS = Object.freeze([
     ".claude-plugin/",
     "hooks/",
@@ -31,18 +33,18 @@ const PLUGIN_PATHS = Object.freeze([
     // The installed plugin has no node_modules: package.json only carries dev tooling (jest).
 ]);
 
-/** Os arquivos do diff que o plugin instalado usa. */
+/** The files in the diff that the installed plugin uses. */
 function pluginChanges(files) {
     return files.filter((file) => PLUGIN_PATHS.some((p) => (p.endsWith("/") ? file.startsWith(p) : file === p)));
 }
 
-/** `x.y.z` → [x, y, z]; qualquer outra forma → null. */
+/** `x.y.z` → [x, y, z]; any other form → null. */
 function parseVersion(version) {
     const m = /^(\d+)\.(\d+)\.(\d+)$/.exec(String(version || "").trim());
     return m ? m.slice(1).map(Number) : null;
 }
 
-/** `head` é estritamente maior que `base`? Versão inválida nunca é maior. */
+/** Is `head` strictly greater than `base`? An invalid version is never greater. */
 function isNewer(head, base) {
     const h = parseVersion(head);
     const b = parseVersion(base);
@@ -54,27 +56,27 @@ function isNewer(head, base) {
 }
 
 /**
- * O veredito, sem disco nem git.
+ * The verdict, with no disk or git.
  * @param {{ files: string[], headVersion: string, baseVersion: string }} input
  * @returns {{ ok: boolean, message: string }}
  */
 function verdict({ files, headVersion, baseVersion }) {
     const touched = pluginChanges(files);
-    if (touched.length === 0) return { ok: true, message: "o PR não mexe no plugin instalado — a versão pode ficar" };
-    if (!parseVersion(headVersion)) return { ok: false, message: `a versão "${headVersion}" do ${MANIFEST} não é x.y.z` };
+    if (touched.length === 0) return { ok: true, message: "the PR does not touch the installed plugin: the version can stay" };
+    if (!parseVersion(headVersion)) return { ok: false, message: `the version "${headVersion}" in ${MANIFEST} is not x.y.z` };
     if (isNewer(headVersion, baseVersion)) return { ok: true, message: `plugin ${baseVersion} → ${headVersion}` };
     return {
         ok: false,
         message: [
-            `o PR mexe no plugin instalado: a versão do ${MANIFEST} (${headVersion}) precisa ser maior que a da base (${baseVersion}).`,
-            "Sem subir a versão, o `claude plugin update` não entrega a mudança a ninguém.",
-            "Arquivos do plugin no diff:",
+            `the PR touches the installed plugin: the ${MANIFEST} version (${headVersion}) must be greater than the base's (${baseVersion}).`,
+            "Without a version bump, `claude plugin update` delivers the change to nobody.",
+            "Plugin files in the diff:",
             ...touched.map((f) => `  - ${f}`),
         ].join("\n"),
     };
 }
 
-/** Versão do plugin.json num texto de manifesto; null se ilegível. */
+/** The plugin.json version in a manifest text; null when unreadable. */
 function versionOf(text) {
     try {
         return JSON.parse(text).version || null;
@@ -84,17 +86,17 @@ function versionOf(text) {
 }
 
 /**
- * Lê o diff e as duas versões pelo git e decide. `git` é injetável (teste).
- * @returns {number} código de saída
+ * Reads the diff and both versions through git and decides. `git` can be injected (tests).
+ * @returns {number} exit code
  */
 function run(baseRef, out = process.stdout, errOut = process.stderr, git = defaultGit) {
     if (!baseRef) {
-        errOut.write("uso: check-plugin-version.js <ref-da-base>\n");
+        errOut.write("usage: check-plugin-version.js <base-ref>\n");
         return 2;
     }
     try {
-        // `--no-renames`: um arquivo do plugin movido para fora dele aparece como removido — sem
-        // isso, o diff lista só o destino e a remoção passaria sem subir a versão.
+        // `--no-renames`: a plugin file moved out of the plugin shows up as removed. Without it, the
+        // diff lists only the destination and the removal would pass without a version bump.
         const files = git(["diff", "--name-only", "--no-renames", `${baseRef}...HEAD`]).split("\n").filter(Boolean);
         const headVersion = versionOf(git(["show", `HEAD:${MANIFEST}`]));
         const baseVersion = versionOf(git(["show", `${baseRef}:${MANIFEST}`]));
@@ -102,7 +104,7 @@ function run(baseRef, out = process.stdout, errOut = process.stderr, git = defau
         (result.ok ? out : errOut).write(`${result.ok ? "✓" : "✗"} ${result.message}\n`);
         return result.ok ? 0 : 1;
     } catch (error) {
-        errOut.write(`✗ não consegui ler o git: ${error.message}\n`);
+        errOut.write(`✗ could not read git: ${error.message}\n`);
         return 2;
     }
 }

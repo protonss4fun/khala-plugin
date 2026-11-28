@@ -1,7 +1,7 @@
 "use strict";
 
-// Testes do estado por sessão comum aos hooks (rule 05, AAA). A promessa: lembrar o que a
-// sessão já viu, por tipo, sem vazar entre sessões — e nunca quebrar um hook por causa disso.
+// Tests for the per-session state shared by the hooks (rule 05, AAA). The promise: remember what
+// the session has already seen, by kind, without leaking between sessions — and never break a hook because of it.
 
 const fs = require("fs");
 const os = require("os");
@@ -18,7 +18,7 @@ afterEach(() => {
     fs.rmSync(dir, { recursive: true, force: true });
 });
 
-describe("session-seen — marcar e consultar", () => {
+describe("session-seen — mark and query", () => {
     it("remembers a key after markSeen, in the same session and kind", () => {
         // Arrange
         const opts = { dir };
@@ -61,10 +61,10 @@ describe("session-seen — marcar e consultar", () => {
     });
 });
 
-describe("session-seen — tolerância", () => {
+describe("session-seen — tolerance", () => {
     it.each([
         ["missing", null],
-        ["corrupted", "{não é json"],
+        ["corrupted", "{not json"],
         ["not a list", JSON.stringify({ a: 1 })],
     ])("treats a %s file as nothing seen, and recovers on the next mark", (_label, content) => {
         // Arrange
@@ -98,20 +98,34 @@ describe("session-seen — tolerância", () => {
     });
 });
 
-describe("session-seen — nome do arquivo", () => {
+describe("session-seen — file name", () => {
     it("keeps the session id from escaping the directory", () => {
         const file = seen.seenPath("../../etc/passwd", "k", dir);
         expect(path.dirname(file)).toBe(dir);
         expect(path.basename(file)).toBe("khala-k-______etc_passwd.json");
     });
 
-    it("uses a fallback when the session id is missing, and the system tmp by default", () => {
+    it("uses a fallback when the session id is missing, and the private scratch directory by default", () => {
         expect(path.basename(seen.seenPath(undefined, "read-gate", dir))).toBe("khala-read-gate-nosession.json");
-        expect(path.dirname(seen.seenPath("s1", "k"))).toBe(os.tmpdir());
+        expect(path.dirname(seen.seenPath("s1", "k"))).toBe(path.join(path.dirname(process.env.KHALA_CREDENTIALS_FILE), "tmp"));
+    });
+
+    it("creates the private scratch directory as 0700 on the first write", () => {
+        // Arrange
+        const privateDir = path.dirname(seen.seenPath("s-private", "k"));
+        fs.rmSync(privateDir, { recursive: true, force: true });
+
+        // Act
+        const saved = seen.markSeen("s-private", "k", "a");
+
+        // Assert
+        expect(saved).toBe(true);
+        expect(fs.statSync(privateDir).mode & 0o777).toBe(0o700);
+        expect(seen.hasSeen("s-private", "k", "a")).toBe(true);
     });
 });
 
-describe("session-seen — contagem por chave (erro repetido)", () => {
+describe("session-seen — count per key (repeated error)", () => {
     const memory = () => {
         const store = {};
         return {

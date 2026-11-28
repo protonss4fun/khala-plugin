@@ -1,7 +1,7 @@
 "use strict";
 
-// Testes de hooks/freshness.js (rule 05, AAA): o frescor por arquivo que decide o que pode
-// ir ao modelo. `stat` é injetado — nenhum arquivo real é lido, exceto no caso do `fs` real.
+// Tests for hooks/freshness.js (rule 05, AAA): the per-file freshness that decides what may go
+// to the model. `stat` is injected — no real file is read, except in the real-`fs` case.
 
 const fs = require("node:fs");
 const os = require("node:os");
@@ -12,7 +12,7 @@ const ROOT = "/repo";
 const CREATED = "2026-10-19T12:00:00.000Z";
 const CREATED_MS = Date.parse(CREATED);
 
-/** `stat` falso a partir de um mapa caminho absoluto → mtime; ausente lança ENOENT. */
+/** A fake `stat` from an absolute path → mtime map; a missing path throws ENOENT. */
 function fakeStat(mtimes) {
     return (abs) => {
         if (!Object.prototype.hasOwnProperty.call(mtimes, abs)) {
@@ -84,7 +84,7 @@ describe("checkFreshness — fresh / stale / unverifiable", () => {
     });
 });
 
-describe("classifyFreshness — as contagens medidas", () => {
+describe("classifyFreshness — the measured counts", () => {
     it("counts each state and keeps the status of every observation", () => {
         const stat = fakeStat({ "/repo/new.js": CREATED_MS + 1, "/repo/old.js": 0 });
         const fresh = { createdAt: CREATED, files: ["old.js"] };

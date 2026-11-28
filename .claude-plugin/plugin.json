@@ -1,27 +1,42 @@
 {
   "name": "khala",
-  "description": "Khala (by P4F) — memória do time por projeto para o Claude Code, com governança multi-tenant (papéis, acesso por projeto, auditoria, chaves revogáveis). Destila as sessões em observações com os arquivos que as sustentam, busca por RAG e autentica por device-flow com /khala:login.",
-  "version": "0.5.0",
+  "description": "Khala, by P4F: team memory for Claude Code. Distills each session into short observations tied to the files behind them and brings that context back in your team's next sessions through semantic search. Multi-tenant governance (roles, per-project access, audit, revocable keys) and device-flow sign-in with /khala:login.",
+  "version": "0.6.0",
   "types": "./types/index.d.ts",
   "icon": "./.claude-plugin/khala-icon.png",
   "author": {
-    "name": "P4F Backend Engineering"
+    "name": "protonss4fun",
+    "url": "https://github.com/protonss4fun"
   },
+  "keywords": [
+    "memory",
+    "team-memory",
+    "rag",
+    "context",
+    "knowledge",
+    "knowledge-base",
+    "semantic-search",
+    "observations",
+    "team",
+    "mcp",
+    "hooks",
+    "productivity"
+  ],
   "homepage": "https://github.com/protonss4fun/khala-plugin",
   "repository": "https://github.com/protonss4fun/khala-plugin",
   "license": "MIT",
   "userConfig": {
     "api_key": {
       "type": "string",
-      "title": "API key do Khala",
-      "description": "A api-key do seu tenant. Guardada no armazenamento seguro do Claude Code. Vazia: vale KHALA_API_KEY do ambiente ou ~/.khala/credentials, que o /khala:login escreve.",
+      "title": "Khala API key",
+      "description": "Your organization's API key, kept in Claude Code's secure storage. Leave empty to use KHALA_API_KEY from the environment or ~/.khala/credentials, which /khala:login writes.",
       "sensitive": true,
       "default": ""
     },
     "url": {
       "type": "string",
-      "title": "URL do Khala",
-      "description": "Base da API para a chave desta opção. Vazia: o padrão (produção).",
+      "title": "Khala URL",
+      "description": "API base URL for the key in this option. Leave empty for the default (production).",
       "default": ""
     }
   },

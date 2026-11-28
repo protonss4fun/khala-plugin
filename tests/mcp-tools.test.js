@@ -1,19 +1,26 @@
 "use strict";
 
-// Testes das tools MCP de gestão (rule 05, AAA). Cobre o gate admin-only (sem
-// api-key, api-key de MEMBER, api-key admin) e cada tool (list_observations,
-// memory_cost, dev_status, list_projects) com fetch mockado — nunca aceita
-// negócio de MEMBER, nunca vaza a api-key no resultado de erro.
+// Tests of the MCP tools (rule 05, AAA). They cover the admin-only gate (no api-key, a MEMBER
+// api-key, an admin api-key), each tool (list_observations, memory_cost, dev_status,
+// list_projects, search_memory, get_context) with a mocked fetch, and the Portuguese error text.
+// A MEMBER key never gets management data, and the api-key never leaks into an error result.
 
 jest.mock("../mcp/client", () => ({
     getConfig: jest.fn(),
+    getConfigFrom: jest.requireActual("../mcp/client").getConfigFrom,
+    resolvedEnv: (env) => ({ ...env }),
     getJson: jest.fn(),
     postJson: jest.fn(),
     unwrapObject: jest.requireActual("../mcp/client").unwrapObject,
     unwrapCollection: jest.requireActual("../mcp/client").unwrapCollection,
 }));
 
-const { getConfig, getJson, postJson } = require("../mcp/client");
+const { getConfig, getConfigFrom, getJson, postJson } = require("../mcp/client");
+
+/** The real resolution of `env`, with a fixed local server and key (never production). */
+function useLocalConfig() {
+    getConfig.mockImplementation((env) => ({ ...getConfigFrom(env), url: "http://localhost:5001", apiKey: "p4f_live_x" }));
+}
 const { createTools, NO_API_KEY_MESSAGE, NOT_ADMIN_MESSAGE } = require("../mcp/tools");
 
 const ADMIN_ME = { userId: "u1", role: "TENANT_ADMIN", tenantId: "aurora" };
@@ -26,9 +33,9 @@ beforeEach(() => {
     postJson.mockReset();
 });
 
-/** Helper: monta as tools e resolve o /me com um papel dado para as próximas chamadas. */
+/** Helper: builds the tools and resolves /me with a given role for the next calls. */
 function toolsWithMe(me) {
-    getConfig.mockReturnValue({ url: "http://localhost:5001", apiKey: "p4f_live_x" });
+    useLocalConfig();
     getJson.mockImplementation(async ({ path }) => {
         if (path === "/me") return me;
         return { data: [], pagination: { limit: 25, count: 0 } };
@@ -83,7 +90,7 @@ describe("admin gate (requireAdmin)", () => {
     it("never echoes the api-key in an error result", async () => {
         // Arrange
         getConfig.mockReturnValue({ url: "http://localhost:5001", apiKey: "p4f_live_super_secret" });
-        getJson.mockRejectedValue(new Error("Falha ao chamar /me (HTTP 401)."));
+        getJson.mockRejectedValue(new Error("Call to /me failed (HTTP 401)."));
         const tools = createTools();
 
         // Act
@@ -114,8 +121,8 @@ describe("list_observations", () => {
     });
 
     it("pins the observation list to KHALA_PROJECT under KHALA_PROJECT_STRICT=1", async () => {
-        // Arrange — sem isso, o admin do braço do benchmark listaria as observações REAIS
-        getConfig.mockReturnValue({ url: "http://localhost:5001", apiKey: "p4f_live_x" });
+        // Arrange: without this, the benchmark arm's admin would list the REAL observations
+        useLocalConfig();
         const seen = [];
         getJson.mockImplementation(async ({ path, query }) => {
             if (path === "/me") return ADMIN_ME;
@@ -169,7 +176,7 @@ describe("memory_cost", () => {
     });
 
     it("returns the current backend payload (measured facts only) without any tokensSaved", async () => {
-        // Arrange — a API atual não traz estimativa nenhuma na resposta.
+        // Arrange: the current API carries no estimate in the response.
         const tools = toolsWithMe(ADMIN_ME);
         const payload = {
             data: [{ key: "context", events: 10, contextTokens: 8000, avgLatencyMs: 12 }],
@@ -187,7 +194,7 @@ describe("memory_cost", () => {
     });
 
     it("drops a tokensSaved sent by a backend older than #42, from every row and from the totals", async () => {
-        // Arrange — backend antigo ainda manda a estimativa; a tool não pode repassá-la.
+        // Arrange: an old backend still sends the estimate; the tool must not pass it on.
         const tools = toolsWithMe(ADMIN_ME);
         getJson.mockImplementation(async ({ path }) => {
             if (path === "/me") return ADMIN_ME;
@@ -320,13 +327,13 @@ describe("dev_status", () => {
     });
 });
 
-// As tools de CONSULTA são o produto para o dev comum: puxar o que o time já sabe. Elas
-// NÃO passam pelo gate de papel — quem tem api-key válida é membro do tenant, e o backend
-// aplica escopo por tenant e ACL por projeto.
-describe("tools de consulta — search_memory / get_context", () => {
-    /** Tools com api-key válida, sem estipular papel (as de consulta não consultam /me). */
+// The QUERY tools are the product for the ordinary developer: pull what the team already knows.
+// They do NOT go through the role gate: whoever has a valid api-key is a member of the tenant, and
+// the backend applies tenant scoping and the per-project ACL.
+describe("query tools: search_memory / get_context", () => {
+    /** Tools with a valid api-key and no role stipulated (the query tools never call /me). */
     function openTools() {
-        getConfig.mockReturnValue({ url: "http://localhost:5001", apiKey: "p4f_live_x" });
+        useLocalConfig();
         return createTools({ env: {}, fetchImpl: jest.fn() });
     }
 
@@ -337,7 +344,7 @@ describe("tools de consulta — search_memory / get_context", () => {
         // Act
         const result = await openTools().search_memory({ query: "rate limit por IP", projectId: "khala" });
 
-        // Assert — nenhuma chamada a /me: consultar a memória do time não é privilégio
+        // Assert: no call to /me, since querying the team's memory is not a privilege
         expect(result.isError).toBeUndefined();
         expect(result.content[0].text).toContain("hop da direita");
         expect(getJson).not.toHaveBeenCalled();
@@ -382,14 +389,14 @@ describe("tools de consulta — search_memory / get_context", () => {
     });
 
     it("scopes a search without projectId to KHALA_PROJECT, like the hooks do", async () => {
-        // Arrange — sem o escopo, o MCP buscava no tenant inteiro enquanto os hooks olhavam o projeto
-        getConfig.mockReturnValue({ url: "http://localhost:5001", apiKey: "p4f_live_x" });
+        // Arrange: without the scope, the MCP server searched the whole tenant while the hooks looked at the project
+        useLocalConfig();
         postJson.mockResolvedValue({ data: [] });
         const tools = createTools({ env: { KHALA_PROJECT: "bench-x" }, fetchImpl: jest.fn() });
 
         // Act
-        await tools.search_memory({ query: "retenção" });
-        await tools.get_context({ query: "retenção" });
+        await tools.search_memory({ query: "retention" });
+        await tools.get_context({ query: "retention" });
 
         // Assert
         expect(postJson.mock.calls[0][0].body.projectId).toBe("bench-x");
@@ -398,7 +405,7 @@ describe("tools de consulta — search_memory / get_context", () => {
 
     it("lets an explicit projectId win over KHALA_PROJECT when not strict", async () => {
         // Arrange
-        getConfig.mockReturnValue({ url: "http://localhost:5001", apiKey: "p4f_live_x" });
+        useLocalConfig();
         postJson.mockResolvedValue({ data: [] });
         const tools = createTools({ env: { KHALA_PROJECT: "bench-x" }, fetchImpl: jest.fn() });
 
@@ -411,7 +418,7 @@ describe("tools de consulta — search_memory / get_context", () => {
 
     it("pins every query to KHALA_PROJECT under KHALA_PROJECT_STRICT=1 (the bench arm cannot reach real memory)", async () => {
         // Arrange
-        getConfig.mockReturnValue({ url: "http://localhost:5001", apiKey: "p4f_live_x" });
+        useLocalConfig();
         postJson.mockResolvedValue({ data: [] });
         const env = { KHALA_PROJECT: "bench-x", KHALA_PROJECT_STRICT: "1" };
         const tools = createTools({ env, fetchImpl: jest.fn() });
@@ -437,7 +444,7 @@ describe("tools de consulta — search_memory / get_context", () => {
 
     it("surfaces a backend failure as a clean MCP error (never a raw stack)", async () => {
         // Arrange
-        postJson.mockRejectedValue(new Error("Falha ao chamar /knowledge/search (HTTP 503)."));
+        postJson.mockRejectedValue(new Error("Call to /knowledge/search failed (HTTP 503)."));
 
         // Act
         const result = await openTools().search_memory({ query: "x" });
@@ -445,5 +452,68 @@ describe("tools de consulta — search_memory / get_context", () => {
         // Assert
         expect(result.isError).toBe(true);
         expect(result.content[0].text).toContain("HTTP 503");
+    });
+});
+
+describe("error text in the person's language", () => {
+    const PT = { KHALA_LANG: "pt-BR" };
+
+    it("answers the missing key in Portuguese for the management and the query tools", async () => {
+        // Arrange
+        getConfig.mockReturnValue({ url: "http://localhost:5001", apiKey: null });
+        const tools = createTools({ env: PT });
+
+        // Act
+        const management = await tools.list_projects();
+        const query = await tools.search_memory({ query: "x" });
+
+        // Assert
+        expect(management.content[0].text).toContain("KHALA_API_KEY não configurada. Rode /khala:login primeiro.");
+        expect(query.content[0].text).toContain("KHALA_API_KEY não configurada");
+    });
+
+    it("answers the role and plan gates in Portuguese", async () => {
+        // Arrange
+        useLocalConfig();
+        getJson.mockResolvedValueOnce(MEMBER_ME);
+        getJson.mockResolvedValueOnce({ ...ADMIN_ME, plan: { name: "Free", features: { mcpAdmin: false } } });
+        const tools = createTools({ env: PT, fetchImpl: jest.fn() });
+
+        // Act
+        const member = await tools.list_projects();
+        const free = await tools.list_projects();
+
+        // Assert
+        expect(member.content[0].text).toContain("exclusivas para admins");
+        expect(free.content[0].text).toContain("plano Pro ou superior (sua organização está no Free)");
+    });
+
+    it("answers a missing query and a request failure in Portuguese", async () => {
+        // Arrange
+        useLocalConfig();
+        const { KhalaRequestError } = jest.requireActual("../mcp/client");
+        postJson.mockRejectedValueOnce(new KhalaRequestError("httpError", { route: "/knowledge/search", status: 503 }));
+        const tools = createTools({ env: PT, fetchImpl: jest.fn() });
+
+        // Act
+        const empty = await tools.search_memory({ query: " " });
+        const failed = await tools.search_memory({ query: "x" });
+
+        // Assert
+        expect(empty.content[0].text).toContain("Informe `query`");
+        expect(failed.content[0].text).toContain("Falha ao chamar /knowledge/search (HTTP 503).");
+    });
+
+    it("keeps an unclassified error message as is", async () => {
+        // Arrange
+        useLocalConfig();
+        postJson.mockRejectedValueOnce(new Error("boom"));
+        const tools = createTools({ env: PT, fetchImpl: jest.fn() });
+
+        // Act
+        const result = await tools.search_memory({ query: "x" });
+
+        // Assert
+        expect(result.content[0].text).toBe("✗ boom");
     });
 });

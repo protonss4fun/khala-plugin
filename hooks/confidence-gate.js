@@ -1,39 +1,40 @@
 "use strict";
 
-// GATE DE CONFIANÇA "sharp / split" — a mesma régua de score do kNN para todo hook que injeta
-// memória no turno (`memory-answer.js`, `error-recall.js`).
+// "SHARP / SPLIT" CONFIDENCE GATE — the same kNN score ruler for every hook that injects memory
+// into the turn (`memory-answer.js`, `error-recall.js`).
 //
-//   score ≥ sharp          → injeta a resposta (o fato, a correção);
-//   split ≤ score < sharp  → injeta só o aviso: há memória possivelmente relacionada, consulte o MCP;
-//   score < split          → silêncio.
+//   score ≥ sharp          → injects the answer (the fact, the fix);
+//   split ≤ score < sharp  → injects only the hint: there is possibly related memory, consult the MCP;
+//   score < split          → silence.
 //
-// O aviso não afirma nada: quem decide buscar é o modelo, pelo MCP. É o meio-termo entre empurrar
-// um fato duvidoso para o contexto e calar sobre algo que talvez importe.
+// The hint asserts nothing: it is the model that decides to search, through the MCP. It is the
+// middle ground between pushing a doubtful fact into the context and staying quiet about
+// something that may matter.
 //
-// Calibração (2026-11-03, busca kNN no projeto do benchmark, sem LLM):
-// perguntas sem relação e o controle ficaram em 0,645–0,701; resultados do benchmark SEM o fato
-// chegaram a 0,750; os COM o fato, 0,717–0,820. Daí sharp 0,78 (acima de todo resultado sem o
-// fato) e split 0,71 (logo acima do maior "sem relação"). Amostra pequena: ponto de partida.
+// Calibration (2026-11-03, kNN search in the benchmark project, no LLM):
+// unrelated questions and the control scored 0.645–0.701; benchmark results WITHOUT the fact
+// reached 0.750; those WITH the fact, 0.717–0.820. Hence sharp 0.78 (above every result without
+// the fact) and split 0.71 (just above the highest "unrelated"). Small sample: a starting point.
 //
-// Só módulos nativos (o diretório hooks/ não tem node_modules).
+// Native modules only (the hooks/ directory has no node_modules).
 
 const SPLIT_HINT = [
-    "Khala: há memória do time possivelmente relacionada a isto, mas sem confiança para afirmar.",
-    "Consulte o MCP do Khala (search_memory) antes de explorar o código do zero.",
+    "Khala: there is team memory possibly related to this, but not enough confidence to assert it.",
+    "Consult the Khala MCP (search_memory) before exploring the code from scratch.",
 ].join("\n");
 
-/** Um limiar válido do ambiente (0 < v ≤ 1), ou undefined. */
+/** A valid threshold from the environment (0 < v ≤ 1), or undefined. */
 function thresholdFrom(value) {
     const v = Number.parseFloat(value);
     return Number.isFinite(v) && v > 0 && v <= 1 ? v : undefined;
 }
 
 /**
- * Os limiares do hook, lidos do ambiente: `<PREFIXO>_SHARP` (ou o nome antigo
- * `<PREFIXO>_MIN_SCORE`) e `<PREFIXO>_SPLIT`. O split nunca passa do sharp — com os dois
- * iguais, a faixa split fica fechada.
+ * The hook's thresholds, read from the environment: `<PREFIX>_SHARP` (or the old name
+ * `<PREFIX>_MIN_SCORE`) and `<PREFIX>_SPLIT`. The split never exceeds the sharp — with the two
+ * equal, the split band is closed.
  * @param {object} env
- * @param {string} prefix - ex.: "KHALA_MEMORY_ANSWER"
+ * @param {string} prefix - e.g. "KHALA_MEMORY_ANSWER"
  * @param {{ sharp: number, split: number }} defaults
  * @returns {{ sharp: number, split: number }}
  */
@@ -44,7 +45,7 @@ function readThresholds(env, prefix, defaults) {
 }
 
 /**
- * Em que faixa o score cai.
+ * Which band the score falls in.
  * @param {unknown} score
  * @param {{ sharp: number, split: number }} thresholds
  * @returns {"sharp"|"split"|"silent"}

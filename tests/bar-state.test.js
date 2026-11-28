@@ -1,8 +1,8 @@
 "use strict";
 
-// Testes do estado da barra por sessão (rule 05, AAA). A promessa: os hooks de comando deixam
-// para a barra o projeto, o que a memória entregou no último pedido e o que o portão de leitura
-// poupou — sem vazar entre sessões, sem guardar segredo e sem nunca quebrar um hook.
+// Tests for the per-session bar state (rule 05, AAA). The promise: the command hooks leave for the
+// bar the project, what the memory delivered on the last request and what the read gate saved —
+// without leaking between sessions, storing a secret or ever breaking a hook.
 
 const fs = require("fs");
 const os = require("os");
@@ -19,7 +19,7 @@ afterEach(() => {
     fs.rmSync(dir, { recursive: true, force: true });
 });
 
-describe("bar-state — gravar e ler", () => {
+describe("bar-state — write and read", () => {
     it("starts empty for a session nobody wrote", () => {
         // Arrange / Act
         const state = bar.load("s1", { dir });
@@ -70,7 +70,7 @@ describe("bar-state — gravar e ler", () => {
     });
 });
 
-describe("bar-state — entrada ruim não quebra nada", () => {
+describe("bar-state — bad input breaks nothing", () => {
     it("ignores an unknown memory kind and a negative or non-numeric saving", () => {
         bar.recordMemory("s1", { projectId: "khala", kind: "segredo" }, { dir });
         bar.recordSaved("s1", { projectId: "khala", tokens: -5 }, { dir });
@@ -81,7 +81,7 @@ describe("bar-state — entrada ruim não quebra nada", () => {
 
     it("treats a corrupted file as empty and recovers on the next write", () => {
         // Arrange
-        fs.writeFileSync(bar.statePath("s1", dir), "{nao é json");
+        fs.writeFileSync(bar.statePath("s1", dir), "{not json");
 
         // Act
         const before = bar.load("s1", { dir });
@@ -113,7 +113,7 @@ describe("bar-state — entrada ruim não quebra nada", () => {
     });
 });
 
-describe("bar-state — limpeza", () => {
+describe("bar-state — cleanup", () => {
     it("removes session files older than a week, and keeps the recent ones", () => {
         // Arrange
         const now = Date.parse("2026-11-12T12:00:00Z");

@@ -1,7 +1,7 @@
 ---
-description: Khala — diagnóstico da barra da sessão e da credencial. Use /khala debug.
+description: Khala diagnostics for the session bar and the credential. Run /khala debug.
 argument-hint: debug
 ---
 
-O módulo do Khala responde este comando sozinho; este texto só é lido quando o módulo não carregou.
-Diga ao usuário, numa frase curta, que o módulo do Khala ainda não carregou e que reiniciar o Claude Code (ou rodar /reload-plugins) o carrega. Não faça mais nada.
+The Khala module answers this command by itself; you only read this text when the module did not load.
+Tell the user, in one short sentence and in the language they use, that the Khala module has not loaded yet and that restarting Claude Code (or running /reload-plugins) loads it. Do nothing else.

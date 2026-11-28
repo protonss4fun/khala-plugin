@@ -1,19 +1,19 @@
 "use strict";
 
-// Testes do CLI scripts/device-login.js (rule 05, AAA). Cobre o device-flow feliz
-// (code → pending → approved, grava a credencial da máquina), e as saídas de erro (denied, expired,
-// timeout, HTTP != 2xx). Mocka fetch/fs/sleep — nunca toca rede ou disco reais.
+// Tests of the scripts/device-login.js CLI (rule 05, AAA). They cover the happy device flow
+// (code → pending → approved, writes the machine credential), the error exits (denied, expired,
+// timeout, non-2xx HTTP) and the Portuguese output. They mock fetch/fs/sleep: no real network or disk.
 
 const path = require("node:path");
 const deviceLogin = require("../scripts/device-login");
 
-/** Cria um sink de stdout/stderr que acumula as linhas escritas (pra assert). */
+/** A stdout/stderr sink that accumulates the lines written (for assertions). */
 function createSink() {
     const lines = [];
     return { write: (s) => lines.push(s), text: () => lines.join("") };
 }
 
-/** Fake filesystem em memória — o que `machine-credentials.writeCredentials` usa. */
+/** In-memory fake filesystem: what `machine-credentials.writeCredentials` uses. */
 function createFakeFs(initialFiles = {}) {
     const files = { ...initialFiles };
     return {
@@ -43,8 +43,8 @@ describe("device-login — maskToken", () => {
         expect(deviceLogin.maskToken("p4f_live_abc123XYZ")).toBe("p4f_live_…");
     });
 
-    it("falls back to the first 8 chars for a token without a recognizable prefix", () => {
-        expect(deviceLogin.maskToken("abcdefghijklmnop")).toBe("abcdefgh…");
+    it("shows only an ellipsis for a token without a recognizable prefix", () => {
+        expect(deviceLogin.maskToken("abcdefghijklmnop")).toBe("…");
     });
 
     it("returns empty string for an empty/undefined token", () => {
@@ -76,7 +76,7 @@ describe("device-login — run() (device-flow completo)", () => {
         return { ok, status, json: async () => body };
     }
 
-    it("happy path: code → pending → approved, grava a credencial da máquina e sai 0", async () => {
+    it("happy path: code → pending → approved, writes the machine credential and exits 0", async () => {
         // Arrange
         const fetchImpl = jest
             .fn()
@@ -91,9 +91,9 @@ describe("device-login — run() (device-flow completo)", () => {
                     interval: 5,
                 })
             )
-            // POST /device/token (1ª tentativa) → pending
+            // POST /device/token (1st attempt) → pending
             .mockResolvedValueOnce(jsonResponse({ status: "pending" }))
-            // POST /device/token (2ª tentativa) → approved
+            // POST /device/token (2nd attempt) → approved
             .mockResolvedValueOnce(
                 jsonResponse({
                     status: "approved",
@@ -122,19 +122,20 @@ describe("device-login — run() (device-flow completo)", () => {
         expect(fetchImpl).toHaveBeenCalledTimes(3);
         expect(fetchImpl.mock.calls[0][0]).toBe(`${BASE_URL}/device/code`);
         expect(fetchImpl.mock.calls[1][0]).toBe(`${BASE_URL}/device/token`);
-        expect(sleepImpl).toHaveBeenCalledTimes(2); // polling antes de cada tentativa
+        expect(sleepImpl).toHaveBeenCalledTimes(2); // polling before each attempt
 
-        // Mostra o link + o código em destaque, copiáveis.
-        expect(out.text()).toContain("Abra: http://localhost:5000/device?code=WXYZ-1234   (código: WXYZ-1234)");
-        // Confirma sucesso sem nunca imprimir o token completo.
-        expect(out.text()).toContain("✓ Autenticado: ana@example.com — org Acme");
-        expect(out.text()).toContain("vale para todo projeto desta máquina");
+        // Shows the link and the code prominently, copyable.
+        expect(out.text()).toContain("Open: http://localhost:5000/device?code=WXYZ-1234   (code: WXYZ-1234)");
+        // Confirms success without ever printing the full token.
+        expect(out.text()).toContain("✓ Signed in: ana@example.com (org Acme)");
+        expect(out.text()).toContain("It covers every project on this machine");
         expect(out.text()).toContain(CREDS);
         expect(out.text()).not.toContain("p4f_live_secreta123");
         expect(errOut.text()).toBe("");
 
-        // Grava a api-key (+ url) na credencial da MÁQUINA — nada no .env do projeto. A api-key
-        // resolve o tenant sozinha — não gravamos KHALA_TENANT (mesmo o backend devolvendo tenantId).
+        // Writes the api-key (+ url) to the MACHINE credential, nothing in the project's .env. The
+        // api-key resolves the tenant on its own, so KHALA_TENANT is not written (even though the
+        // backend returns tenantId).
         expect(Object.keys(fakeFs.files)).toEqual([CREDS]);
         expect(fakeFs.files[CREDS]).toBe(
             "KHALA_API_KEY=p4f_live_secreta123\nKHALA_URL=http://localhost:5001\n"
@@ -163,9 +164,9 @@ describe("device-login — run() (device-flow completo)", () => {
 
         // Assert
         expect(exitCode).toBe(0);
-        expect(out.text()).toContain("tem KHALA_API_KEY própria, que vence a credencial da máquina neste projeto");
+        expect(out.text()).toContain("has its own KHALA_API_KEY, which wins over the machine credential in this project");
         expect(out.text()).not.toContain("p4f_live_velho");
-        expect(fakeFs.files[path.join("/project", ".env")]).toBe("KHALA_API_KEY=p4f_live_velho\n"); // não mexe no .env
+        expect(fakeFs.files[path.join("/project", ".env")]).toBe("KHALA_API_KEY=p4f_live_velho\n"); // leaves the .env alone
     });
 
     it("says nothing about the project .env without the KHALA_PROJECT_ENV opt-in", async () => {
@@ -188,11 +189,11 @@ describe("device-login — run() (device-flow completo)", () => {
             sleepImpl: jest.fn().mockResolvedValue(undefined),
         });
 
-        // Assert — sem opt-in o .env do projeto não é lido pelos hooks, logo não vence nada
+        // Assert: without the opt-in the hooks do not read the project .env, so it wins nothing
         expect(exitCode).toBe(0);
-        expect(out.text()).not.toContain("KHALA_API_KEY própria");
-        // Fora do padrão, o servidor aparece antes do link
-        expect(out.text()).toContain(`Servidor: ${BASE_URL}`);
+        expect(out.text()).not.toContain("has its own KHALA_API_KEY");
+        // Off the default, the server is shown before the link
+        expect(out.text()).toContain(`Server: ${BASE_URL}`);
     });
 
     it("does not print the server when it is the default", async () => {
@@ -215,7 +216,7 @@ describe("device-login — run() (device-flow completo)", () => {
         });
 
         // Assert
-        expect(out.text()).not.toContain("Servidor:");
+        expect(out.text()).not.toContain("Server:");
     });
 
     it("says nothing about the project when its .env has no key", () => {
@@ -224,7 +225,7 @@ describe("device-login — run() (device-flow completo)", () => {
         expect(deviceLogin.projectEnvHasKey("/project", createFakeFs())).toBe(false);
     });
 
-    it("denied: para o polling, não grava nada e sai != 0", async () => {
+    it("denied: stops polling, writes nothing and exits non-zero", async () => {
         // Arrange
         const fetchImpl = jest
             .fn()
@@ -252,11 +253,11 @@ describe("device-login — run() (device-flow completo)", () => {
 
         // Assert
         expect(exitCode).toBe(1);
-        expect(errOut.text()).toContain("Login negado");
+        expect(errOut.text()).toContain("Login denied");
         expect(fakeFs.files[CREDS]).toBeUndefined();
     });
 
-    it("expired: erro claro e sai != 0", async () => {
+    it("expired: a clear error and a non-zero exit", async () => {
         // Arrange
         const fetchImpl = jest
             .fn()
@@ -282,24 +283,24 @@ describe("device-login — run() (device-flow completo)", () => {
 
         // Assert
         expect(exitCode).toBe(1);
-        expect(errOut.text()).toContain("Código expirado");
+        expect(errOut.text()).toContain("Code expired");
     });
 
-    it("timeout: estoura expiresIn sem aprovação e sai != 0", async () => {
-        // Arrange — relógio fake que já nasce vencido a partir da 2ª leitura.
+    it("timeout: expiresIn runs out without approval and exits non-zero", async () => {
+        // Arrange: a fake clock that is already expired from the 2nd reading on.
         const fetchImpl = jest.fn().mockResolvedValueOnce(
             jsonResponse({
                 deviceCode: "dc-4",
                 userCode: "CCCC-2222",
                 verificationUriComplete: "http://localhost:5000/device?code=CCCC-2222",
-                expiresIn: 1, // 1s — expira quase imediatamente
+                expiresIn: 1, // 1s: expires almost at once
                 interval: 5,
             })
         );
         let calls = 0;
         const now = () => {
             calls += 1;
-            // 1ª chamada (cálculo do deadline) em t=0; a 2ª (checagem do loop) já em t=2s.
+            // 1st call (deadline computation) at t=0; the 2nd (loop check) already at t=2s.
             return calls === 1 ? 0 : 2000;
         };
         const errOut = createSink();
@@ -320,12 +321,12 @@ describe("device-login — run() (device-flow completo)", () => {
 
         // Assert
         expect(exitCode).toBe(1);
-        expect(errOut.text()).toContain("Tempo esgotado");
-        // Só o /device/code foi chamado — o timeout bateu antes do 1º poll.
+        expect(errOut.text()).toContain("Timed out");
+        // Only /device/code was called: the timeout hit before the 1st poll.
         expect(fetchImpl).toHaveBeenCalledTimes(1);
     });
 
-    it("backend fora do ar (HTTP != 2xx) em /device/code: erro claro e sai != 0", async () => {
+    it("backend down (non-2xx HTTP) on /device/code: a clear error and a non-zero exit", async () => {
         // Arrange
         const fetchImpl = jest.fn().mockResolvedValueOnce(jsonResponse({}, false, 503));
         const errOut = createSink();
@@ -352,5 +353,159 @@ describe("device-login — run() (device-flow completo)", () => {
 
         // Assert
         expect(fetchImpl.mock.calls[0][0]).toBe("https://console.khala.p4f.app/api/device/code");
+    });
+});
+
+describe("device-login — Portuguese output (KHALA_LANG=pt-BR)", () => {
+    const jsonResponse = (body, ok = true, status = 200) => ({ ok, status, json: async () => body });
+    const codeBody = {
+        deviceCode: "dc-pt",
+        userCode: "PPPP-0001",
+        verificationUriComplete: "http://localhost:5000/device?code=PPPP-0001",
+        expiresIn: 600,
+        interval: 5,
+    };
+    const env = { KHALA_URL: "http://localhost:5001", KHALA_LANG: "pt-BR" };
+
+    it("prints the prompts, the success lines and the path in Portuguese", async () => {
+        // Arrange
+        const fetchImpl = jest
+            .fn()
+            .mockResolvedValueOnce(jsonResponse(codeBody))
+            .mockResolvedValueOnce(jsonResponse({ status: "approved", apiKey: "p4f_live_pt", tenantName: "Acme", userEmail: "ana@example.com" }));
+        const out = createSink();
+
+        // Act
+        const exitCode = await deviceLogin.run(env, out, createSink(), {
+            fetchImpl,
+            fsImpl: createFakeFs(),
+            credentialsFile: "/home/.khala/credentials",
+            sleepImpl: jest.fn().mockResolvedValue(undefined),
+        });
+
+        // Assert
+        expect(exitCode).toBe(0);
+        expect(out.text()).toContain("Solicitando código de acesso ao Khala...");
+        expect(out.text()).toContain("Abra: http://localhost:5000/device?code=PPPP-0001   (código: PPPP-0001)");
+        expect(out.text()).toContain("Autenticado: ana@example.com (org Acme)");
+        expect(out.text()).toContain("Vale para todo projeto desta máquina");
+        expect(out.text()).not.toContain("p4f_live_pt");
+    });
+
+    it("speaks Portuguese when KHALA_LANG sits in the machine credential file", async () => {
+        // Arrange
+        const dir = require("fs").mkdtempSync(require("path").join(require("os").tmpdir(), "khala-login-lang-"));
+        const credentials = require("path").join(dir, "credentials");
+        require("fs").writeFileSync(credentials, "KHALA_LANG=pt-BR\n");
+        const fetchImpl = jest.fn().mockResolvedValueOnce(jsonResponse({}, false, 503));
+        const err = createSink();
+
+        // Act
+        await deviceLogin.run({ KHALA_URL: "http://localhost:5001", KHALA_CREDENTIALS_FILE: credentials }, createSink(), err, {
+            fetchImpl,
+            fsImpl: createFakeFs(),
+            credentialsFile: "/home/.khala/credentials",
+            sleepImpl: jest.fn().mockResolvedValue(undefined),
+        });
+
+        // Assert
+        expect(err.text()).toMatch(/[ãçõ]|Falha|falhou/);
+        require("fs").rmSync(dir, { recursive: true, force: true });
+    });
+
+    it("prints the denial and the HTTP failure in Portuguese", async () => {
+        // Arrange
+        const denied = jest.fn().mockResolvedValueOnce(jsonResponse(codeBody)).mockResolvedValueOnce(jsonResponse({ status: "denied" }));
+        const down = jest.fn().mockResolvedValueOnce(jsonResponse({}, false, 503));
+        const deniedErr = createSink();
+        const downErr = createSink();
+        const deps = { fsImpl: createFakeFs(), credentialsFile: "/c", sleepImpl: jest.fn().mockResolvedValue(undefined) };
+
+        // Act
+        await deviceLogin.run(env, createSink(), deniedErr, { ...deps, fetchImpl: denied });
+        await deviceLogin.run(env, createSink(), downErr, { ...deps, fetchImpl: down });
+
+        // Assert
+        expect(deniedErr.text()).toContain("Login negado");
+        expect(downErr.text()).toContain("Falha ao solicitar o código de acesso (HTTP 503)");
+    });
+
+    it("warns about the project .env key in Portuguese", async () => {
+        // Arrange
+        const fetchImpl = jest
+            .fn()
+            .mockResolvedValueOnce(jsonResponse(codeBody))
+            .mockResolvedValueOnce(jsonResponse({ status: "approved", apiKey: "p4f_live_pt", tenantName: "T", userEmail: "u@x" }));
+        const out = createSink();
+
+        // Act
+        await deviceLogin.run({ ...env, KHALA_PROJECT_ENV: "1" }, out, createSink(), {
+            fetchImpl,
+            fsImpl: createFakeFs({ "/project/.env": "KHALA_API_KEY=p4f_live_old\n" }),
+            credentialsFile: "/c",
+            cwd: "/project",
+            sleepImpl: jest.fn().mockResolvedValue(undefined),
+        });
+
+        // Assert
+        expect(out.text()).toContain("tem KHALA_API_KEY própria");
+    });
+});
+
+describe("device-login — background login output", () => {
+    const fs = require("node:fs");
+    const os = require("node:os");
+    let home;
+    let env;
+
+    beforeEach(() => {
+        home = fs.mkdtempSync(path.join(os.tmpdir(), "khala-login-test-"));
+        env = { KHALA_CREDENTIALS_FILE: path.join(home, ".khala", "credentials") };
+    });
+
+    afterEach(() => fs.rmSync(home, { recursive: true, force: true }));
+
+    it("starts the login detached and writes to a private 0600 file under ~/.khala/tmp", () => {
+        // Arrange
+        const child = { unref: jest.fn() };
+        const spawnImpl = jest.fn(() => child);
+
+        // Act
+        const file = deviceLogin.startBackground({ env, spawnImpl, script: "/x/device-login.js" });
+
+        // Assert
+        expect(file.startsWith(path.join(home, ".khala", "tmp", "login-"))).toBe(true);
+        expect(fs.statSync(file).mode & 0o777).toBe(0o600);
+        expect(fs.statSync(path.dirname(file)).mode & 0o777).toBe(0o700);
+        expect(spawnImpl).toHaveBeenCalledWith(process.execPath, ["/x/device-login.js"], expect.objectContaining({ detached: true }));
+        expect(child.unref).toHaveBeenCalled();
+    });
+
+    it("prints the output of a login file it created", () => {
+        // Arrange
+        const file = deviceLogin.startBackground({ env, spawnImpl: () => ({ unref() {} }) });
+        fs.writeFileSync(file, "Open: https://example/device\n");
+        const out = { write: jest.fn() };
+
+        // Act
+        const code = deviceLogin.showOutput(file, { env, out });
+
+        // Assert
+        expect(code).toBe(0);
+        expect(out.write).toHaveBeenCalledWith("Open: https://example/device\n");
+    });
+
+    it("refuses to read any file outside ~/.khala/tmp", () => {
+        // Arrange
+        const out = { write: jest.fn() };
+
+        // Act
+        const code = deviceLogin.showOutput("/etc/passwd", { env, out });
+        const traversal = deviceLogin.showOutput(path.join(home, ".khala", "tmp", "..", "credentials"), { env, out });
+
+        // Assert
+        expect(code).toBe(2);
+        expect(traversal).toBe(2);
+        expect(out.write).not.toHaveBeenCalledWith(expect.stringContaining("root"));
     });
 });

@@ -1,65 +1,74 @@
 #!/usr/bin/env node
 "use strict";
-// A MEMÓRIA RESPONDE ANTES DA EXPLORAÇÃO (UserPromptSubmit).
+// MEMORY ANSWERS BEFORE EXPLORATION (UserPromptSubmit).
 //
-// O custo de uma sessão é voltas × contexto: cada volta de ferramenta reenvia 50–70 mil tokens
-// (medido em 16/10/2026). Quando o time já VERIFICOU a resposta, o agente não precisa refazer o
-// `grep → cat → sed` para chegar nela — basta conferir o arquivo que o fato aponta.
+// A session's cost is turns × context: every tool turn resends 50–70 thousand tokens (measured
+// 2026-10-16). When the team has already VERIFIED the answer, the agent does not need to redo the
+// `grep → cat → sed` to reach it — it only has to check the file the fact points to.
 //
-// O que separa isto do "contexto por mensagem" que o claude-mem evita (ruído a cada pedido):
-//   1. UM fato só, e só com relevância ≥ DEFAULT_MIN_SCORE (0,78, calibrado abaixo);
-//   2. só se NENHUM arquivo dele mudou depois do fato (mtime ≤ createdAt) — a mesma checagem do
-//      portão de leitura. Fato sem arquivo não tem como ser conferido e fica de fora;
-//   3. quando não há acerto, não injeta nada: o custo de calar é zero;
-//   4. o mesmo fato não entra duas vezes na mesma sessão (chave = id da observação, guardada em
-//      session-seen.js). A injeção fica no histórico — repeti-la só paga o texto de novo.
+// What separates this from the "context on every message" that claude-mem avoids (noise on every
+// request):
+//   1. ONE fact only, and only with relevance ≥ DEFAULT_MIN_SCORE (0.78, calibrated below);
+//   2. only if NONE of its files changed after the fact (mtime ≤ createdAt) — the same check as
+//      the read gate. A fact without files cannot be verified and is left out;
+//   3. when nothing matches, it injects nothing: the cost of staying quiet is zero;
+//   4. the same fact does not enter twice in the same session (key = observation id, kept in
+//      session-seen.js). The injection stays in the history — repeating it only pays for the text again.
 //
-// LIGADO POR PADRÃO desde o benchmark pré-registrado de 2026-11-03: com ele (e o `compact` do
-// SessionStart), o Khala acertou 55/56 perguntas de memória; o hook trouxe o fato em 32 delas.
-// KHALA_MEMORY_ANSWER=0 desliga.
-// Silencioso sem credencial, timeout curto, nunca lança. Só módulos nativos.
+// ON BY DEFAULT since the pre-registered benchmark of 2026-11-03: with it (and the `compact` of
+// SessionStart), Khala got 55/56 memory questions right; the hook brought the fact in 32 of them.
+// KHALA_MEMORY_ANSWER=0 turns it off.
+// Silent without credentials, short timeout, never throws. Native modules only.
 
 const fs = require("fs");
 const path = require("path");
+const { positiveIntEnv } = require("./env-int");
 const capture = require("./session-capture");
 const files = require("./session-files");
 const sessionSeen = require("./session-seen");
 const gate = require("./confidence-gate");
 const barState = require("./bar-state");
+const { cleanLine, cleanList } = require("./sanitize");
 
 const SEEN_KIND = "memory-answer";
 
-const REQUEST_TIMEOUT_MS = parseInt(process.env.KHALA_MEMORY_ANSWER_TIMEOUT_MS || "3000", 10);
-// Calibrado em 18/10/2026 com 12 perguntas contra as observations reais: as 6 SEM relação com
-// o projeto tiveram o melhor acerto entre 0,61 e 0,734; 4 das 5 perguntas com observation certa
-// vieram com 0,795–0,854. O corte fica no vão. Amostra pequena: é ponto de partida, não verdade
-// (os 0,81–0,83 "sem relação" do contexto por mensagem eram trechos de CÓDIGO, outra escala).
+// Read when used, not when the module loads: the `.env` fallback fills `process.env` only
+// after every module is required, and a value set there must still apply.
+const DEFAULT_REQUEST_TIMEOUT_MS = 3000;
+const requestTimeoutMs = () => positiveIntEnv("KHALA_MEMORY_ANSWER_TIMEOUT_MS", DEFAULT_REQUEST_TIMEOUT_MS);
+// Calibrated 2026-10-18 with 12 questions against the real observations: the 6 UNRELATED to the
+// project had a best hit between 0.61 and 0.734; 4 of the 5 questions with a matching observation
+// scored 0.795–0.854. The cutoff sits in the gap. Small sample: a starting point, not truth
+// (the 0.81–0.83 "unrelated" of the per-message context were CODE snippets, a different scale).
 const DEFAULT_MIN_SCORE = 0.78;
-// Gate sharp/split (`confidence-gate.js`): sharp = o corte acima. A faixa split vem FECHADA
-// (split = sharp) para não mudar o padrão medido em 03/11; KHALA_MEMORY_ANSWER_SPLIT=0.71 a abre
-// — só vira padrão se o protocolo pré-registrado medir que vale.
+// Sharp/split gate (`confidence-gate.js`): sharp = the cutoff above. The split band ships CLOSED
+// (split = sharp) so the default measured on 11-03 does not change; KHALA_MEMORY_ANSWER_SPLIT=0.71
+// opens it — it only becomes the default if the pre-registered protocol measures that it pays off.
 const THRESHOLD_DEFAULTS = Object.freeze({ sharp: DEFAULT_MIN_SCORE, split: DEFAULT_MIN_SCORE });
-const MIN_SCORE = gate.readThresholds(process.env, "KHALA_MEMORY_ANSWER", THRESHOLD_DEFAULTS).sharp;
-// Chave do aviso split no estado da sessão: um por fato, para não repetir o mesmo aviso.
+// The default threshold; `run` reads the live one (readThresholds) on every call.
+const MIN_SCORE = THRESHOLD_DEFAULTS.sharp;
+// Key of the split hint in the session state: one per fact, so the same hint is not repeated.
 const HINT_PREFIX = "hint:";
-// Candidatos buscados: o primeiro pode estar velho, o segundo não.
+// Candidates searched: the first may be stale, the second not.
 const CANDIDATES = 3;
 const MIN_PROMPT_CHARS = 12;
-// O texto do fato é cortado aqui — a injeção fica no histórico e é relida a cada pedido.
+// The fact text is cut here — the injection stays in the history and is reread on every request.
 const MAX_CHARS = 600;
+// Cap for the fact title (characters).
+const TITLE_MAX = 200;
 
 function isEnabled(env) {
     return env.KHALA_MEMORY_ANSWER !== "0";
 }
 
-/** `POST /knowledge/search` só em observations. `null` em qualquer falha. */
+/** `POST /knowledge/search`, observations only. `null` on any failure. */
 async function search({ url, apiKey, query, projectId, minScore, sessionId }) {
     try {
         const response = await fetch(`${url.replace(/\/+$/, "")}/knowledge/search`, {
             method: "POST",
             headers: { "Content-Type": "application/json", ...capture.buildAuthHeaders({ apiKey }) },
             body: JSON.stringify({ query, projectId, kind: "observation", limit: CANDIDATES, minScore, ...(sessionId ? { sessionId } : {}) }),
-            signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
+            signal: AbortSignal.timeout(requestTimeoutMs()),
         });
         if (!response.ok) return null;
         const body = await response.json();
@@ -70,14 +79,14 @@ async function search({ url, apiKey, query, projectId, minScore, sessionId }) {
     }
 }
 
-/** Os arquivos do fato, como caminhos absolutos dentro da raiz; `null` se algum escapa dela. */
+/** The fact's files as absolute paths inside the root; `null` if any escapes it. */
 function absoluteFiles(item, root) {
     const rels = [...new Set([...(item.filesRead || []), ...(item.filesModified || [])])];
     const abs = rels.map((rel) => path.resolve(root, rel));
     return abs.every((p) => p.startsWith(root + path.sep)) ? abs : null;
 }
 
-/** Fresco = tem arquivo, todos existem e nenhum mudou depois do fato. */
+/** Fresh = has files, all exist and none changed after the fact. */
 function isFresh(item, root, stat) {
     const created = Date.parse(item.createdAt);
     const abs = absoluteFiles(item, root);
@@ -85,36 +94,33 @@ function isFresh(item, root, stat) {
     try {
         return abs.every((p) => stat(p).mtimeMs <= created);
     } catch {
-        return false; // arquivo sumiu → o fato não vale mais
+        return false; // file is gone → the fact no longer holds
     }
 }
 
-/** O texto injetado: um fato, seus arquivos, e o aviso de que é evidência. */
+/** The injected text: one fact, its files, and the warning that it is evidence. */
 function formatAnswer(item) {
-    const date = String(item.createdAt || "").slice(0, 10);
-    const body = String(item.text || "").replace(/\s+/g, " ").trim();
-    const cut = body.length > MAX_CHARS ? `${body.slice(0, MAX_CHARS)}…` : body;
-    const list = [...new Set([...(item.filesRead || []), ...(item.filesModified || [])])].join(", ");
+    // The date is cut, not capped: `cleanLine` would end a long timestamp with an ellipsis.
+    const date = cleanLine(String(item.createdAt || "").slice(0, 10));
+    const cut = cleanLine(item.text, MAX_CHARS + 1);
+    const list = [...new Set([...cleanList(item.filesRead), ...cleanList(item.filesModified)])].join(", ");
     return [
-        "Memória do Khala — um fato verificado por este time, sobre arquivos que NÃO mudaram desde então.",
-        "É evidência, não fato: confira no arquivo apontado antes de afirmar, em vez de explorar o projeto do zero.",
-        `${item.title} (${date})${cut ? ` — ${cut}` : ""}`,
-        `Arquivos: ${list}`,
+        "Khala memory — a fact verified by this team, about files that have NOT changed since.",
+        "It is evidence, not truth: check the file it points to before asserting, instead of exploring the project from scratch.",
+        `${cleanLine(item.title, TITLE_MAX)} (${date})${cut ? ` — ${cut}` : ""}`,
+        `Files: ${list}`,
     ].join("\n");
 }
 
-/** Chave do fato na sessão: o id; sem id, título + data (melhor que repetir). */
+/** The fact's key in the session: the id; without an id, title + date (better than repeating). */
 function factKey(item) {
     return item.id ? String(item.id) : `${item.title || ""}@${item.createdAt || ""}`;
 }
 
 /**
- * @param {object} [deps] - `input`, `search`, `stat`, e para o estado da sessão `stateDir`,
- *   `readFile`, `writeFile` (teste)
- */
 /**
- * O que injetar: o fato sharp, fresco e ainda não mostrado; senão, o aviso split do melhor fato
- * na faixa (uma vez por fato na sessão); senão, nada.
+ * What to inject: the sharp, fresh fact not yet shown; otherwise the split hint for the best fact
+ * in the band (once per fact per session); otherwise nothing.
  * @returns {({ key: string, text: string }|null)}
  */
 function chooseAnswer(hits, { thresholds, root, stat, seen }) {
@@ -126,26 +132,32 @@ function chooseAnswer(hits, { thresholds, root, stat, seen }) {
     return null;
 }
 
-/** O tipo da entrega para a barra: fato, aviso (split) ou nada. */
+/** The kind of delivery for the bar: fact, hint (split) or nothing. */
 function memoryKind(answer) {
     if (!answer) return "none";
     return answer.key.startsWith(HINT_PREFIX) ? "hint" : "fact";
 }
 
 /**
- * Grava na barra o que este pedido recebeu. Busca que falhou (`hits` null) não grava: "nada
- * relevante" seria mentira — quem diz que o Khala está fora é o ponto de conexão da barra.
- * Falha aqui nunca cala o fato.
+ * Records on the bar what this request received. A failed search (`hits` null) records nothing:
+ * "nothing relevant" would be a lie — the bar's connection indicator is what says Khala is down.
+ * A failure here never silences the fact.
  */
 function recordForBar(sessionId, projectId, hits, answer, deps) {
     if (!hits) return;
     try {
         (deps.barState || barState).recordMemory(sessionId, { projectId, kind: memoryKind(answer) });
     } catch {
-        // a barra perde um número; o pedido segue
+        // the bar loses one number; the request goes on
     }
 }
 
+/**
+ * @param {object} [env=process.env]
+ * @param {{ write: Function }} [out=process.stdout]
+ * @param {object} [deps] - `input`, `search`, `stat`, and for the session state `stateDir`,
+ *   `readFile`, `writeFile` (tests)
+ */
 async function run(env = process.env, out = process.stdout, deps = {}) {
     if (capture.isInsideDistill(env) || !isEnabled(env)) return;
     const auth = capture.resolveAuth(env);
@@ -165,11 +177,11 @@ async function run(env = process.env, out = process.stdout, deps = {}) {
         const answer = chooseAnswer(hits || [], { thresholds, root, stat: deps.stat || fs.statSync, seen });
         recordForBar(event.session_id, projectId, hits, answer, deps);
         if (!answer) return;
-        // Falha ao gravar custa no máximo uma repetição — não é motivo para calar o fato.
+        // A failed write costs at most one repetition — no reason to silence the fact.
         sessionSeen.markSeen(seen.sessionId, SEEN_KIND, answer.key, seen.opts);
         out.write(`${JSON.stringify({ hookSpecificOutput: { hookEventName: "UserPromptSubmit", additionalContext: answer.text } })}\n`);
     } catch {
-        // Silêncio: um prompt nunca falha por causa da memória.
+        // Silence: a prompt never fails because of memory.
     }
 }
 
