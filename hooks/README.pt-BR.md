@@ -50,7 +50,8 @@ Dois caminhos, um device flow (RFC 8628):
 - **A barra.** Sem credencial, a barra mostra o botão **conectar**. Um clique pede o código, abre o
   navegador já nele e acompanha a aprovação no relógio da sessão. Quando você aprova, a chave vai
   para `~/.khala/credentials` e a barra confirma o seu e-mail e a sua organização. Não precisa
-  reabrir a sessão: hooks e MCP leem a credencial a cada execução. Quando a aprovação é negada ou
+  reabrir a sessão: hooks leem a credencial a cada execução. (As ferramentas MCP usam a chave da
+  opção `api_key`; veja o README.) Quando a aprovação é negada ou
   expira, a barra diz o motivo e oferece tentar de novo. Se a credencial não puder ser gravada (o
   `node` não rodou), o login falha com aviso: a chave nunca vai para um arquivo do projeto.
 - **`/khala:login`.** O Claude roda o `scripts/device-login.js` em segundo plano, mostra a você o

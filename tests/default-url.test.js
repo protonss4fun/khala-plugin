@@ -4,7 +4,6 @@ const fs = require("node:fs");
 const path = require("node:path");
 
 const { DEFAULT_URL } = require("../hooks/default-url");
-const mcpClient = require("../mcp/client");
 
 describe("plugin default URL", () => {
     it("points at the production API over HTTPS, under the portal's /api rewrite", () => {
@@ -29,15 +28,21 @@ describe("plugin default URL", () => {
         expect(match[1]).toBe(DEFAULT_URL);
     });
 
-    it("is what the MCP client exports, so no module keeps an old literal", () => {
-        // Arrange + Act + Assert
-        expect(mcpClient.DEFAULT_URL).toBe(DEFAULT_URL);
+    it("is the base of the remote MCP server's URL, so the tools reach the same API as the hooks", () => {
+        // Arrange
+        const manifest = JSON.parse(fs.readFileSync(path.join(__dirname, "..", ".claude-plugin", "plugin.json"), "utf8"));
+
+        // Act
+        const urls = Object.values(manifest.mcpServers).map((server) => server.url);
+
+        // Assert
+        expect(urls).toEqual([`${DEFAULT_URL}/mcp`]);
     });
 
     it("no plugin module hardcodes the local stack outside comments", () => {
         // Arrange
         const root = path.join(__dirname, "..");
-        const dirs = ["hooks", "mcp"];
+        const dirs = ["hooks"];
         const files = [
             ...dirs.flatMap((dir) =>
                 fs

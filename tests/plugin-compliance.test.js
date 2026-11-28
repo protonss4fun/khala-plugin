@@ -25,21 +25,34 @@ describe("plugin compliance", () => {
         expect(ci).toContain("npm run test:coverage");
         expect(ci).toContain("claude plugin validate --strict .");
         expect(ci).toContain("claude plugin test .");
-        expect(scripts["lint:ci"]).toMatch(/eslint mcp scripts tests .*--max-warnings/);
+        expect(scripts["lint:ci"]).toMatch(/eslint scripts tests .*--max-warnings/);
         expect(scripts["lint:ci"]).toMatch(/eslint hooks .*--max-warnings/);
         expect(fs.existsSync(path.join(ROOT, "hooks", ".eslintrc.json"))).toBe(true);
     });
 
-    it("the MCP server starts without KHALA_* in the shell: every env var has a default", () => {
-        // 16/11/2026: without the `:-`, Claude Code refused to start the MCP server ("Missing
-        // environment variables: KHALA_API_KEY, KHALA_URL") for whoever logged in per machine: the
-        // key lives in ~/.khala/credentials, not in the environment, and the server already looks
-        // there (mcp/client.js).
-        const { mcpServers } = JSON.parse(read(".claude-plugin/plugin.json"));
-        const envVars = Object.values(mcpServers).flatMap((server) => Object.values(server.env || {}));
-        const shellRefs = envVars.flatMap((value) => value.match(/\$\{(?!user_config\.|CLAUDE_PLUGIN_)[^}]+\}/g) || []);
-        expect(shellRefs).toEqual(expect.arrayContaining(["${KHALA_API_KEY:-}", "${KHALA_URL:-}"]));
-        for (const ref of shellRefs) expect(ref).toMatch(/^\$\{[A-Z_]+:-[^}]*\}$/);
+    it("the MCP server is remote: the API's /mcp over https, authenticated by the plugin option", () => {
+        // 0.7.0: the server runs in the Khala API, not on the user's machine. Nothing to start, no
+        // process env to pass; the only secret is the key from the plugin option (sensitive).
+        const { mcpServers, userConfig } = JSON.parse(read(".claude-plugin/plugin.json"));
+        const servers = Object.values(mcpServers);
+        expect(servers).toHaveLength(1);
+        const [server] = servers;
+        expect(server).toEqual({
+            type: "http",
+            url: "https://console.khala.p4f.app/api/mcp",
+            headers: { "x-api-key": "${user_config.api_key}" },
+        });
+        expect(userConfig.api_key.sensitive).toBe(true);
+        expect(fs.existsSync(path.join(ROOT, "mcp"))).toBe(false);
+    });
+
+    it("every ${user_config.X} in the manifest names a declared option", () => {
+        // A typo in a placeholder is substituted with nothing, and the MCP would send an empty key.
+        const raw = read(".claude-plugin/plugin.json");
+        const { userConfig } = JSON.parse(raw);
+        const referenced = [...raw.matchAll(/\$\{user_config\.([A-Za-z0-9_]+)\}/g)].map((match) => match[1]);
+        expect(referenced.length).toBeGreaterThan(0);
+        for (const name of referenced) expect(Object.keys(userConfig)).toContain(name);
     });
 
     it("is MIT everywhere: the LICENSE file and every manifest agree", () => {

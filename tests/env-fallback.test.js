@@ -1,9 +1,8 @@
 "use strict";
 
-// Tests of the shared configuration fallback (rule 05, AAA). The bug that motivated it:
-// `plugin.json` forwards `"KHALA_URL": "${KHALA_URL}"` to the MCP server and, without the variable
-// in Claude Code's environment, the text reaches the process RAW. Treated as a filled-in value, it
-// became an invalid URL and a fake api-key, and it also blocked reading the `.env`.
+// Tests of the shared configuration fallback (rule 05, AAA). The bug that motivated it: an
+// unsubstituted `${KHALA_URL}` placeholder reached the process RAW. Treated as a filled-in value,
+// it became an invalid URL and a fake api-key, and it also blocked reading the `.env`.
 
 const fs = require("node:fs");
 const path = require("node:path");
@@ -389,6 +388,14 @@ describe("parseEnvContent", () => {
 
         // Assert
         expect(vars).toEqual({ KHALA_READ_GATE_SUBAGENTS: "1", KHALA_CONTEXT_MIN_SCORE: "0.95", KHALA_LANG: "pt-BR" });
+    });
+
+    it("drops KHALA_PROJECT_STRICT, which nothing reads since the MCP moved to the API", () => {
+        // Act
+        const vars = parseEnvContent("KHALA_PROJECT_STRICT=1\nKHALA_PROJECT=acme\n");
+
+        // Assert
+        expect(vars).toEqual({ KHALA_PROJECT: "acme" });
     });
 
     it("drops any KHALA_ variable outside the allow-list", () => {

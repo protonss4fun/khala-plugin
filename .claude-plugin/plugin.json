@@ -1,7 +1,7 @@
 {
   "name": "khala",
   "description": "Khala, by P4F: team memory for Claude Code. Distills each session into short observations tied to the files behind them and brings that context back in your team's next sessions through semantic search. Multi-tenant governance (roles, per-project access, audit, revocable keys) and device-flow sign-in with /khala:login.",
-  "version": "0.6.1",
+  "version": "0.7.0",
   "types": "./types/index.d.ts",
   "icon": "./.claude-plugin/khala-icon.png",
   "author": {
@@ -29,28 +29,23 @@
     "api_key": {
       "type": "string",
       "title": "Khala API key",
-      "description": "Your organization's API key, kept in Claude Code's secure storage. Leave empty to use KHALA_API_KEY from the environment or ~/.khala/credentials, which /khala:login writes.",
+      "description": "Your organization's API key, kept in Claude Code's secure storage. The MCP tools need it here; the hooks also accept KHALA_API_KEY or ~/.khala/credentials, which /khala:login writes.",
       "sensitive": true,
       "default": ""
     },
     "url": {
       "type": "string",
       "title": "Khala URL",
-      "description": "API base URL for the key in this option. Leave empty for the default (production).",
+      "description": "API base URL the hooks use with the key in this option. Leave empty for the default (production). The MCP tools always use production.",
       "default": ""
     }
   },
   "mcpServers": {
     "khala": {
-      "command": "node",
-      "args": [
-        "${CLAUDE_PLUGIN_ROOT}/mcp/server.js"
-      ],
-      "env": {
-        "KHALA_API_KEY": "${KHALA_API_KEY:-}",
-        "KHALA_URL": "${KHALA_URL:-}",
-        "CLAUDE_PLUGIN_OPTION_API_KEY": "${user_config.api_key}",
-        "CLAUDE_PLUGIN_OPTION_URL": "${user_config.url}"
+      "type": "http",
+      "url": "https://console.khala.p4f.app/api/mcp",
+      "headers": {
+        "x-api-key": "${user_config.api_key}"
       }
     }
   }
