@@ -1,41 +1,41 @@
-/** Contrato de estado do módulo `hooks/session-bar.tsx` — o `claude plugin validate` exige cada chave aqui. */
+/** State contract of the `hooks/session-bar.tsx` module: `claude plugin validate` requires every key here. */
 declare module 'claude-code' {
   interface PluginState {
     khala: {
-      /** % do contexto ocupado, arredondado; null antes da 1ª leitura de `session.usage`. */
+      /** % of the context in use, rounded; null before the first `session.usage` read. */
       contextPercent: number | null
-      /** Quando o cache do prompt esfria (ms do relógio); 0 antes da 1ª resposta e depois de compactar/limpar. */
+      /** When the prompt cache goes cold (clock ms); 0 before the first response and after a compact/clear. */
       cacheExpires: number
-      /** O que a barra está fazendo agora: compactando, escrevendo o handoff, ou nada. */
+      /** What the bar is doing now: compacting, writing the handoff, or nothing. */
       busy: 'compact' | 'handoff' | null
-      /** O login pelo botão Conectar: esperando a aprovação, falhou (com o motivo), ou nada. */
+      /** The login through the Connect button: waiting for approval, failed (with the reason, already translated), or nothing. */
       login:
         | { stage: 'waiting'; userCode: string; link: string; deviceCode: string; url: string; expiresAt: number; nextPollAt: number; interval: number }
         | { stage: 'failed'; why: string }
         | null
-      /** De onde vem a credencial (o mesmo texto do /khala debug); null antes da 1ª leitura. */
-      credential: string | null
-      /** Tokens do contexto e modelo da sessão (para o custo da próxima mensagem); null antes da 1ª leitura. */
+      /** Where the credential comes from (`/khala debug` names it); `none` = the bar offers Connect; null before the first read. */
+      credential: 'env' | 'option' | 'projectEnv' | 'machine' | 'pluginEnv' | 'none' | null
+      /** Context tokens and the session model (for the next-message cost); null before the first read. */
       meter: { tokens: number; model: string | null } | null
-      /** O que os hooks de comando deixaram para a barra (hooks/bar-state.js); null sem arquivo. */
+      /** What the command hooks left for the bar (hooks/bar-state.js); null without a file. */
       sessionBar: {
         projectId: string | null
         memory: { kind: 'fact' | 'hint' | 'none'; at: number } | null
         saved: { tokens: number; reads: number }
       } | null
-      /** O Khala respondeu ao /health/ready na última checagem? null antes da 1ª. */
+      /** Did Khala answer /health/ready on the last check? null before the first. */
       online: boolean | null
-      /** O estilo da barra que o dev escolheu no portal (GET /me); null antes da 1ª leitura = clássico. */
+      /** The bar style the developer chose on the portal (GET /me); null before the first read = classic. */
       barStyle: 'classic' | 'mainframe' | 'hacker' | 'win95' | null
-      /** A pasta atual já curta (`~/…/nodejs/portal`) e a branch do git (null fora de repositório); null antes da 1ª leitura. */
+      /** The current folder already short (`~/…/nodejs/portal`) and the git branch (null outside a repository); null before the first read. */
       where: { folder: string; branch: string | null } | null
-      /** Peças, linha de baixo e compartilhamento escolhidos no portal (GET /me); null antes da 1ª leitura. */
+      /** Parts, bottom line and sharing chosen on the portal (GET /me); null before the first read. */
       barLayout: {
         parts: Array<'folder' | 'project' | 'sharing' | 'cache' | 'cost' | 'memory' | 'saved' | 'rank'> | null
         bottom: 'never' | 'alerts' | 'always'
         sharing: boolean | null
       } | null
-      /** A posição no ranking da semana (GET /ranking); null fora dele ou antes da 1ª leitura. */
+      /** The position in the weekly ranking (GET /ranking); null outside it or before the first read. */
       rank: number | null
     }
   }

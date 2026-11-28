@@ -1,26 +1,25 @@
 "use strict";
 
-// O QUE A BARRA DA SESSÃO MOSTRA E SÓ OS HOOKS DE COMANDO SABEM.
+// WHAT THE SESSION BAR SHOWS THAT ONLY THE COMMAND HOOKS KNOW.
 //
-// A barra (`session-bar.tsx`) roda dentro do app; os hooks rodam cada um num processo novo. O
-// projeto da sessão, o que a memória entregou no último pedido (`memory-answer.js`) e quanto o
-// portão de leitura poupou (`read-gate.js`) só existem do lado dos hooks — este arquivo é a ponte.
+// The bar (`session-bar.tsx`) runs inside the app; each hook runs in a fresh process. The
+// session's project, what the memory delivered on the last request (`memory-answer.js`) and how
+// much the read gate saved (`read-gate.js`) only exist on the hooks' side — this file is the bridge.
 //
-// Um JSON por sessão em `~/.khala/bar/<sessão>.json` (mesma raiz do `local-store.js`):
+// One JSON per session at `~/.khala/bar/<session>.json` (same root as `local-store.js`):
 //
 //   { projectId, memory: { kind, at }, saved: { tokens, reads } }
 //
-//   memory.kind → "fact" (um fato verificado entrou), "hint" (só o aviso de memória possível),
-//                 "none" (a busca rodou e nada era relevante). Só o ÚLTIMO pedido vale.
-//   saved       → soma da sessão: tokens que o portão de leitura evitou (arquivo − resumo) e
-//                 quantas leituras ele trocou por resumo. É ESTIMATIVA (chars / 3,5).
+//   memory.kind → "fact" (a verified fact came in), "hint" (only the possible-memory notice),
+//                 "none" (the search ran and nothing was relevant). Only the LAST request counts.
+//   saved       → session total: tokens the read gate avoided (file − summary) and how many reads
+//                 it swapped for a summary. It is an ESTIMATE (chars / 3.5).
 //
-// Regras: nunca guarda segredo nem texto do usuário; dir 0700, arquivo 0600; escrita atômica
-// (tmp + rename); arquivo ausente ou corrompido vale como vazio; nunca lança — errar aqui custa
-// no máximo um número a menos na barra. Arquivos com mais de 7 dias são apagados no início de
-// sessão (`prune`).
+// Rules: never stores a secret nor user text; dir 0700, file 0600; atomic write (tmp + rename);
+// a missing or corrupt file counts as empty; never throws — a mistake here costs at most one
+// number less on the bar. Files older than 7 days are deleted at session start (`prune`).
 //
-// Só módulos nativos (o diretório hooks/ não tem node_modules).
+// Native modules only (the hooks/ directory has no node_modules).
 
 const fs = require("fs");
 const os = require("os");
@@ -32,17 +31,17 @@ const FILE_MODE = 0o600;
 const WEEK_MS = 7 * 24 * 60 * 60 * 1000;
 const MEMORY_KINDS = new Set(["fact", "hint", "none"]);
 
-/** Diretório padrão: `~/.khala/bar`; `KHALA_BAR_DIR` troca (a suíte de testes aponta para o tmp). */
+/** Default directory: `~/.khala/bar`; `KHALA_BAR_DIR` overrides it (the test suite points it at a temp dir). */
 function defaultDir() {
     return process.env.KHALA_BAR_DIR || path.join(os.homedir(), ".khala", "bar");
 }
 
-/** Só letras, dígitos, `_` e `-` entram no nome do arquivo — o id vem de fora. */
+/** Only letters, digits, `_` and `-` go in the file name — the id comes from outside. */
 function sanitize(value) {
     return String(value || "").replace(/[^A-Za-z0-9_-]/g, "_") || "nosession";
 }
 
-/** Caminho do estado de uma sessão. */
+/** Path of a session's state. */
 function statePath(sessionId, dir = defaultDir()) {
     return path.join(dir, `${sanitize(sessionId)}.json`);
 }
@@ -60,17 +59,17 @@ function defaultWriteFile(file, text) {
     const tmp = `${file}.${process.pid}.tmp`;
     fs.writeFileSync(tmp, text, { encoding: "utf8", mode: FILE_MODE });
     fs.renameSync(tmp, file);
-    // `mode` só vale na criação: um arquivo antigo mais aberto é fechado aqui.
+    // `mode` only applies on creation: an older, more open file is closed here.
     fs.chmodSync(file, FILE_MODE);
 }
 
-/** Inteiro não negativo, ou 0. */
+/** A non-negative integer, or 0. */
 function count(value) {
     const n = Number(value);
     return Number.isFinite(n) && n > 0 ? Math.floor(n) : 0;
 }
 
-/** Normaliza o que veio do disco: só os campos conhecidos, com os tipos certos. */
+/** Normalizes what came from disk: only the known fields, with the right types. */
 function normalize(raw) {
     const state = empty();
     if (!raw || typeof raw !== "object") return state;
@@ -82,7 +81,7 @@ function normalize(raw) {
 }
 
 /**
- * O estado da sessão. Qualquer problema → vazio.
+ * The session state. Any problem → empty.
  * @param {string} sessionId
  * @param {{ dir?: string, readFile?: Function }} [opts]
  */
@@ -94,7 +93,7 @@ function load(sessionId, opts = {}) {
     }
 }
 
-/** Lê, aplica `change` e grava. Nunca lança. @returns {boolean} se gravou */
+/** Reads, applies `change` and writes. Never throws. @returns {boolean} whether it wrote */
 function mutate(sessionId, change, opts = {}) {
     const apply = () => {
         const next = change(load(sessionId, opts));
@@ -117,7 +116,7 @@ function mutate(sessionId, change, opts = {}) {
 const withProject = (state, projectId) => (typeof projectId === "string" && projectId ? { ...state, projectId } : state);
 
 /**
- * O que a memória entregou no último pedido.
+ * What the memory delivered on the last request.
  * @param {string} sessionId
  * @param {{ projectId?: string, kind: "fact"|"hint"|"none" }} entry
  * @param {{ dir?: string, readFile?: Function, writeFile?: Function, now?: Function }} [opts]
@@ -129,9 +128,9 @@ function recordMemory(sessionId, { projectId, kind }, opts = {}) {
 }
 
 /**
- * Soma uma leitura trocada por resumo pelo portão de leitura.
+ * Adds one read swapped for a summary by the read gate.
  * @param {string} sessionId
- * @param {{ projectId?: string, tokens: number }} entry - tokens evitados (estimativa)
+ * @param {{ projectId?: string, tokens: number }} entry - tokens avoided (estimate)
  */
 function recordSaved(sessionId, { projectId, tokens }, opts = {}) {
     const n = count(tokens);
@@ -143,15 +142,15 @@ function recordSaved(sessionId, { projectId, tokens }, opts = {}) {
     );
 }
 
-/** Só o projeto (início de sessão). */
+/** Only the project (session start). */
 function recordProject(sessionId, projectId, opts = {}) {
     if (typeof projectId !== "string" || !projectId) return false;
     return mutate(sessionId, (state) => withProject(state, projectId), opts);
 }
 
 /**
- * Apaga os estados de sessão com mais de 7 dias. Nunca lança.
- * @returns {number} quantos apagou
+ * Deletes session states older than 7 days. Never throws.
+ * @returns {number} how many it deleted
  */
 function prune(opts = {}) {
     const dir = opts.dir || defaultDir();
@@ -159,8 +158,8 @@ function prune(opts = {}) {
     let removed = 0;
     try {
         for (const name of fs.readdirSync(dir)) {
-            // `.tmp` é sobra de uma escrita interrompida, `.lock` de um processo que morreu
-            // segurando o lock: também saem depois de uma semana.
+            // `.tmp` is left over from an interrupted write, `.lock` from a process that died
+            // holding the lock: they also go after a week.
             if (!name.endsWith(".json") && !name.endsWith(".tmp") && !name.endsWith(".lock")) continue;
             const file = path.join(dir, name);
             try {
@@ -169,7 +168,7 @@ function prune(opts = {}) {
                     removed += 1;
                 }
             } catch {
-                // um arquivo que some no meio não interrompe a limpeza
+                // a file that vanishes midway does not interrupt the cleanup
             }
         }
     } catch {

@@ -1,11 +1,11 @@
 "use strict";
 
-// Testes do recall de erro repetido entre sessões (hooks/error-recall.js), rule 05, AAA. Contrato:
-//   · desligado por padrão (KHALA_ERROR_RECALL=1 liga) e mudo sem credencial;
-//   · conta cada falha por assinatura na sessão; SÓ na 1ª ocorrência busca a correção;
-//   · injeta a correção (com os arquivos) em additionalContext do PostToolUseFailure;
-//   · rede fora, resposta torta, relevância baixa, interrupção, subagente → silêncio;
-//   · nunca lança. Tudo com estado em memória e busca injetada — nada toca a API real.
+// Tests for the repeated-error recall across sessions (hooks/error-recall.js), rule 05, AAA. Contract:
+//   · off by default (KHALA_ERROR_RECALL=1 turns it on) and mute without credentials;
+//   · counts each failure by signature in the session; ONLY on the 1st occurrence it searches for the fix;
+//   · injects the fix (with its files) in the PostToolUseFailure's additionalContext;
+//   · network down, malformed response, low relevance, interruption, subagent → silence;
+//   · never throws. Everything with in-memory state and an injected search — nothing touches the real API.
 
 const hook = require("../hooks/error-recall");
 const { describeFailure } = require("../hooks/error-signature");
@@ -28,8 +28,8 @@ const FIX = {
     id: "o9",
     score: 0.91,
     type: "bugfix",
-    title: "Módulo x.js ausente: o build não copiava utils/",
-    text: "Causa: o build pulava api/utils. Correção: incluir utils no files do package.json.",
+    title: "Module x.js missing: the build did not copy utils/",
+    text: "Cause: the build skipped api/utils. Fix: include utils in the files of package.json.",
     filesModified: ["api/package.json"],
     filesRead: ["api/utils/x.js"],
 };
@@ -54,9 +54,9 @@ async function twice(env, h, input = failure()) {
     await hook.run(env, h.out, { ...h.deps, input });
 }
 
-describe("error-recall — quando injeta", () => {
+describe("error-recall — when it injects", () => {
     it("searches on the 1st occurrence in the session and injects the fix with its files", async () => {
-        // Arrange — "repetido" é entre sessões: a correção veio de uma sessão anterior
+        // Arrange — "repeated" means across sessions: the fix came from an earlier session
         const h = harness();
 
         // Act
@@ -67,14 +67,14 @@ describe("error-recall — quando injeta", () => {
         expect(h.deps.search).toHaveBeenCalledTimes(1);
         const out = JSON.parse(h.out.data);
         expect(out.hookSpecificOutput.hookEventName).toBe("PostToolUseFailure");
-        expect(out.hookSpecificOutput.additionalContext).toContain("já foi visto neste projeto");
-        expect(out.hookSpecificOutput.additionalContext).toContain("Módulo x.js ausente");
+        expect(out.hookSpecificOutput.additionalContext).toContain("has been seen in this project before");
+        expect(out.hookSpecificOutput.additionalContext).toContain("Module x.js missing");
         expect(out.hookSpecificOutput.additionalContext).toContain("api/package.json");
     });
 
     it("injects the bugfix over a closer sharp hit of another type (the 09/11 smoke)", async () => {
         // Arrange — a discovery que cita o mesmo script vence o bugfix por 0,009
-        const discovery = { id: "o1", score: 0.869, type: "discovery", title: "Script rebuild-rates.js é seguro", text: "Só escreve data/rates.json." };
+        const discovery = { id: "o1", score: 0.869, type: "discovery", title: "Script rebuild-rates.js is safe", text: "It only writes data/rates.json." };
         const bugfix = { id: "o2", score: 0.860, type: "bugfix", title: "Checksum desalinhado com o lote", text: "Regerado com lote FECH-7Q2K9W." };
         const h = harness({ hits: [discovery, bugfix] });
 
@@ -85,7 +85,7 @@ describe("error-recall — quando injeta", () => {
         const ctx = JSON.parse(h.out.data).hookSpecificOutput.additionalContext;
         expect(ctx).toContain("[bugfix] Checksum desalinhado com o lote");
         expect(ctx).toContain("FECH-7Q2K9W");
-        expect(ctx).not.toContain("Script rebuild-rates.js é seguro");
+        expect(ctx).not.toContain("Script rebuild-rates.js is safe");
     });
 
     it("searches by the normalized error, scoped to the project, observations only", async () => {
@@ -123,7 +123,7 @@ describe("error-recall — quando injeta", () => {
         // Act
         await twice(ENV, h);
 
-        // Assert — o texto do erro já está no transcript; o estado da sessão não guarda cópia
+        // Assert — the error text is already in the transcript; the session state keeps no copy
         const sig = describeFailure(JSON.parse(failure())).signature;
         const raw = Object.values(h.store)[0];
         expect(JSON.parse(raw)).toEqual({ [sig]: { count: 2, tool: "Bash:npm" } });
@@ -131,7 +131,7 @@ describe("error-recall — quando injeta", () => {
     });
 });
 
-describe("error-recall — quando fica calado", () => {
+describe("error-recall — when it stays quiet", () => {
     it.each([
         ["it is off (default)", { ...ENV, KHALA_ERROR_RECALL: undefined }],
         ["there is no credential", { KHALA_ERROR_RECALL: "1" }],
@@ -191,7 +191,7 @@ describe("error-recall — quando fica calado", () => {
     });
 });
 
-describe("error-recall — gate de confiança sharp/split", () => {
+describe("error-recall — sharp/split confidence gate", () => {
     it("a split hit (0,71–0,78) injects only the hint to consult the Khala MCP", async () => {
         // Arrange
         const h = harness({ hits: [{ ...FIX, score: 0.74 }] });
@@ -201,9 +201,9 @@ describe("error-recall — gate de confiança sharp/split", () => {
 
         // Assert
         const text = JSON.parse(h.out.data).hookSpecificOutput.additionalContext;
-        expect(text).toMatch(/possivelmente relacionada/);
+        expect(text).toMatch(/possibly related/);
         expect(text).toMatch(/search_memory/);
-        expect(text).not.toContain("Módulo x.js ausente");
+        expect(text).not.toContain("Module x.js missing");
     });
 
     it("asks the server for everything from the split threshold up", async () => {
@@ -274,7 +274,7 @@ describe("error-recall — isEnabled e fetch", () => {
         expect(h.deps.search.mock.calls[0][0].sessionId).toBe("s1");
     });
 
-    it("searchFixes leva sessionId no body e omite o campo quando não há sessão", async () => {
+    it("searchFixes sends sessionId in the body and omits the field when there is no session", async () => {
         // Arrange
         const fetchImpl = jest.fn(async () => ({ ok: true, json: async () => ({ data: [] }) }));
         const base = { url: "http://k", apiKey: "p4f_live_x", query: "q", projectId: "khala", fetchImpl };
@@ -316,7 +316,7 @@ describe("error-recall — registro no hooks.json do plugin", () => {
     });
 
     it("is also registered on PostToolUse, for Bash only, with a timeout of 5 s or less", () => {
-        // Arrange — o PostToolUse dispara em toda ferramenta; o recall só lê a saída do Bash
+        // Arrange — PostToolUse fires on every tool; the recall only reads Bash output
         const entries = (manifest.hooks.PostToolUse || []).filter((entry) =>
             (entry.hooks || []).some((hook) => String(hook.command).includes("error-recall.js")),
         );
@@ -363,13 +363,13 @@ describe("error-recall — falha escondida num Bash que saiu com 0 (PostToolUse)
         expect(h.deps.search.mock.calls[0][0].query).toBe("Bash:npm: FALHOU: rates.json fora do fechamento: checksum <id> ≠ esperado <id>.");
         const out = JSON.parse(h.out.data);
         expect(out.hookSpecificOutput.hookEventName).toBe("PostToolUse");
-        expect(out.hookSpecificOutput.additionalContext).toContain("Módulo x.js ausente");
+        expect(out.hookSpecificOutput.additionalContext).toContain("Module x.js missing");
     });
 
     it("stays silent for a successful run with nothing that announces a failure", async () => {
         // Arrange
         const h = harness();
-        const ok = piped({ tool_response: { stdout: "ok — 3 verificações", stderr: "" } });
+        const ok = piped({ tool_response: { stdout: "ok — 3 checks", stderr: "" } });
 
         // Act
         await twice(ENV, h, ok);

@@ -1,9 +1,9 @@
 "use strict";
 
-// Testes do MCP server (rule 05, AAA). Cobrem o registro das 6 tools, o despacho JSON-RPC
-// (initialize, ping, tools/list, tools/call e os erros) e o transporte stdio por linha.
-// O último bloco sobe o servidor de verdade numa pasta SEM node_modules — o jeito que o
-// plugin instalado roda —, que é o que quebrou quando o servidor dependia do SDK do MCP.
+// Tests of the MCP server (rule 05, AAA). They cover the registration of the 6 tools, the
+// JSON-RPC dispatch (initialize, ping, tools/list, tools/call and the errors) and the line-based
+// stdio transport. The last block starts the real server in a folder WITHOUT node_modules, the way
+// the installed plugin runs, which is what broke when the server depended on the MCP SDK.
 
 jest.mock("../mcp/tools", () => ({
     createTools: jest.fn(() => ({
@@ -57,8 +57,8 @@ describe("mcp/server buildServer", () => {
         // Arrange
         const byName = Object.fromEntries(buildServer().tools.map((t) => [t.name, t]));
 
-        // Assert — as tools de consulta são o produto para o dev comum; anunciá-las como
-        // admin-only faria o agente nem tentar usar a memória do time.
+        // Assert: the query tools are the product for the ordinary developer; advertising them as
+        // admin-only would keep the agent from even trying the team's memory.
         for (const name of ["list_observations", "memory_cost", "dev_status", "list_projects"]) {
             expect(byName[name].description).toMatch(/Admin-only/i);
         }
@@ -72,13 +72,13 @@ describe("mcp/server buildServer", () => {
         // Arrange
         const byName = Object.fromEntries(buildServer().tools.map((t) => [t.name, t]));
 
-        // Assert — benchmarks mostraram que não há economia; nenhuma tool pode prometê-la.
+        // Assert: the benchmarks showed there is no saving, so no tool may promise one.
         expect(byName.token_savings).toBeUndefined();
         for (const name of ["memory_cost", "dev_status"]) {
-            expect(`${byName[name].title} ${byName[name].description}`).not.toMatch(/econom|saving|poupa/i);
+            expect(`${byName[name].title} ${byName[name].description}`).not.toMatch(/saving|saved/i);
         }
-        expect(byName.memory_cost.description).toMatch(/contexto injetado/);
-        expect(byName.memory_cost.description).toMatch(/lat[eê]ncia/);
+        expect(byName.memory_cost.description).toMatch(/injected context/);
+        expect(byName.memory_cost.description).toMatch(/latency/);
     });
 });
 
@@ -147,7 +147,7 @@ describe("mcp/server handle", () => {
         const res = await server.handle(request(4, "tools/call", { name: "search_memory", arguments: {} }));
 
         // Assert
-        expect(res.error).toEqual({ code: -32602, message: "Faltam argumentos: query" });
+        expect(res.error).toEqual({ code: -32602, message: "Missing arguments: query" });
         expect(server.handlers.search_memory).not.toHaveBeenCalled();
     });
 
@@ -198,7 +198,7 @@ describe("mcp/server handle", () => {
 
         // Assert
         expect(notification).toBeNull();
-        expect(malformed.error).toEqual({ code: -32600, message: "Mensagem JSON-RPC inválida" });
+        expect(malformed.error).toEqual({ code: -32600, message: "Invalid JSON-RPC message" });
     });
 });
 
@@ -237,7 +237,7 @@ describe("mcp/server serve (stdio, one message per line)", () => {
         const { responses } = await run(["{nao-e-json"]);
 
         // Assert
-        expect(responses).toEqual([{ jsonrpc: "2.0", id: null, error: { code: -32700, message: "JSON inválido" } }]);
+        expect(responses).toEqual([{ jsonrpc: "2.0", id: null, error: { code: -32700, message: "Invalid JSON" } }]);
     });
 
     it("turns a handler that throws into an internal error, logged to stderr without the arguments", async () => {
@@ -245,23 +245,23 @@ describe("mcp/server serve (stdio, one message per line)", () => {
         const server = buildServer();
         server.handlers.search_memory.mockRejectedValueOnce(new Error("boom"));
         const line = JSON.stringify(
-            request(9, "tools/call", { name: "search_memory", arguments: { query: "x", apiKey: "p4f_live_segredo" } })
+            request(9, "tools/call", { name: "search_memory", arguments: { query: "x", apiKey: "p4f_live_secret" } })
         );
 
         // Act
         const { responses, log } = await run([line], server);
 
         // Assert
-        expect(responses[0].error).toEqual({ code: -32603, message: "Erro interno do servidor MCP" });
-        expect(log).toHaveBeenCalledWith("[khala-mcp] erro em tools/call: boom");
-        expect(JSON.stringify(log.mock.calls)).not.toContain("p4f_live_segredo");
+        expect(responses[0].error).toEqual({ code: -32603, message: "Internal error in the MCP server" });
+        expect(log).toHaveBeenCalledWith("[khala-mcp] error in tools/call: boom");
+        expect(JSON.stringify(log.mock.calls)).not.toContain("p4f_live_secret");
     });
 });
 
 describe("mcp/server as the installed plugin runs it (no node_modules)", () => {
     const ROOT = path.resolve(__dirname, "..");
 
-    /** Copia só o que o plugin instalado executa para uma pasta temporária sem node_modules. */
+    /** Copies only what the installed plugin executes into a temp folder without node_modules. */
     function installedCopy() {
         const dir = fs.mkdtempSync(path.join(os.tmpdir(), "khala-plugin-"));
         fs.cpSync(path.join(ROOT, "mcp"), path.join(dir, "mcp"), { recursive: true });

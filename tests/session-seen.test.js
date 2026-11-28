@@ -1,7 +1,7 @@
 "use strict";
 
-// Testes do estado por sessão comum aos hooks (rule 05, AAA). A promessa: lembrar o que a
-// sessão já viu, por tipo, sem vazar entre sessões — e nunca quebrar um hook por causa disso.
+// Tests for the per-session state shared by the hooks (rule 05, AAA). The promise: remember what
+// the session has already seen, by kind, without leaking between sessions — and never break a hook because of it.
 
 const fs = require("fs");
 const os = require("os");
@@ -18,7 +18,7 @@ afterEach(() => {
     fs.rmSync(dir, { recursive: true, force: true });
 });
 
-describe("session-seen — marcar e consultar", () => {
+describe("session-seen — mark and query", () => {
     it("remembers a key after markSeen, in the same session and kind", () => {
         // Arrange
         const opts = { dir };
@@ -61,10 +61,10 @@ describe("session-seen — marcar e consultar", () => {
     });
 });
 
-describe("session-seen — tolerância", () => {
+describe("session-seen — tolerance", () => {
     it.each([
         ["missing", null],
-        ["corrupted", "{não é json"],
+        ["corrupted", "{not json"],
         ["not a list", JSON.stringify({ a: 1 })],
     ])("treats a %s file as nothing seen, and recovers on the next mark", (_label, content) => {
         // Arrange
@@ -98,7 +98,7 @@ describe("session-seen — tolerância", () => {
     });
 });
 
-describe("session-seen — nome do arquivo", () => {
+describe("session-seen — file name", () => {
     it("keeps the session id from escaping the directory", () => {
         const file = seen.seenPath("../../etc/passwd", "k", dir);
         expect(path.dirname(file)).toBe(dir);
@@ -125,7 +125,7 @@ describe("session-seen — nome do arquivo", () => {
     });
 });
 
-describe("session-seen — contagem por chave (erro repetido)", () => {
+describe("session-seen — count per key (repeated error)", () => {
     const memory = () => {
         const store = {};
         return {

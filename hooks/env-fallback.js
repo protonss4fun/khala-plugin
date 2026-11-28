@@ -1,14 +1,15 @@
 "use strict";
 
 /**
- * Fallback de configuração compartilhado por hooks, MCP e scripts do plugin.
+ * Configuration fallback shared by the plugin's hooks, MCP server and scripts.
  *
- * O Claude Code NÃO carrega `.env` ao iniciar hooks nem o servidor MCP. Quando a
- * credencial não vem do ambiente nem da opção do plugin, lemos os arquivos candidatos
- * (best-effort): credencial da máquina e `.env` do plugin — e o `.env` do projeto só com
- * `KHALA_PROJECT_ENV=1` no ambiente. O ambiente sempre vence; o arquivo só preenche o que falta.
+ * Claude Code does NOT load `.env` when it starts hooks or the MCP server. When the credential
+ * comes neither from the environment nor from the plugin option, we read the candidate files
+ * (best-effort): the machine credential and the plugin's `.env`, plus the project's `.env` only
+ * with `KHALA_PROJECT_ENV=1` in the environment. The environment always wins; a file only fills
+ * in what is missing.
  *
- * Só módulos nativos: os hooks rodam sem `node_modules`.
+ * Native modules only: hooks run without `node_modules`.
  */
 
 const fs = require("node:fs");
@@ -16,7 +17,7 @@ const path = require("node:path");
 const { applyPluginOptions, configuredValue } = require("./plugin-options");
 const { credentialsPath } = require("./machine-credentials");
 
-// Raiz do plugin — um `.env` ali só existe num checkout de desenvolvimento.
+// Plugin root: a `.env` there only exists in a development checkout.
 const REPO_ROOT = path.join(__dirname, "..");
 const ENV_LINE = /^\s*(KHALA_[A-Z_]+)\s*=\s*(.*?)\s*$/;
 // The only variables a file may set: the user-facing settings documented in the README.
@@ -53,9 +54,10 @@ const FILE_SETTABLE = new Set([
 ]);
 
 /**
- * O `.env` do projeto entra na resolução? Só com `KHALA_PROJECT_ENV=1` (ou `true`) no AMBIENTE
- * — nunca vindo de um arquivo. Sem isso, um repositório clonado com `KHALA_API_KEY` e
- * `KHALA_URL` no `.env` mandaria os pedidos e as sessões de quem o abre para outro servidor.
+ * Does the project's `.env` take part in resolution? Only with `KHALA_PROJECT_ENV=1` (or `true`)
+ * in the ENVIRONMENT, never from a file. Without that, a cloned repository with `KHALA_API_KEY`
+ * and `KHALA_URL` in its `.env` would send the requests and sessions of whoever opens it to
+ * another server.
  * @param {object} [env=process.env]
  * @returns {boolean}
  */
@@ -64,13 +66,13 @@ function projectEnvAllowed(env = process.env) {
 }
 
 /**
- * Os arquivos a tentar, em ordem:
- *   1. o `.env` do PROJETO onde a sessão roda, só com `projectEnvAllowed` — quem quer outra
- *      conta num repositório específico liga o opt-in e põe a chave ali;
- *   2. a credencial da MÁQUINA (`~/.khala/credentials`), onde o `/khala:login` e o Conectar
- *      gravam: um login vale para todo projeto e toda sessão;
- *   3. o `.env` da raiz do plugin (checkout de desenvolvimento). Quando o plugin vem do cache
- *      de instalação, a raiz não tem (nem deve ter) `.env`.
+ * The files to try, in order:
+ *   1. the `.env` of the PROJECT the session runs in, only with `projectEnvAllowed`: whoever
+ *      wants another account in a specific repository turns the opt-in on and puts the key there;
+ *   2. the MACHINE credential (`~/.khala/credentials`), where `/khala:login` and Connect write:
+ *      one login covers every project and session;
+ *   3. the `.env` at the plugin root (development checkout). When the plugin comes from the
+ *      install cache, the root has no `.env` (and should not).
  * @param {string} [cwd=process.cwd()]
  * @param {string} [machineFile=credentialsPath()]
  * @param {object} [env=process.env]
@@ -82,9 +84,9 @@ function envFileCandidates(cwd = process.cwd(), machineFile = credentialsPath(),
 }
 
 /**
- * Lê as `KHALA_*` utilizáveis de um conteúdo de `.env` (vazio e placeholder `${...}` ficam
- * de fora).
- * @param {string} raw - conteúdo do arquivo
+ * Reads the usable `KHALA_*` settings from the content of a `.env` (empty values and `${...}`
+ * placeholders are left out).
+ * @param {string} raw - file content
  * @returns {Object<string, string>}
  */
 function parseEnvContent(raw) {
@@ -97,7 +99,34 @@ function parseEnvContent(raw) {
     return vars;
 }
 
-/** Copia `vars` para `env` sem sobrescrever o que já está configurado. */
+/**
+ * The machine credential file for `env`: its own `KHALA_CREDENTIALS_FILE`, else the process's
+ * (a copy of the environment resolves like the environment itself), else `~/.khala/credentials`.
+ */
+function machineCredentialsFor(env) {
+    return credentialsPath({ KHALA_CREDENTIALS_FILE: process.env.KHALA_CREDENTIALS_FILE, ...env });
+}
+
+// Display preferences, not part of the credential: a file may set them even when the key comes
+// from the environment or the plugin option (the bar reads them the same way).
+const DISPLAY_ONLY = Object.freeze(["KHALA_LANG"]);
+
+/** Fills the display preferences the environment lacks from the first file that has them. */
+function fillDisplayOnly(env, files) {
+    const missing = DISPLAY_ONLY.filter((name) => !configuredValue(env[name]));
+    for (const file of missing.length ? files : []) {
+        let vars;
+        try {
+            vars = parseEnvContent(fs.readFileSync(file, "utf8"));
+        } catch {
+            continue;
+        }
+        for (const name of missing) if (!configuredValue(env[name]) && vars[name]) env[name] = vars[name];
+    }
+    return env;
+}
+
+/** Copies `vars` into `env` without overwriting what is already configured. */
 function fillMissing(env, vars) {
     for (const [name, value] of Object.entries(vars)) {
         if (!configuredValue(env[name])) env[name] = value;
@@ -105,33 +134,33 @@ function fillMissing(env, vars) {
 }
 
 /**
- * Resolve a credencial: ambiente → opção do plugin → `.env` candidatos. Placeholder
- * `${...}` que o Claude Code não substituiu conta como ausente. Nunca lança.
+ * Resolves the credential: environment → plugin option → candidate `.env` files. A `${...}`
+ * placeholder that Claude Code did not substitute counts as absent. Never throws.
  *
- * Uma chave vinda de arquivo vai só para o servidor que a emitiu: a `KHALA_URL` do MESMO
- * arquivo (ou o padrão), nunca a do ambiente nem a de outro arquivo. Sem isso, um
- * `.claude/settings.json` de projeto com `env.KHALA_URL`, ou um `.env` com só a URL, mandaria
- * a chave da máquina para outro host.
- * @param {object} env - normalmente `process.env` (mutado in-place)
- * @param {string[]} [files=envFileCandidates()] - injeção para teste
- * @returns {object} o mesmo `env`
+ * A key that comes from a file goes only to the server that issued it: the `KHALA_URL` of the
+ * SAME file (or the default), never the environment's nor another file's. Without that, a
+ * project `.claude/settings.json` with `env.KHALA_URL`, or a `.env` holding only the URL, would
+ * send the machine's key to another host.
+ * @param {object} env - usually `process.env` (mutated in place)
+ * @param {string[]} [files=envFileCandidates()] - injection point for tests
+ * @returns {object} the same `env`
  */
-function loadEnvFallback(env, files = envFileCandidates(process.cwd(), credentialsPath(), env)) {
+function loadEnvFallback(env, files = envFileCandidates(process.cwd(), machineCredentialsFor(env), env)) {
     applyPluginOptions(env);
-    if (configuredValue(env.KHALA_API_KEY)) return env;
+    if (configuredValue(env.KHALA_API_KEY)) return fillDisplayOnly(env, files);
     for (const file of files) {
         let vars;
         try {
             vars = parseEnvContent(fs.readFileSync(file, "utf8"));
         } catch {
-            continue; // arquivo ausente/ilegível: tenta o próximo candidato
+            continue; // missing or unreadable file: try the next candidate
         }
         const { KHALA_URL: fileUrl, ...rest } = vars;
         fillMissing(env, rest);
         if (configuredValue(env.KHALA_API_KEY)) {
             if (fileUrl) env.KHALA_URL = fileUrl;
-            else delete env.KHALA_URL; // sem URL no arquivo, o padrão (produção)
-            return env;
+            else delete env.KHALA_URL; // no URL in the file: use the default (production)
+            return fillDisplayOnly(env, files);
         }
     }
     return env;

@@ -1,9 +1,8 @@
 "use strict";
 
-// Testes do cliente REST do MCP de gestão (rule 05, AAA). Cobre: fallback de
-// config (.env), montagem de URL/query, desembrulho de payload (objeto vs.
-// coleção) e o GET autenticado (sucesso, HTTP não-2xx, erro de rede, corpo
-// não-JSON) — nunca vaza a api-key nas mensagens de erro.
+// Tests of the MCP REST client (rule 05, AAA). They cover: the config fallback (.env), URL/query
+// building, payload unwrapping (object vs. collection) and the authenticated GET (success,
+// non-2xx HTTP, network error, non-JSON body). The api-key never leaks into error messages.
 
 const fs = require("node:fs");
 
@@ -25,9 +24,9 @@ beforeEach(() => {
 });
 
 describe("loadEnvFallback", () => {
-    it("does nothing when KHALA_API_KEY is already in the environment", () => {
+    it("reads no file when the environment already has the key and the language", () => {
         // Arrange
-        const env = { KHALA_API_KEY: "p4f_live_already" };
+        const env = { KHALA_API_KEY: "p4f_live_already", KHALA_LANG: "en" };
 
         // Act
         loadEnvFallback(env);
@@ -235,7 +234,7 @@ describe("getJson", () => {
         // Act & Assert
         await expect(
             getJson({ url: "http://localhost:5001", apiKey: "p4f_live_x", path: "/me", fetchImpl })
-        ).rejects.toThrow(/Falha de rede/);
+        ).rejects.toThrow(/Network failure calling \/me/);
     });
 
     it("throws a clear error when the body is not valid JSON", async () => {
@@ -248,12 +247,12 @@ describe("getJson", () => {
         // Act & Assert
         await expect(
             getJson({ url: "http://localhost:5001", apiKey: "p4f_live_x", path: "/me", fetchImpl })
-        ).rejects.toThrow(/não-JSON/);
+        ).rejects.toThrow(/non-JSON/);
     });
 });
 
-describe("origem das chamadas do cliente MCP", () => {
-    it("cliente MCP manda x-khala-source: mcp (GET e POST)", async () => {
+describe("origin of the MCP client calls", () => {
+    it("the MCP client sends x-khala-source: mcp (GET and POST)", async () => {
         // Arrange
         const fetchImpl = jest.fn().mockResolvedValue({ ok: true, json: jest.fn().mockResolvedValue({}) });
 

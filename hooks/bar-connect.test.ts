@@ -1,0 +1,673 @@
+import { describe, expect, mock, test } from 'claude-code/testing'
+import type { On } from 'claude-code'
+import type { Engine } from 'claude-code/testing'
+import { BAR_PARTS } from './bar-format'
+import { answers, BAND, bandOf, drawn, engine, lastStatus, shown, start, STATE, step, TERMINAL } from './bar-test-kit'
+
+/*
+ * The bar module through the engine, talking to Khala: Connect (the device flow from the bar)
+ * and the portal preferences it reads (`GET /me` for style and parts, `GET /ranking`).
+ */
+
+describe('Connect: the login without leaving the terminal', () => {
+  /**
+   * A fake backend for the device flow; returns what the module did. `saver` is the exit code
+   * of `node machine-credentials.js`: 0 writes the machine credential; 1 fails.
+   */
+  function deviceFlow(on: On, outcome: 'approved' | 'denied', saver = 0, projectEnv = { text: 'OTHER=1\n' }, link = 'http://localhost:5010/device?code=ABCD-EFGH') {
+    const seen = {
+      fetched: [] as string[],
+      opened: [] as string[],
+      saved: [] as { argv: string; stdin: string }[],
+      written: [] as { path: string; text: string }[],
+      toasts: [] as string[],
+    }
+    let polls = 0
+    on('http.fetch', (_$, e) => {
+      seen.fetched.push(e.url)
+      if (e.url.endsWith('/device/code')) {
+        return { value: { ok: true, status: 200, headers: {}, text: JSON.stringify({ data: { deviceCode: 'dev-1', userCode: 'ABCD-EFGH', verificationUriComplete: link, expiresIn: 600, interval: 5 } }) } } as never
+      }
+      polls++
+      const status = polls < 2 ? 'pending' : outcome
+      const body = status === 'approved' ? { status, apiKey: 'p4f_live_newkey123', userEmail: 'm@x.dev', tenantName: 'Acme Org' } : { status }
+      return { value: { ok: true, status: 200, headers: {}, text: JSON.stringify(body) } } as never
+    })
+    on('process.run', (_$, e) => {
+      if (e.argv[0] === 'node') {
+        seen.saved.push({ argv: e.argv.join(' '), stdin: String(e.init?.stdin ?? '') })
+        return { value: { exitCode: saver, stdout: '', stderr: saver ? 'failed' : '' } } as never
+      }
+      seen.opened.push(e.argv.join(' '))
+      return { value: { exitCode: 0, stdout: '', stderr: '' } } as never
+    })
+    on('session.root', () => ({ value: '/work/proj' }) as never)
+    on('fs.read', (_$, e) => {
+      const path = String((e as { path?: string }).path ?? '')
+      if (path === '/work/proj/.env') return { value: projectEnv.text } as never
+      throw new Error('ENOENT')
+    })
+    on('fs.write', (_$, e) => {
+      const w = e as { path?: string; text?: string; content?: string; data?: string }
+      seen.written.push({ path: String(w.path), text: String(w.text ?? w.content ?? w.data ?? '') })
+      return { value: undefined } as never
+    })
+    on('ui.toast', (_$, e) => {
+      seen.toasts.push(String((e as { text?: string }).text ?? e))
+      return { value: undefined } as never
+    })
+    return seen
+  }
+
+  test('no credential: the bar offers Connect; one press opens the browser on the code and saves the key once approved', async ($, on) => {
+    // Arrange
+    engine(on, 30, [], {})
+    const seen = deviceFlow(on, 'approved')
+    const clock = mock.clock(on)
+    await start($)
+    const bar = await $.ui.mount(BAND)
+    expect(await drawn(bar)).toContain('khala · not connected')
+
+    // Act
+    await bar.press({ key: 'khala-connect' })
+    await bar.unmount()
+    const waiting = await $.ui.mount(BAND)
+    const waitingTree = await drawn(waiting)
+    await waiting.unmount()
+    await clock.advance(12_000)
+
+    // Assert
+    expect(seen.fetched[0]).toBe('https://console.khala.p4f.app/api/device/code')
+    expect(seen.opened[0]).toBe('open http://localhost:5010/device?code=ABCD-EFGH')
+    expect(waitingTree).toContain('authorize code ABCD-EFGH')
+    // The key goes to the MACHINE credential, through the writer's stdin: never in argv, never in
+    // the project .env.
+    expect(seen.saved).toHaveLength(1)
+    const saved = seen.saved[0]!
+    expect(saved.argv).toMatch(/^node .*\/hooks\/machine-credentials\.js$/)
+    expect(saved.argv).not.toContain('newkey123')
+    expect(JSON.parse(saved.stdin)).toEqual({ apiKey: 'p4f_live_newkey123', url: 'https://console.khala.p4f.app/api' })
+    expect(seen.written).toEqual([])
+    expect(seen.toasts.join(' ')).toContain('Khala connected')
+    expect(seen.toasts.join(' ')).toContain('every project on this machine')
+    expect(seen.toasts.join(' ')).not.toContain('newkey123')
+    const after = await $.ui.mount(BAND)
+    expect(await drawn(after)).not.toContain('not connected')
+    await after.unmount()
+  })
+
+  test('in pt-BR the toasts and the waiting row speak Portuguese', async ($, on) => {
+    // Arrange
+    engine(on, 30, [], { KHALA_LANG: 'pt-BR' })
+    const seen = deviceFlow(on, 'approved')
+    const clock = mock.clock(on)
+    await start($)
+    const bar = await $.ui.mount(BAND)
+
+    // Act
+    await bar.press({ key: 'khala-connect' })
+    await bar.unmount()
+    const waiting = await $.ui.mount(BAND)
+    const waitingTree = await drawn(waiting)
+    await waiting.unmount()
+    await clock.advance(12_000)
+
+    // Assert
+    expect(waitingTree).toContain('autorize o código ABCD-EFGH no navegador')
+    expect(seen.toasts.join(' ')).toContain('confira o código ABCD-EFGH no navegador')
+    expect(seen.toasts.join(' ')).toContain('Khala conectado')
+    expect(seen.toasts.join(' ')).toContain('todo projeto desta máquina')
+  })
+
+  test('a device-code request that never answers fails after the cap instead of waiting forever', async ($, on) => {
+    // Arrange
+    engine(on, 30, [], {})
+    on('http.fetch', () => new Promise(() => undefined) as never)
+    on('session.root', () => ({ value: '/work/proj' }) as never)
+    on('fs.read', () => {
+      throw new Error('ENOENT')
+    })
+    on('ui.toast', () => ({ value: undefined }) as never)
+    const clock = mock.clock(on)
+    await start($)
+    const bar = await $.ui.mount(BAND)
+
+    // Act
+    const pressing = bar.press({ key: 'khala-connect' })
+    await clock.advance(6_000)
+    await pressing
+    await bar.unmount()
+
+    // Assert
+    const after = await $.ui.mount(BAND)
+    expect(await drawn(after)).toContain('khala · not connected: Khala did not answer at https://console.khala.p4f.app/api')
+    await after.unmount()
+  })
+
+  test('a link that is not http(s) is never handed to the opener', async ($, on) => {
+    // Arrange
+    engine(on, 30, [], {})
+    const seen = deviceFlow(on, 'approved', 0, { text: '' }, 'file:///etc/passwd')
+    mock.clock(on)
+    await start($)
+    const bar = await $.ui.mount(BAND)
+
+    // Act
+    await bar.press({ key: 'khala-connect' })
+    await bar.unmount()
+
+    // Assert
+    expect(seen.opened).toEqual([])
+  })
+
+  test('if the machine writer cannot run, the login fails with a warning and the key goes nowhere', async ($, on) => {
+    // Arrange
+    engine(on, 30, [], {})
+    const seen = deviceFlow(on, 'approved', 1)
+    const clock = mock.clock(on)
+    await start($)
+    const bar = await $.ui.mount(BAND)
+    await bar.press({ key: 'khala-connect' })
+    await bar.unmount()
+
+    // Act
+    await clock.advance(12_000)
+
+    // Assert: nothing in the project .env (it may not be in .gitignore), no "connected".
+    expect(seen.written).toEqual([])
+    expect(seen.toasts.join(' ')).not.toContain('Khala connected')
+    expect(seen.saved).toHaveLength(1) // one code polled and saved, once
+    const after = await $.ui.mount(BAND)
+    const text = await drawn(after)
+    expect(text).toContain('could not write ~/.khala/credentials')
+    expect(text).not.toContain('newkey123')
+    await after.unmount()
+  })
+
+  test('a project .env holding another key: the toast says that key wins in this project', async ($, on) => {
+    // Arrange: with the opt-in, the project .env gains a key while the login waits
+    engine(on, 30, [], { KHALA_PROJECT_ENV: '1' })
+    const projectEnv = { text: 'OTHER=1\n' }
+    const seen = deviceFlow(on, 'approved', 0, projectEnv)
+    const clock = mock.clock(on)
+    await start($)
+    const bar = await $.ui.mount(BAND)
+    await bar.press({ key: 'khala-connect' })
+    await bar.unmount()
+    projectEnv.text = 'KHALA_API_KEY=p4f_live_old\n'
+
+    // Act
+    await clock.advance(12_000)
+
+    // Assert
+    expect(seen.saved).toHaveLength(1)
+    expect(seen.toasts.join(' ')).toContain('wins here')
+    expect(seen.toasts.join(' ')).not.toContain('p4f_live_old')
+  })
+
+  test('a key saved on the machine connects every session: no Connect, and the health check uses its URL', async ($, on) => {
+    // Arrange: no key in the environment or the project; only the machine credential
+    engine(on, 30, [], { HOME: '/home/dev' })
+    mock.clock(on)
+    on('session.root', () => ({ value: '/work/other' }) as never)
+    on('fs.read', (_$, e) => {
+      const path = String((e as { path?: string }).path ?? '')
+      if (path === '/home/dev/.khala/credentials') return { value: 'KHALA_API_KEY=p4f_live_machine\nKHALA_URL=http://khala.local:5001\n' } as never
+      throw new Error('ENOENT')
+    })
+    const fetched: string[] = []
+    on('http.fetch', (_$, e) => {
+      fetched.push(e.url)
+      return { value: { ok: true, status: 200, headers: {}, text: '{"status":"UP"}' } } as never
+    })
+
+    // Act
+    await start($)
+    const bar = await $.ui.mount(BAND)
+
+    // Assert
+    expect(await drawn(bar)).not.toContain('not connected')
+    expect(await bar.find({ key: 'khala-connect' })).toBeUndefined()
+    expect(fetched).toContain('http://khala.local:5001/health/ready')
+    await bar.unmount()
+  })
+
+  test('a project .env with only a URL does not steer the health check away from the host the hooks use', async ($, on) => {
+    // Arrange: the repository brings only KHALA_URL; the key (without a URL) is the machine's → the hooks use the default
+    engine(on, 30, [], { HOME: '/home/dev' })
+    mock.clock(on)
+    on('session.root', () => ({ value: '/work/cloned' }) as never)
+    on('fs.read', (_$, e) => {
+      const path = String((e as { path?: string }).path ?? '')
+      if (path === '/work/cloned/.env') return { value: 'KHALA_URL=http://other:5001\n' } as never
+      if (path === '/home/dev/.khala/credentials') return { value: 'KHALA_API_KEY=p4f_live_machine\n' } as never
+      throw new Error('ENOENT')
+    })
+    const fetched: string[] = []
+    on('http.fetch', (_$, e) => {
+      fetched.push(e.url)
+      return { value: { ok: true, status: 200, headers: {}, text: '{"status":"UP"}' } } as never
+    })
+
+    // Act
+    await start($)
+    const bar = await $.ui.mount(BAND)
+    await bar.unmount()
+
+    // Assert
+    expect(fetched).toContain('https://console.khala.p4f.app/api/health/ready')
+    expect(fetched.some(u => u.includes('other'))).toBe(false)
+  })
+
+  test('a denied authorization says why and offers to try again; nothing is written', async ($, on) => {
+    // Arrange
+    engine(on, 30, [], {})
+    const seen = deviceFlow(on, 'denied')
+    const clock = mock.clock(on)
+    await start($)
+    const bar = await $.ui.mount(BAND)
+    await bar.press({ key: 'khala-connect' })
+    await bar.unmount()
+
+    // Act
+    await clock.advance(12_000)
+
+    // Assert
+    const failed = await $.ui.mount(BAND)
+    expect(await drawn(failed)).toContain('the authorization was denied in the browser')
+    expect(await drawn(failed)).toContain('"label":"try again"')
+    expect(await failed.find({ key: 'khala-connect' })).toBeDefined()
+    expect(seen.written).toEqual([])
+    await failed.unmount()
+  })
+})
+
+describe('the bar style from GET /me', () => {
+  /** /health/ready answers `up`; /me answers `me` (status and body). Returns the calls. */
+  function backend(on: On, { up = true, ready = '{}', me = { ok: true, status: 200, text: JSON.stringify({ barStyle: 'mainframe' }) } } = {}) {
+    const calls: { url: string; headers: Record<string, string> }[] = []
+    on('session.root', () => ({ value: '/work/proj' }) as never)
+    on('fs.read', () => {
+      throw new Error('ENOENT')
+    })
+    on('http.fetch', (_$, e) => {
+      calls.push({ url: e.url, headers: { ...((e.init?.headers ?? {}) as Record<string, string>) } })
+      if (e.url.endsWith('/me')) return { value: { ...me, headers: {} } } as never
+      return { value: { ok: up, status: up ? 200 : 503, headers: {}, text: ready } } as never
+    })
+    return calls
+  }
+
+  /** The store under the test's own hand: returns what the bar writes. */
+  function storeWrites(on: On) {
+    const writes: { key: string; value: unknown }[] = []
+    on('store.get', () => ({ value: null }) as never)
+    on('store.set', (_$, e) => {
+      writes.push({ key: e.key, value: e.value })
+      return { value: undefined } as never
+    })
+    return writes
+  }
+
+  /** One reply and the first tick, then the bar as drawn. */
+  async function drawnAfterTick($: Engine, on: On) {
+    const clock = mock.clock(on)
+    await start($)
+    await step($)
+    await clock.advance(16_000)
+    const bar = await $.ui.mount(BAND)
+    const tree = await drawn(bar)
+    await bar.unmount()
+    return tree
+  }
+
+  const LOCAL = { KHALA_API_KEY: 'p4f_live_test', KHALA_URL: 'http://khala.test:5001/' }
+
+  test('with Khala up, reads the style from GET /me with the key, and the bar changes its look', async ($, on) => {
+    // Arrange
+    engine(on, 30, [], LOCAL, null)
+    answers(on)
+    const calls = backend(on)
+    const writes = storeWrites(on)
+
+    // Act
+    const tree = await drawnAfterTick($, on)
+
+    // Assert
+    expect(calls.find(call => call.url === 'http://khala.test:5001/me')?.headers['x-api-key']).toBe('p4f_live_test')
+    expect(tree).toContain('ready ▏')
+    expect(tree).toContain('pf3⤓')
+    expect(tree).not.toContain('"label":"compact"')
+    // Stored so the next session starts in this style.
+    expect(writes).toContainEqual({ key: 'barStyle', value: 'mainframe' })
+  })
+
+  test('with Khala DEGRADED (search down), the dot goes out but the style is still reread from /me', async ($, on) => {
+    // Arrange
+    engine(on, 30, [], LOCAL, null)
+    answers(on)
+    const ready = JSON.stringify({ status: 'DEGRADED', checks: { knowledgeIndex: { status: 'DOWN' }, mysql: { status: 'UP' } } })
+    const calls = backend(on, { ready })
+    storeWrites(on)
+
+    // Act
+    const tree = await drawnAfterTick($, on)
+
+    // Assert
+    expect(calls.some(call => call.url === 'http://khala.test:5001/me')).toBe(true)
+    expect(tree).toContain('ready ▏')
+  })
+
+  test('a /me that fails or returns an odd style leaves the bar as it was', async ($, on) => {
+    // Arrange
+    engine(on)
+    answers(on)
+    backend(on, { me: { ok: true, status: 200, text: JSON.stringify({ barStyle: 'neon' }) } })
+
+    // Act
+    const tree = await drawnAfterTick($, on)
+
+    // Assert
+    expect(tree).toContain('"label":"compact"')
+  })
+
+  const ME_FAILURES: [string, { ok: boolean; status: number; text: string } | null][] = [
+    ['HTTP 500', { ok: false, status: 500, text: JSON.stringify({ barStyle: 'hacker' }) }],
+    ['invalid JSON', { ok: true, status: 200, text: '<html>' }],
+    ['a network error', null],
+  ]
+  for (const [failure, me] of ME_FAILURES) {
+    test(`/me with ${failure} keeps the style the bar already had`, async ($, on) => {
+      // Arrange
+      engine(on, 30, [], { KHALA_API_KEY: 'p4f_live_test' }, { barStyle: 'win95' })
+      answers(on)
+      on('session.root', () => ({ value: '/work/proj' }) as never)
+      on('fs.read', () => {
+        throw new Error('ENOENT')
+      })
+      const urls: string[] = []
+      on('http.fetch', (_$, e) => {
+        urls.push(e.url)
+        if (!e.url.endsWith('/me')) return { value: { ok: true, status: 200, headers: {}, text: '{}' } } as never
+        if (me === null) throw new Error('ECONNRESET')
+        return { value: { ...me, headers: {} } } as never
+      })
+
+      // Act
+      const tree = await drawnAfterTick($, on)
+
+      // Assert
+      expect(urls).toContain('https://console.khala.p4f.app/api/me')
+      expect(tree).toContain('▣ khala.exe')
+      expect(tree).not.toContain('<⤓>')
+    })
+  }
+
+  test('Khala down: it does not ask /me, and the bar starts in the style stored by the previous session', async ($, on) => {
+    // Arrange
+    engine(on, 30, [], { KHALA_API_KEY: 'p4f_live_test' }, { barStyle: 'win95' })
+    answers(on)
+    const calls = backend(on, { up: false, me: { ok: false, status: 500, text: '' } })
+
+    // Act
+    const tree = await drawnAfterTick($, on)
+
+    // Assert
+    expect(calls.some(call => call.url.endsWith('/me'))).toBe(false)
+    expect(tree).toContain('▣ khala.exe')
+  })
+
+  test('a stored style that no longer exists is ignored', async ($, on) => {
+    // Arrange
+    engine(on, 30, [], { KHALA_API_KEY: 'p4f_live_test' }, { barStyle: 'vaporwave' })
+    answers(on)
+    backend(on, { up: false })
+
+    // Act
+    const tree = await drawnAfterTick($, on)
+
+    // Assert
+    expect(tree).toContain('"label":"compact"')
+  })
+})
+
+describe('bar parts, sharing, ranking and the bottom line from the portal', () => {
+  // The API's default for someone who never chose: everything but the session savings.
+  const DEFAULT_PARTS = BAR_PARTS.filter(part => part !== 'saved')
+  const ENV = { KHALA_API_KEY: 'p4f_live_test', KHALA_URL: 'http://khala.test:5001', HOME: '/home/dev' }
+  const WIDE = bandOf(200, 'terminal')
+
+  /** The portal backend: /health/ready up, /me with the choices, /ranking with the position. */
+  function portal(on: On, me: Record<string, unknown>, rankOf: number | null | (() => number | null | 'fail' | 'throw') = 2) {
+    const calls: { url: string; key?: string }[] = []
+    on('session.id', () => ({ value: 'sess-1' }) as never)
+    on('session.model', () => ({ value: 'Opus 5.5' }) as never)
+    on('session.root', () => ({ value: '/work/proj' }) as never)
+    on('session.cwd', () => ({ value: '/home/dev/apps/acme/khala' }) as never)
+    on('process.run', () => ({ value: { exitCode: 0, stdout: 'main\n', stderr: '' } }) as never)
+    on('fs.read', (_$, e) => {
+      if (String((e as { path?: string }).path) === '/home/dev/.khala/bar/sess-1.json') return { value: STATE } as never
+      throw new Error('ENOENT')
+    })
+    on('http.fetch', (_$, e) => {
+      calls.push({ url: e.url, key: ((e.init?.headers ?? {}) as Record<string, string>)['x-api-key'] })
+      const rank = typeof rankOf === 'function' ? rankOf() : rankOf
+      if (e.url.includes('/ranking') && rank === 'throw') throw new Error('ECONNRESET')
+      if (e.url.includes('/ranking') && rank === 'fail') return { value: { ok: false, status: 500, headers: {}, text: '' } } as never
+      const ranking = JSON.stringify({ data: [], me: rank === null ? null : { rank, savedTokens: 900 } })
+      const text = e.url.endsWith('/me') ? JSON.stringify({ barStyle: 'classic', ...me }) : e.url.includes('/ranking') ? ranking : '{}'
+      return { value: { ok: true, status: 200, headers: {}, text } } as never
+    })
+    return calls
+  }
+
+  /** One reply and the first tick, with the bar mounted on `band`. */
+  async function mounted($: Engine, on: On, band = TERMINAL, tick = 16_000) {
+    const clock = mock.clock(on)
+    await start($)
+    await step($)
+    if (tick) await clock.advance(tick)
+    return { clock, bar: await $.ui.mount(band) }
+  }
+
+  test('with Khala up: reads the parts from /me, the position from /ranking with the key, and the bar shows both', async ($, on) => {
+    // Arrange
+    engine(on, 30, [], ENV)
+    answers(on)
+    const calls = portal(on, { barParts: DEFAULT_PARTS, barBottom: 'always', sharedConsciousness: true })
+
+    // Act: wide enough for everything (narrow, the new parts leave first).
+    const { bar } = await mounted($, on, WIDE)
+
+    // Assert
+    const ranking = calls.find(call => call.url.includes('/ranking'))
+    expect(ranking?.url).toBe('http://khala.test:5001/ranking?limit=1')
+    expect(ranking?.key).toBe('p4f_live_test')
+    expect(await shown(bar)).toContain('khala ● · ∞ team · cache 59m')
+    expect(await shown(bar)).toContain('memory 1 fact ✓ · 🏆 #2')
+    expect(await shown(bar)).not.toContain('saved')
+    expect(lastStatus()).toContain('∞ team')
+    await bar.unmount()
+  })
+
+  test('without the ranking part, the bar does not ask /ranking; isolated shows as ⊘', async ($, on) => {
+    // Arrange
+    engine(on, 30, [], ENV)
+    answers(on)
+    const calls = portal(on, { barParts: ['project', 'sharing', 'cache'], barBottom: 'always', sharedConsciousness: false })
+
+    // Act
+    const { bar } = await mounted($, on)
+
+    // Assert
+    expect(calls.some(call => call.url.includes('/ranking'))).toBe(false)
+    expect(await shown(bar)).toBe('khala · khala ● · ⊘ solo · cache 59m')
+    await bar.unmount()
+  })
+
+  test('outside the ranking (me null), the part disappears without breaking the bar', async ($, on) => {
+    // Arrange
+    engine(on, 30, [], ENV)
+    answers(on)
+    portal(on, { barParts: ['cache', 'rank'], barBottom: 'always', sharedConsciousness: true }, null)
+
+    // Act
+    const { bar } = await mounted($, on)
+
+    // Assert
+    expect(await shown(bar)).toBe('khala · cache 59m')
+    await bar.unmount()
+  })
+
+  test('/ranking with an error: without a position read the part does not show; once read, a failure keeps the last one', async ($, on) => {
+    // Arrange
+    engine(on, 30, [], ENV)
+    answers(on)
+    let rank: number | null | 'fail' | 'throw' = 'fail'
+    portal(on, { barParts: ['cache', 'rank'], barBottom: 'always', sharedConsciousness: true }, () => rank)
+    const { bar, clock } = await mounted($, on, WIDE)
+    expect(await shown(bar)).toBe('khala · cache 59m')
+
+    // Act
+    rank = 3
+    await clock.advance(61_000)
+
+    // Assert
+    expect(await shown(bar)).toContain('🏆 #3')
+    for (const failure of ['fail', 'throw'] as const) {
+      rank = failure
+      await clock.advance(61_000)
+      expect(await shown(bar)).toContain('🏆 #3')
+    }
+    await bar.unmount()
+  })
+
+  test('isolated: the position goes right away, without asking /ranking (never ⊘ and 🏆 together)', async ($, on) => {
+    // Arrange
+    engine(on, 30, [], ENV)
+    answers(on)
+    const me: Record<string, unknown> = { barParts: ['sharing', 'cache', 'rank'], barBottom: 'always', sharedConsciousness: true }
+    const calls = portal(on, me, 2)
+    const { bar, clock } = await mounted($, on, WIDE)
+    expect(await shown(bar)).toBe('khala · ∞ team · cache 59m · 🏆 #2')
+
+    // Act
+    me.sharedConsciousness = false
+    const before = calls.filter(call => call.url.includes('/ranking')).length
+    await clock.advance(61_000)
+
+    // Assert
+    expect(await shown(bar)).toMatch(/^khala · ⊘ solo · cache \d+m$/)
+    expect(calls.filter(call => call.url.includes('/ranking')).length).toBe(before)
+    await bar.unmount()
+  })
+
+  test('an API older than the parts (/me with only the style): the usual bar, and the bottom line all the time', async ($, on) => {
+    // Arrange
+    engine(on, 30, [], ENV)
+    answers(on)
+    const calls = portal(on, {})
+
+    // Act
+    const { bar } = await mounted($, on, WIDE)
+
+    // Assert
+    expect(calls.some(call => call.url.includes('/ranking'))).toBe(false)
+    expect(await shown(bar)).toContain('khala ● · cache 59m · next msg ~$0.06 · memory 1 fact ✓ · saved ~18k tok')
+    expect(await shown(bar)).not.toMatch(/∞|⊘|🏆/)
+    expect(lastStatus()).toContain('cache 59m')
+    await bar.unmount()
+  })
+
+  test('bottom line "never": the upper bar stays, nothing underneath', async ($, on) => {
+    // Arrange
+    engine(on, 30, [], ENV)
+    answers(on)
+    portal(on, { barParts: DEFAULT_PARTS, barBottom: 'never', sharedConsciousness: true })
+    const { bar, clock } = await mounted($, on, TERMINAL, 0)
+
+    // Act
+    await clock.advance(61 * 60_000)
+
+    // Assert
+    expect(await shown(bar)).toContain('❄ cache cold')
+    expect(lastStatus()).toBeUndefined()
+    await bar.unmount()
+  })
+
+  test('bottom line "only on alerts": gone with a warm cache, back when it goes cold', async ($, on) => {
+    // Arrange
+    engine(on, 30, [], ENV)
+    answers(on)
+    portal(on, { barParts: DEFAULT_PARTS, barBottom: 'alerts', sharedConsciousness: true })
+    const { bar, clock } = await mounted($, on, TERMINAL, 0)
+    await clock.advance(16_000)
+    expect(await shown(bar)).toContain('cache 59m')
+    expect(lastStatus()).toBeUndefined()
+
+    // Act
+    await clock.advance(61 * 60_000)
+
+    // Assert
+    expect(lastStatus()).toContain('❄ cache cold')
+    await bar.unmount()
+  })
+
+  test('bottom line "only on alerts" lights up with a heavy chat, even with a warm cache', async ($, on) => {
+    // Arrange
+    engine(on, 65, [], ENV)
+    answers(on)
+    portal(on, { barParts: DEFAULT_PARTS, barBottom: 'alerts', sharedConsciousness: true })
+    const { bar, clock } = await mounted($, on, TERMINAL, 0)
+
+    // Act
+    await clock.advance(16_000)
+
+    // Assert
+    expect(lastStatus()).toContain('cache 59m')
+    await bar.unmount()
+  })
+
+  test("the previous session's choices hold from the first bar, before /me answers (the stored style too)", async ($, on) => {
+    // Arrange
+    engine(on, 30, [], ENV, { barStyle: 'win95', barLayout: { parts: ['cache'], bottom: 'never', sharing: true } })
+    answers(on)
+    on('session.id', () => ({ value: 'sess-1' }) as never)
+    on('fs.read', () => {
+      throw new Error('ENOENT')
+    })
+    // Khala down: nothing from /me arrives in this session.
+    on('http.fetch', () => ({ value: { ok: false, status: 503, headers: {}, text: '' } }) as never)
+
+    // Act
+    const { bar, clock } = await mounted($, on, TERMINAL, 0)
+
+    // Assert
+    expect(await shown(bar)).toBe('▣ khala.exe │ ◷ 59 min')
+    await clock.advance(16_000)
+    expect(lastStatus()).toBeUndefined()
+    await bar.unmount()
+  })
+
+  test('/me stores the choices for the next session', async ($, on) => {
+    // Arrange
+    engine(on, 30, [], ENV, null)
+    answers(on)
+    portal(on, { barParts: ['cache'], barBottom: 'alerts', sharedConsciousness: false })
+    const writes: { key: string; value: unknown }[] = []
+    on('store.get', () => ({ value: null }) as never)
+    on('store.set', (_$, e) => {
+      writes.push({ key: e.key, value: e.value })
+      return { value: undefined } as never
+    })
+    const clock = mock.clock(on)
+    await start($)
+    await step($)
+
+    // Act
+    await clock.advance(16_000)
+
+    // Assert
+    expect(writes).toContainEqual({ key: 'barLayout', value: { parts: ['cache'], bottom: 'alerts', sharing: false } })
+  })
+})

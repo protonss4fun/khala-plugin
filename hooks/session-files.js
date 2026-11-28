@@ -1,23 +1,23 @@
 "use strict";
 
-// Quais arquivos uma sessão LEU e MODIFICOU — lido dos `tool_use` do transcript (.jsonl).
+// Which files a session READ and MODIFIED, taken from the transcript's `tool_use` blocks (.jsonl).
 //
-// É a matéria-prima do portão de leitura (`read-gate.js`): uma observation só pode cobrir
-// um arquivo se a sessão de onde ela saiu tocou nele. O modelo que destila escolhe, para
-// cada observation, arquivos DESTA lista — e `attachFiles` descarta qualquer caminho fora
-// dela, para que um caminho inventado nunca faça a memória "cobrir" o arquivo errado.
+// It is the raw material of the read gate (`read-gate.js`): an observation may only cover a
+// file if the session it came from touched it. The distilling model picks, for each
+// observation, files from THIS list, and `attachFiles` drops any path outside it, so an
+// invented path never makes the memory "cover" the wrong file.
 //
-// Só módulos nativos (o diretório hooks/ não tem node_modules).
+// Native modules only (hooks/ has no node_modules).
 
 const path = require("path");
 
 const READ_TOOLS = new Set(["Read"]);
 const WRITE_TOOLS = new Set(["Edit", "MultiEdit", "Write", "NotebookEdit"]);
-// Teto da lista mostrada ao modelo: sessão longa toca centenas de arquivos.
+// Cap of the list shown to the model: a long session touches hundreds of files.
 const MAX_LISTED = 60;
 
 /**
- * Caminho relativo ao projeto, com `/`. Fora do projeto (ou vazio) → null.
+ * Path relative to the project, with `/`. Outside the project (or empty) → null.
  * @param {unknown} file
  * @param {string} cwd
  * @returns {(string|null)}
@@ -30,7 +30,7 @@ function toRelative(file, cwd) {
     return rel.split(path.sep).join("/");
 }
 
-/** Os blocos `tool_use` de uma linha do transcript (ou [] se não for JSON/assistente). */
+/** The `tool_use` blocks of a transcript line ([] when it is not JSON or not an assistant message). */
 function toolUsesOf(line) {
     let entry;
     try {
@@ -44,40 +44,42 @@ function toolUsesOf(line) {
 }
 
 /**
- * Os arquivos lidos e modificados na sessão, relativos ao projeto, em ordem de primeira aparição.
- * @param {string} jsonl - o transcript bruto
- * @param {string} cwd - a pasta do projeto
+ * The files read and modified in the session, relative to the project, in order of first appearance.
+ * @param {string} jsonl - the raw transcript
+ * @param {string} cwd - the project folder
  * @returns {{ read: string[], modified: string[] }}
  */
 function touchedFiles(jsonl, cwd) {
-    const read = [];
-    const modified = [];
-    if (typeof jsonl !== "string") return { read, modified };
+    const touched = { read: [], modified: [] };
+    if (typeof jsonl !== "string") return touched;
     for (const line of jsonl.split("\n")) {
         if (!line.trim()) continue;
-        for (const use of toolUsesOf(line)) {
-            const input = use.input || {};
-            const rel = toRelative(input.file_path || input.notebook_path, cwd);
-            if (!rel) continue;
-            if (READ_TOOLS.has(use.name) && !read.includes(rel)) read.push(rel);
-            if (WRITE_TOOLS.has(use.name) && !modified.includes(rel)) modified.push(rel);
-        }
+        for (const use of toolUsesOf(line)) addTouched(touched, use, cwd);
     }
-    return { read, modified };
+    return touched;
 }
 
-// Chave do grupo de arquivos que não estão em repositório nenhum nem dentro do cwd.
-// String vazia (e não `null`) porque chave de objeto vira string: `null` viraria "null",
-// que é um nome de pasta possível. Nesse grupo o caminho fica ABSOLUTO — não há raiz.
+/** Adds the file of one `tool_use` inside the project, without repeating it. Mutates only the local accumulator. */
+function addTouched(touched, use, cwd) {
+    const input = use.input || {};
+    const rel = toRelative(input.file_path || input.notebook_path, cwd);
+    if (!rel) return;
+    if (READ_TOOLS.has(use.name) && !touched.read.includes(rel)) touched.read.push(rel);
+    if (WRITE_TOOLS.has(use.name) && !touched.modified.includes(rel)) touched.modified.push(rel);
+}
+
+// Key of the group of files that are in no repository and not inside the cwd.
+// An empty string (not `null`) because an object key becomes a string: `null` would become
+// "null", which is a possible folder name. In this group the path stays ABSOLUTE: there is no root.
 const NO_REPO = "";
 
 /**
- * A raiz do repositório git que contém `absPath`: sobe diretórios até achar `.git`
- * (pasta, ou arquivo — worktree e submódulo têm `.git` como arquivo). Sem processo
- * externo: o hook roda a cada fim de sessão e `git rev-parse` por arquivo custaria caro.
+ * The root of the git repository that holds `absPath`: walks up directories until it finds
+ * `.git` (a folder, or a file: worktrees and submodules have `.git` as a file). No external
+ * process: the hook runs at every session end, and a `git rev-parse` per file would be costly.
  * @param {string} absPath
  * @param {{ existsSync: Function }} [fsImpl]
- * @returns {(string|null)} a raiz, ou null fora de qualquer repositório
+ * @returns {(string|null)} the root, or null outside any repository
  */
 function findRepoRoot(absPath, fsImpl = require("fs")) {
     if (typeof absPath !== "string" || !path.isAbsolute(absPath)) return null;
@@ -90,7 +92,7 @@ function findRepoRoot(absPath, fsImpl = require("fs")) {
     }
 }
 
-/** `abs` relativo a `root`, com `/`; null se `abs` não está dentro de `root`. */
+/** `abs` relative to `root`, with `/`; null when `abs` is not inside `root`. */
 function relativeInside(abs, root) {
     const rel = path.relative(root, abs);
     if (!rel || rel.startsWith("..") || path.isAbsolute(rel)) return null;
@@ -98,10 +100,10 @@ function relativeInside(abs, root) {
 }
 
 /**
- * Onde um arquivo mora: `{ root, rel }`. Ordem de decisão:
- *   1. o repositório dele (`rootOf`) — caminho relativo a essa raiz;
- *   2. sem repositório mas dentro do cwd → agrupado pelo cwd (o mesmo que `touchedFiles` daria);
- *   3. nenhum dos dois → `NO_REPO`, caminho absoluto. Nunca descartado.
+ * Where a file lives: `{ root, rel }`. Order of decision:
+ *   1. its repository (`rootOf`), path relative to that root;
+ *   2. no repository but inside the cwd → grouped under the cwd (what `touchedFiles` would give);
+ *   3. neither → `NO_REPO`, absolute path. Never dropped.
  */
 function locate(abs, cwd, rootOf) {
     const root = rootOf(abs);
@@ -115,16 +117,16 @@ function locate(abs, cwd, rootOf) {
 }
 
 /**
- * Os arquivos lidos e modificados, AGRUPADOS POR REPOSITÓRIO — sem descartar o que está
- * fora do cwd. `touchedFiles` joga fora tudo que não está sob o cwd: trabalho no repo B
- * feito com a sessão aberta no repo A vira observação sem arquivo nenhum. Aqui cada
- * arquivo vai para o grupo da raiz dele, com caminho relativo a ela.
+ * The files read and modified, GROUPED BY REPOSITORY, without dropping what lies outside the
+ * cwd. `touchedFiles` throws away everything not under the cwd: work in repo B done with the
+ * session opened in repo A becomes an observation with no file at all. Here each file goes to
+ * the group of its root, with a path relative to it.
  *
- * Aditivo: `touchedFiles` continua com o mesmo contrato para quem já o consome.
- * @param {string} jsonl - o transcript bruto
- * @param {string} cwd - a pasta do projeto (resolve caminho relativo e agrupa o que não tem repo)
- * @param {{ rootOf?: (absPath: string) => (string|null) }} [options] - `rootOf` injetável nos testes
- * @returns {Object<string, { read: string[], modified: string[] }>} raiz → arquivos; `NO_REPO` ("") para o que não tem raiz
+ * Additive: `touchedFiles` keeps the same contract for whoever already uses it.
+ * @param {string} jsonl - the raw transcript
+ * @param {string} cwd - the project folder (resolves relative paths and groups what has no repo)
+ * @param {{ rootOf?: (absPath: string) => (string|null) }} [options] - `rootOf` injectable in tests
+ * @returns {Object<string, { read: string[], modified: string[] }>} root → files; `NO_REPO` ("") for what has no root
  */
 function touchedFilesByRepo(jsonl, cwd, { rootOf = findRepoRoot } = {}) {
     const groups = {};
@@ -137,7 +139,7 @@ function touchedFilesByRepo(jsonl, cwd, { rootOf = findRepoRoot } = {}) {
     return groups;
 }
 
-/** Uma subida de diretórios por pasta, não por arquivo: sessão longa toca centenas. */
+/** One directory walk per folder, not per file: a long session touches hundreds. */
 function cachePerDirectory(rootOf) {
     const cache = new Map();
     return (abs) => {
@@ -147,7 +149,7 @@ function cachePerDirectory(rootOf) {
     };
 }
 
-/** `{ abs, isRead, isWrite }` de um tool_use que lê/escreve arquivo; null para o resto. */
+/** `{ abs, isRead, isWrite }` of a tool_use that reads or writes a file; null for the rest. */
 function fileTouch(use, cwd) {
     const isRead = READ_TOOLS.has(use.name);
     const isWrite = WRITE_TOOLS.has(use.name);
@@ -159,7 +161,7 @@ function fileTouch(use, cwd) {
     return { abs, isRead, isWrite };
 }
 
-/** Põe o arquivo no grupo da raiz dele, sem repetir. Muta só o acumulador local. */
+/** Puts the file in the group of its root, without repeating it. Mutates only the local accumulator. */
 function addToGroups(groups, touch, cwd, rootOf) {
     if (!touch) return;
     const { root, rel } = locate(touch.abs, cwd, rootOf);
@@ -168,16 +170,16 @@ function addToGroups(groups, touch, cwd, rootOf) {
     if (touch.isWrite && !group.modified.includes(rel)) group.modified.push(rel);
 }
 
-/** O trecho do prompt de destilação que lista os arquivos tocados ("" quando não há). */
+/** The block of the distillation prompt (read by the model) listing the touched files ("" when none). */
 function filesPromptBlock(touched) {
     const all = [...new Set([...touched.modified, ...touched.read])].slice(0, MAX_LISTED);
     if (all.length === 0) return "";
-    return ["", "Arquivos tocados nesta sessão (em \"files\", use SÓ caminhos desta lista):", ...all.map((f) => `- ${f}`)].join("\n");
+    return ["", 'Files touched in this session (in "files", use ONLY paths from this list):', ...all.map((f) => `- ${f}`)].join("\n");
 }
 
 /**
- * Troca o `files` que o modelo devolveu por `filesRead`/`filesModified`, mantendo só os
- * caminhos que a sessão de fato tocou. Não muta a entrada.
+ * Replaces the `files` the model returned with `filesRead`/`filesModified`, keeping only the
+ * paths the session really touched. Does not mutate the input.
  * @param {Array<object>} observations
  * @param {{ read: string[], modified: string[] }} touched
  * @returns {Array<object>}
@@ -197,10 +199,10 @@ function attachFiles(observations, touched) {
 }
 
 /**
- * A raiz do projeto para calcular caminhos relativos. O `cwd` do evento é a pasta em que o
- * agente ESTÁ — e ela muda com um `cd` no Bash: medido em 16/10/2026, uma observação gravou
- * `services/opensearch/…` sem o `api/`, e o portão de leitura nunca a acharia. O Claude Code
- * dá a raiz em `CLAUDE_PROJECT_DIR`; o `cwd` fica de reserva.
+ * The project root used to compute relative paths. The event's `cwd` is the folder the agent
+ * IS IN, and it changes with a `cd` in Bash: measured on 16/10/2026, an observation stored
+ * `services/opensearch/…` without the `api/`, and the read gate would never find it. Claude Code
+ * gives the root in `CLAUDE_PROJECT_DIR`; the `cwd` is the fallback.
  * @param {object} event
  * @param {object} env
  * @returns {string}
@@ -209,7 +211,7 @@ function projectRoot(event, env) {
     return (env && env.CLAUDE_PROJECT_DIR) || (event && event.cwd) || "";
 }
 
-/** A sessão leu ou editou algum arquivo do projeto? Só então vale destilar. */
+/** Did the session read or edit any file of the project? Only then is distilling worth it. */
 function touchedAny(touched) {
     return touched.read.length + touched.modified.length > 0;
 }

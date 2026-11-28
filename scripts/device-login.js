@@ -1,24 +1,39 @@
 #!/usr/bin/env node
 "use strict";
 
-// CLI de login por DEVICE-FLOW (RFC 8628) do Khala — estilo `gh auth login`.
-// Chamado pelo slash command /khala:login. Fluxo:
-//   1. POST /device/code  → pede { deviceCode, userCode, verificationUriComplete, expiresIn, interval }.
-//   2. Mostra o link + o código do dispositivo em destaque (copiável).
-//   3. Faz POLLING em POST /device/token a cada `interval` segundos, até:
-//        - status "approved" → grava a api-key na credencial da MÁQUINA (~/.khala/credentials,
-//          hooks/machine-credentials.js) e sai 0 — um login vale para todo projeto.
-//        - status "denied"/"expired" → erro claro, sai != 0.
-//        - estoura `expiresIn` sem resolver → timeout, sai != 0.
+// Khala DEVICE-FLOW login CLI (RFC 8628), in the style of `gh auth login`.
+// Called by the /khala:login slash command. Flow:
+//   1. POST /device/code  → asks for { deviceCode, userCode, verificationUriComplete, expiresIn, interval }.
+//   2. Shows the link and the device code prominently (copyable).
+//   3. POLLS POST /device/token every `interval` seconds until:
+//        - status "approved" → writes the api-key to the MACHINE credential (~/.khala/credentials,
+//          hooks/machine-credentials.js) and exits 0: one login covers every project.
+//        - status "denied"/"expired" → a clear error, exits non-zero.
+//        - `expiresIn` runs out unresolved → timeout, exits non-zero.
 //
-// Zero dependências externas: usa o `fetch` global do Node 20. Este é um script de
-// CLI (UX de terminal) — `process.stdout`/`process.stderr` são a saída esperada, não
-// logging de serviço. NUNCA imprime nem loga o token completo (só o prefixo mascarado).
+// Zero external dependencies: uses Node 20's global `fetch`. This is a CLI script (terminal UX):
+// `process.stdout`/`process.stderr` are the expected output, not service logging. NEVER prints or
+// logs the full token (only the masked prefix). Everything printed to a person comes from the
+// `hooks/messages/device-login.js` catalog, in the locale of the environment.
 
 const fs = require("node:fs");
 const path = require("node:path");
 const machineCredentials = require("../hooks/machine-credentials");
 const { projectEnvAllowed } = require("../hooks/env-fallback");
+const { format, translator } = require("../hooks/i18n");
+const envFallback = require("../hooks/env-fallback");
+
+/** The person's language, also when `KHALA_LANG` sits in a credential file (as for the hooks). */
+function translatorFor(env) {
+    const resolved = { ...env };
+    try {
+        envFallback.loadEnvFallback(resolved);
+    } catch {
+        // no readable file: the environment alone decides
+    }
+    return translator(messages, resolved);
+}
+const messages = require("../hooks/messages/device-login");
 
 const { DEFAULT_URL } = require("../hooks/default-url");
 const { privateTmpDir } = require("../hooks/private-tmp");
@@ -32,7 +47,7 @@ const STATUS_DENIED = "denied";
 const STATUS_EXPIRED = "expired";
 
 /**
- * Mascara um token pra exibição segura (ex.: "p4f_live_abc123XYZ" → "p4f_live_…").
+ * Masks a token for safe display (e.g. "p4f_live_abc123XYZ" → "p4f_live_…").
  * Never reveals the value: only a recognizable prefix (`p4f_live_…`); without one, just `…`.
  * @param {string} token
  * @returns {string}
@@ -46,7 +61,15 @@ function maskToken(token) {
 }
 
 /**
- * Normaliza o corpo de uma resposta HTTP (o gateway pode ou não envelopar em `data`).
+ * An error whose text is a catalog entry. `message` is English (logs, tests); `code` and `vars`
+ * let `run` print it in the person's language.
+ */
+function catalogError(code, vars) {
+    return Object.assign(new Error(format(messages, "en", code, vars)), { code, vars });
+}
+
+/**
+ * Normalizes the body of an HTTP response (the gateway may or may not wrap it in `data`).
  * @param {unknown} payload
  * @returns {(object|null)}
  */
@@ -57,9 +80,10 @@ function unwrapBody(payload) {
 }
 
 /**
- * O `.env` do projeto tem a própria `KHALA_API_KEY`? Com `KHALA_PROJECT_ENV=1`, ela vence a
- * credencial da máquina ali (`hooks/env-fallback.js`) — sem o aviso, o login "dá certo" e o
- * projeto segue na chave velha. Sem o opt-in, o `.env` do projeto nem é lido.
+ * Does the project's `.env` have its own `KHALA_API_KEY`? With `KHALA_PROJECT_ENV=1` it wins over
+ * the machine credential there (`hooks/env-fallback.js`); without the warning, the login
+ * "succeeds" and the project keeps the old key. Without the opt-in, the project `.env` is not
+ * even read.
  * @param {string} cwd
  * @param {typeof fs} fsImpl
  * @returns {boolean}
@@ -73,18 +97,23 @@ function projectEnvHasKey(cwd, fsImpl) {
 }
 
 /**
- * O que o terminal mostra depois de gravar: quem entrou, onde a chave ficou (mascarada) e, se o
- * `.env` deste projeto tem outra chave, que ela vence aqui.
+ * What the terminal shows after saving: who signed in, where the key went (masked) and, if this
+ * project's `.env` has another key, that it wins here.
  */
-function reportSaved(out, { approved, saved, cwd, fsImpl, env }) {
-    out.write(`\n✓ Autenticado: ${approved.userEmail} — org ${approved.tenantName}\n`);
-    out.write(`✓ Token salvo em ${saved} (${maskToken(approved.apiKey)}) — vale para todo projeto desta máquina, já na próxima mensagem (o resumo de abertura chega na próxima sessão)\n`);
+function reportSaved(out, t, { approved, saved, cwd, fsImpl, env }) {
+    out.write(`\n✓ ${t("authenticated", { email: approved.userEmail, org: approved.tenantName })}\n`);
+    out.write(`✓ ${t("tokenSaved", { file: saved, token: maskToken(approved.apiKey) })}\n`);
     if (projectEnvAllowed(env) && projectEnvHasKey(cwd, fsImpl)) {
-        out.write(`⚠ ${path.join(cwd, ".env")} tem KHALA_API_KEY própria, que vence a credencial da máquina neste projeto. Apague essa linha para usar este login aqui.\n`);
+        out.write(`⚠ ${t("projectEnvOverride", { file: path.join(cwd, ".env") })}\n`);
     }
 }
 
-/** Disco do login: o fs, a credencial da máquina e a pasta do projeto (injetáveis no teste). */
+/** The text of a failure: the catalog entry in the person's language, else the raw message. */
+function failureText(error, t) {
+    return error.code && Object.hasOwn(messages.en, error.code) ? t(error.code, error.vars) : error.message;
+}
+
+/** The login's disk: the fs, the machine credential and the project folder (injectable in tests). */
 function diskOf(env, deps) {
     return {
         fsImpl: deps.fsImpl || fs,
@@ -93,13 +122,13 @@ function diskOf(env, deps) {
     };
 }
 
-/** Sleep assíncrono, em segundos (testável via injeção de `sleepImpl`). */
+/** Async sleep, in seconds (testable by injecting `sleepImpl`). */
 function sleep(seconds) {
     return new Promise((resolve) => setTimeout(resolve, seconds * 1000));
 }
 
 /**
- * POST /device/code — pede um novo par deviceCode/userCode ao backend.
+ * POST /device/code: asks the backend for a new deviceCode/userCode pair.
  * @param {{ url: string, fetchImpl: Function, clientName?: string }} params
  * @returns {Promise<object>}
  */
@@ -112,17 +141,17 @@ async function requestDeviceCode({ url, fetchImpl, clientName }) {
         signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
     });
     if (!response.ok) {
-        throw new Error(`Falha ao solicitar o código de acesso (HTTP ${response.status}).`);
+        throw catalogError("codeRequestFailed", { status: response.status });
     }
     const body = unwrapBody(await response.json());
     if (!body || !body.deviceCode || !body.userCode || !body.verificationUriComplete) {
-        throw new Error("Resposta inesperada do backend em POST /device/code.");
+        throw catalogError("codeUnexpected");
     }
     return body;
 }
 
 /**
- * POST /device/token — consulta o status atual do device-flow.
+ * POST /device/token: checks the current status of the device flow.
  * @param {{ url: string, fetchImpl: Function, deviceCode: string }} params
  * @returns {Promise<object>}
  */
@@ -135,19 +164,19 @@ async function pollOnce({ url, fetchImpl, deviceCode }) {
         signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
     });
     if (!response.ok) {
-        throw new Error(`Falha ao consultar o status do login (HTTP ${response.status}).`);
+        throw catalogError("statusFailed", { status: response.status });
     }
     const body = unwrapBody(await response.json());
     if (!body || !body.status) {
-        throw new Error("Resposta inesperada do backend em POST /device/token.");
+        throw catalogError("statusUnexpected");
     }
     return body;
 }
 
 /**
- * Faz polling de `POST /device/token` a cada `interval` segundos até `approved`
- * (retorna o corpo com a api-key), `denied`/`expired` (lança erro claro), ou até
- * estourar `expiresIn` sem resolução (lança erro de timeout).
+ * Polls `POST /device/token` every `interval` seconds until `approved` (returns the body with the
+ * api-key), `denied`/`expired` (throws a clear error), or until `expiresIn` runs out unresolved
+ * (throws a timeout error).
  * @param {{ url: string, fetchImpl: Function, deviceCode: string, interval: number,
  *   expiresIn: number, sleepImpl?: Function, now?: Function }} params
  * @returns {Promise<object>}
@@ -156,48 +185,47 @@ async function pollUntilResolved({ url, fetchImpl, deviceCode, interval, expires
     const deadline = now() + expiresIn * 1000;
     for (;;) {
         if (now() >= deadline) {
-            throw new Error("Tempo esgotado — o código expirou antes da aprovação. Rode /khala:login novamente.");
+            throw catalogError("timedOut");
         }
         await sleepImpl(interval);
         const result = await pollOnce({ url, fetchImpl, deviceCode });
         if (result.status === STATUS_APPROVED) return result;
         if (result.status === STATUS_DENIED) {
-            throw new Error("Login negado — a aprovação foi recusada no navegador.");
+            throw catalogError("denied");
         }
         if (result.status === STATUS_EXPIRED) {
-            throw new Error("Código expirado — rode /khala:login novamente.");
+            throw catalogError("expired");
         }
-        // status "pending" (ou desconhecido, por segurança) → continua o polling.
+        // status "pending" (or unknown, to be safe): keep polling.
     }
 }
 
 /**
- * Ponto de entrada do CLI. Lê `KHALA_URL` (default: a API de produção,
- * `hooks/default-url.js`), pede o código de dispositivo, aguarda a aprovação no
- * navegador e grava a api-key na credencial da máquina (`~/.khala/credentials`). Todas as dependências externas (fetch, fs, sleep,
- * arquivo da credencial) são injetáveis via `deps` — usado pelos testes pra mockar rede e disco.
+ * CLI entry point. Reads `KHALA_URL` (default: the production API, `hooks/default-url.js`),
+ * requests the device code, waits for the approval in the browser and writes the api-key to the
+ * machine credential (`~/.khala/credentials`). Every external dependency (fetch, fs, sleep, the
+ * credential file) can be injected through `deps`, which tests use to mock network and disk.
  * @param {object} [env=process.env]
  * @param {{ write: Function }} [out=process.stdout]
  * @param {{ write: Function }} [errOut=process.stderr]
  * @param {{ fetchImpl?: Function, fsImpl?: typeof fs, credentialsFile?: string, cwd?: string, sleepImpl?: Function, now?: Function }} [deps={}]
- * @returns {Promise<number>} código de saída (0 = sucesso)
+ * @returns {Promise<number>} exit code (0 = success)
  */
 async function run(env = process.env, out = process.stdout, errOut = process.stderr, deps = {}) {
     const fetchImpl = deps.fetchImpl || fetch;
     const { fsImpl, credentialsFile, cwd } = diskOf(env, deps);
-    const sleepImpl = deps.sleepImpl || sleep;
-    const now = deps.now || Date.now;
     const url = env.KHALA_URL || DEFAULT_URL;
+    const t = translatorFor(env);
 
     try {
-        out.write("Solicitando código de acesso ao Khala...\n");
-        // Fora do padrão, o servidor aparece: uma KHALA_URL no ambiente escolhe onde a chave nasce.
-        if (url !== DEFAULT_URL) out.write(`Servidor: ${url}\n`);
+        out.write(`${t("requesting")}\n`);
+        // Off the default, the server is shown: a KHALA_URL in the environment chooses where the key is born.
+        if (url !== DEFAULT_URL) out.write(`${t("server", { url })}\n`);
         const codeResponse = await requestDeviceCode({ url, fetchImpl, clientName: DEFAULT_CLIENT_NAME });
         const { deviceCode, userCode, verificationUriComplete, expiresIn, interval } = codeResponse;
 
-        out.write(`\nAbra: ${verificationUriComplete}   (código: ${userCode})\n`);
-        out.write("\nAguardando aprovação no navegador...\n");
+        out.write(`\n${t("open", { uri: verificationUriComplete, code: userCode })}\n`);
+        out.write(`\n${t("waiting")}\n`);
 
         const approved = await pollUntilResolved({
             url,
@@ -205,16 +233,16 @@ async function run(env = process.env, out = process.stdout, errOut = process.std
             deviceCode,
             interval: interval || DEFAULT_INTERVAL_SECONDS,
             expiresIn: expiresIn || DEFAULT_EXPIRES_IN_SECONDS,
-            sleepImpl,
-            now,
+            sleepImpl: deps.sleepImpl || sleep,
+            now: deps.now || Date.now,
         });
 
         const saved = machineCredentials.writeCredentials({ apiKey: approved.apiKey, url }, { file: credentialsFile, fsImpl });
 
-        reportSaved(out, { approved, saved, cwd, fsImpl, env });
+        reportSaved(out, t, { approved, saved, cwd, fsImpl, env });
         return 0;
     } catch (error) {
-        errOut.write(`\n✗ ${error.message}\n`);
+        errOut.write(`\n✗ ${failureText(error, t)}\n`);
         return 1;
     }
 }
@@ -254,17 +282,18 @@ function startBackground({ env = process.env, fsImpl = fs, spawnImpl = require("
  * @returns {number} exit code
  */
 function showOutput(file, { env = process.env, fsImpl = fs, out = process.stdout } = {}) {
+    const t = translatorFor(env);
     const base = path.resolve(loginTmpDir(env)) + path.sep;
     const target = path.resolve(String(file || ""));
     if (!target.startsWith(base) || path.basename(target) !== "out") {
-        out.write("Not a Khala login output file.\n");
+        out.write(`${t("notLoginOutput")}\n`);
         return 2;
     }
     try {
         out.write(fsImpl.readFileSync(target, "utf8"));
         return 0;
     } catch {
-        out.write("The login output is not there yet.\n");
+        out.write(`${t("outputNotReady")}\n`);
         return 1;
     }
 }
@@ -298,7 +327,7 @@ module.exports = {
     run,
 };
 
-// Execução direta (o slash command roda `node scripts/device-login.js`).
+// Direct execution (the slash command runs `node scripts/device-login.js`).
 if (require.main === module) {
     cli().then((code) => process.exit(code));
 }

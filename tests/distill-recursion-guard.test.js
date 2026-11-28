@@ -1,8 +1,8 @@
 "use strict";
 
-// TRAVA DE RECURSÃO (rule 05, AAA). O destilador roda `claude -p`, e essa sessão-filha
-// carrega o próprio Khala: sem a marca, o SessionEnd dela destila de novo, em cascata, até o
-// timeout matar tudo (medido em 16/10/2026: dezenas de SessionStart em 3 minutos).
+// RECURSION GUARD (rule 05, AAA). The distiller runs `claude -p`, and that child session loads
+// Khala itself: without the mark, its SessionEnd distills again, in a cascade, until the timeout
+// kills everything (measured on 16/10/2026: dozens of SessionStart in 3 minutes).
 
 const capture = require("../hooks/session-capture");
 const distill = require("../hooks/session-distill");
@@ -12,8 +12,9 @@ const sessionStart = require("../hooks/session-start");
 
 const INSIDE = { KHALA_DISTILLING: "1", KHALA_API_KEY: "p4f_live_x", KHALA_URL: "http://localhost:5001", KHALA_PROJECT: "khala", KHALA_CONTEXT_ON_PROMPT: "1" };
 
-describe("trava de recursão do destilador", () => {
+describe("distiller recursion guard", () => {
     it("the distiller marks the child session's environment", () => {
+        // Act / Assert
         expect(distill.buildChildEnv({ PATH: "/bin" }).KHALA_DISTILLING).toBe("1");
         expect(capture.isInsideDistill({ KHALA_DISTILLING: "1" })).toBe(true);
         expect(capture.isInsideDistill({})).toBe(false);
@@ -31,7 +32,7 @@ describe("trava de recursão do destilador", () => {
         await distill.run(INSIDE, { input: JSON.stringify({ transcript_path: "/t", cwd: "/r" }), readFile: spy, distill: spy, postIngest: spy, fallback: spy });
         await capture.run(INSIDE, { input: JSON.stringify({ transcript_path: "/t", cwd: "/r" }), readFile: spy, postInference: spy });
         await gate.run(INSIDE, out, { input: readEvent, fetchByFile: spy, stat: spy, readFile: spy, writeFile: spy });
-        await promptContext.run(INSIDE, out, { input: JSON.stringify({ prompt: "uma pergunta longa o bastante", cwd: "/r" }), fetchContext: spy });
+        await promptContext.run(INSIDE, out, { input: JSON.stringify({ prompt: "a question that is long enough", cwd: "/r" }), fetchContext: spy });
         await sessionStart.run(INSIDE, out);
 
         // Assert

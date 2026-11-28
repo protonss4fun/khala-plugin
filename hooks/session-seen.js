@@ -1,36 +1,36 @@
 "use strict";
 
-// O QUE ESTA SESSÃO JÁ VIU — estado por sessão, comum aos hooks.
+// WHAT THIS SESSION HAS ALREADY SEEN — per-session state shared by the hooks.
 //
-// Cada hook roda num processo novo, então "já mostrei isto nesta sessão?" só tem resposta se
-// ficar gravado em algum lugar. O portão de leitura guardava isso sozinho; a resposta da memória
-// precisava do mesmo (não injetar o mesmo fato duas vezes). Um módulo só, para as duas cópias não
-// divergirem na primeira correção.
+// Each hook runs in a fresh process, so "did I already show this in this session?" only has an
+// answer if it is written somewhere. The read gate used to keep this on its own; the memory answer
+// needed the same (not injecting the same fact twice). A single module, so the two copies do not
+// diverge at the first fix.
 //
 // One file per (session, kind) in the user's private scratch directory (`~/.khala/tmp`, 0700 —
 // see private-tmp.js): `khala-<kind>-<session>.json`, holding the keys already seen. Mode 0600 —
 // the content says what the person read and asked.
 //
-// Tolerante: arquivo ausente, corrompido ou ilegível vale como "nada visto"; falha ao gravar é
-// engolida. Errar aqui custa no máximo uma repetição, e um hook nunca pode quebrar por isso.
+// Tolerant: a missing, corrupt or unreadable file counts as "nothing seen"; a write failure is
+// swallowed. A mistake here costs at most a repetition, and a hook can never break because of it.
 //
-// Só módulos nativos (o diretório hooks/ não tem node_modules).
+// Native modules only (the hooks/ directory has no node_modules).
 
 const fs = require("fs");
 const path = require("path");
 const { privateTmpDir, ensurePrivateTmpDir } = require("./private-tmp");
 const { withLock } = require("./file-lock");
 
-/** Só letras, dígitos, `_` e `-` entram no nome do arquivo — o id vem de fora. */
+/** Only letters, digits, `_` and `-` go in the file name — the id comes from outside. */
 function sanitize(value, fallback) {
     const text = String(value || "").replace(/[^A-Za-z0-9_-]/g, "_");
     return text || fallback;
 }
 
 /**
- * Caminho do estado de um tipo, nesta sessão.
+ * Path of one kind's state, in this session.
  * @param {string} sessionId
- * @param {string} kind - ex.: "read-gate", "memory-answer"
+ * @param {string} kind - e.g. "read-gate", "memory-answer"
  * @param {string} [dir=privateTmpDir()]
  */
 function seenPath(sessionId, kind, dir = privateTmpDir()) {
@@ -45,13 +45,13 @@ function defaultWriteFile(file, text) {
     // Atomic (tmp + rename): a reader that does not take the lock never sees a half-written file.
     const tmp = `${file}.${process.pid}.tmp`;
     fs.writeFileSync(tmp, text, { encoding: "utf8", mode: 0o600 });
-    // `mode` só vale na criação: um arquivo antigo mais aberto é fechado aqui.
+    // `mode` only applies on creation: an older, more open file is closed here.
     fs.chmodSync(tmp, 0o600);
     fs.renameSync(tmp, file);
 }
 
 /**
- * As chaves já vistas. Qualquer problema → lista vazia.
+ * The keys already seen. Any problem → empty list.
  * @param {string} sessionId
  * @param {string} kind
  * @param {{ dir?: string, readFile?: Function }} [opts]
@@ -66,14 +66,14 @@ function loadSeen(sessionId, kind, opts = {}) {
     }
 }
 
-/** A chave já foi vista nesta sessão? */
+/** Has the key already been seen in this session? */
 function hasSeen(sessionId, kind, key, opts = {}) {
     return loadSeen(sessionId, kind, opts).includes(String(key));
 }
 
 /**
- * Registra a chave. Idempotente; nunca lança.
- * @returns {boolean} se gravou
+ * Records the key. Idempotent; never throws.
+ * @returns {boolean} whether it wrote
  */
 function markSeen(sessionId, kind, key, opts = {}) {
     const apply = () => {
@@ -102,9 +102,9 @@ function lockedWrite(file, apply, opts) {
 }
 
 /**
- * As contagens por chave desta sessão (`{ chave: { count, ...dados } }`). Arquivo ausente,
- * corrompido ou que não seja um objeto → `{}`. Usa o mesmo arquivo por (sessão, tipo) que as
- * chaves vistas, num tipo próprio (ex.: "error-recall").
+ * The per-key counts of this session (`{ key: { count, ...data } }`). A missing or corrupt file,
+ * or one that is not an object → `{}`. Uses the same per-(session, kind) file as the seen keys,
+ * under a kind of its own (e.g. "error-recall").
  * @param {string} sessionId
  * @param {string} kind
  * @param {{ dir?: string, readFile?: Function }} [opts]
@@ -120,13 +120,13 @@ function loadCounts(sessionId, kind, opts = {}) {
 }
 
 /**
- * Soma uma ocorrência da chave e guarda `data` (os dados mais recentes) junto. Nunca lança.
+ * Adds one occurrence of the key and stores `data` (the most recent data) with it. Never throws.
  * @param {string} sessionId
  * @param {string} kind
  * @param {string} key
  * @param {object} [data]
  * @param {{ dir?: string, readFile?: Function, writeFile?: Function }} [opts]
- * @returns {number} a contagem nova; 0 quando não conseguiu gravar (o chamador não age)
+ * @returns {number} the new count; 0 when it could not write (the caller does not act)
  */
 function bumpCount(sessionId, kind, key, data = {}, opts = {}) {
     const apply = () => {

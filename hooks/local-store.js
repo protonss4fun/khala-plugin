@@ -1,26 +1,26 @@
 "use strict";
 
-// CÓPIA LOCAL do Khala: o que sobrevive quando a API ou o OpenSearch cai.
+// Khala's LOCAL COPY: what survives when the API or OpenSearch goes down.
 //
-// Sem isto, o Khala sumia calado: o digest do início de sessão não vinha e a destilação do
-// fim de sessão se perdia — a única cópia dela era a requisição que falhou. Aqui ficam duas
-// coisas por projeto, em `~/.khala/projects/<projectId>/` (a separate subdirectory, so a project
+// Without it, Khala went quiet: the session-start digest did not arrive and the end-of-session
+// distillation was lost — the only copy of it was the request that failed. Two things are kept
+// per project, in `~/.khala/projects/<projectId>/` (a separate subdirectory, so a project
 // named `bar`, `tmp` or `credentials` never lands on the plugin's own files):
 //
-//   digest.json → a última cópia do digest (com a data), para mostrar algo quando a API cai;
-//   queue.json  → a FILA de reenvio dos ingests que falharam por rede/5xx, em ordem.
+//   digest.json → the latest copy of the digest (with its date), to show something when the API is down;
+//   queue.json  → the retry QUEUE of ingests that failed on network/5xx, in order.
 //
-// Regras:
-//   · dir 0700, arquivos 0600 — é memória de engenharia, não é para outro usuário ler;
-//   · NUNCA guarda segredo: a API key e a URL não entram no arquivo (o reenvio usa as da hora);
-//   · arquivo corrompido não derruba nada: vira "vazio", e a fila ruim é posta de lado
-//     (`queue.json.corrupt-<ts>`) em vez de apagada, para não destruir o que dá para salvar;
-//   · escrita atômica (tmp + rename): um processo morto no meio não deixa JSON pela metade;
+// Rules:
+//   · dir 0700, files 0600 — it is engineering memory, not for another user to read;
+//   · NEVER stores a secret: the API key and the URL do not go in the file (the retry uses the current ones);
+//   · a corrupt file does not bring anything down: it counts as "empty", and a bad queue is set
+//     aside (`queue.json.corrupt-<ts>`) instead of deleted, so whatever can be saved is not destroyed;
+//   · atomic write (tmp + rename): a process that dies midway never leaves half a JSON;
 //   · hooks run concurrently (two sessions ending together): every read-modify-write of the queue
 //     runs under a per-project lock, and only one process drains a queue at a time — an entry is
 //     never lost nor sent twice. Sent entries are removed by id, not by position.
 //
-// Só módulos nativos (o diretório hooks/ não tem node_modules).
+// Native modules only (the hooks/ directory has no node_modules).
 
 const crypto = require("crypto");
 const fs = require("fs");
@@ -33,7 +33,7 @@ const FILE_MODE = 0o600;
 const DIGEST_FILE = "digest.json";
 const QUEUE_FILE = "queue.json";
 const DAY_MS = 24 * 60 * 60 * 1000;
-// Teto da fila: servidor fora por semanas não pode encher o disco. Descarta o mais antigo.
+// Queue cap: a server down for weeks cannot fill the disk. The oldest entry is dropped.
 const MAX_QUEUE_ENTRIES = 200;
 // The write lock guards a few milliseconds of read-modify-write: wait up to LOCK_WAIT_MS for it,
 // and treat one older than LOCK_STALE_MS as left behind by a dead process.
@@ -45,7 +45,7 @@ const DRAIN_STALE_MS = 10 * 60 * 1000;
 // Names the plugin itself uses under ~/.khala: a legacy project dir with one of these names is
 // never migrated (it is not a project).
 const RESERVED_NAMES = new Set(["bar", "tmp", "projects", "credentials"]);
-// Campos que nunca vão para o disco, mesmo que alguém os passe no payload.
+// Fields that never reach the disk, even if someone passes them in the payload.
 const SECRET_KEYS = ["apiKey", "url", "authorization", "headers"];
 
 /** Default directory that holds one folder per project: `~/.khala/projects`. */
@@ -65,8 +65,8 @@ function entryId(entry) {
 }
 
 /**
- * Nome de diretório seguro para o projectId: só `[A-Za-z0-9._-]`, e nunca `.`/`..`.
- * Retorna "" quando não sobra nome utilizável.
+ * A safe directory name for the projectId: only `[A-Za-z0-9._-]`, and never `.`/`..`.
+ * Returns "" when no usable name is left.
  * @param {string} projectId
  * @returns {string}
  */
@@ -77,9 +77,10 @@ function safeProjectDir(projectId) {
 }
 
 /**
- * Impressão da conta dona de uma cópia: `sha256(url + "\n" + apiKey)`, em hex. Nunca a chave.
- * A cópia e a fila são por projeto; sem a impressão, trocar de conta (outro tenant com o mesmo
- * nome de projeto) mostraria o digest do tenant anterior, e a fila gravaria no tenant errado.
+ * Fingerprint of the account that owns a copy: `sha256(url + "\n" + apiKey)`, in hex. Never the key.
+ * The copy and the queue are per project; without the fingerprint, switching accounts (another
+ * tenant with the same project name) would show the previous tenant's digest, and the queue would
+ * write to the wrong tenant.
  * @param {{ url: string, apiKey: string }} auth
  * @returns {string}
  */
@@ -89,15 +90,15 @@ function ownerOf({ url, apiKey }) {
 }
 
 /**
- * A entrada (ou cópia) é desta conta? Igualdade estrita, nos dois sentidos: quem não informa
- * `owner` só vê o que também foi gravado sem `owner` — nunca o de uma conta (fail-closed).
+ * Does this entry (or copy) belong to this account? Strict equality, both ways: whoever passes no
+ * `owner` only sees what was also written without an `owner` — never an account's (fail-closed).
  */
 function ownedBy(record, owner) {
     return Boolean(record) && record.owner === owner;
 }
 
 /**
- * Envia, em ordem, as entradas da conta `owner`; para no primeiro erro.
+ * Sends, in order, the entries of the `owner` account; stops at the first failure.
  * @param {Array<object>} queue
  * @param {Function} send - async (payload) => boolean
  * @param {(string|undefined)} owner
@@ -121,13 +122,13 @@ async function sendInOrder(queue, send, owner, onEach = () => undefined) {
 }
 
 /**
- * Cria o store. `baseDir` e `now` são injetáveis (os testes não escrevem no `~/.khala` real).
+ * Creates the store. `baseDir` and `now` are injectable (tests never write to the real `~/.khala`).
  * @param {object} [options]
  * @param {string} [options.baseDir] - the folder that holds one folder per project
  * @param {(string|null)} [options.legacyDir] - where project folders lived before 0.6.0; one found
  *   there is moved into `baseDir` on first use. `null` turns the migration off.
  * @param {Function} [options.now] - () => number (ms)
- * @returns {object} a API do store
+ * @returns {object} the store API
  */
 function createLocalStore({ baseDir = defaultBaseDir(), legacyDir = null, now = () => Date.now() } = {}) {
     /** Moves a project folder written before 0.6.0 (`~/.khala/<name>`) into `baseDir`, once. */
@@ -143,7 +144,7 @@ function createLocalStore({ baseDir = defaultBaseDir(), legacyDir = null, now = 
         }
     }
 
-    /** Diretório do projeto (criado com 0700), ou null para projectId inválido. */
+    /** The project directory (created with 0700), or null for an invalid projectId. */
     function projectDir(projectId, { create = false } = {}) {
         const name = safeProjectDir(projectId);
         if (!name) return null;
@@ -151,13 +152,13 @@ function createLocalStore({ baseDir = defaultBaseDir(), legacyDir = null, now = 
         migrateLegacy(name, dir);
         if (create) {
             fs.mkdirSync(dir, { recursive: true, mode: DIR_MODE });
-            // mkdir respeita o umask; o chmod garante o 0700 mesmo num dir que já existia.
+            // mkdir honors the umask; chmod guarantees 0700 even on a directory that already existed.
             fs.chmodSync(dir, DIR_MODE);
         }
         return dir;
     }
 
-    /** Escrita atômica com 0600. */
+    /** Atomic write with 0600. */
     function writeJson(file, value) {
         const tmp = `${file}.${process.pid}.${now()}.tmp`;
         fs.writeFileSync(tmp, JSON.stringify(value), { encoding: "utf8", mode: FILE_MODE });
@@ -165,7 +166,7 @@ function createLocalStore({ baseDir = defaultBaseDir(), legacyDir = null, now = 
         fs.renameSync(tmp, file);
     }
 
-    /** Lê JSON; `{ value }` quando deu, `{ missing }` sem arquivo, `{ corrupt }` ilegível. */
+    /** Reads JSON; `{ value }` on success, `{ missing }` without a file, `{ corrupt }` when unreadable. */
     function readJson(file) {
         let text;
         try {
@@ -181,11 +182,11 @@ function createLocalStore({ baseDir = defaultBaseDir(), legacyDir = null, now = 
     }
 
     /**
-     * Guarda a última cópia do digest do projeto, com a data.
+     * Stores the project's latest digest copy, with its date.
      * @param {string} projectId
      * @param {Array<object>} observations
-     * @param {{ owner?: string }} [options] - impressão da conta (`ownerOf`)
-     * @returns {boolean} true quando gravou
+     * @param {{ owner?: string }} [options] - account fingerprint (`ownerOf`)
+     * @returns {boolean} true when it wrote
      */
     function saveDigest(projectId, observations, { owner } = {}) {
         try {
@@ -200,11 +201,11 @@ function createLocalStore({ baseDir = defaultBaseDir(), legacyDir = null, now = 
     }
 
     /**
-     * Lê a cópia do digest se ela tiver no máximo `maxAgeDays`. Velha, ausente ou corrompida → null.
+     * Reads the digest copy if it is at most `maxAgeDays` old. Old, missing or corrupt → null.
      * @param {string} projectId
      * @param {object} [options]
      * @param {number} [options.maxAgeDays=7]
-     * @param {string} [options.owner] - só devolve a cópia gravada por esta conta
+     * @param {string} [options.owner] - only returns the copy written by this account
      * @returns {({ savedAt: string, ageMs: number, observations: Array<object> }|null)}
      */
     function loadDigest(projectId, { maxAgeDays = 7, owner } = {}) {
@@ -224,12 +225,12 @@ function createLocalStore({ baseDir = defaultBaseDir(), legacyDir = null, now = 
     }
 
     /**
-     * Apaga a cópia do digest (chave revogada: quem perdeu o acesso não continua lendo).
+     * Deletes the digest copy (revoked key: whoever lost access does not keep reading).
      * With an `owner`, only that account's copy goes: a key refused by one server (e.g. a
      * local-stack key sent to the production default) must not wipe another account's copy.
      * @param {string} projectId
      * @param {{ owner?: string }} [opts]
-     * @returns {boolean} true quando não sobrou cópia desta conta
+     * @returns {boolean} true when no copy of this account is left
      */
     function clearDigest(projectId, { owner } = {}) {
         try {
@@ -247,7 +248,7 @@ function createLocalStore({ baseDir = defaultBaseDir(), legacyDir = null, now = 
         }
     }
 
-    /** A fila do projeto; a corrompida é posta de lado e vira vazia. */
+    /** The project's queue; a corrupt one is set aside and becomes empty. */
     function readQueue(dir) {
         const file = path.join(dir, QUEUE_FILE);
         const result = readJson(file);
@@ -255,14 +256,14 @@ function createLocalStore({ baseDir = defaultBaseDir(), legacyDir = null, now = 
             try {
                 fs.renameSync(file, `${file}.corrupt-${now()}`);
             } catch {
-                // não deu para mover: a próxima escrita sobrescreve
+                // could not move it: the next write overwrites it
             }
             return [];
         }
         return result.value || [];
     }
 
-    /** Payload sem nenhum campo de segredo (cópia rasa — não muta o original). */
+    /** The payload without any secret field (shallow copy — does not mutate the original). */
     function withoutSecrets(payload) {
         const clean = { ...(payload || {}) };
         for (const key of SECRET_KEYS) delete clean[key];
@@ -270,11 +271,11 @@ function createLocalStore({ baseDir = defaultBaseDir(), legacyDir = null, now = 
     }
 
     /**
-     * Põe um ingest no fim da fila do projeto.
+     * Puts an ingest at the end of the project's queue.
      * @param {string} projectId
-     * @param {object} payload - `{ projectId, observations, sessionId }` (segredos são descartados)
-     * @param {{ owner?: string }} [options] - impressão da conta (`ownerOf`)
-     * @returns {boolean} true quando enfileirou
+     * @param {object} payload - `{ projectId, observations, sessionId }` (secrets are dropped)
+     * @param {{ owner?: string }} [options] - account fingerprint (`ownerOf`)
+     * @returns {boolean} true when it enqueued
      */
     function enqueueIngest(projectId, payload, { owner } = {}) {
         try {
@@ -291,7 +292,7 @@ function createLocalStore({ baseDir = defaultBaseDir(), legacyDir = null, now = 
         }
     }
 
-    /** Quantos ingests esperam reenvio. */
+    /** How many ingests are waiting to be resent. */
     function queueSize(projectId) {
         try {
             const dir = projectDir(projectId);
@@ -302,10 +303,10 @@ function createLocalStore({ baseDir = defaultBaseDir(), legacyDir = null, now = 
     }
 
     /**
-     * Reenvia a fila EM ORDEM. Com `owner`, só as entradas desta conta (as outras ficam, na
-     * mesma ordem, para a conta delas). Remove só o que foi aceito e PARA no primeiro erro.
+     * Resends the queue IN ORDER. With `owner`, only this account's entries (the others stay, in
+     * the same order, for their account). Removes only what was accepted and STOPS at the first failure.
      * @param {string} projectId
-     * @param {Function} send - async (payload) => boolean (true = aceito)
+     * @param {Function} send - async (payload) => boolean (true = accepted)
      * @param {{ owner?: string }} [options]
      * @returns {Promise<{ sent: number, remaining: number }>}
      */

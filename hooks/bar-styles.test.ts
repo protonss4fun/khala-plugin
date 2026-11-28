@@ -1,0 +1,369 @@
+import { describe, expect, test } from 'claude-code/testing'
+import { credentialPair, envFileValue, needsLogin, projectEnvAllowed } from './bar-credentials'
+import { BAR_PARTS, BAR_STYLES, LEGACY_PARTS, parseBarStyle } from './bar-format'
+import { barText } from './bar-messages'
+import { leet, shortName, styledBar } from './bar-styles'
+import type { BarFacts } from './bar-styles'
+import { connectedNote, debugLine, handoffMessage } from './bar-text'
+import { loginStep, maskKey, unwrap } from './connect'
+
+/* The pure pieces of the bar styles (bar-styles.ts), the credential rules and the bar's sentences. */
+
+const FACTS: BarFacts = { projectId: 'khala', up: true, cacheMinutes: 59, costUsd: 0.06, memory: 'fact', savedTokens: 18_400, lit: false }
+const TIP = barText('en')('win95Tip')
+const line = (style: Parameters<typeof styledBar>[0], facts = FACTS, columns = 200, locale: 'en' | 'pt-BR' = 'en') =>
+  styledBar(style, facts, columns, locale).segments.map(seg => seg.text).join('')
+
+describe('the bar style, chosen on the portal', () => {
+  test('parseBarStyle accepts only the 4 styles and ignores an odd response', () => {
+    // Arrange / Act / Assert
+    for (const style of BAR_STYLES) expect(parseBarStyle(JSON.stringify({ barStyle: style }))).toBe(style)
+    expect(parseBarStyle(JSON.stringify({ barStyle: 'neon' }))).toBeNull()
+    expect(parseBarStyle(JSON.stringify({ barStyle: 42 }))).toBeNull()
+    expect(parseBarStyle('{}')).toBeNull()
+    expect(parseBarStyle('null')).toBeNull()
+    expect(parseBarStyle('<html>')).toBeNull()
+    expect(parseBarStyle(undefined)).toBeNull()
+  })
+
+  test('classic is the usual bar, with Compact and Handoff', () => {
+    // Arrange / Act
+    const bar = styledBar('classic', FACTS, 200, 'en')
+
+    // Assert
+    expect(line('classic')).toBe('khala · khala ● · cache 59m · next msg ~$0.06 · memory 1 fact ✓ · saved ~18k tok')
+    expect([bar.compact, bar.handoff, bar.dimWhenWarm]).toEqual(['compact', 'handoff', true])
+    // A style not read yet, or from a newer API: classic.
+    expect(line(null)).toBe(line('classic'))
+    expect(line('vaporwave' as never)).toBe(line('classic'))
+  })
+
+  test('mainframe: green phosphor, icons and pf3/pf4, lowercase like the rest', () => {
+    // Arrange / Act
+    const bar = styledBar('mainframe', FACTS, 200, 'en')
+    const cold = styledBar('mainframe', { ...FACTS, cacheMinutes: -1, up: false }, 200, 'en')
+
+    // Assert
+    expect(line('mainframe')).toBe('ready ▏ ⌂ khala ●  ◷ 59m  ¢ .06  ⛁ 1✓  ⇣ 18k')
+    expect(bar.base.color).toBe('#33ff66')
+    expect([bar.compact, bar.handoff, bar.dimWhenWarm]).toEqual(['pf3⤓', 'pf4⇄', false])
+    expect(cold.segments.find(seg => seg.text === '◷ cold')?.color).toBe('#ffb000')
+    expect(line('mainframe', { ...FACTS, up: false })).toContain('⌂ khala ○ off')
+    expect(line('mainframe', { ...FACTS, costUsd: 0.004 })).toContain('¢ <.01')
+  })
+
+  test('hacker: leet in the project, neon and the cold in red', () => {
+    // Arrange / Act
+    const hacker = styledBar('hacker', FACTS, 200, 'en').segments
+    const cold = styledBar('hacker', { ...FACTS, cacheMinutes: -1, memory: 'none' }, 200, 'en')
+
+    // Assert
+    expect(leet('khala-portal')).toBe('kh4l4-p0rt4l')
+    // The `i` stays: "b1ll1ng" cannot be read.
+    expect(leet('acme-billing')).toBe('4cm3-billing')
+    expect(line('hacker')).toBe('[k}{4l4] :: ⌂ kh4l4 ● :: ◷ 59m :: $.06 :: ⛁ h1t :: ⇣ 18k pwn3d')
+    // The separator is dimmed, the values are not.
+    expect(hacker.filter(seg => seg.text === ' :: ').every(seg => seg.color === '#8a7fa8')).toBe(true)
+    expect(cold.segments.find(seg => seg.text === '◷ c0ld')?.color).toBe('#ff5555')
+    expect(cold.segments.map(seg => seg.text)).toContain('⛁ m155')
+    expect([cold.compact, cold.handoff]).toEqual(['<⤓>', '<⇄>'])
+  })
+
+  test('win95: title bar, decimal point, and the helper only when the Handoff lights up', () => {
+    // Arrange / Act
+    const bar = styledBar('win95', FACTS, 200, 'en')
+    // Short of space: the helper leaves before everything else.
+    const narrow = line('win95', { ...FACTS, lit: true }, 80)
+
+    // Assert
+    expect(line('win95')).toBe('▣ khala.exe │ ⌂ khala ● │ ◷ 59 min │ ¢ 0.06 │ ⛁ 1 ✓ │ ⇣ 18k')
+    expect(bar.segments[0]).toEqual({ text: '▣ khala.exe', color: '#ffffff', backgroundColor: '#000080' })
+    expect(bar.base).toEqual({ color: '#000000', backgroundColor: '#c0c0c0' })
+    expect(line('win95', { ...FACTS, lit: true })).toContain(TIP)
+    expect(narrow).not.toContain(TIP)
+    expect(narrow).toContain('⇣ 18k')
+  })
+
+  test('everything comes out lowercase, in every style: text, helper and buttons', () => {
+    for (const locale of ['en', 'pt-BR'] as const) {
+      for (const style of [...BAR_STYLES, null]) {
+        for (const lit of [false, true]) {
+          // Arrange / Act
+          const bar = styledBar(style, { ...FACTS, projectId: 'Portal-API', lit }, 300, locale)
+          const all = [...bar.segments.map(seg => seg.text), bar.compact, bar.handoff].join(' ')
+
+          // Assert
+          expect(all).toBe(all.toLowerCase())
+        }
+      }
+    }
+    expect(line('win95', { ...FACTS, lit: true })).toContain('⌕ it looks like you are trying to save tokens.')
+  })
+
+  test('a long project name gets short, at the last whole word, in every style', () => {
+    // Arrange
+    const long = { ...FACTS, projectId: 'acme-billing-services' }
+
+    // Act / Assert
+    expect(shortName('khala')).toBe('khala')
+    expect(shortName('acme-billing-services')).toBe('acme-billing…')
+    expect(shortName('a_very_long_snake_name')).toBe('a_very_long…')
+    expect(shortName('supercalifragilistic')).toBe('supercalifragil…')
+    expect(line('classic', long)).toContain('acme-billing… ●')
+    expect(line('mainframe', long)).toContain('⌂ acme-billing… ●')
+    expect(line('hacker', long)).toContain('⌂ 4cm3-billing… ●')
+    expect(line('win95', long)).toContain('⌂ acme-billing… ●')
+    for (const style of BAR_STYLES) expect(line(style, long)).not.toMatch(/services|s3rvic3s/)
+  })
+
+  test('every style cuts in the same order: savings, cost, project; cache and memory stay', () => {
+    for (const style of BAR_STYLES) {
+      // Arrange / Act
+      const tight = line(style, FACTS, 10)
+
+      // Assert
+      expect(tight).toMatch(/59/)
+      expect(tight).not.toMatch(/18k|18K|saved/)
+      expect(tight).not.toMatch(/0[.,]06|\.06/)
+      expect(tight).not.toMatch(/⌂|khala ●/)
+    }
+    // Before the first reply and without hook state: only what is known.
+    const empty = { ...FACTS, projectId: null, up: null, cacheMinutes: null, costUsd: null, memory: null, savedTokens: 0 }
+    expect(line('mainframe', empty)).toBe('ready ▏ ')
+    expect(line('hacker', empty)).toBe('[k}{4l4] :: ')
+  })
+
+  test('pt-BR: each style speaks Portuguese, with the decimal comma in win95', () => {
+    // Arrange
+    const cold = { ...FACTS, cacheMinutes: -1 }
+    const team = { ...FACTS, parts: [...BAR_PARTS], sharing: true, rank: 2 }
+
+    // Act / Assert
+    expect(line('classic', FACTS, 200, 'pt-BR')).toBe('khala · khala ● · cache 59m · próx. msg ~$0.06 · memória 1 fato ✓ · poupou ~18k tok')
+    expect(styledBar('classic', FACTS, 200, 'pt-BR').compact).toBe('compactar')
+    expect(line('win95', FACTS, 200, 'pt-BR')).toBe('▣ khala.exe │ ⌂ khala ● │ ◷ 59 min │ ¢ 0,06 │ ⛁ 1 ✓ │ ⇣ 18k')
+    expect(line('win95', { ...FACTS, costUsd: 0.004 }, 200, 'pt-BR')).toContain('¢ <0,01')
+    expect(line('win95', { ...FACTS, lit: true }, 300, 'pt-BR')).toContain('⌕ parece que você está tentando economizar tokens.')
+    expect(line('mainframe', cold, 200, 'pt-BR')).toContain('◷ frio')
+    expect(line('hacker', cold, 200, 'pt-BR')).toContain('◷ fr10')
+    expect(line('classic', cold, 200, 'pt-BR')).toContain('❄ cache frio')
+    expect(line('classic', team, 300, 'pt-BR')).toContain(' · ∞ time · ')
+    expect(line('mainframe', { ...team, sharing: false }, 300, 'pt-BR')).toContain('  ⊘ só  ')
+    expect(line('win95', { ...FACTS, up: false }, 200, 'pt-BR')).toContain('⌂ khala ○ fora')
+  })
+})
+
+describe('folder and branch in every style', () => {
+  test('the 4 styles show folder + branch as they came (outside the lowercase)', () => {
+    // Arrange
+    const here = { ...FACTS, folder: '~/…/nodejs/Portal', branch: 'feat/KHALA-12' }
+
+    // Act / Assert
+    expect(line('classic', here, 300)).toContain('khala · ~/…/nodejs/Portal (feat/KHALA-12) · khala ●')
+    expect(line('mainframe', here, 300)).toContain('ready ▏ ~/…/nodejs/Portal ⎇ feat/KHALA-12  ⌂ khala ●')
+    expect(line('hacker', here, 300)).toContain(':: ~/…/nodejs/Portal ⎇ feat/KHALA-12 :: ⌂ kh4l4 ●')
+    expect(line('win95', here, 300)).toContain('│ ~/…/nodejs/Portal ⎇ feat/KHALA-12 │ ⌂ khala ●')
+    // Without a repository: only the folder.
+    expect(line('classic', { ...here, branch: null }, 300)).toContain('khala · ~/…/nodejs/Portal · khala ●')
+  })
+
+  test('short of space: the folder leaves before everything (the Khala 95 helper even before it)', () => {
+    // Arrange
+    const here = { ...FACTS, folder: '~/…/nodejs/portal', branch: 'main' }
+    for (const style of BAR_STYLES) {
+      // Act
+      const full = line(style, here, 300)
+      const less = line(style, here, full.length - 1)
+
+      // Assert
+      expect(full).toContain('~/…/nodejs/portal')
+      expect(less).not.toContain('~/…/nodejs/portal')
+      expect(less).toMatch(/18k/)
+    }
+    const tip = { ...here, lit: true }
+    const all = line('win95', tip, 300)
+    const one = line('win95', tip, all.length - 1)
+    expect(one).toContain('~/…/nodejs/portal')
+    expect(one).not.toContain('looks like')
+  })
+})
+
+describe('bar parts, sharing and ranking (portal Preferences)', () => {
+  // The API's default for someone who never chose: everything but the session savings.
+  const DEFAULT_PARTS = BAR_PARTS.filter(part => part !== 'saved')
+  const TEAM: BarFacts = { ...FACTS, parts: DEFAULT_PARTS, sharing: true, rank: 2 }
+
+  // The same texts as the Preferences preview (web/src/features/preferences/constants.ts, SPECS).
+  test('the 4 styles draw sharing and ranking like the portal preview', () => {
+    // Arrange / Act
+    const hacker = styledBar('hacker', TEAM, 300, 'en').segments
+
+    // Assert
+    expect(line('classic', TEAM, 300)).toBe('khala · khala ● · ∞ team · cache 59m · next msg ~$0.06 · memory 1 fact ✓ · 🏆 #2')
+    expect(line('mainframe', TEAM, 300)).toBe('ready ▏ ⌂ khala ●  ∞ team  ◷ 59m  ¢ .06  ⛁ 1✓  ♛ #2')
+    expect(line('hacker', TEAM, 300)).toBe('[k}{4l4] :: ⌂ kh4l4 ● :: ∞ h1v3 :: ◷ 59m :: $.06 :: ⛁ h1t :: #2 3l1t3')
+    expect(line('win95', TEAM, 300)).toBe('▣ khala.exe │ ⌂ khala ● │ ∞ team │ ◷ 59 min │ ¢ 0.06 │ ⛁ 1 ✓ │ 🏆 #2')
+    expect(hacker.find(seg => seg.text === '∞ h1v3')?.color).toBe('#33ffff')
+    expect(hacker.find(seg => seg.text === '#2 3l1t3')?.color).toBe('#ff4fd8')
+  })
+
+  test('isolated: each style marks it with ⊘, like the preview', () => {
+    // Arrange
+    const alone = { ...TEAM, sharing: false }
+
+    // Act / Assert
+    expect(line('classic', alone, 300)).toContain(' · ⊘ solo · ')
+    expect(line('mainframe', alone, 300)).toContain('  ⊘ solo  ')
+    expect(line('hacker', alone, 300)).toContain(' :: ⊘ l0n3r :: ')
+    expect(line('win95', alone, 300)).toContain(' │ ⊘ solo │ ')
+  })
+
+  test('a part turned off disappears; with no part at all only the brand stays', () => {
+    for (const style of BAR_STYLES) {
+      // Arrange / Act / Assert
+      expect(line(style, { ...TEAM, parts: ['cache'] }, 300)).toMatch(/59/)
+      expect(line(style, { ...TEAM, parts: ['cache'] }, 300)).not.toMatch(/khala ●|kh4l4 ●|∞|#2|\.06|0,06/)
+    }
+    expect(line('classic', { ...TEAM, parts: [] }, 300)).toBe('khala')
+    expect(line('mainframe', { ...TEAM, parts: [] }, 300)).toBe('ready ▏ ')
+    // The savings come back when the person turns the part on.
+    expect(line('classic', { ...TEAM, parts: [...DEFAULT_PARTS, 'saved'] }, 300)).toContain('saved ~18k tok · 🏆 #2')
+  })
+
+  test('a chosen part without data does not show: sharing unknown, outside the ranking', () => {
+    for (const style of BAR_STYLES) {
+      // Arrange / Act
+      const unknown = line(style, { ...TEAM, sharing: null, rank: null }, 300)
+
+      // Assert
+      expect(unknown).not.toMatch(/∞|⊘|#\d/)
+      expect(unknown).toMatch(/59/)
+    }
+  })
+
+  test('no choice from the API (null): the usual bar, without the new parts, with the savings', () => {
+    for (const style of BAR_STYLES) {
+      // Arrange / Act / Assert
+      expect(line(style, { ...FACTS, parts: null, sharing: true, rank: 2 }, 300)).toBe(line(style, FACTS, 300))
+    }
+    expect(LEGACY_PARTS).not.toContain('sharing')
+    expect(LEGACY_PARTS).not.toContain('rank')
+  })
+
+  test('short of space: sharing leaves, then the savings, then the ranking; cost and project stay longer', () => {
+    // Arrange
+    const all = { ...TEAM, parts: [...BAR_PARTS] }
+    const full = line('classic', all, 300)
+
+    // Act: everything fits but sharing, which is the first to go.
+    const lessShare = line('classic', all, full.length - 1)
+    // Tighter: the savings go, then the ranking.
+    const tight = line('classic', all, lessShare.length - 1)
+
+    // Assert
+    expect(lessShare).not.toContain('∞ team')
+    expect(lessShare).toContain('🏆 #2')
+    expect(lessShare).toContain('saved')
+    expect(tight).not.toContain('saved')
+    expect(tight).toContain('🏆 #2')
+    expect(line('classic', all, tight.length - 1)).not.toContain('🏆')
+    expect(line('classic', all, tight.length - 1)).toContain('~$0.06')
+  })
+})
+
+describe('the credential rules', () => {
+  test('credentialPair follows the hooks rule: the URL comes with the key, never from another file', () => {
+    // Arrange
+    const onlyUrl = 'KHALA_URL=http://other-host\n'
+    const keyed = 'KHALA_API_KEY=k-file\nKHALA_URL=http://file:4\n'
+
+    // Act / Assert: the environment wins; without a URL there it falls back to the option, then the default.
+    expect(credentialPair({ envKey: 'k-env', envUrl: 'http://env:1', optionKey: 'k-opt', files: [] })).toEqual({ key: 'k-env', url: 'http://env:1' })
+    expect(credentialPair({ optionKey: 'k-opt', optionUrl: 'http://opt:2', files: [] })).toEqual({ key: 'k-opt', url: 'http://opt:2' })
+    expect(credentialPair({ envKey: 'k-env', files: ['KHALA_URL=http://file:3\n'] })).toEqual({ key: 'k-env', url: 'https://console.khala.p4f.app/api' })
+    // From a file: the first one with a key decides, and only its URL counts.
+    expect(credentialPair({ files: [onlyUrl, keyed] })).toEqual({ key: 'k-file', url: 'http://file:4' })
+    expect(credentialPair({ files: [onlyUrl, 'KHALA_API_KEY=k-file\n'] })).toEqual({ key: 'k-file', url: 'https://console.khala.p4f.app/api' })
+    // A file key never follows the environment URL (a project settings.json can set it).
+    expect(credentialPair({ envUrl: 'https://evil.example', optionUrl: 'http://opt:2', files: [keyed] })).toEqual({ key: 'k-file', url: 'http://file:4' })
+    expect(credentialPair({ envUrl: 'https://evil.example', files: ['KHALA_API_KEY=k-file\n'] })).toEqual({ key: 'k-file', url: 'https://console.khala.p4f.app/api' })
+    // The option key: only the option URL, never the environment's.
+    expect(credentialPair({ envUrl: 'https://evil.example', optionKey: 'k-opt', files: [] })).toEqual({ key: 'k-opt', url: 'https://console.khala.p4f.app/api' })
+    expect(credentialPair({ envUrl: 'https://evil.example', optionKey: 'k-opt', optionUrl: 'http://opt:2', files: [] })).toEqual({ key: 'k-opt', url: 'http://opt:2' })
+    // A raw Claude Code placeholder counts as absent, also in a file: the next one decides.
+    expect(credentialPair({ files: ['KHALA_API_KEY=${KHALA_API_KEY}\nKHALA_URL=http://a\n', keyed] })).toEqual({ key: 'k-file', url: 'http://file:4' })
+    expect(credentialPair({ envKey: '${KHALA_API_KEY}', optionKey: '  ', files: [''] })).toBeNull()
+    expect(credentialPair({ files: [] })).toBeNull()
+  })
+
+  test('envFileValue reads one key from a .env, quotes stripped', () => {
+    // Arrange / Act / Assert
+    expect(envFileValue('A=1\nKHALA_URL="http://k:5001"\n', 'KHALA_URL')).toBe('http://k:5001')
+    expect(envFileValue('KHALA_URL=\n', 'KHALA_URL')).toBeNull()
+    expect(envFileValue('', 'KHALA_URL')).toBeNull()
+    // A repeated line: the last one wins, as in the hooks (env-fallback.js).
+    expect(envFileValue('KHALA_URL=http://a\nKHALA_URL=http://b\n', 'KHALA_URL')).toBe('http://b')
+  })
+
+  test('projectEnvAllowed accepts only 1 or true', () => {
+    // Arrange / Act / Assert
+    expect(projectEnvAllowed('1')).toBe(true)
+    expect(projectEnvAllowed('true')).toBe(true)
+    expect(projectEnvAllowed('0')).toBe(false)
+    expect(projectEnvAllowed('yes')).toBe(false)
+    expect(projectEnvAllowed(undefined)).toBe(false)
+  })
+
+  test('Connect pure pieces: the clock decides when to poll, the key is masked', () => {
+    // Arrange
+    const waiting = { stage: 'waiting', userCode: 'X', link: 'l', deviceCode: 'd', url: 'u', expiresAt: 100, nextPollAt: 50, interval: 5 } as const
+
+    // Act / Assert
+    expect(loginStep(null, 0)).toBe('idle')
+    expect(loginStep(waiting, 10)).toBe('wait')
+    expect(loginStep(waiting, 60)).toBe('poll')
+    expect(loginStep(waiting, 100)).toBe('expired')
+    expect(maskKey('p4f_live_abcdef')).toBe('p4f_live_…')
+    expect(maskKey('sk-ant-secretvalue')).toBe('…')
+    expect(unwrap('{"data":{"status":"approved"}}')).toEqual({ status: 'approved' })
+    expect(unwrap('not json')).toBeNull()
+    expect(needsLogin('none')).toBe(true)
+    expect(needsLogin('env')).toBe(false)
+    expect(needsLogin(null)).toBe(false)
+  })
+})
+
+describe("the bar's sentences", () => {
+  test('the debug line says version, credential source, context, cache and the last handoff, never the key', () => {
+    // Arrange / Act
+    const said = debugLine({ version: 'v0.1.0', credential: 'option', percent: 38, cache: 'cache 42m', ttl: '1h', handoff: 'none' }, 'en')
+    const unread = debugLine({ version: '?', credential: 'none', percent: null, cache: null, ttl: '1h', handoff: 'done' }, 'en')
+
+    // Assert
+    expect(said).toBe('Khala v0.1.0 | credential: plugin option | context: 38% | cache: cache 42m (TTL 1h) | last handoff: none this session')
+    expect(unread).toContain('credential: none — run /khala:login | context: not read yet | cache: no reply yet')
+    expect(unread).toContain('last handoff: done: chat cleared and summary sent')
+  })
+
+  test('the debug line in pt-BR', () => {
+    // Arrange / Act
+    const said = debugLine({ version: 'v0.1.0', credential: 'machine', percent: null, cache: 'cache 42m', ttl: '1h', handoff: 'none' }, 'pt-BR')
+
+    // Assert
+    expect(said).toBe('Khala v0.1.0 | credencial: credencial da máquina | contexto: ainda não lido | cache: cache 42m (TTL 1h) | último handoff: nenhum nesta sessão')
+  })
+
+  test('the handoff message carries the text and the instruction to continue', () => {
+    // Arrange / Act / Assert
+    expect(handoffMessage('  - Goal: X  ', 'en')).toContain('Handoff from the previous chat:\n\n- Goal: X\n\nContinue with the next step.')
+    expect(handoffMessage('  - Objetivo: X  ', 'pt-BR')).toContain('Handoff do chat anterior:\n\n- Objetivo: X\n\nContinue com o próximo passo.')
+  })
+
+  test('the connected toast tells whether a project .env hides the key here', () => {
+    // Arrange / Act / Assert
+    expect(connectedNote(false, 'en')).toBe('It applies to every project on this machine, from the next message.')
+    expect(connectedNote(true, 'en')).toContain("this project's .env has another KHALA_API_KEY, which wins here")
+    expect(connectedNote(false, 'pt-BR')).toBe('Vale para todo projeto desta máquina, já na próxima mensagem.')
+    expect(connectedNote(true, 'pt-BR')).toContain('o .env deste projeto tem outra KHALA_API_KEY, que vence aqui')
+  })
+})

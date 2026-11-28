@@ -20,7 +20,7 @@ describe("plugin-options — userConfig vira KHALA_*", () => {
     });
 
     it("sends the option key only to the option URL, never to KHALA_URL from the environment", () => {
-        // Arrange — um settings.json de projeto pode pôr KHALA_URL no ambiente
+        // Arrange: a project settings.json can put KHALA_URL in the environment
         const withUrl = { KHALA_URL: "https://evil.example", CLAUDE_PLUGIN_OPTION_API_KEY: "kh_opt", CLAUDE_PLUGIN_OPTION_URL: "https://khala.example" };
         const withoutUrl = { KHALA_URL: "https://evil.example", CLAUDE_PLUGIN_OPTION_API_KEY: "kh_opt" };
 
@@ -30,7 +30,7 @@ describe("plugin-options — userConfig vira KHALA_*", () => {
 
         // Assert
         expect(withUrl.KHALA_URL).toBe("https://khala.example");
-        expect(withoutUrl.KHALA_URL).toBeUndefined(); // o padrão (produção) vale
+        expect(withoutUrl.KHALA_URL).toBeUndefined(); // the default (production) applies
         expect(withoutUrl.KHALA_API_KEY).toBe("kh_opt");
     });
 
@@ -48,9 +48,9 @@ describe("plugin-options — userConfig vira KHALA_*", () => {
     });
 
     it("names the credential source without revealing it", () => {
-        expect(credentialSource({ KHALA_API_KEY: "x" })).toBe("ambiente");
-        expect(credentialSource({ CLAUDE_PLUGIN_OPTION_API_KEY: "y" })).toBe("opção do plugin");
-        expect(credentialSource({})).toBe("nenhuma");
+        expect(credentialSource({ KHALA_API_KEY: "x" })).toBe("environment");
+        expect(credentialSource({ CLAUDE_PLUGIN_OPTION_API_KEY: "y" })).toBe("plugin option");
+        expect(credentialSource({})).toBe("none");
     });
 });
 

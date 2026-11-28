@@ -1,8 +1,8 @@
 "use strict";
 
-// Testes de hooks/project-id.js (rule 05, AAA). Projeto = repositório, não a pasta.
-// O git é injetado (`exec`) nos casos de formato/cache/erro; um caso final usa um repo
-// git DE VERDADE em diretório temporário para provar que a chamada real funciona.
+// Tests of hooks/project-id.js (rule 05, AAA). Project = repository, not the folder.
+// Git is injected (`exec`) in the format/cache/error cases; a final case uses a REAL git repo
+// in a temp directory to prove the real call works.
 
 const fs = require("fs");
 const os = require("os");
@@ -12,8 +12,8 @@ const { execFileSync } = require("child_process");
 const projectId = require("../hooks/project-id");
 
 /**
- * Falso `git`: responde rev-parse com `root` e config com `remote`. `null` simula
- * falha (git sai com código ≠ 0, que o execFileSync transforma em exceção).
+ * Fake `git`: answers rev-parse with `root` and config with `remote`. `null` simulates a
+ * failure (git exits with a non-zero code, which execFileSync turns into an exception).
  */
 function fakeGit({ root = null, remote = null } = {}) {
     return jest.fn((file, args) => {
@@ -41,7 +41,7 @@ describe("project-id — remote origin slug", () => {
         ["https://github.com/protonss4fun/khala/", "khala"],
         ["ssh://git@gitlab.com:22/acme/core.git", "core"],
         ["git@gitlab.com:acme/nodejs/edge-api-gateway.git", "edge-api-gateway"],
-        ["/srv/git/meu-app.git", "meu-app"],
+        ["/srv/git/my-app.git", "my-app"],
     ])("turns remote %s into %s", (remote, expected) => {
         // Arrange
         const exec = fakeGit({ root: "/work/some-folder", remote });
@@ -54,11 +54,11 @@ describe("project-id — remote origin slug", () => {
     });
 
     it("uses the repo name even when the session is opened from another folder name", () => {
-        // Arrange — o caso do bug: pasta "meu-app", repo khala.
-        const exec = fakeGit({ root: "/Users/me/meu-app", remote: "git@github.com:acme/khala.git" });
+        // Arrange — the bug case: folder "my-app", repo khala.
+        const exec = fakeGit({ root: "/Users/me/my-app", remote: "git@github.com:acme/khala.git" });
 
         // Act
-        const id = projectId.projectIdForPath("/Users/me/meu-app", { env: NO_ENV, exec });
+        const id = projectId.projectIdForPath("/Users/me/my-app", { env: NO_ENV, exec });
 
         // Assert
         expect(id).toBe("khala");
@@ -254,8 +254,8 @@ describe("project-id — real git repository", () => {
     }
 
     it("resolves the origin slug of a real repo opened from a differently named folder", () => {
-        // Arrange — pasta "meu-app" que é o repo khala, e um subdiretório com arquivo.
-        const repo = path.join(tmp, "meu-app");
+        // Arrange — a folder "my-app" that is the khala repo, and a subdirectory with a file.
+        const repo = path.join(tmp, "my-app");
         const sub = path.join(repo, "api", "tests");
         fs.mkdirSync(sub, { recursive: true });
         const file = path.join(sub, "x.test.js");
@@ -289,14 +289,15 @@ describe("project-id — real git repository", () => {
 
         // Assert
         expect(inRepo).toBe("local-only");
-        // tmpdir pode estar dentro de um repo em alguma máquina; aí o git responde a raiz
-        // dele. Só afirma o basename quando de fato não há git acima.
+        // tmpdir may sit inside a repo on some machine; then git answers that repo's root.
+        // The basename is only asserted when there really is no git above.
         if (projectId.repoRootForPath(outside) === null) expect(outsideId).toBe("not-a-repo");
     });
 });
 
 describe("project-id — slugFromRemoteUrl", () => {
     it("returns an empty string for missing or empty urls", () => {
+        // Act / Assert
         expect(projectId.slugFromRemoteUrl(null)).toBe("");
         expect(projectId.slugFromRemoteUrl("")).toBe("");
         expect(projectId.slugFromRemoteUrl(".git")).toBe("");

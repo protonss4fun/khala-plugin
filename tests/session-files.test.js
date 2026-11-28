@@ -1,25 +1,25 @@
 "use strict";
 
-// Testes de hooks/session-files (rule 05, AAA) — o agrupamento POR REPOSITÓRIO.
-// O defeito: `touchedFiles` descarta arquivo fora do cwd, e o trabalho no repo B feito com
-// a sessão aberta no repo A virava observação sem arquivo nenhum. `touchedFilesByRepo`
-// agrupa cada arquivo pela raiz do repositório dele. `rootOf` é injetado: nada de disco
-// nos casos de agrupamento; `findRepoRoot` é testado à parte com um `fs` falso.
+// Tests of hooks/session-files (rule 05, AAA): the grouping PER REPOSITORY.
+// The defect: `touchedFiles` drops files outside the cwd, and work in repo B done with the
+// session opened in repo A became an observation with no file at all. `touchedFilesByRepo`
+// groups each file by the root of its repository. `rootOf` is injected: no disk in the grouping
+// cases; `findRepoRoot` is tested on its own with a fake `fs`.
 
 const path = require("path");
 const files = require("../hooks/session-files");
 
-const APP = "/home/dev/apps/meu-app";
+const APP = "/home/dev/apps/my-app";
 const KHALA = "/home/dev/apps/khala";
 
 const line = (name, input) => JSON.stringify({ type: "assistant", message: { role: "assistant", content: [{ type: "tool_use", name, input }] } });
 
-// rootOf falso: as duas raízes conhecidas; o resto não está em repositório.
+// Fake rootOf: the two known roots; the rest is in no repository.
 const fakeRootOf = (abs) => [APP, KHALA].find((root) => abs.startsWith(`${root}/`)) || null;
 
-describe("touchedFilesByRepo — arquivos agrupados pelo repositório de cada um", () => {
+describe("touchedFilesByRepo — files grouped by the repository of each one", () => {
     it("splits a session that touched two repositories into two groups, dropping nothing", () => {
-        // Arrange — sessão aberta no meu-app, trabalho também feito no khala
+        // Arrange — a session opened in my-app, with work also done in khala
         const jsonl = [
             line("Read", { file_path: `${APP}/apps/web/src/App.jsx` }),
             line("Edit", { file_path: `${KHALA}/hooks/session-files.js` }),
@@ -37,6 +37,7 @@ describe("touchedFilesByRepo — arquivos agrupados pelo repositório de cada um
     });
 
     it("keeps read and modified apart, deduplicated, in first-appearance order", () => {
+        // Arrange
         const jsonl = [
             line("Read", { file_path: `${KHALA}/a.js` }),
             line("Edit", { file_path: `${KHALA}/a.js` }),
@@ -46,26 +47,34 @@ describe("touchedFilesByRepo — arquivos agrupados pelo repositório de cada um
             line("Read", { file_path: `${KHALA}/a.js` }),
         ].join("\n");
 
+        // Act
         const groups = files.touchedFilesByRepo(jsonl, APP, { rootOf: fakeRootOf });
 
+        // Assert
         expect(groups[KHALA]).toEqual({ read: ["a.js"], modified: ["a.js", "b.md", "n.ipynb"] });
     });
 
     it("makes each path relative to ITS root, resolving relative inputs against the cwd", () => {
+        // Arrange
         const jsonl = [line("Read", { file_path: "docs/x.md" }), line("Read", { file_path: `${KHALA}/hooks/../api/y.js` })].join("\n");
 
+        // Act
         const groups = files.touchedFilesByRepo(jsonl, APP, { rootOf: fakeRootOf });
 
+        // Assert
         expect(groups[APP].read).toEqual(["docs/x.md"]);
         expect(groups[KHALA].read).toEqual(["api/y.js"]);
     });
 
     it("groups files outside any repository under the cwd when inside it, else under NO_REPO with the absolute path", () => {
+        // Arrange
         const cwd = "/home/dev/scratch";
         const jsonl = [line("Read", { file_path: `${cwd}/notes.txt` }), line("Read", { file_path: "/etc/hosts" })].join("\n");
 
+        // Act
         const groups = files.touchedFilesByRepo(jsonl, cwd, { rootOf: () => null });
 
+        // Assert
         expect(groups).toEqual({
             [cwd]: { read: ["notes.txt"], modified: [] },
             [files.NO_REPO]: { read: ["/etc/hosts"], modified: [] },
@@ -73,14 +82,17 @@ describe("touchedFilesByRepo — arquivos agrupados pelo repositório de cada um
     });
 
     it("ignores non-file tools and broken lines, and never throws on bad input", () => {
-        const jsonl = [line("Bash", { command: "ls" }), line("Grep", { pattern: "x", path: KHALA }), "{corrompida", "", line("Read", {})].join("\n");
+        // Arrange
+        const jsonl = [line("Bash", { command: "ls" }), line("Grep", { pattern: "x", path: KHALA }), "{broken", "", line("Read", {})].join("\n");
 
+        // Act / Assert
         expect(files.touchedFilesByRepo(jsonl, APP, { rootOf: fakeRootOf })).toEqual({});
         expect(files.touchedFilesByRepo(undefined, APP)).toEqual({});
         expect(files.touchedFilesByRepo("", "")).toEqual({});
     });
 
     it("asks rootOf once per directory, not once per file", () => {
+        // Arrange
         const rootOf = jest.fn(fakeRootOf);
         const jsonl = [
             line("Read", { file_path: `${KHALA}/hooks/a.js` }),
@@ -88,46 +100,57 @@ describe("touchedFilesByRepo — arquivos agrupados pelo repositório de cada um
             line("Edit", { file_path: `${KHALA}/hooks/a.js` }),
         ].join("\n");
 
+        // Act
         files.touchedFilesByRepo(jsonl, APP, { rootOf });
 
+        // Assert
         expect(rootOf).toHaveBeenCalledTimes(1);
     });
 });
 
-describe("findRepoRoot — sobe diretórios até achar .git", () => {
+describe("findRepoRoot — walks up directories until it finds .git", () => {
     const fsWith = (...gitDirs) => ({ existsSync: (p) => gitDirs.map((d) => path.join(d, ".git")).includes(p) });
 
     it("returns the nearest ancestor holding .git (dir or worktree file alike)", () => {
+        // Arrange
         const fsImpl = fsWith(KHALA, `${KHALA}/vendor/sub`);
+
+        // Act / Assert
         expect(files.findRepoRoot(`${KHALA}/hooks/a.js`, fsImpl)).toBe(KHALA);
         expect(files.findRepoRoot(`${KHALA}/vendor/sub/lib/x.js`, fsImpl)).toBe(`${KHALA}/vendor/sub`);
     });
 
     it("returns null outside any repository and for non-absolute input", () => {
+        // Act / Assert
         expect(files.findRepoRoot("/etc/hosts", fsWith(KHALA))).toBeNull();
         expect(files.findRepoRoot("relative/x.js", fsWith(KHALA))).toBeNull();
     });
 
     it("finds this very repository on the real disk", () => {
-        // this test file lives in a checkout (or worktree) of the plugin repository
+        // Arrange / Act — this test file lives in a checkout (or worktree) of the plugin repository
         const root = files.findRepoRoot(__filename);
+
+        // Assert
         expect(root).not.toBeNull();
         expect(path.relative(root, __filename).split(path.sep).join("/")).toBe("tests/session-files.test.js");
     });
 });
 
-describe("touchedFiles — contrato antigo inalterado (regressão)", () => {
+describe("touchedFiles — old contract unchanged (regression)", () => {
     it("still drops paths outside the cwd and returns the flat shape", () => {
+        // Arrange
         const jsonl = [
             line("Read", { file_path: `${APP}/a.js` }),
             line("Edit", { file_path: `${KHALA}/hooks/session-files.js` }),
             line("Write", { file_path: `${APP}/b.md` }),
         ].join("\n");
 
+        // Act / Assert
         expect(files.touchedFiles(jsonl, APP)).toEqual({ read: ["a.js"], modified: ["b.md"] });
     });
 
     it("keeps toRelative returning null outside the project", () => {
+        // Act / Assert
         expect(files.toRelative(`${KHALA}/x.js`, APP)).toBeNull();
         expect(files.toRelative(`${APP}/x.js`, APP)).toBe("x.js");
     });

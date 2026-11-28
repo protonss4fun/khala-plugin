@@ -22,7 +22,18 @@ describe("file-outline — a capped map", () => {
         const text = formatOutline(outline(source, "big.js"));
 
         // Assert
-        expect(text.split("\n").pop()).toContain("+10");
+        expect(text.split("\n").pop()).toBe("  +10 symbols");
+    });
+
+    it("uses the singular when exactly one symbol was left out", () => {
+        // Arrange
+        const oneOver = Array.from({ length: MAX_SYMBOLS + 1 }, (_, i) => `function g${i}() {}`).join("\n");
+
+        // Act
+        const text = formatOutline(outline(oneOver, "big.js"));
+
+        // Assert
+        expect(text.split("\n").pop()).toBe("  +1 symbol");
     });
 
     it("adds no note when nothing was left out", () => {

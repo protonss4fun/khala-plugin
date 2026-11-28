@@ -1,16 +1,16 @@
 "use strict";
 
-// Regressão do bug "MCP não conecta sem KHALA_* no ambiente" (rule 05, AAA). Usa o
-// cliente e as tools REAIS (sem mock do client): o Claude Code entrega ao MCP o texto
-// cru `${KHALA_URL}`/`${KHALA_API_KEY}`, e a tool devolvia
-// "Failed to parse URL from ${KHALA_URL}/me" em vez de pedir o login.
+// Regression for the bug "MCP does not connect without KHALA_* in the environment" (rule 05, AAA).
+// It uses the REAL client and tools (no client mock): Claude Code hands the MCP server the raw
+// text `${KHALA_URL}`/`${KHALA_API_KEY}`, and the tool returned
+// "Failed to parse URL from ${KHALA_URL}/me" instead of asking for the login.
 
 const fs = require("node:fs");
 
 const { getConfig, DEFAULT_URL } = require("../mcp/client");
 const { createTools, NO_API_KEY_MESSAGE } = require("../mcp/tools");
 
-/** O que o `plugin.json` entrega quando nada está configurado no Claude Code. */
+/** What `plugin.json` delivers when nothing is configured in Claude Code. */
 function unresolvedEnv() {
     return {
         KHALA_URL: "${KHALA_URL}",
@@ -20,7 +20,7 @@ function unresolvedEnv() {
     };
 }
 
-/** Nenhum `.env` legível — nem o do projeto, nem o da raiz do plugin. */
+/** No readable `.env`: neither the project's nor the plugin root's. */
 function withoutEnvFiles() {
     return jest.spyOn(fs, "readFileSync").mockImplementation(() => {
         throw Object.assign(new Error("ENOENT"), { code: "ENOENT" });
@@ -73,7 +73,7 @@ describe("MCP with unresolved ${...} placeholders", () => {
 });
 
 describe("MCP with the empty defaults of plugin.json (${KHALA_API_KEY:-})", () => {
-    /** O que o Claude Code entrega quando KHALA_* não está no shell: string vazia. */
+    /** What Claude Code delivers when KHALA_* is not in the shell: an empty string. */
     const emptyEnv = () => ({ KHALA_URL: "", KHALA_API_KEY: "" });
 
     it("getConfig reads the machine credential when the environment only has empty strings", () => {

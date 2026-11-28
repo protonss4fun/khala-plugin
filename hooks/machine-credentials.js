@@ -1,45 +1,48 @@
 #!/usr/bin/env node
 "use strict";
 
-// A CREDENCIAL DO KHALA É DA MÁQUINA, NÃO DO PROJETO.
+// THE KHALA CREDENTIAL BELONGS TO THE MACHINE, NOT TO THE PROJECT.
 //
-// Antes, o `/khala:login` e o Conectar da barra gravavam a api-key no `.env` da pasta onde a
-// sessão abria: cada repositório novo pedia login de novo, e a chave ia parar no `.env` de um
-// projeto qualquer — que pode não ignorar o `.env` no git. Agora o login grava aqui:
+// Before, `/khala:login` and the bar's Connect wrote the api-key to the `.env` of the folder the
+// session opened in: every new repository asked for a login again, and the key ended up in the
+// `.env` of an arbitrary project, which may not git-ignore it. Now the login writes here:
 //
-//   ~/.khala/credentials        (mesma raiz do `local-store.js` e do `bar-state.js`)
+//   ~/.khala/credentials        (same root as `local-store.js` and `bar-state.js`)
 //
-//   KHALA_API_KEY=p4f_live_…
+//   KHALA_API_KEY=p4f_live_...
 //   KHALA_URL=https://console.khala.p4f.app/api
 //
-// Mesmo formato de `.env`, para a leitura comum (`env-fallback.js`) tratar os dois do mesmo
-// jeito. Diretório 0700, arquivo 0600, escrita atômica (tmp + rename). `KHALA_CREDENTIALS_FILE`
-// troca o caminho (a suíte de testes aponta para o tmp).
+// Same format as a `.env`, so the common reader (`env-fallback.js`) treats both the same way.
+// Directory 0700, file 0600, atomic write (tmp + rename). `KHALA_CREDENTIALS_FILE` changes the
+// path (the test suite points it at a temp dir).
 //
-// A barra (`session-bar.tsx`) roda dentro do app e não cria arquivo com permissão restrita;
-// ela chama este arquivo como processo (`node machine-credentials.js`), com a chave no stdin —
-// nunca na linha de comando, onde qualquer `ps` a veria.
+// The bar (`session-bar.tsx`) runs inside the app and does not create files with restricted
+// permissions; it calls this file as a process (`node machine-credentials.js`), with the key on
+// stdin, never on the command line where any `ps` would show it.
 //
-// Só módulos nativos (o diretório hooks/ não tem node_modules).
+// Native modules only (the hooks/ directory has no node_modules).
 
 const fs = require("fs");
 const os = require("os");
 const path = require("path");
 
+const { translator } = require("./i18n");
+const messages = require("./messages/machine-credentials");
+
 const DIR_MODE = 0o700;
 const FILE_MODE = 0o600;
-// Uma linha só, sem espaço: a chave e a URL viram `CHAVE=valor` num arquivo de linhas.
+// One token, no whitespace: the key and URL become `NAME=value` in a line-based file.
 const SINGLE_TOKEN = /^\S+$/;
 
-/** Onde fica a credencial da máquina. */
+/** Where the machine credential lives. */
 function credentialsPath(env = process.env) {
     return env.KHALA_CREDENTIALS_FILE || path.join(os.homedir(), ".khala", "credentials");
 }
 
 /**
- * Troca `CHAVE=valor` ou acrescenta a linha, sem mexer nas outras. Linhas repetidas da mesma
- * chave saem: o leitor fica com a ÚLTIMA, e uma cópia velha abaixo da nova a esconderia. O valor
- * entra literal (sem os padrões `$&` do `replace`).
+ * Replaces `NAME=value` or appends the line, leaving the others alone. Repeated lines for the
+ * same name are dropped: the reader keeps the LAST one, and an old copy below the new one would
+ * hide it. The value goes in literally (no `$&` replacement patterns).
  */
 function upsertLine(content, key, value) {
     const line = `${key}=${value}`;
@@ -52,52 +55,66 @@ function upsertLine(content, key, value) {
     return `${kept.map((l) => (isKey(l) ? line : l)).join("\n")}\n`;
 }
 
-/** Chave obrigatória; URL opcional, só http(s). Nada com espaço ou quebra de linha. */
+/**
+ * The key is required; the URL is optional and http(s) only. Nothing with whitespace or a line
+ * break. Returns the problem code (`invalid_api_key`, `invalid_url`) or null.
+ */
 function validate({ apiKey, url }) {
-    if (typeof apiKey !== "string" || !SINGLE_TOKEN.test(apiKey)) return "api-key ausente ou inválida";
+    if (typeof apiKey !== "string" || !SINGLE_TOKEN.test(apiKey)) return "invalid_api_key";
     if (url === undefined || url === null || url === "") return null;
-    if (typeof url !== "string" || !SINGLE_TOKEN.test(url) || !/^https?:\/\//.test(url)) return "URL inválida";
+    if (typeof url !== "string" || !SINGLE_TOKEN.test(url) || !/^https?:\/\//.test(url)) return "invalid_url";
     return null;
 }
 
+const PROBLEM_TEXT = Object.freeze({ invalid_api_key: "missing or invalid api-key", invalid_url: "invalid URL" });
+
 /**
- * Grava a credencial da máquina. Preserva as outras linhas do arquivo.
+ * Writes the machine credential. Keeps the file's other lines.
  * @param {{ apiKey: string, url?: string }} entry
  * @param {{ file?: string, fsImpl?: typeof fs }} [opts]
- * @returns {string} o caminho gravado
- * @throws {TypeError} entrada inválida (a mensagem nunca contém a chave)
+ * @returns {string} the path written
+ * @throws {TypeError} invalid input; `error.code` is the problem code and the message never
+ *     contains the key
  */
 function writeCredentials({ apiKey, url }, opts = {}) {
     const problem = validate({ apiKey, url });
-    if (problem) throw new TypeError(problem);
+    if (problem) throw Object.assign(new TypeError(PROBLEM_TEXT[problem]), { code: problem });
     const fsImpl = opts.fsImpl || fs;
     const file = opts.file || credentialsPath();
     fsImpl.mkdirSync(path.dirname(file), { recursive: true, mode: DIR_MODE });
-    // `mode` só vale na criação: um `~/.khala` antigo mais aberto é fechado aqui.
+    // `mode` only applies on creation: an older, more open `~/.khala` is tightened here.
     fsImpl.chmodSync(path.dirname(file), DIR_MODE);
     let content = "";
     try {
         content = fsImpl.readFileSync(file, "utf8");
     } catch {
-        content = ""; // primeira vez nesta máquina
+        content = ""; // first time on this machine
     }
     content = upsertLine(content, "KHALA_API_KEY", apiKey);
     if (url) content = upsertLine(content, "KHALA_URL", url);
     const tmp = `${file}.${process.pid}.tmp`;
-    // O tmp nasce 0600 (`wx` recusa reaproveitar um que sobrou mais aberto) e só depois vira o arquivo.
+    // The tmp file is born 0600 (`wx` refuses to reuse a leftover that is more open) and only then becomes the file.
     try {
         fsImpl.unlinkSync(tmp);
     } catch {
-        // não havia sobra
+        // there was no leftover
     }
     fsImpl.writeFileSync(tmp, content, { encoding: "utf8", mode: FILE_MODE, flag: "wx" });
     fsImpl.renameSync(tmp, file);
-    // `mode` só vale na criação: um arquivo antigo mais aberto é fechado aqui.
+    // `mode` only applies on creation: an older, more open file is tightened here.
     fsImpl.chmodSync(file, FILE_MODE);
     return file;
 }
 
-/** Lê todo o stdin como texto. */
+/** The catalog key that explains a failure, or null for an unexpected one (shown as is). */
+function failureKey(error) {
+    if (error instanceof SyntaxError) return "inputNotJson";
+    if (error && error.code === "invalid_url") return "invalidUrl";
+    if (error && error.code === "invalid_api_key") return "invalidApiKey";
+    return null;
+}
+
+/** Reads all of stdin as text. */
 function readStdin(stream) {
     return new Promise((resolve, reject) => {
         let data = "";
@@ -111,8 +128,9 @@ function readStdin(stream) {
 }
 
 /**
- * Processo chamado pela barra: stdin `{ "apiKey", "url" }` → grava. Sai 0 e escreve o caminho;
- * sai 1 com o motivo (sem a chave) em qualquer falha.
+ * Process the bar calls: stdin `{ "apiKey", "url" }` → writes. Exits 0 and prints the path;
+ * exits 1 with the reason (never the key) on any failure. The reason is shown to a person, so it
+ * is localized from `opts.env` (default `process.env`).
  */
 async function main(stdin = process.stdin, out = process.stdout, errOut = process.stderr, opts = {}) {
     try {
@@ -120,7 +138,9 @@ async function main(stdin = process.stdin, out = process.stdout, errOut = proces
         out.write(`${writeCredentials(entry || {}, opts)}\n`);
         return 0;
     } catch (error) {
-        errOut.write(`${error instanceof SyntaxError ? "entrada não é JSON" : error.message}\n`);
+        const t = translator(messages, opts.env || process.env);
+        const key = failureKey(error);
+        errOut.write(`${key ? t(key) : error.message}\n`);
         return 1;
     }
 }

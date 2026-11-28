@@ -1,13 +1,13 @@
 "use strict";
 
-// Frescor por arquivo de uma observação — a peça central da tese do Khala: o modelo só
-// recebe um fato da memória se TODO arquivo que ele cita continua igual a quando o fato
-// nasceu. Arquivo que mudou depois, ou que sumiu, torna o fato velho; fato que não cita
-// arquivo nenhum não tem como ser conferido.
+// Per-file freshness of an observation — the core of Khala's thesis: the model only receives a
+// fact from the memory if EVERY file it cites is still the same as when the fact was born. A file
+// that changed later, or vanished, makes the fact stale; a fact that cites no file at all cannot
+// be checked.
 //
-// Zero dependência externa e zero rede: só `stat` no disco (injetável para teste).
-// A ideia é a mesma do `isFresh` de `hooks/memory-answer.js`; este módulo é a versão
-// compartilhada, para que os hooks passem a usar uma régua só.
+// No external dependency and no network: only `stat` on disk (injectable for tests).
+// The idea is the same as `isFresh` in `hooks/memory-answer.js`; this module is the shared
+// version, so the hooks use a single yardstick.
 
 const fs = require("node:fs");
 const path = require("node:path");
@@ -17,8 +17,8 @@ const STALE = "stale";
 const UNVERIFIABLE = "unverifiable";
 
 /**
- * Os arquivos que a observação cita, sem repetição e sem vazio. Aceita o formato do digest
- * do `SessionStart` (`arquivos`) e o das observações cruas (`files`, `filesRead`,
+ * The files the observation cites, without repeats or blanks. Accepts the format of the
+ * `SessionStart` digest (`files`) and of raw observations (`files`, `filesRead`,
  * `filesModified`).
  * @param {object} observation
  * @returns {string[]}
@@ -30,19 +30,19 @@ function citedFiles(observation) {
     return [...new Set(all.filter((file) => typeof file === "string" && file.trim() !== ""))];
 }
 
-/** Caminho absoluto do arquivo sob a raiz; `null` se ele escapa dela (`../fora`). */
+/** Absolute path of the file under the root; `null` if it escapes it (`../outside`). */
 function resolveUnder(root, file) {
     const abs = path.resolve(root, file);
     return abs === root || abs.startsWith(root + path.sep) ? abs : null;
 }
 
 /**
- * O frescor de UMA observação.
- *   - `fresh`: cita arquivo, todos existem sob `root` e nenhum tem `mtime` depois do `createdAt`.
- *   - `stale`: algum arquivo mudou depois, sumiu, não pôde ser lido ou fica fora de `root`.
- *   - `unverifiable`: não cita arquivo (ou falta `root`/`createdAt` válido para conferir).
- * @param {object} observation - item do digest (`arquivos`, `createdAt`)
- * @param {{ root?: string, stat?: Function }} [options] - `stat` padrão = `fs.statSync`
+ * The freshness of ONE observation.
+ *   - `fresh`: cites files, all exist under `root` and none has an `mtime` after `createdAt`.
+ *   - `stale`: some file changed later, vanished, could not be read or lies outside `root`.
+ *   - `unverifiable`: cites no file (or lacks a valid `root`/`createdAt` to check against).
+ * @param {object} observation - a digest item (`files`, `createdAt`)
+ * @param {{ root?: string, stat?: Function }} [options] - `stat` defaults to `fs.statSync`
  * @returns {"fresh"|"stale"|"unverifiable"}
  */
 function checkFreshness(observation, { root, stat = fs.statSync } = {}) {
@@ -56,14 +56,14 @@ function checkFreshness(observation, { root, stat = fs.statSync } = {}) {
         try {
             if (!(stat(abs).mtimeMs <= created)) return STALE;
         } catch {
-            return STALE; // arquivo sumiu (ou ilegível) → o fato não vale mais
+            return STALE; // the file vanished (or is unreadable) → the fact no longer holds
         }
     }
     return FRESH;
 }
 
 /**
- * Classifica uma lista inteira e conta cada estado — as contagens que o resumo mostra.
+ * Classifies a whole list and counts each state — the counts the summary shows.
  * @param {Array} observations
  * @param {{ root?: string, stat?: Function }} [options]
  * @returns {{ statuses: Map<object, string>, counts: { fresh: number, stale: number, unverifiable: number } }}

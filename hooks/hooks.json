@@ -1,5 +1,5 @@
 {
-  "description": "Memória do Khala: SessionStart mostra um resumo do que foi carregado e injeta a timeline de observações; UserPromptSubmit busca memória relevante para o pedido (kNN, sem LLM); SessionEnd/PreCompact DESTILAM a sessão localmente sob a assinatura do Claude Code (custo flat) e enviam a observação pronta — caindo na inferência do servidor quando não há assinatura. Tudo silencioso sem credencial (KHALA_API_KEY) — nunca quebra a sessão nem bloqueia a compactação; PreToolUse (Read) nega a leitura do arquivo inteiro quando a memória já o cobre e ele não mudou depois — e entrega o resumo no lugar; PostToolUseFailure e PostToolUse do Bash (falha anunciada na saída de um comando que saiu com 0, como `npm test | tail`), com KHALA_ERROR_RECALL=1 (desligado por padrão), na 1ª ocorrência do erro na sessão (repetido entre sessões) busca no Khala como ele foi resolvido e injeta a correção.",
+  "description": "Khala memory. SessionStart shows you a summary of the project's memory and gives the model the recent observations. UserPromptSubmit answers from memory when one verified fact covers the prompt (kNN search, no LLM); the per-prompt snippet search is off by default (KHALA_CONTEXT_ON_PROMPT=1). PreToolUse on Read and Bash denies a whole-file read when memory already covers the file and the file has not changed since, and hands over the summary instead. SessionEnd and PreCompact distill the session locally under your Claude Code subscription and upload the finished observations, falling back to server-side inference when local distillation is not available. PostToolUseFailure, and PostToolUse on Bash (a failure printed by a piped command that exited 0, such as `npm test | tail`), with KHALA_ERROR_RECALL=1 (off by default) look up in Khala how the error was fixed in an earlier session, at its first occurrence in this session, and inject the fix. Every hook stays silent without a credential (run /khala:login): it never breaks the session nor blocks compaction.",
   "modules": [
     "./session-bar.tsx"
   ],
@@ -12,7 +12,7 @@
             "type": "command",
             "command": "node \"${CLAUDE_PLUGIN_ROOT}/hooks/session-start.js\"",
             "timeout": 10,
-            "statusMessage": "Carregando memória do Khala..."
+            "statusMessage": "Loading Khala memory..."
           }
         ]
       }
@@ -24,7 +24,7 @@
             "type": "command",
             "command": "node \"${CLAUDE_PLUGIN_ROOT}/hooks/session-distill.js\"",
             "timeout": 60,
-            "statusMessage": "Destilando a sessão no Khala..."
+            "statusMessage": "Distilling the session into Khala..."
           }
         ]
       }
@@ -37,7 +37,7 @@
             "type": "command",
             "command": "node \"${CLAUDE_PLUGIN_ROOT}/hooks/session-distill.js\"",
             "timeout": 60,
-            "statusMessage": "Destilando a sessão no Khala..."
+            "statusMessage": "Distilling the session into Khala..."
           }
         ]
       }
@@ -49,7 +49,7 @@
             "type": "command",
             "command": "node \"${CLAUDE_PLUGIN_ROOT}/hooks/prompt-context.js\"",
             "timeout": 8,
-            "statusMessage": "Buscando memória relevante no Khala..."
+            "statusMessage": "Searching Khala memory..."
           },
           {
             "type": "command",

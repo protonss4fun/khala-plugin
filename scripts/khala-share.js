@@ -1,30 +1,37 @@
 #!/usr/bin/env node
 "use strict";
 
-// CLI de "Consciência compartilhada" (Khala) — /khala:share. Consulta ou alterna o
-// toggle POR USUÁRIO: ativado (default), o dev CONTRIBUI (SessionEnd/PreCompact
-// grava observations) e CONSOME (SessionStart injeta o digest) a memória coletiva
-// do tenant; desativado ("Dark Templar"), fica ISOLADO — sem digest coletivo e sem
-// captura por inferência.
+// "Shared consciousness" CLI (Khala), behind /khala:share. Reads or flips the PER-USER toggle:
+// ON (default), the developer CONTRIBUTES (SessionEnd/PreCompact writes observations) to and
+// CONSUMES (SessionStart injects the digest) the tenant's collective memory; OFF ("Dark
+// Templar"), the developer is ISOLATED: no collective digest and no inferred capture.
 //
-// Uso:
-//   node scripts/khala-share.js         # mostra o estado atual (GET /me)
-//   node scripts/khala-share.js on      # ativa (PATCH /me)
-//   node scripts/khala-share.js off     # desativa (PATCH /me)
+// Usage:
+//   node scripts/khala-share.js         # shows the current state (GET /me)
+//   node scripts/khala-share.js on      # turns it on (PATCH /me)
+//   node scripts/khala-share.js off     # turns it off (PATCH /me)
 //
-// Zero dependências externas: usa o `fetch` global do Node 20. Lê KHALA_URL/
-// KHALA_API_KEY do ambiente, com fallback à opção do plugin e aos `.env` (mesmo
-// fallback dos hooks, `hooks/env-fallback.js` — o Claude Code não carrega .env ao
-// rodar hooks/scripts). NUNCA loga a api-key completa.
+// Zero external dependencies: uses Node 20's global `fetch`. Reads KHALA_URL/KHALA_API_KEY from
+// the environment, falling back to the plugin option and the `.env` files (same fallback as the
+// hooks, `hooks/env-fallback.js`: Claude Code does not load .env when running hooks/scripts).
+// NEVER logs the full api-key. Text for a person comes from `hooks/messages/khala-share.js`.
 
 const { configuredValue } = require("../hooks/plugin-options");
 const envFallback = require("../hooks/env-fallback");
+const { format, translator } = require("../hooks/i18n");
+const messages = require("../hooks/messages/khala-share");
 
 const { DEFAULT_URL } = require("../hooks/default-url");
 const REQUEST_TIMEOUT_MS = 10000;
 
 /**
- * Normaliza o corpo de uma resposta HTTP (o gateway pode ou não envelopar em `data`).
+ * An error whose text is a catalog entry: `message` is English, `code`/`vars` localize it. */
+function catalogError(code, vars) {
+    return Object.assign(new Error(format(messages, "en", code, vars)), { code, vars });
+}
+
+/**
+ * Normalizes the body of an HTTP response (the gateway may or may not wrap it in `data`).
  * @param {unknown} payload
  * @returns {(object|null)}
  */
@@ -35,7 +42,7 @@ function unwrapBody(payload) {
 }
 
 /**
- * GET /me — consulta o perfil + preferências do usuário autenticado (api-key).
+ * GET /me: reads the profile and preferences of the authenticated user (api-key).
  * @param {{ url: string, apiKey: string, fetchImpl: Function }} params
  * @returns {Promise<object>}
  */
@@ -47,15 +54,15 @@ async function getMe({ url, apiKey, fetchImpl }) {
         signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
     });
     if (!response.ok) {
-        throw new Error(`Falha ao consultar /me (HTTP ${response.status}).`);
+        throw catalogError("meFailed", { status: response.status });
     }
     const body = unwrapBody(await response.json());
-    if (!body) throw new Error("Resposta inesperada do backend em GET /me.");
+    if (!body) throw catalogError("meGetUnexpected");
     return body;
 }
 
 /**
- * PATCH /me — atualiza o toggle `sharedConsciousness`.
+ * PATCH /me: updates the `sharedConsciousness` toggle.
  * @param {{ url: string, apiKey: string, fetchImpl: Function, sharedConsciousness: boolean }} params
  * @returns {Promise<object>}
  */
@@ -72,25 +79,29 @@ async function patchMe({ url, apiKey, fetchImpl, sharedConsciousness }) {
         signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
     });
     if (!response.ok) {
-        throw new Error(`Falha ao atualizar /me (HTTP ${response.status}).`);
+        throw catalogError("meUpdateFailed", { status: response.status });
     }
     const body = unwrapBody(await response.json());
-    if (!body) throw new Error("Resposta inesperada do backend em PATCH /me.");
+    if (!body) throw catalogError("mePatchUnexpected");
     return body;
 }
 
-/** Linha de status legível em pt-BR a partir da projeção de /me. */
-function statusLine(me) {
-    return me.sharedConsciousness
-        ? `🧠 Consciência compartilhada: ATIVADA — você contribui e consome a memória coletiva de ${me.tenantId || "-"}.`
-        : "🧠 Consciência compartilhada: DESATIVADA — sua sessão está isolada (Dark Templar): não injeta nem grava no coletivo.";
+/**
+ * The readable status line from the `/me` projection, in the locale of `env`.
+ * @param {object} me
+ * @param {object} [env=process.env]
+ * @returns {string}
+ */
+function statusLine(me, env = process.env) {
+    const t = translator(messages, env);
+    return `🧠 ${me.sharedConsciousness ? t("statusOn", { tenant: me.tenantId || "-" }) : t("statusOff")}`;
 }
 
 /**
- * Interpreta o argumento de linha de comando ("on"/"off"/ausente). Qualquer outro
- * valor é USO INVÁLIDO (lança erro claro).
- * @param {string[]} argv - normalmente process.argv.slice(2)
- * @returns {(boolean|null)} true/false para on/off; null quando não informado
+ * Parses the command-line argument ("on"/"off"/absent). Any other value is INVALID USE (throws a
+ * clear error).
+ * @param {string[]} argv - usually process.argv.slice(2)
+ * @returns {(boolean|null)} true/false for on/off; null when not given
  */
 function parseArg(argv) {
     const raw = String((argv && argv[0]) || "")
@@ -99,18 +110,18 @@ function parseArg(argv) {
     if (!raw) return null;
     if (raw === "on") return true;
     if (raw === "off") return false;
-    throw new Error(`Argumento inválido: "${argv[0]}". Use "on", "off" ou nenhum argumento.`);
+    throw catalogError("invalidArgument", { arg: argv[0] });
 }
 
 /**
- * Ponto de entrada do CLI. Todas as dependências externas são injetáveis via
- * `deps` — usado pelos testes pra mockar rede.
+ * CLI entry point. Every external dependency can be injected through `deps`, which tests use to
+ * mock the network.
  * @param {string[]} [argv=process.argv.slice(2)]
  * @param {object} [env=process.env]
  * @param {{ write: Function }} [out=process.stdout]
  * @param {{ write: Function }} [errOut=process.stderr]
  * @param {{ fetchImpl?: Function }} [deps={}]
- * @returns {Promise<number>} código de saída (0 = sucesso)
+ * @returns {Promise<number>} exit code (0 = success)
  */
 async function run(
     argv = process.argv.slice(2),
@@ -120,12 +131,14 @@ async function run(
     deps = {}
 ) {
     const fetchImpl = deps.fetchImpl || fetch;
-    // Placeholder `${...}` não substituído conta como ausente (ver hooks/plugin-options.js).
+    // An unsubstituted `${...}` placeholder counts as absent (see hooks/plugin-options.js).
+    const t = translator(messages, env);
+    const fail = (error) => (error.code && Object.hasOwn(messages.en, error.code) ? t(error.code, error.vars) : error.message);
     const url = configuredValue(env.KHALA_URL) || DEFAULT_URL;
     const apiKey = configuredValue(env.KHALA_API_KEY);
 
     if (!apiKey) {
-        errOut.write("\n✗ KHALA_API_KEY não configurada — rode /khala:login primeiro.\n");
+        errOut.write(`\n✗ ${t("noApiKey")}\n`);
         return 1;
     }
 
@@ -133,7 +146,7 @@ async function run(
     try {
         desired = parseArg(argv);
     } catch (error) {
-        errOut.write(`\n✗ ${error.message}\n`);
+        errOut.write(`\n✗ ${fail(error)}\n`);
         return 1;
     }
 
@@ -142,17 +155,17 @@ async function run(
             desired === null
                 ? await getMe({ url, apiKey, fetchImpl })
                 : await patchMe({ url, apiKey, fetchImpl, sharedConsciousness: desired });
-        out.write(`\n${statusLine(me)}\n`);
+        out.write(`\n${statusLine(me, env)}\n`);
         return 0;
     } catch (error) {
-        errOut.write(`\n✗ ${error.message}\n`);
+        errOut.write(`\n✗ ${fail(error)}\n`);
         return 1;
     }
 }
 
 module.exports = { unwrapBody, getMe, patchMe, statusLine, parseArg, run };
 
-// Execução direta (o slash command roda `node scripts/khala-share.js [on|off]`).
+// Direct execution (the slash command runs `node scripts/khala-share.js [on|off]`).
 if (require.main === module) {
     envFallback.loadEnvFallback(process.env);
     run().then((code) => process.exit(code));

@@ -1,17 +1,17 @@
 "use strict";
 
-// Testes do hook prompt-context (rule 05, AAA). Ele roda no UserPromptSubmit: busca no
-// acervo o que é relevante para o pedido e devolve como contexto adicional ANTES do turno.
+// Tests for the prompt-context hook (rule 05, AAA). It runs on UserPromptSubmit: it looks up in the
+// knowledge store what is relevant to the request and returns it as additional context BEFORE the turn.
 //
-// O que trava aqui:
-//   · o formato exato que o Claude Code injeta (`hookSpecificOutput.additionalContext`);
-//   · não gastar chamada com prompt sem sinal ("ok", "continua");
-//   · silêncio absoluto sem credencial, sem resultado ou em falha — um prompt NUNCA pode
-//     falhar por causa da memória.
+// What is pinned here:
+//   · the exact format Claude Code injects (`hookSpecificOutput.additionalContext`);
+//   · no call is spent on a prompt with no signal ("ok", "go on");
+//   · absolute silence without credentials, without a result or on failure — a prompt can NEVER
+//     fail because of memory.
 
 const hook = require("../hooks/prompt-context");
 
-/** Coletor de stdout para inspecionar o que o hook injeta. */
+/** Stdout collector to inspect what the hook injects. */
 function fakeOut() {
     return { data: "", write(text) { this.data += text; } };
 }
@@ -41,11 +41,11 @@ describe("formatContext — o formato real da API", () => {
     });
 
     it("marks the block as reference, not as user instruction (prompt-injection hygiene)", () => {
-        expect(hook.formatContext(apiResponse(), 0.85)).toMatch(/não é instrução do usuário/i);
+        expect(hook.formatContext(apiResponse(), 0.85)).toMatch(/not a user instruction/i);
     });
 
     it("injects nothing when every source is below the cut — weak memory costs tokens and saves nothing", () => {
-        // Medido em 16/10: trechos sem relação com a pergunta vieram com 0,81–0,83.
+        // Measured 10-16: snippets unrelated to the question scored 0.81–0.83.
         expect(hook.formatContext(apiResponse({ score: 0.81 }), 0.85)).toBe("");
     });
 
@@ -106,7 +106,7 @@ describe("sessionId e origem na chamada ao service", () => {
         expect(fetchContext.mock.calls[0][0].sessionId).toBe("sess-42");
     });
 
-    it("fetchContext põe sessionId no body e a origem hook no header", async () => {
+    it("fetchContext puts sessionId in the body and the hook origin in the header", async () => {
         // Arrange
         global.fetch = okFetch();
 
@@ -119,7 +119,7 @@ describe("sessionId e origem na chamada ao service", () => {
         expect(options.headers["x-khala-source"]).toBe("hook");
     });
 
-    it("evento sem session_id não manda o campo", async () => {
+    it("an event without session_id does not send the field", async () => {
         // Arrange
         global.fetch = okFetch();
         const fetchContext = jest.fn(async () => apiResponse());
@@ -134,7 +134,7 @@ describe("sessionId e origem na chamada ao service", () => {
     });
 });
 
-describe("run — injeção no turno", () => {
+describe("run — injection into the turn", () => {
     it("emits the additionalContext envelope the Claude Code expects", async () => {
         // Arrange
         const out = fakeOut();
@@ -158,7 +158,7 @@ describe("run — injeção no turno", () => {
         // Act
         await hook.run(ENV, out, { input: JSON.stringify({ prompt: "ok", cwd: "/repos/khala" }), fetchContext });
 
-        // Assert — buscar por "ok" só traria ruído para o contexto
+        // Assert — searching for "ok" would only bring noise into the context
         expect(fetchContext).not.toHaveBeenCalled();
         expect(out.data).toBe("");
     });
@@ -192,14 +192,14 @@ describe("run — injeção no turno", () => {
         // Act
         await hook.run(ENV, out, { input: EVENT, fetchContext: async () => ({ context: "", sources: [], count: 0 }) });
 
-        // Assert — contexto vazio é pior que nenhum: ocuparia tokens à toa
+        // Assert — an empty context is worse than none: it would take up tokens for nothing
         expect(out.data).toBe("");
     });
 
     it("never throws on a broken event or a failing lookup", async () => {
         // Act + Assert
         const out = fakeOut();
-        await expect(hook.run(ENV, out, { input: "não é json" })).resolves.toBeUndefined();
+        await expect(hook.run(ENV, out, { input: "not json" })).resolves.toBeUndefined();
         await expect(
             hook.run(ENV, out, {
                 input: EVENT,

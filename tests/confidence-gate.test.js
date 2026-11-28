@@ -1,8 +1,8 @@
 "use strict";
 
-// Testes do gate de confiança sharp/split (hooks/confidence-gate.js), rule 05, AAA.
-// sharp ≥ limiar alto → injeta a resposta; split ≤ score < sharp → só o aviso de "há memória
-// possivelmente relacionada"; abaixo → silêncio. Limiares lidos do ambiente, sempre válidos.
+// Tests for the sharp/split confidence gate (hooks/confidence-gate.js), rule 05, AAA.
+// sharp ≥ high threshold → injects the answer; split ≤ score < sharp → only the "there is
+// possibly related memory" hint; below → silence. Thresholds read from the environment, always valid.
 
 const { readThresholds, classify, SPLIT_HINT } = require("../hooks/confidence-gate");
 
@@ -69,7 +69,8 @@ describe("classify", () => {
 
 describe("SPLIT_HINT", () => {
     it("points to the Khala MCP and asserts no fact", () => {
-        expect(SPLIT_HINT).toMatch(/possivelmente relacionada/);
+        expect(SPLIT_HINT).toMatch(/possibly related/);
+        expect(SPLIT_HINT).not.toMatch(/[ãõçáéíóú]/);
         expect(SPLIT_HINT).toMatch(/search_memory/);
     });
 });

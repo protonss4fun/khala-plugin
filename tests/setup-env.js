@@ -1,9 +1,9 @@
 "use strict";
 
-// Roda em cada suíte (jest.config.js → setupFilesAfterEnv). Os hooks gravam o estado da barra em
-// `~/.khala/bar` (hooks/bar-state.js); um teste que chama o hook sem injetar o destino não pode
-// sujar o home de quem roda a suíte. O mesmo vale para a credencial da máquina
-// (hooks/machine-credentials.js): a suíte nunca lê nem grava a `~/.khala/credentials` real.
+// Runs in every suite (jest.config.js → setupFilesAfterEnv). The hooks write the bar state under
+// `~/.khala/bar` (hooks/bar-state.js); a test that calls a hook without injecting the target must
+// not dirty the home of whoever runs the suite. Same for the machine credential
+// (hooks/machine-credentials.js): the suite never reads or writes the real `~/.khala/credentials`.
 const fs = require("fs");
 const os = require("os");
 const path = require("path");
@@ -14,6 +14,9 @@ process.env.KHALA_CREDENTIALS_FILE = path.join(dir, "credentials");
 // User-facing text is bilingual (hooks/i18n.js). The suite runs in English whatever the
 // machine's LANG is; a test that checks Portuguese passes `KHALA_LANG: "pt-BR"` itself.
 process.env.KHALA_LANG = "en";
+// Dates follow `TZ` (else the machine zone, see hooks/session-view.js): pin it so the suite gives
+// the same times on a laptop and on CI.
+process.env.TZ = "America/Sao_Paulo";
 
 afterAll(() => {
     fs.rmSync(dir, { recursive: true, force: true });
