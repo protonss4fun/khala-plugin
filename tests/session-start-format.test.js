@@ -64,7 +64,8 @@ describe("session-start hook — formatting", () => {
 
         // Act / Assert
         expect(timeZoneOf({ TZ: "Not/AZone" })).toBeUndefined();
-        expect(timeZoneOf({})).toBeUndefined();
+        expect(timeZoneOf({ TZ: "" })).toBeUndefined();
+        expect(timeZoneOf({})).toBe(process.env.TZ);
         expect(timeZoneOf({ TZ: "Europe/Lisbon" })).toBe("Europe/Lisbon");
     });
 

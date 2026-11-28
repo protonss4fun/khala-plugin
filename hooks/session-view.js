@@ -12,13 +12,15 @@ const messages = require("./messages/session-start");
 
 /**
  * The time zone dates and times are shown in (the backend stores UTC): the IANA zone in `TZ` when
- * it is valid, else the machine's own zone. A team spread over several countries sees each
- * person's local time.
+ * it is valid (the given env's, else the process's), else the machine's own zone. A team spread
+ * over several countries sees each person's local time.
  * @param {object} env
  * @returns {(string|undefined)} undefined means the system zone
  */
 function timeZoneOf(env) {
-    const zone = env && typeof env.TZ === "string" ? env.TZ.trim() : "";
+    // An env copy without TZ (a test's, or a hook's own object) resolves like the process.
+    const raw = env && typeof env.TZ === "string" ? env.TZ : process.env.TZ;
+    const zone = typeof raw === "string" ? raw.trim() : "";
     if (!zone) return undefined;
     try {
         new Intl.DateTimeFormat("en-US", { timeZone: zone });
