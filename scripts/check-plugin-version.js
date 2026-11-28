@@ -9,7 +9,7 @@
 // version" and the plugin stayed on the old commit.
 //
 // This check runs in each PR's CI: if the diff against the base touches what the installed plugin
-// executes (hooks, commands, MCP, scripts the commands call, manifests, types), the plugin.json
+// executes (hooks, commands, scripts the commands call, manifests, types), the plugin.json
 // version must be GREATER than the base's. A change to the API, the portal or docs alone does not
 // require it.
 //
@@ -27,7 +27,6 @@ const PLUGIN_PATHS = Object.freeze([
     "hooks/",
     "commands/",
     "types/",
-    "mcp/",
     "scripts/device-login.js",
     "scripts/khala-share.js",
     // The installed plugin has no node_modules: package.json only carries dev tooling (jest).

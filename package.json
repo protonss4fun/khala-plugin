@@ -10,8 +10,8 @@
   "scripts": {
     "test": "jest",
     "test:coverage": "jest --coverage",
-    "lint": "eslint mcp scripts tests && eslint hooks --ext .js && npm run lint:ts",
-    "lint:ci": "eslint mcp scripts tests --max-warnings 0 && eslint hooks --ext .js --max-warnings 5 && npm run lint:ts -- --max-warnings 0",
+    "lint": "eslint scripts tests && eslint hooks --ext .js && npm run lint:ts",
+    "lint:ci": "eslint scripts tests --max-warnings 0 && eslint hooks --ext .js --max-warnings 5 && npm run lint:ts -- --max-warnings 0",
     "lint:ts": "eslint --no-eslintrc -c .eslintrc.typescript.json --ext .ts,.tsx hooks types",
     "check:version": "node scripts/check-plugin-version.js"
   },

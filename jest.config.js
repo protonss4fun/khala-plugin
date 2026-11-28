@@ -4,7 +4,7 @@ module.exports = {
     testEnvironment: "node",
     testMatch: ["**/tests/**/*.test.js"],
     testPathIgnorePatterns: ["/node_modules/"],
-    collectCoverageFrom: ["hooks/**/*.js", "mcp/**/*.js", "scripts/**/*.js"],
+    collectCoverageFrom: ["hooks/**/*.js", "scripts/**/*.js"],
     coverageThreshold: {
         global: { lines: 90, functions: 90, statements: 90, branches: 80 },
     },

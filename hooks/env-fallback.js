@@ -1,9 +1,9 @@
 "use strict";
 
 /**
- * Configuration fallback shared by the plugin's hooks, MCP server and scripts.
+ * Configuration fallback shared by the plugin's hooks and scripts.
  *
- * Claude Code does NOT load `.env` when it starts hooks or the MCP server. When the credential
+ * Claude Code does NOT load `.env` when it starts hooks. When the credential
  * comes neither from the environment nor from the plugin option, we read the candidate files
  * (best-effort): the machine credential and the plugin's `.env`, plus the project's `.env` only
  * with `KHALA_PROJECT_ENV=1` in the environment. The environment always wins; a file only fills
@@ -28,7 +28,6 @@ const FILE_SETTABLE = new Set([
     "KHALA_API_KEY",
     "KHALA_URL",
     "KHALA_PROJECT",
-    "KHALA_PROJECT_STRICT",
     "KHALA_SESSION_CONTEXT",
     "KHALA_MEMORY_ANSWER",
     "KHALA_CONTEXT_ON_PROMPT",

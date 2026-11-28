@@ -2,12 +2,11 @@
 
 /**
  * The plugin options (`userConfig` in `.claude-plugin/plugin.json`) become the variables that
- * hooks and the MCP server already read.
+ * the hooks and scripts already read.
  *
  * Claude Code keeps `api_key` in its secure storage (it is `sensitive`) and hands it to hooks as
- * `CLAUDE_PLUGIN_OPTION_API_KEY`: the option name goes in UPPERCASE. For the MCP server,
- * `plugin.json` forwards the same name through `${user_config.api_key}`. One helper therefore
- * serves all three readers.
+ * `CLAUDE_PLUGIN_OPTION_API_KEY`: the option name goes in UPPERCASE. (The remote MCP server gets
+ * the same option through `${user_config.api_key}` in its header; that path does not run here.)
  *
  * Precedence: environment (`KHALA_API_KEY`) → plugin option → files (`env-fallback.js`). Whoever
  * already exports the variable keeps control; the option only fills in what is missing. An
@@ -18,12 +17,11 @@ const OPTIONS = Object.freeze({ API_KEY: "KHALA_API_KEY", URL: "KHALA_URL" });
 const OPTIONS_KEY = "API_KEY";
 const OPTIONS_URL = "URL";
 
-// A `${VAR}` that Claude Code did not substitute. `plugin.json` forwards
-// `"KHALA_URL": "${KHALA_URL}"` to the MCP server; without the variable in the environment, the
-// text reaches the process RAW.
+// A `${VAR}` that Claude Code did not substitute: an option or variable set to the literal
+// placeholder text reaches the process RAW and must count as absent.
 const UNRESOLVED_PLACEHOLDER = /^\$\{[^}]+\}$/;
 
-// Everything `plugin.json` forwards to the MCP server, which can therefore arrive raw.
+// The variables an option can fill in, which can therefore arrive raw.
 const FORWARDED_VARS = Object.freeze([
     ...Object.values(OPTIONS),
     ...Object.keys(OPTIONS).map((option) => `CLAUDE_PLUGIN_OPTION_${option}`),

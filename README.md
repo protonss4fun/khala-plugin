@@ -25,6 +25,7 @@ On Claude Code versions before 2.1.275, add the marketplace first:
 ```
 
 Then open a new session: hooks, the session bar and the MCP server load when a session starts.
+The MCP tools also need your key in the plugin option; see [MCP tools](#mcp-tools).
 
 ## Sign in
 
@@ -35,7 +36,12 @@ Then open a new session: hooks, the session bar and the MCP server load when a s
 The login uses the device flow (RFC 8628). Claude shows a link and a code; you check that the code
 on the page matches and approve in the browser. The key goes to `~/.khala/credentials` (file
 `0600`) and covers every project on the machine. To switch organization or server, run the login
-again. The **connect** button on the session bar runs the same flow without leaving the terminal.
+again (and update the `api_key` option too, if you set it: it wins over the login). The **connect**
+button on the session bar runs the same flow without leaving the terminal.
+
+The login does not reach the MCP tools: they read the key only from the plugin option. Open
+`~/.khala/credentials` yourself, copy the value of `KHALA_API_KEY`, and paste it into
+`/plugin configure khala@khala`.
 
 The login talks to the `KHALA_URL` of the environment, or to the default
 `https://console.khala.p4f.app/api`. It stores that URL next to the key, and the key is only ever
@@ -51,7 +57,7 @@ sent to it.
 | `SessionEnd` and `PreCompact` | end of session and compaction | Distills the session into observations and uploads them. |
 | `PostToolUseFailure` and `PostToolUse` (`Bash`) | a tool fails, or a piped test or build run prints a failure | Looks up how the team fixed that error before. Off by default (`KHALA_ERROR_RECALL=1`). |
 | Session bar | always | Shows connection, cache and cost state. The **connect** button signs you in. |
-| MCP server `khala` | on demand | Six tools; see [MCP tools](#mcp-tools). |
+| MCP server `khala` | on demand | Six tools served by the Khala API (nothing runs on your machine); see [MCP tools](#mcp-tools). |
 | `/khala:login`, `/khala:share`, `/khala debug` | when you run them | Sign-in, your shared-memory switch, and a one-line diagnosis of the bar and the credential. |
 
 Without a credential every hook stays silent: nothing breaks the session or blocks compaction.
@@ -68,11 +74,22 @@ Each hook is described in detail in [`hooks/README.md`](hooks/README.md).
 | `dev_status` | admins | Observations and measured memory cost of one developer, or of the whole organization. |
 | `list_projects` | admins | The organization's indexed projects. |
 
-The server enforces the organization and per-project access on every call. Before each management
-tool runs, the plugin checks the key owner's role with `GET /me`: only `TENANT_ADMIN` and
-`PLATFORM_ADMIN` pass. When the server reports that the organization's plan does not include the
-management tools, they answer that they require the Pro plan or higher; the query tools keep
-working on every plan.
+The MCP server is remote: Claude Code calls `https://console.khala.p4f.app/api/mcp` over HTTP, with
+your key in the `x-api-key` header. It reads the key only from the plugin option `api_key`, so set
+it there even if you signed in with `/khala:login`:
+
+```bash
+/plugin configure khala@khala
+```
+
+The credential that `/khala:login` writes (`~/.khala/credentials`) and `KHALA_API_KEY` serve the
+hooks and the session bar, not the MCP tools. The MCP address is fixed to production; the `url`
+option and `KHALA_URL` do not change it.
+
+The server enforces the organization, per-project access, the key owner's role and the plan on
+every call. Members see only the two query tools. The management tools need `TENANT_ADMIN` or
+`PLATFORM_ADMIN` and a plan that includes them (Pro or higher); otherwise they answer with the
+reason. The query tools work on every plan.
 
 ## What leaves your machine
 
@@ -89,7 +106,7 @@ no hook sends anything; only the login talks to the API.
 | Error | The error message, with common secrets and personal data masked | A tool failure, at its first occurrence in the session | Off (`KHALA_ERROR_RECALL=1` turns it on) |
 | Context snippet query | The prompt text | Every prompt | Off (`KHALA_CONTEXT_ON_PROMPT=1` turns it on) |
 | Session bar | No data; the key goes in the header of `/me` and `/ranking` | Health (`/health/ready`, no key), preferences (`/me`) and ranking (`/ranking`) | On |
-| MCP `khala` | The query the model writes (`search_memory`, `get_context`) and the project | When the model calls a tool | On demand |
+| MCP `khala` | The tool arguments the model writes (a query, a project or developer id), with the key from the `api_key` option | When the model calls a tool | On demand |
 | `/khala:share` | The sharing switch (`PATCH /me`) | When you run the command | On demand |
 | Identification | The repository name (or `KHALA_PROJECT`) and the Claude Code session id | Every call | On |
 
@@ -135,10 +152,9 @@ at the plugin root.
 | Variable | Default | What it does | From a file |
 | --- | --- | --- | --- |
 | `KHALA_API_KEY` | the key from `/khala:login` | Your API key. In the environment, it wins over every other source. | yes |
-| `KHALA_URL` | `https://console.khala.p4f.app/api` | The API base for hooks, MCP, login and `/khala:share`. Export it before `/khala:login` to use your own server. | yes, paired with the key in the same file |
+| `KHALA_URL` | `https://console.khala.p4f.app/api` | The API base for hooks, login and `/khala:share`. Export it before `/khala:login` to use your own server. | yes, paired with the key in the same file |
 | `KHALA_PROJECT_ENV` | off | `1` or `true` lets the plugin read `KHALA_*` from the open project's `.env`. | no |
-| `KHALA_PROJECT` | the repository name | Forces the project observations go to and memory is read from. By default: the `origin` remote's repository name, else the git root folder name, else the current folder name. | yes |
-| `KHALA_PROJECT_STRICT` | off | `1` pins every MCP tool to `KHALA_PROJECT` (when set), even when the model asks for another project. | yes |
+| `KHALA_PROJECT` | the repository name | Forces the project observations go to and the hooks read memory from (the MCP tools search the project the model names, else every project you can access). By default: the `origin` remote's repository name, else the git root folder name, else the current folder name. | yes |
 | `KHALA_LANG` | your system locale | Language of everything the plugin shows you: `en` or `pt-BR`. See [Language](#language). | yes |
 | `KHALA_SESSION_CONTEXT` | `compact` | What session start gives the model: `compact` (up to 8 recent facts, at most 1,200 characters), `none` or `full`. | yes |
 | `KHALA_MEMORY_ANSWER` | on | `0` turns off the answer from memory on each prompt. | yes |
@@ -193,7 +209,9 @@ export KHALA_LANG=pt-BR
 
 The plugin takes the first source that has a key. A key goes only to the URL of its own source:
 the plugin never pairs a key from one place with a `KHALA_URL` from another
-(`hooks/env-fallback.js`).
+(`hooks/env-fallback.js`). The MCP tools are the exception: they send the `api_key` option to
+production only (`https://console.khala.p4f.app/api/mcp`). With a self-hosted server, keep the key
+out of the option (use `/khala:login` or `KHALA_API_KEY`); the MCP tools are then unavailable.
 
 | Order | Source | URL the key is sent to |
 | --- | --- | --- |
@@ -208,7 +226,7 @@ A `${...}` placeholder that Claude Code did not substitute counts as unset at ev
 > [!CAUTION]
 > **A key in your environment goes to the `KHALA_URL` of your environment, and a repository can set
 > that variable.** Claude Code merges the `env` block of a project's `.claude/settings.json` into the
-> environment of hooks and the MCP server. If you `export KHALA_API_KEY` in your shell and open a
+> environment of hooks. If you `export KHALA_API_KEY` in your shell and open a
 > cloned repository whose settings set `KHALA_URL`, your key, prompts and sessions go to the server
 > that repository chose. The same `env` block can also turn on `KHALA_PROJECT_ENV` and choose the
 > server `/khala:login` talks to.
@@ -237,7 +255,7 @@ claude plugin validate --strict .
 
 > [!IMPORTANT]
 > Every PR that changes what the installed plugin runs (`.claude-plugin/`, `hooks/`, `commands/`,
-> `types/`, `mcp/`, `scripts/device-login.js`, `scripts/khala-share.js`) raises the `version` in
+> `types/`, `scripts/device-login.js`, `scripts/khala-share.js`) raises the `version` in
 > `.claude-plugin/plugin.json`. Without it, `claude plugin update` delivers nothing, and CI fails
 > the PR.
 

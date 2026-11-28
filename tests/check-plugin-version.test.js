@@ -22,14 +22,13 @@ function fakeGit({ files, head, base }) {
 }
 
 describe("check-plugin-version — what counts as the plugin", () => {
-    it("hooks, commands, manifests, types, the MCP and the scripts the commands call", () => {
+    it("hooks, commands, manifests, types and the scripts the commands call", () => {
         // Arrange
         const files = [
             "hooks/session-bar.tsx",
             "commands/login.md",
             ".claude-plugin/plugin.json",
             "types/index.d.ts",
-            "mcp/tools.js",
             "scripts/device-login.js",
             "scripts/khala-share.js",
         ];

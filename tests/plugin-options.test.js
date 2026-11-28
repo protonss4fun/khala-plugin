@@ -53,11 +53,3 @@ describe("plugin-options — userConfig vira KHALA_*", () => {
         expect(credentialSource({})).toBe("none");
     });
 });
-
-describe("the MCP client reads the plugin option before the .env", () => {
-    it("getConfig returns the option's key and url", () => {
-        const { getConfig } = require("../mcp/client");
-        const env = { CLAUDE_PLUGIN_OPTION_API_KEY: "kh_mcp", CLAUDE_PLUGIN_OPTION_URL: "https://k.example" };
-        expect(getConfig(env)).toEqual({ url: "https://k.example", apiKey: "kh_mcp", project: undefined, strict: false });
-    });
-});

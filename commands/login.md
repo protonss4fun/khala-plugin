@@ -32,7 +32,17 @@ user in the language they use.
    about 10 minutes):
    - A line starting with `✓` and naming `~/.khala/credentials` means **success**: the key is saved for
      the whole machine and works in every project from the next message on. Tell the user they do
-     not need to sign in again in other projects. Pass on any warning the output prints.
+     not need to sign in again in other projects. Pass on any warning the output prints. Then look
+     at the `Server:` line of the output:
+     - `https://console.khala.p4f.app/api` (the default): tell them that the MCP tools
+       (`search_memory`, `get_context`) read the key only from the plugin option. To turn them on,
+       they open `~/.khala/credentials` themselves, copy the value of `KHALA_API_KEY` and paste it
+       into `/plugin configure khala@khala`.
+     - any other server: tell them the MCP tools only talk to Khala's production server, so they
+       stay off with this login, and that they must NOT paste this key into the plugin option
+       (it would be sent to production).
+
+     Do not read `~/.khala/credentials` or print the key yourself.
    - A line starting with `✗` (denied, expired, timeout, server down) means it failed: show the message
      and offer to run `/khala:login` again.
    - If the user says they approved but nothing changed, read once more before concluding.
