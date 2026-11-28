@@ -105,9 +105,23 @@ describe("session-seen — nome do arquivo", () => {
         expect(path.basename(file)).toBe("khala-k-______etc_passwd.json");
     });
 
-    it("uses a fallback when the session id is missing, and the system tmp by default", () => {
+    it("uses a fallback when the session id is missing, and the private scratch directory by default", () => {
         expect(path.basename(seen.seenPath(undefined, "read-gate", dir))).toBe("khala-read-gate-nosession.json");
-        expect(path.dirname(seen.seenPath("s1", "k"))).toBe(os.tmpdir());
+        expect(path.dirname(seen.seenPath("s1", "k"))).toBe(path.join(path.dirname(process.env.KHALA_CREDENTIALS_FILE), "tmp"));
+    });
+
+    it("creates the private scratch directory as 0700 on the first write", () => {
+        // Arrange
+        const privateDir = path.dirname(seen.seenPath("s-private", "k"));
+        fs.rmSync(privateDir, { recursive: true, force: true });
+
+        // Act
+        const saved = seen.markSeen("s-private", "k", "a");
+
+        // Assert
+        expect(saved).toBe(true);
+        expect(fs.statSync(privateDir).mode & 0o777).toBe(0o700);
+        expect(seen.hasSeen("s-private", "k", "a")).toBe(true);
     });
 });
 

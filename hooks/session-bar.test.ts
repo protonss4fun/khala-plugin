@@ -527,6 +527,20 @@ describe('/khala debug', () => {
     expect(said).not.toContain('kh_secret_123')
   })
 
+  test('with a key in both the environment and the plugin option, the environment wins (same order as the hooks)', { options: { api_key: 'kh_option_123' } } as never, async ($, on) => {
+    engine(on, 38, [], null as never)
+    answers(on)
+    on('command.register', () => ({ value: undefined }) as never)
+    on('fs.read', () => ({ value: JSON.stringify({ version: '0.1.0' }) }) as never)
+    mock.env(on, { KHALA_API_KEY: 'kh_env_456' })
+    mock.clock(on)
+    await start($)
+    const said = String((await $.command.run({ command: 'khala', args: 'debug' } as never)).text)
+    expect(said).toContain('credencial: ambiente')
+    expect(said).not.toContain('kh_env_456')
+    expect(said).not.toContain('kh_option_123')
+  })
+
   test('with KHALA_PROJECT_ENV=1, finds the key in the PROJECT .env, which overrides the machine one', async ($, on) => {
     engine(on, 38, [], null as never)
     answers(on)
@@ -613,6 +627,7 @@ describe('Conectar — o login sem sair do terminal', () => {
     expect(loginStep(waiting, 60)).toBe('poll')
     expect(loginStep(waiting, 100)).toBe('expired')
     expect(maskKey('p4f_live_abcdef')).toBe('p4f_live_…')
+    expect(maskKey('sk-ant-secretvalue')).toBe('…')
     expect(unwrap('{"data":{"status":"approved"}}')).toEqual({ status: 'approved' })
     expect(unwrap('not json')).toBeNull()
     expect(needsLogin('nenhuma — rode /khala:login')).toBe(true)
@@ -698,6 +713,26 @@ describe('Conectar — o login sem sair do terminal', () => {
     expect(seen.toasts.join(' ')).not.toContain('newkey123')
     const after = await $.ui.mount(BAND)
     expect(await drawn(after)).not.toContain('não conectado')
+    await after.unmount()
+  })
+
+  test('a device-code request that never answers fails after the cap instead of waiting forever', async ($, on) => {
+    engine(on, 30, [], {})
+    on('http.fetch', () => new Promise(() => undefined) as never)
+    on('session.root', () => ({ value: '/work/proj' }) as never)
+    on('fs.read', () => {
+      throw new Error('ENOENT')
+    })
+    on('ui.toast', () => ({ value: undefined }) as never)
+    const clock = mock.clock(on)
+    await start($)
+    const bar = await $.ui.mount(BAND)
+    const pressing = bar.press({ key: 'khala-connect' })
+    await clock.advance(6_000)
+    await pressing
+    await bar.unmount()
+    const after = await $.ui.mount(BAND)
+    expect(await drawn(after)).toContain('khala · não conectou')
     await after.unmount()
   })
 

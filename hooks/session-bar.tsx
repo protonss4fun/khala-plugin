@@ -737,9 +737,10 @@ const hasKey = (text: unknown) => /^\s*KHALA_API_KEY\s*=\s*\S/m.test(String(text
 
 /** De onde vem a credencial, sem mostrá-la. Os hooks de comando resolvem o mesmo em `plugin-options.js`. */
 async function credentialOf($: EngineInterface, options: Record<string, unknown> | undefined): Promise<string> {
-  if (typeof options?.api_key === 'string' && options.api_key.trim()) return 'opção do plugin'
+  // Same order as the hooks and `credentialPair`: the environment first, then the plugin option.
   const fromEnv = await Promise.resolve($.env.get('KHALA_API_KEY')).catch(() => undefined)
-  if (fromEnv) return 'ambiente'
+  if (typeof fromEnv === 'string' && fromEnv.trim() && !fromEnv.includes('${')) return 'ambiente'
+  if (typeof options?.api_key === 'string' && options.api_key.trim()) return 'opção do plugin'
   // A mesma ordem dos hooks (env-fallback.js): o .env do PROJETO (só com KHALA_PROJECT_ENV=1),
   // a credencial da MÁQUINA (onde o /khala:login e o Conectar gravam), depois o .env do plugin.
   const root = await Promise.resolve($.session.root()).catch(() => '')
@@ -1036,12 +1037,24 @@ export async function finishHandoff($: EngineInterface) {
 
 // ── Conectar (device-flow pela barra) ──────────────────────────────────────────
 
+/** Error a device-flow POST rejects with when the API does not answer in time. */
+const POST_TIMEOUT_MESSAGE = 'timeout'
+
+/**
+ * A device-flow POST with the same deadline as every other bar call: a stalled API must not
+ * leave the Connect button waiting forever. Rejects with `POST_TIMEOUT_MESSAGE` on timeout.
+ */
 const post = ($: EngineInterface, url: string, body: unknown) =>
-  $.http.fetch(url, {
-    method: 'POST',
-    headers: { 'content-type': 'application/json', accept: 'application/json' },
-    body: JSON.stringify(body),
-  })
+  Promise.race([
+    $.http.fetch(url, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', accept: 'application/json' },
+      body: JSON.stringify(body),
+    }),
+    $.clock.sleep(HEALTH_TIMEOUT_MS).then(() => {
+      throw new Error(POST_TIMEOUT_MESSAGE)
+    }),
+  ])
 
 /** Abre o navegador no link do código. Se não der, a barra mostra o link para clicar. */
 async function openBrowser($: EngineInterface, link: string): Promise<boolean> {

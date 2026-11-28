@@ -7,13 +7,19 @@
 
 jest.mock("../mcp/client", () => ({
     getConfig: jest.fn(),
+    getConfigFrom: jest.requireActual("../mcp/client").getConfigFrom,
     getJson: jest.fn(),
     postJson: jest.fn(),
     unwrapObject: jest.requireActual("../mcp/client").unwrapObject,
     unwrapCollection: jest.requireActual("../mcp/client").unwrapCollection,
 }));
 
-const { getConfig, getJson, postJson } = require("../mcp/client");
+const { getConfig, getConfigFrom, getJson, postJson } = require("../mcp/client");
+
+/** The real resolution of `env`, with a fixed local server and key (never production). */
+function useLocalConfig() {
+    getConfig.mockImplementation((env) => ({ ...getConfigFrom(env), url: "http://localhost:5001", apiKey: "p4f_live_x" }));
+}
 const { createTools, NO_API_KEY_MESSAGE, NOT_ADMIN_MESSAGE } = require("../mcp/tools");
 
 const ADMIN_ME = { userId: "u1", role: "TENANT_ADMIN", tenantId: "aurora" };
@@ -28,7 +34,7 @@ beforeEach(() => {
 
 /** Helper: monta as tools e resolve o /me com um papel dado para as próximas chamadas. */
 function toolsWithMe(me) {
-    getConfig.mockReturnValue({ url: "http://localhost:5001", apiKey: "p4f_live_x" });
+    useLocalConfig();
     getJson.mockImplementation(async ({ path }) => {
         if (path === "/me") return me;
         return { data: [], pagination: { limit: 25, count: 0 } };
@@ -115,7 +121,7 @@ describe("list_observations", () => {
 
     it("pins the observation list to KHALA_PROJECT under KHALA_PROJECT_STRICT=1", async () => {
         // Arrange — sem isso, o admin do braço do benchmark listaria as observações REAIS
-        getConfig.mockReturnValue({ url: "http://localhost:5001", apiKey: "p4f_live_x" });
+        useLocalConfig();
         const seen = [];
         getJson.mockImplementation(async ({ path, query }) => {
             if (path === "/me") return ADMIN_ME;
@@ -326,7 +332,7 @@ describe("dev_status", () => {
 describe("tools de consulta — search_memory / get_context", () => {
     /** Tools com api-key válida, sem estipular papel (as de consulta não consultam /me). */
     function openTools() {
-        getConfig.mockReturnValue({ url: "http://localhost:5001", apiKey: "p4f_live_x" });
+        useLocalConfig();
         return createTools({ env: {}, fetchImpl: jest.fn() });
     }
 
@@ -383,7 +389,7 @@ describe("tools de consulta — search_memory / get_context", () => {
 
     it("scopes a search without projectId to KHALA_PROJECT, like the hooks do", async () => {
         // Arrange — sem o escopo, o MCP buscava no tenant inteiro enquanto os hooks olhavam o projeto
-        getConfig.mockReturnValue({ url: "http://localhost:5001", apiKey: "p4f_live_x" });
+        useLocalConfig();
         postJson.mockResolvedValue({ data: [] });
         const tools = createTools({ env: { KHALA_PROJECT: "bench-x" }, fetchImpl: jest.fn() });
 
@@ -398,7 +404,7 @@ describe("tools de consulta — search_memory / get_context", () => {
 
     it("lets an explicit projectId win over KHALA_PROJECT when not strict", async () => {
         // Arrange
-        getConfig.mockReturnValue({ url: "http://localhost:5001", apiKey: "p4f_live_x" });
+        useLocalConfig();
         postJson.mockResolvedValue({ data: [] });
         const tools = createTools({ env: { KHALA_PROJECT: "bench-x" }, fetchImpl: jest.fn() });
 
@@ -411,7 +417,7 @@ describe("tools de consulta — search_memory / get_context", () => {
 
     it("pins every query to KHALA_PROJECT under KHALA_PROJECT_STRICT=1 (the bench arm cannot reach real memory)", async () => {
         // Arrange
-        getConfig.mockReturnValue({ url: "http://localhost:5001", apiKey: "p4f_live_x" });
+        useLocalConfig();
         postJson.mockResolvedValue({ data: [] });
         const env = { KHALA_PROJECT: "bench-x", KHALA_PROJECT_STRICT: "1" };
         const tools = createTools({ env, fetchImpl: jest.fn() });

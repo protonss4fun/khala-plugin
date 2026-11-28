@@ -157,13 +157,14 @@ async function postInference({ url, apiKey, projectId, transcript, sessionId }) 
         body: JSON.stringify({ projectId, transcript, sessionId }),
         signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
     });
-    // Não nos importa o corpo — a coleta é best-effort. Só drenamos p/ liberar o socket.
-    if (!response.ok) return;
+    // The body does not matter (collection is best-effort); it is drained to free the socket.
+    if (!response.ok) return false;
     try {
         await response.json();
     } catch {
-        // corpo inesperado é irrelevante aqui
+        // an unexpected body is irrelevant here
     }
+    return true;
 }
 
 /**
@@ -210,7 +211,7 @@ function loadTranscript(event, readFile) {
  * @param {object} [deps]
  * @param {string} [deps.input] - JSON cru do evento (default: lê do stdin)
  * @param {Function} [deps.readFile] - leitor do transcript (default: fs.readFileSync)
- * @returns {Promise<void>}
+ * @returns {Promise<boolean>} true only when the server accepted the transcript
  */
 /**
  * TRAVA DE RECURSÃO. O `session-distill` roda `claude -p` para destilar a sessão — e essa
@@ -227,27 +228,28 @@ function isInsideDistill(env) {
 }
 
 async function run(env = process.env, deps = {}) {
-    if (isInsideDistill(env)) return;
+    if (isInsideDistill(env)) return false;
     // Hook não configurado → silêncio total (não age em quem não usa a memória).
     const auth = resolveAuth(env);
-    if (!auth) return;
+    if (!auth) return false;
 
     const readFile = deps.readFile || ((p) => fs.readFileSync(p, "utf8"));
 
     try {
         const raw = typeof deps.input === "string" ? deps.input : await readStdin(process.stdin);
         const event = parseEvent(raw);
-        if (!event) return;
+        if (!event) return false;
 
         const transcript = loadTranscript(event, readFile);
-        if (transcript.length === 0) return; // nada legível → não dispara
+        if (transcript.length === 0) return false; // nada legível → não dispara
 
         const projectId = resolveProjectId(event.cwd, env);
-        if (!projectId) return; // sem projeto não há onde gravar
+        if (!projectId) return false; // sem projeto não há onde gravar
 
-        await postInference({ ...auth, projectId, transcript, sessionId: event.session_id });
+        return await postInference({ ...auth, projectId, transcript, sessionId: event.session_id });
     } catch {
         // Falha em silêncio — NUNCA quebrar o fim da sessão / a compactação.
+        return false;
     }
 }
 
@@ -275,8 +277,3 @@ function loadEnvFallback(env) {
     envFallback.loadEnvFallback(env);
 }
 
-// Execução direta (o Claude Code roda `node hooks/session-capture.js`).
-if (require.main === module) {
-    loadEnvFallback(process.env);
-    run();
-}

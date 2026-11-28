@@ -45,6 +45,18 @@ describe("buildChildEnv", () => {
         expect(child.CLAUDE_CODE_OAUTH_TOKEN).toBe("token-da-assinatura");
         expect(child.PATH).toBe("/usr/bin");
     });
+
+    it("passes no Khala credential, setting or worker role to the child", () => {
+        // Arrange
+        const env = { KHALA_API_KEY: "p4f_live_x", KHALA_URL: "https://k.example", KHALA_DISTILL_WORKER: "1", KHALA_DISTILL_EVENT_FILE: "/tmp/e", PATH: "/usr/bin" };
+
+        // Act
+        const child = hook.buildChildEnv(env);
+
+        // Assert
+        expect(Object.keys(child).filter((k) => k.startsWith("KHALA_"))).toEqual(["KHALA_DISTILLING"]);
+        expect(child.PATH).toBe("/usr/bin");
+    });
 });
 
 describe("parseObservations", () => {
@@ -124,8 +136,12 @@ describe("distillLocally", () => {
         expect(result).toEqual([{ type: "feature", title: "Login passwordless" }]);
         const [, args, options] = exec.mock.calls[0];
         expect(args[0]).toBe("-p");
-        expect(args[1]).toContain("<transcript>");
-        expect(args[1]).toContain("user: oi");
+        // No tools and no MCP server for the child: the transcript is untrusted text.
+        expect(args).toEqual(expect.arrayContaining(["--tools", "", "--strict-mcp-config"]));
+        // The prompt travels on stdin, never in argv (visible in `ps`).
+        expect(args.join(" ")).not.toContain("user: oi");
+        expect(options.input).toContain("<transcript>");
+        expect(options.input).toContain("user: oi");
         // Teto de tempo: o Claude Code ESPERA o hook — sem timeout, o fim da sessão trava.
         expect(options.timeout).toBeGreaterThan(0);
     });
@@ -829,9 +845,46 @@ describe("o hook só despacha — quem destila é um processo destacado", () => 
 
     it("the worker reads the event and deletes the file, even when reading fails", () => {
         const removed = [];
-        expect(hook.readEventFile("/tmp/e.json", { readFile: () => "{}", remove: (p) => removed.push(p) })).toBe("{}");
-        expect(() => hook.readEventFile("/tmp/f.json", { readFile: () => { throw new Error("ENOENT"); }, remove: (p) => removed.push(p) })).toThrow();
-        expect(removed).toEqual(["/tmp/e.json", "/tmp/f.json"]);
+        const deps = { tmpDir: "/tmp/x", remove: (p) => removed.push(p) };
+        expect(hook.readEventFile("/tmp/x/khala-distill-1.json", { ...deps, readFile: () => "{}" })).toBe("{}");
+        expect(() => hook.readEventFile("/tmp/x/khala-distill-2.json", { ...deps, readFile: () => { throw new Error("ENOENT"); } })).toThrow();
+        expect(removed).toEqual(["/tmp/x/khala-distill-1.json", "/tmp/x/khala-distill-2.json"]);
+    });
+
+    it.each([
+        ["a file outside the private scratch directory", "/etc/khala-distill-1.json"],
+        ["a file without the distill prefix", "/tmp/x/notes.json"],
+        ["a path that climbs out of the directory", "/tmp/x/../khala-distill-1.json"],
+        ["no file at all", undefined],
+    ])("the worker never reads or deletes %s", (_label, file) => {
+        // Arrange
+        const readFile = jest.fn(() => "{}");
+        const remove = jest.fn();
+
+        // Act
+        const input = hook.readEventFile(file, { tmpDir: "/tmp/x", readFile, remove });
+
+        // Assert
+        expect(input).toBe("");
+        expect(readFile).not.toHaveBeenCalled();
+        expect(remove).not.toHaveBeenCalled();
+    });
+
+    it("writes the event file with the exclusive-create flag in the private scratch directory", () => {
+        // Arrange
+        const spawn = jest.fn(() => ({ unref: jest.fn() }));
+
+        // Act
+        const file = hook.dispatch('{"session_id":"s1"}', { spawn });
+
+        // Assert
+        const fs = require("fs");
+        const path = require("path");
+        expect(path.dirname(file)).toBe(path.join(path.dirname(process.env.KHALA_CREDENTIALS_FILE), "tmp"));
+        expect(fs.statSync(path.dirname(file)).mode & 0o777).toBe(0o700);
+        expect(fs.statSync(file).mode & 0o777).toBe(0o600);
+        expect(() => fs.writeFileSync(file, "x", { flag: "wx" })).toThrow();
+        fs.rmSync(file);
     });
 
     it("the child claude session does not inherit the worker role", () => {

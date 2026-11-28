@@ -926,12 +926,15 @@ describe("session-start hook — o projeto para a barra da sessão", () => {
         global.fetch = jest.fn().mockRejectedValue(new Error("ECONNREFUSED"));
         const barState = { prune: jest.fn(), recordProject: jest.fn() };
         const store = { loadDigest: () => null, saveDigest: jest.fn(), drainQueue: jest.fn(async () => 0) };
+        const privateTmp = { pruneOld: jest.fn() };
 
         // Act
-        await hook.run(process.env, sink, { input: JSON.stringify({ session_id: "s9", cwd: "/repos/khala" }), barState, store });
+        await hook.run(process.env, sink, { input: JSON.stringify({ session_id: "s9", cwd: "/repos/khala" }), barState, store, privateTmp });
 
         // Assert
         expect(barState.prune).toHaveBeenCalled();
+        expect(privateTmp.pruneOld).toHaveBeenCalledWith("khala-");
+        expect(privateTmp.pruneOld).toHaveBeenCalledWith("login-");
         expect(barState.recordProject).toHaveBeenCalledWith("s9", "khala");
     });
 

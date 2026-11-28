@@ -59,16 +59,24 @@ function outline(text, file) {
             }
         }
     });
-    return found.slice(0, MAX_SYMBOLS).map((sym, i, list) => ({
-        ...sym,
-        end: i + 1 < list.length ? list[i + 1].start - 1 : lines.length,
-    }));
+    // Each symbol ends before the NEXT symbol in the file, computed before the cap: otherwise the
+    // last shown symbol would claim every line up to the end of a long file.
+    const withEnds = found.map((sym, i) => ({ ...sym, end: i + 1 < found.length ? found[i + 1].start - 1 : lines.length }));
+    const shown = withEnds.slice(0, MAX_SYMBOLS);
+    // Not enumerable: the list stays a plain list of symbols for every other reader.
+    Object.defineProperty(shown, "omitted", { value: withEnds.length - shown.length });
+    return shown;
 }
 
-/** O mapa em texto, uma linha por símbolo: `  225–264  listDocuments`. "" quando vazio. */
+/**
+ * O mapa em texto, uma linha por símbolo: `  225–264  listDocuments`. "" quando vazio. When the
+ * outline was capped, a last line says how many symbols were left out.
+ */
 function formatOutline(symbols) {
     if (!symbols.length) return "";
-    return symbols.map((s) => `  ${String(s.start).padStart(4)}–${s.end}  ${s.name}`).join("\n");
+    const lines = symbols.map((s) => `  ${String(s.start).padStart(4)}–${s.end}  ${s.name}`);
+    if (symbols.omitted > 0) lines.push(`  +${symbols.omitted} símbolos`);
+    return lines.join("\n");
 }
 
 module.exports = { outline, formatOutline, MAX_SYMBOLS };

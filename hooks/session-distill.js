@@ -22,20 +22,31 @@ const path = require("path");
 const os = require("os");
 const { execFileSync, spawn } = require("child_process");
 
+const { positiveIntEnv } = require("./env-int");
 const capture = require("./session-capture");
 const files = require("./session-files");
 const projectIds = require("./project-id");
 const localStore = require("./local-store");
 const sessionSeen = require("./session-seen");
+const { privateTmpDir, ensurePrivateTmpDir } = require("./private-tmp");
+
+// Name prefix of the event file the hook hands to the detached worker.
+const DISTILL_EVENT_PREFIX = "khala-distill-";
 const { ERROR_STATE_KIND, describeFailure, describeOutputFailure } = require("./error-signature");
 
 // Teto de tempo da destilação local. O Claude Code espera o hook: passar disso atrasa o
 // encerramento da sessão de quem está usando, e a memória não vale esse preço.
-const DISTILL_TIMEOUT_MS = parseInt(process.env.KHALA_DISTILL_TIMEOUT_MS || "45000", 10);
+const DISTILL_TIMEOUT_MS = positiveIntEnv("KHALA_DISTILL_TIMEOUT_MS", 45000);
 // Teto de saída do CLI (bytes) — protege contra resposta descontrolada.
 const MAX_OUTPUT_BYTES = 1024 * 1024;
 // Modelo da destilação: barato e rápido resolve resumo/extração.
-const DISTILL_MODEL = process.env.KHALA_DISTILL_MODEL || "claude-haiku-4-5-20251001";
+// An alias, not a dated id: a retired dated id would make every local distillation fail and
+// silently fall back to uploading the raw transcript.
+const DISTILL_MODEL = process.env.KHALA_DISTILL_MODEL || "haiku";
+
+// `-p` with no prompt argument reads the prompt from stdin. `--tools ""` disables every built-in
+// tool and `--strict-mcp-config` with no `--mcp-config` loads no MCP server.
+const DISTILL_ARGS = ["-p", "--model", DISTILL_MODEL, "--tools", "", "--strict-mcp-config"];
 
 // Tipos aceitos pela API. Repetidos aqui porque o hook não
 // importa da API — se divergirem, o backend rejeita e conta como `rejected`.
@@ -97,9 +108,10 @@ function buildChildEnv(env) {
     }
     // A sessão-filha carrega o Khala: a marca cala os hooks dele lá dentro (trava de recursão).
     child.KHALA_DISTILLING = "1";
-    // E não herda o papel de worker do processo destacado que a criou.
-    delete child.KHALA_DISTILL_WORKER;
-    delete child.KHALA_DISTILL_EVENT_FILE;
+    // No Khala setting, credential or worker role reaches the child: it only reads the prompt.
+    for (const key of Object.keys(child)) {
+        if (key.startsWith("KHALA_") && key !== "KHALA_DISTILLING") delete child[key];
+    }
     return child;
 }
 
@@ -195,17 +207,17 @@ function distillLocally({ transcript, env, exec, filesBlock = "", errorsBlock = 
     if (!binary) return null;
 
     try {
-        const stdout = runner(
-            binary,
-            ["-p", `${PROMPT}${filesBlock}${errorsBlock}\n\n<transcript>\n${transcript}\n</transcript>`, "--model", DISTILL_MODEL],
-            {
-                env: buildChildEnv(env),
-                timeout: DISTILL_TIMEOUT_MS,
-                maxBuffer: MAX_OUTPUT_BYTES,
-                encoding: "utf8",
-                stdio: ["ignore", "pipe", "ignore"],
-            }
-        );
+        // The transcript is untrusted text: the child gets no tools and no MCP server, so an
+        // instruction hidden in it cannot read files or call anything. The prompt goes through
+        // stdin, not argv, so it never shows up in `ps`.
+        const stdout = runner(binary, DISTILL_ARGS, {
+            env: buildChildEnv(env),
+            input: `${PROMPT}${filesBlock}${errorsBlock}\n\n<transcript>\n${transcript}\n</transcript>`,
+            timeout: DISTILL_TIMEOUT_MS,
+            maxBuffer: MAX_OUTPUT_BYTES,
+            encoding: "utf8",
+            stdio: ["pipe", "pipe", "ignore"],
+        });
         // O pedido viaja em cada observação da sessão: é assim que o resumo agrupa por sessão.
         const parsed = readDistillation(stdout);
         if (!parsed) return null;
@@ -597,6 +609,70 @@ const SUBAGENT_DIR = "subagents";
 const SUBAGENT_FILE = /^agent-.*\.jsonl$/;
 // Teto por transcript de subagente: acima disso, ler a lista de arquivos custaria mais que vale.
 const MAX_SUBAGENT_BYTES = 8 * 1024 * 1024;
+// The main transcript is read up to its last 32 MB: a long session must not load a file of
+// hundreds of megabytes into the hook. The distillation itself uses far less (see
+// MAX_TRANSCRIPT_CHARS in session-capture.js); the rest feeds the touched-file list.
+const MAX_TRANSCRIPT_BYTES = 32 * 1024 * 1024;
+
+/**
+ * The last `maxBytes` of a JSONL file, starting at a whole line. A smaller file is read whole.
+ * @param {string} file
+ * @param {number} [maxBytes=MAX_TRANSCRIPT_BYTES]
+ * @param {typeof fs} [fsImpl=fs]
+ * @returns {string}
+ */
+function readTail(file, maxBytes = MAX_TRANSCRIPT_BYTES, fsImpl = fs) {
+    return readTranscriptFrom(file, 0, { maxBytes, fsImpl }).text;
+}
+
+/**
+ * The transcript from byte `fromByte` on (where the previous distillation of this session
+ * stopped), at most its last `maxBytes`, starting at a whole line. A file shorter than
+ * `fromByte` was replaced: it is read from the start.
+ * @param {string} file
+ * @param {number} fromByte
+ * @param {{ maxBytes?: number, fsImpl?: typeof fs }} [opts]
+ * @returns {{ text: string, size: number }} `size` is the file size this read covers up to
+ */
+function readTranscriptFrom(file, fromByte, { maxBytes = MAX_TRANSCRIPT_BYTES, fsImpl = fs } = {}) {
+    const size = fsImpl.statSync(file).size;
+    const from = Number.isInteger(fromByte) && fromByte > 0 && fromByte <= size ? fromByte : 0;
+    const start = Math.max(from, size - maxBytes);
+    if (start === 0) {
+        // The file may grow between the stat and the read: the offset is what was actually read.
+        const whole = fsImpl.readFileSync(file);
+        return { text: whole.toString("utf8"), size: whole.length };
+    }
+    const length = size - start;
+    const fd = fsImpl.openSync(file, "r");
+    try {
+        const buffer = Buffer.alloc(length);
+        const read = fsImpl.readSync(fd, buffer, 0, length, start);
+        const text = buffer.subarray(0, read).toString("utf8");
+        const end = start + read;
+        // Starting where the last distillation stopped is a line boundary; a cut for size is not.
+        if (start === from) return { text, size: end };
+        const firstBreak = text.indexOf("\n");
+        return { text: firstBreak === -1 ? "" : text.slice(firstBreak + 1), size: end };
+    } finally {
+        fsImpl.closeSync(fd);
+    }
+}
+
+// Session state kind that remembers how far each session's transcript was already distilled.
+const DISTILLED_KIND = "distilled";
+
+/** The byte offset this session was already distilled up to (0 when never). */
+function distilledOffset(sessionId, deps = {}) {
+    const offset = sessionSeen.loadCounts(sessionId, DISTILLED_KIND, deps.seenOpts || {}).transcript;
+    return offset && Number.isInteger(offset.bytes) ? offset.bytes : 0;
+}
+
+/** Records that this session's transcript was distilled up to `bytes`. Never throws. */
+function recordDistilled(sessionId, bytes, deps = {}) {
+    if (!sessionId || !Number.isInteger(bytes)) return;
+    sessionSeen.bumpCount(sessionId, DISTILLED_KIND, "transcript", { bytes }, deps.seenOpts || {});
+}
 
 /**
  * Os transcripts dos subagentes desta sessão. Servem só para a LISTA de arquivos tocados: o
@@ -643,21 +719,39 @@ function subagentTranscripts(transcriptPath, deps = {}) {
 async function run(env = process.env, deps = {}) {
     if (capture.isInsideDistill(env)) return undefined;
     const auth = capture.resolveAuth(env);
-    const readFile = deps.readFile || ((p) => fs.readFileSync(p, "utf8"));
+    // Transcripts are read up to their last MAX_TRANSCRIPT_BYTES (also on the fallback path).
+    const readFile = deps.readFile || ((p) => readTail(p));
     const fallback = deps.fallback || capture.run;
 
+    let processed;
+    let sessionId;
     try {
         const raw = typeof deps.input === "string" ? deps.input : await capture.readStdin(process.stdin);
         const event = raw ? JSON.parse(raw) : null;
         if (!event || !event.transcript_path) return fallback(env, { input: raw, readFile });
+        sessionId = event.session_id;
 
-        const jsonl = readFile(event.transcript_path);
+        // PreCompact and SessionEnd both distill: the second one only reads what came after the
+        // first, or the same conversation would be ingested twice.
+        const { text: jsonl, size } = deps.readFile
+            ? { text: readFile(event.transcript_path), size: undefined }
+            : readTranscriptFrom(event.transcript_path, distilledOffset(event.session_id, deps));
         const transcript = capture.extractTranscript(jsonl);
         if (!transcript) return;
+        // From here on every path ends the work for this part of the transcript (sent, queued,
+        // handed to the server fallback or found not worth keeping). Only a throw leaves it to retry.
+        processed = size;
+        // The server fallback reads the transcript itself: hand it the same new part, not the file.
+        const readNew = (file) => (file === event.transcript_path ? jsonl : readFile(file));
+        // The fallback swallows its own failures: the part counts as done only when it delivered,
+        // or the next run (SessionEnd after PreCompact) would skip a part the server never got.
+        const handOff = async () => {
+            if ((await fallback(env, { input: raw, readFile: readNew })) !== true) processed = undefined;
+        };
 
         const cwd = files.projectRoot(event, env);
         const projectId = capture.resolveProjectId(cwd, env);
-        if (!projectId || !auth) return fallback(env, { input: raw, readFile });
+        if (!projectId || !auth) return await handOff();
 
         // Os arquivos que a sessão tocou, POR REPOSITÓRIO: o modelo atribui cada observation
         // a alguns deles, e `attachFiles` descarta qualquer caminho fora da lista (é a chave
@@ -684,18 +778,21 @@ async function run(env = process.env, deps = {}) {
         const errorsBlock = errorsPromptBlock(errors);
         const local = (deps.distill || distillLocally)({ transcript, env, exec: deps.exec, filesBlock, errorsBlock });
         // A destilação falhou (sem CLI, sem assinatura, timeout) → caminho antigo (LLM do servidor).
-        if (!Array.isArray(local)) return fallback(env, { input: raw, readFile });
+        if (!Array.isArray(local)) return await handOff();
         // Rodou e não achou nada durável: a transcrição não sai da máquina.
         if (local.length === 0) return undefined;
         const batches = assignToRepos(keepKnownConcepts(local, errors), groups);
-        if (batches.length === 0) return fallback(env, { input: raw, readFile });
+        if (batches.length === 0) return await handOff();
 
         const kept = await ingestBatches({ batches, auth, send, store, sessionId: event.session_id });
         // Fallback só quando NADA entrou nem ficou guardado: se um repo aceitou (ou foi para a
         // fila), reenviar o transcript cru ao projeto do cwd duplicaria o que já foi gravado.
-        if (kept === 0) return fallback(env, { input: raw, readFile });
+        if (kept === 0) return await handOff();
     } catch {
         // Silêncio: o fim da sessão nunca pode quebrar por causa da memória.
+        processed = undefined;
+    } finally {
+        if (processed !== undefined) recordDistilled(sessionId, processed, deps);
     }
     return undefined;
 }
@@ -707,6 +804,10 @@ module.exports = {
     keepKnownConcepts,
     subagentTranscripts,
     MAX_SUBAGENT_BYTES,
+    MAX_TRANSCRIPT_BYTES,
+    readTail,
+    readTranscriptFrom,
+    distilledOffset,
     dispatch,
     readEventFile,
     resolveClaudeBinary,
@@ -741,8 +842,10 @@ module.exports = {
  */
 function dispatch(raw, deps = {}) {
     if (!raw) return null;
-    const writeFile = deps.writeFile || ((p, text) => fs.writeFileSync(p, text, { encoding: "utf8", mode: 0o600 }));
-    const file = path.join(deps.tmpDir || os.tmpdir(), `khala-distill-${process.pid}-${Date.now()}.json`);
+    // `wx`: never follow or overwrite a file someone else planted under the same name.
+    const writeFile = deps.writeFile || ((p, text) => fs.writeFileSync(p, text, { encoding: "utf8", mode: 0o600, flag: "wx" }));
+    const dir = deps.tmpDir || ensurePrivateTmpDir();
+    const file = path.join(dir, `${DISTILL_EVENT_PREFIX}${process.pid}-${Date.now()}.json`);
     writeFile(file, raw);
     const child = (deps.spawn || spawn)(process.execPath, [__filename], {
         detached: true,
@@ -753,8 +856,20 @@ function dispatch(raw, deps = {}) {
     return file;
 }
 
+/**
+ * True when `file` is an event file this hook could have written: directly inside the private
+ * scratch directory, with the distill prefix. The worker reads and then deletes the file, so it
+ * must never act on any other path.
+ */
+function isEventFile(file, dir = privateTmpDir()) {
+    if (typeof file !== "string" || !file) return false;
+    const resolved = path.resolve(file);
+    return path.dirname(resolved) === path.resolve(dir) && path.basename(resolved).startsWith(DISTILL_EVENT_PREFIX);
+}
+
 /** O processo destacado lê o evento do arquivo (e o apaga). */
 function readEventFile(file, deps = {}) {
+    if (!isEventFile(file, deps.tmpDir)) return "";
     const readFile = deps.readFile || ((p) => fs.readFileSync(p, "utf8"));
     const remove = deps.remove || ((p) => fs.rmSync(p, { force: true }));
     try {
@@ -771,7 +886,9 @@ function readEventFile(file, deps = {}) {
 // Execução direta (o Claude Code roda `node hooks/session-distill.js`). O fallback de
 // .env é o mesmo do session-capture: hooks não recebem o ambiente do repo.
 if (require.main === module) {
-    capture.loadEnvFallback(process.env);
+    // The worker inherits the credential the hook already resolved: resolving again over the
+    // mutated environment could pair a key with a URL from another source.
+    if (process.env.KHALA_DISTILL_WORKER !== "1") capture.loadEnvFallback(process.env);
     if (capture.isInsideDistill(process.env)) {
         // Sessão-filha do próprio destilador: nada (trava de recursão).
     } else if (process.env.KHALA_DISTILL_WORKER === "1") {

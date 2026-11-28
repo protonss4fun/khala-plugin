@@ -17,11 +17,24 @@
 // `hooks/env-fallback.js`).
 // O papel do dono da chave é conferido em CADA chamada de tool de gestão (`mcp/tools.js`).
 
+const fs = require("node:fs");
+const path = require("node:path");
 const readline = require("node:readline");
 const { createTools } = require("./tools");
 
 const SERVER_NAME = "khala-admin";
-const SERVER_VERSION = "0.2.0";
+// The server announces the plugin version, so `initialize` tells which release is running.
+const SERVER_VERSION = pluginVersion();
+
+/** The version in `.claude-plugin/plugin.json`; "0.0.0" when the manifest cannot be read. */
+function pluginVersion() {
+    try {
+        const manifest = JSON.parse(fs.readFileSync(path.join(__dirname, "..", ".claude-plugin", "plugin.json"), "utf8"));
+        return typeof manifest.version === "string" && manifest.version ? manifest.version : "0.0.0";
+    } catch {
+        return "0.0.0";
+    }
+}
 
 // Versões do protocolo MCP que este servidor fala. O cliente pede uma; se não for daqui,
 // respondemos a mais nova e o cliente decide (regra do `initialize` na especificação).

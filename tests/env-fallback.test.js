@@ -14,7 +14,7 @@ const {
     applyPluginOptions,
     credentialSource,
 } = require("../hooks/plugin-options");
-const { loadEnvFallback, envFileCandidates, projectEnvAllowed, REPO_ROOT } = require("../hooks/env-fallback");
+const { loadEnvFallback, envFileCandidates, projectEnvAllowed, parseEnvContent, REPO_ROOT } = require("../hooks/env-fallback");
 
 /** Faz o `readFileSync` devolver o conteúdo do mapa por caminho; o resto vira ENOENT. */
 function mockEnvFiles(files) {
@@ -302,6 +302,20 @@ describe("loadEnvFallback", () => {
         expect(env.KHALA_API_KEY).toBe("p4f_live_fromfile");
     });
 
+    it("never takes an internal switch from a file, such as the distill worker's event file", () => {
+        // Arrange — an opted-in project .env trying to aim the detached worker at another file
+        mockEnvFiles({
+            [projectEnv]: "KHALA_API_KEY=p4f_live_fromfile\nKHALA_DISTILL_WORKER=1\nKHALA_DISTILL_EVENT_FILE=/etc/hosts\nKHALA_DISTILLING=1\n",
+        });
+        const env = {};
+
+        // Act
+        loadEnvFallback(env, files);
+
+        // Assert
+        expect(env).toEqual({ KHALA_API_KEY: "p4f_live_fromfile" });
+    });
+
     it("treats a whitespace-only KHALA_API_KEY as missing and reads the .env", () => {
         mockEnvFiles({ [projectEnv]: "KHALA_API_KEY=p4f_live_fromfile\n" });
         const env = { KHALA_API_KEY: "   " };
@@ -321,5 +335,33 @@ describe("loadEnvFallback", () => {
         const env = { KHALA_API_KEY: "${KHALA_API_KEY}" };
         expect(() => loadEnvFallback(env, files)).not.toThrow();
         expect(env.KHALA_API_KEY).toBeUndefined();
+    });
+});
+
+describe("parseEnvContent", () => {
+    it("keeps the documented user settings", () => {
+        // Act
+        const vars = parseEnvContent("KHALA_PROJECT=acme\nKHALA_READ_GATE=0\nKHALA_SESSION_CONTEXT=none\n");
+
+        // Assert
+        expect(vars).toEqual({ KHALA_PROJECT: "acme", KHALA_READ_GATE: "0", KHALA_SESSION_CONTEXT: "none" });
+    });
+
+    it("keeps the documented tuning knobs", () => {
+        // Act
+        const vars = parseEnvContent("KHALA_READ_GATE_SUBAGENTS=1\nKHALA_CONTEXT_MIN_SCORE=0.95\nKHALA_LANG=pt-BR\n");
+
+        // Assert
+        expect(vars).toEqual({ KHALA_READ_GATE_SUBAGENTS: "1", KHALA_CONTEXT_MIN_SCORE: "0.95", KHALA_LANG: "pt-BR" });
+    });
+
+    it("drops any KHALA_ variable outside the allow-list", () => {
+        // Act
+        const vars = parseEnvContent(
+            "KHALA_BAR_DIR=/tmp/x\nKHALA_CREDENTIALS_FILE=/tmp/y\nKHALA_PROJECT_ENV=1\nKHALA_DISTILL_EVENT_FILE=/etc/x\nKHALA_DISTILLING=1\n"
+        );
+
+        // Assert
+        expect(vars).toEqual({});
     });
 });

@@ -4,7 +4,8 @@
 //
 // Sem isto, o Khala sumia calado: o digest do início de sessão não vinha e a destilação do
 // fim de sessão se perdia — a única cópia dela era a requisição que falhou. Aqui ficam duas
-// coisas por projeto, em `~/.khala/<projectId>/`:
+// coisas por projeto, em `~/.khala/projects/<projectId>/` (a separate subdirectory, so a project
+// named `bar`, `tmp` or `credentials` never lands on the plugin's own files):
 //
 //   digest.json → a última cópia do digest (com a data), para mostrar algo quando a API cai;
 //   queue.json  → a FILA de reenvio dos ingests que falharam por rede/5xx, em ordem.
@@ -14,7 +15,10 @@
 //   · NUNCA guarda segredo: a API key e a URL não entram no arquivo (o reenvio usa as da hora);
 //   · arquivo corrompido não derruba nada: vira "vazio", e a fila ruim é posta de lado
 //     (`queue.json.corrupt-<ts>`) em vez de apagada, para não destruir o que dá para salvar;
-//   · escrita atômica (tmp + rename): um processo morto no meio não deixa JSON pela metade.
+//   · escrita atômica (tmp + rename): um processo morto no meio não deixa JSON pela metade;
+//   · hooks run concurrently (two sessions ending together): every read-modify-write of the queue
+//     runs under a per-project lock, and only one process drains a queue at a time — an entry is
+//     never lost nor sent twice. Sent entries are removed by id, not by position.
 //
 // Só módulos nativos (o diretório hooks/ não tem node_modules).
 
@@ -22,6 +26,7 @@ const crypto = require("crypto");
 const fs = require("fs");
 const os = require("os");
 const path = require("path");
+const { tryLock, unlock, touch, withLock } = require("./file-lock");
 
 const DIR_MODE = 0o700;
 const FILE_MODE = 0o600;
@@ -30,12 +35,33 @@ const QUEUE_FILE = "queue.json";
 const DAY_MS = 24 * 60 * 60 * 1000;
 // Teto da fila: servidor fora por semanas não pode encher o disco. Descarta o mais antigo.
 const MAX_QUEUE_ENTRIES = 200;
+// The write lock guards a few milliseconds of read-modify-write: wait up to LOCK_WAIT_MS for it,
+// and treat one older than LOCK_STALE_MS as left behind by a dead process.
+const WRITE_LOCK = "queue.lock";
+// The drain lock is held while sending (each POST may take up to its own timeout). A second
+// process does not wait for it: it skips the drain and leaves the queue to the first one.
+const DRAIN_LOCK = "drain.lock";
+const DRAIN_STALE_MS = 10 * 60 * 1000;
+// Names the plugin itself uses under ~/.khala: a legacy project dir with one of these names is
+// never migrated (it is not a project).
+const RESERVED_NAMES = new Set(["bar", "tmp", "projects", "credentials"]);
 // Campos que nunca vão para o disco, mesmo que alguém os passe no payload.
 const SECRET_KEYS = ["apiKey", "url", "authorization", "headers"];
 
-/** Diretório padrão: `~/.khala`. */
+/** Default directory that holds one folder per project: `~/.khala/projects`. */
 function defaultBaseDir() {
+    return path.join(os.homedir(), ".khala", "projects");
+}
+
+/** Where project folders lived before 0.6.0: directly under `~/.khala`. */
+function defaultLegacyDir() {
     return path.join(os.homedir(), ".khala");
+}
+
+/** A stable id for a queue entry: its own `id`, or a hash of its content (entries before 0.6.0). */
+function entryId(entry) {
+    if (entry && typeof entry.id === "string" && entry.id) return entry.id;
+    return crypto.createHash("sha256").update(JSON.stringify(entry === undefined ? null : entry)).digest("hex");
 }
 
 /**
@@ -75,12 +101,13 @@ function ownedBy(record, owner) {
  * @param {Array<object>} queue
  * @param {Function} send - async (payload) => boolean
  * @param {(string|undefined)} owner
- * @returns {Promise<Set<number>>} os índices aceitos
+ * @returns {Promise<Set<string>>} the ids of the accepted entries
  */
-async function sendInOrder(queue, send, owner) {
-    const sentAt = new Set();
-    for (const [index, entry] of queue.entries()) {
+async function sendInOrder(queue, send, owner, onEach = () => undefined) {
+    const sent = new Set();
+    for (const entry of queue) {
         if (!ownedBy(entry, owner)) continue;
+        onEach();
         let accepted = false;
         try {
             accepted = (await send(entry && entry.payload)) === true;
@@ -88,24 +115,40 @@ async function sendInOrder(queue, send, owner) {
             accepted = false;
         }
         if (!accepted) break;
-        sentAt.add(index);
+        sent.add(entryId(entry));
     }
-    return sentAt;
+    return sent;
 }
 
 /**
  * Cria o store. `baseDir` e `now` são injetáveis (os testes não escrevem no `~/.khala` real).
  * @param {object} [options]
- * @param {string} [options.baseDir]
+ * @param {string} [options.baseDir] - the folder that holds one folder per project
+ * @param {(string|null)} [options.legacyDir] - where project folders lived before 0.6.0; one found
+ *   there is moved into `baseDir` on first use. `null` turns the migration off.
  * @param {Function} [options.now] - () => number (ms)
  * @returns {object} a API do store
  */
-function createLocalStore({ baseDir = defaultBaseDir(), now = () => Date.now() } = {}) {
+function createLocalStore({ baseDir = defaultBaseDir(), legacyDir = null, now = () => Date.now() } = {}) {
+    /** Moves a project folder written before 0.6.0 (`~/.khala/<name>`) into `baseDir`, once. */
+    function migrateLegacy(name, dir) {
+        if (!legacyDir || RESERVED_NAMES.has(name) || fs.existsSync(dir)) return;
+        const old = path.join(legacyDir, name);
+        try {
+            if (!fs.existsSync(path.join(old, DIGEST_FILE)) && !fs.existsSync(path.join(old, QUEUE_FILE))) return;
+            fs.mkdirSync(baseDir, { recursive: true, mode: DIR_MODE });
+            fs.renameSync(old, dir);
+        } catch {
+            // the old copy stays where it was; the store starts empty
+        }
+    }
+
     /** Diretório do projeto (criado com 0700), ou null para projectId inválido. */
     function projectDir(projectId, { create = false } = {}) {
         const name = safeProjectDir(projectId);
         if (!name) return null;
         const dir = path.join(baseDir, name);
+        migrateLegacy(name, dir);
         if (create) {
             fs.mkdirSync(dir, { recursive: true, mode: DIR_MODE });
             // mkdir respeita o umask; o chmod garante o 0700 mesmo num dir que já existia.
@@ -237,9 +280,11 @@ function createLocalStore({ baseDir = defaultBaseDir(), now = () => Date.now() }
         try {
             const dir = projectDir(projectId, { create: true });
             if (!dir) return false;
-            const queue = readQueue(dir);
-            const next = [...queue, { enqueuedAt: new Date(now()).toISOString(), owner, payload: withoutSecrets(payload) }];
-            writeJson(path.join(dir, QUEUE_FILE), next.slice(-MAX_QUEUE_ENTRIES));
+            const entry = { id: crypto.randomUUID(), enqueuedAt: new Date(now()).toISOString(), owner, payload: withoutSecrets(payload) };
+            withLock(path.join(dir, WRITE_LOCK), () => {
+                const next = [...readQueue(dir), entry];
+                writeJson(path.join(dir, QUEUE_FILE), next.slice(-MAX_QUEUE_ENTRIES));
+            });
             return true;
         } catch {
             return false;
@@ -266,31 +311,50 @@ function createLocalStore({ baseDir = defaultBaseDir(), now = () => Date.now() }
      */
     async function drainQueue(projectId, send, { owner } = {}) {
         const dir = projectDir(projectId);
-        if (!dir) return { sent: 0, remaining: 0 };
+        if (!dir || !fs.existsSync(dir)) return { sent: 0, remaining: 0 };
+        const drainLock = path.join(dir, DRAIN_LOCK);
         let queue;
         try {
-            queue = readQueue(dir);
+            // Another process is already draining this queue: leave it to that one.
+            if (!tryLock(drainLock, DRAIN_STALE_MS)) return { sent: 0, remaining: readQueue(dir).length };
         } catch {
             return { sent: 0, remaining: 0 };
         }
-        const sentAt = await sendInOrder(queue, send, owner);
-        if (sentAt.size === 0) return { sent: 0, remaining: queue.length };
         try {
-            // Relê antes de gravar: outro processo pode ter enfileirado (no fim) durante o envio.
-            const rest = readQueue(dir).filter((_, index) => !sentAt.has(index));
-            if (rest.length === 0) fs.rmSync(path.join(dir, QUEUE_FILE), { force: true });
-            else writeJson(path.join(dir, QUEUE_FILE), rest);
-            return { sent: sentAt.size, remaining: rest.length };
+            queue = readQueue(dir);
+            // Each send renews the drain lock: a long drain never looks abandoned to another process.
+            const sent = await sendInOrder(queue, send, owner, () => touch(drainLock));
+            if (sent.size === 0) return { sent: 0, remaining: queue.length };
+            return removeSent(dir, sent, queue.length);
         } catch {
-            return { sent: sentAt.size, remaining: queue.length - sentAt.size };
+            return { sent: 0, remaining: queue ? queue.length : 0 };
+        } finally {
+            unlock(drainLock);
+        }
+    }
+
+    /**
+     * Removes the sent entries by id, re-reading the queue under the write lock: another process
+     * may have enqueued (at the end) while this one was sending.
+     */
+    function removeSent(dir, sent, sizeBefore) {
+        try {
+            return withLock(path.join(dir, WRITE_LOCK), () => {
+                const rest = readQueue(dir).filter((entry) => !sent.has(entryId(entry)));
+                if (rest.length === 0) fs.rmSync(path.join(dir, QUEUE_FILE), { force: true });
+                else writeJson(path.join(dir, QUEUE_FILE), rest);
+                return { sent: sent.size, remaining: rest.length };
+            });
+        } catch {
+            return { sent: sent.size, remaining: sizeBefore - sent.size };
         }
     }
 
     return { saveDigest, loadDigest, clearDigest, enqueueIngest, drainQueue, queueSize, baseDir };
 }
 
-// Instância padrão (`~/.khala`), para quem só quer usar.
-const defaultStore = createLocalStore();
+// Default instance (`~/.khala/projects`, migrating folders left in `~/.khala` by older versions).
+const defaultStore = createLocalStore({ legacyDir: defaultLegacyDir() });
 
 module.exports = {
     createLocalStore,

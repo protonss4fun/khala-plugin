@@ -83,9 +83,9 @@ function createTools(deps = {}) {
      * @returns {(string|undefined)}
      */
     function scopedProjectId(requested) {
-        const env = deps.env || process.env;
-        const pinned = env.KHALA_PROJECT || undefined;
-        if (pinned && env.KHALA_PROJECT_STRICT === "1") return pinned;
+        // Resolved like the key (env → plugin option → files), not read from the raw process env.
+        const { project: pinned, strict } = getConfig(deps.env || process.env);
+        if (pinned && strict) return pinned;
         return requested || pinned;
     }
 

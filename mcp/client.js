@@ -29,14 +29,29 @@ function loadEnvFallback(env) {
 /**
  * Resolve `{ url, apiKey }` do ambiente, com fallback ao `.env`. `apiKey` ausente
  * vira `null` (o chamador decide o erro — nunca lança aqui).
- * @param {object} [env=process.env]
- * @returns {{ url: string, apiKey: (string|null) }}
+ *
+ * Resolves on a COPY of the environment, on every call: the MCP server lives for the whole
+ * session, and caching the first key in `process.env` would keep using it after a new
+ * `/khala:login` (the hooks would already send the new one — two organizations in one session).
+ * @param {object} [env=process.env] - never mutated
+ * @returns {{ url: string, apiKey: (string|null), project: (string|undefined), strict: boolean }}
  */
 function getConfig(env = process.env) {
-    loadEnvFallback(env);
+    const resolved = { ...env };
+    loadEnvFallback(resolved);
+    return getConfigFrom(resolved);
+}
+
+/**
+ * The config from an already-resolved environment. `project`/`strict` come from the same
+ * resolution as the key, so a `KHALA_PROJECT` set in a file pins the MCP tools like the hooks.
+ */
+function getConfigFrom(env) {
     return {
         url: configuredValue(env.KHALA_URL) || DEFAULT_URL,
         apiKey: configuredValue(env.KHALA_API_KEY) || null,
+        project: configuredValue(env.KHALA_PROJECT) || undefined,
+        strict: configuredValue(env.KHALA_PROJECT_STRICT) === "1",
     };
 }
 
@@ -148,6 +163,7 @@ module.exports = {
     REQUEST_TIMEOUT_MS,
     loadEnvFallback,
     getConfig,
+    getConfigFrom,
     buildUrl,
     unwrapObject,
     unwrapCollection,

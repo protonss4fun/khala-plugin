@@ -21,6 +21,7 @@ const machineCredentials = require("../hooks/machine-credentials");
 const { projectEnvAllowed } = require("../hooks/env-fallback");
 
 const { DEFAULT_URL } = require("../hooks/default-url");
+const { privateTmpDir } = require("../hooks/private-tmp");
 const DEFAULT_CLIENT_NAME = "claude-code-cli";
 const DEFAULT_INTERVAL_SECONDS = 5;
 const DEFAULT_EXPIRES_IN_SECONDS = 600;
@@ -32,17 +33,16 @@ const STATUS_EXPIRED = "expired";
 
 /**
  * Mascara um token pra exibição segura (ex.: "p4f_live_abc123XYZ" → "p4f_live_…").
- * Nunca revela o valor completo. Sem prefixo reconhecível, mostra só os 8 primeiros
- * caracteres + reticências.
+ * Never reveals the value: only a recognizable prefix (`p4f_live_…`); without one, just `…`.
  * @param {string} token
  * @returns {string}
  */
 function maskToken(token) {
     if (!token) return "";
     const value = String(token);
-    const prefixMatch = value.match(/^([a-zA-Z0-9]+_[a-zA-Z0-9]+_)/);
-    const prefix = prefixMatch ? prefixMatch[1] : value.slice(0, 8);
-    return `${prefix}…`;
+    // Only a known-shape prefix (`p4f_live_`) is shown; any other key shows no characters at all.
+    const prefixMatch = value.match(/^([a-zA-Z0-9]{1,8}_[a-zA-Z0-9]{1,8}_)/);
+    return prefixMatch ? `${prefixMatch[1]}…` : "…";
 }
 
 /**
@@ -219,7 +219,76 @@ async function run(env = process.env, out = process.stdout, errOut = process.std
     }
 }
 
+/** Private directory for the background login's output: next to the machine credential, 0700. */
+function loginTmpDir(env = process.env) {
+    return privateTmpDir(env);
+}
+
+/**
+ * Starts the login detached from the caller and returns the file it writes to. The file lives in
+ * a fresh 0700 directory under ~/.khala/tmp and is created 0600 with `wx`: no other user can read
+ * the user code, and no planted symlink can redirect it.
+ * @param {{ env?: object, fsImpl?: typeof fs, spawnImpl?: Function, script?: string }} [deps]
+ * @returns {string} path of the output file
+ */
+function startBackground({ env = process.env, fsImpl = fs, spawnImpl = require("node:child_process").spawn, script = __filename } = {}) {
+    const base = loginTmpDir(env);
+    fsImpl.mkdirSync(base, { recursive: true, mode: 0o700 });
+    const dir = fsImpl.mkdtempSync(path.join(base, "login-"));
+    const file = path.join(dir, "out");
+    const fd = fsImpl.openSync(file, "wx", 0o600);
+    try {
+        const child = spawnImpl(process.execPath, [script], { detached: true, stdio: ["ignore", fd, fd], env });
+        child.unref();
+    } finally {
+        fsImpl.closeSync(fd);
+    }
+    return file;
+}
+
+/**
+ * Prints what the background login wrote so far. Only files inside ~/.khala/tmp are read, so the
+ * command cannot be turned into a generic file reader.
+ * @param {string} file
+ * @param {{ env?: object, fsImpl?: typeof fs, out?: { write: Function } }} [deps]
+ * @returns {number} exit code
+ */
+function showOutput(file, { env = process.env, fsImpl = fs, out = process.stdout } = {}) {
+    const base = path.resolve(loginTmpDir(env)) + path.sep;
+    const target = path.resolve(String(file || ""));
+    if (!target.startsWith(base) || path.basename(target) !== "out") {
+        out.write("Not a Khala login output file.\n");
+        return 2;
+    }
+    try {
+        out.write(fsImpl.readFileSync(target, "utf8"));
+        return 0;
+    } catch {
+        out.write("The login output is not there yet.\n");
+        return 1;
+    }
+}
+
+/**
+ * CLI entry: no flag runs the login in the foreground; `--background` starts it detached and
+ * prints `OUT=<file>`; `--show <file>` prints that file.
+ * @param {string[]} argv
+ * @returns {Promise<number>}
+ */
+async function cli(argv = process.argv.slice(2)) {
+    if (argv[0] === "--background") {
+        process.stdout.write(`OUT=${startBackground()}\n`);
+        return 0;
+    }
+    if (argv[0] === "--show") return showOutput(argv[1]);
+    return run();
+}
+
 module.exports = {
+    loginTmpDir,
+    startBackground,
+    showOutput,
+    cli,
     maskToken,
     projectEnvHasKey,
     unwrapBody,
@@ -231,5 +300,5 @@ module.exports = {
 
 // Execução direta (o slash command roda `node scripts/device-login.js`).
 if (require.main === module) {
-    run().then((code) => process.exit(code));
+    cli().then((code) => process.exit(code));
 }

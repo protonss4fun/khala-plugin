@@ -1,33 +1,43 @@
 ---
-description: Login no Khala por device-flow — o assistente conduz o fluxo, mostra o link/código e você só aprova no navegador.
-argument-hint: (sem argumentos)
-allowed-tools: Bash
+description: Sign in to Khala with the device flow. You approve in the browser; the assistant runs the rest.
+argument-hint: (no arguments)
+allowed-tools: Bash(node:*)
+disable-model-invocation: true
 ---
 
-Conduza o **login no Khala por device-flow (RFC 8628)** para o usuário. VOCÊ (o assistente) orquestra o fluxo de ponta a ponta — o usuário só clica **Autorizar** no navegador. NÃO faça o usuário lidar com o polling: rode o script em background e monitore.
+Run the **Khala device-flow sign-in (RFC 8628)** for the user. You drive the flow end to end; the
+user only clicks **Authorize** in the browser. Never make the user handle the polling. Talk to the
+user in the language they use.
 
-## Passos que você executa
+## Steps
 
-1. **Dispare o script em BACKGROUND** (nunca bloqueie o terminal), redirecionando a saída para um arquivo temporário:
+1. **Start the login in the background**. It prints the file it writes to:
 
    ```bash
-   OUT="${TMPDIR:-/tmp}/khala-login.$$.out"
-   nohup node "${CLAUDE_PLUGIN_ROOT}/scripts/device-login.js" > "$OUT" 2>&1 & disown
-   echo "OUT=$OUT"
+   node "${CLAUDE_PLUGIN_ROOT}/scripts/device-login.js" --background
    ```
 
-   Depois, numa chamada separada, leia o arquivo (`cat "$OUT"`, com o caminho que saiu acima). Se ainda não tiver o link, leia de novo.
+2. **Read the progress** with the path printed as `OUT=…`. Repeat until the link shows up:
 
-2. **Mostre ao usuário, de forma destacada e copiável**, o link (`Abra: http://…/device?code=XXXX-XXXX`) e o **código** (`userCode`). Peça para ele:
-   - abrir o link no navegador (logado no portal do Khala);
-   - **conferir que o código exibido na tela é o mesmo** (`XXXX-XXXX`) — é a checagem de segurança do device-flow;
-   - clicar **Autorizar**.
+   ```bash
+   node "${CLAUDE_PLUGIN_ROOT}/scripts/device-login.js" --show "<path from OUT=>"
+   ```
 
-3. **Monitore** o arquivo `$OUT` até concluir (releia a cada poucos segundos, sem loop infinito — o código expira em ~10 min):
-   - Contém `✓ Token salvo` → **sucesso**: a `KHALA_API_KEY` foi gravada em `~/.khala/credentials` (credencial da **máquina**: vale para todo projeto e toda sessão, já na próxima mensagem). Diga ao usuário que não precisa logar de novo em outro projeto. Se a saída avisar que o `.env` do projeto tem outra `KHALA_API_KEY` (só acontece com `KHALA_PROJECT_ENV=1`), repasse o aviso.
-   - Contém erro (negado / expirado / timeout / backend fora do ar) → informe a mensagem e ofereça rodar `/khala:login` de novo.
-   - Se o usuário disser que aprovou mas o arquivo ainda não mudou, releia mais uma vez antes de concluir.
+3. **Show the user, prominently and copyable**, the link and the **code** (`XXXX-XXXX`). Ask them to:
+   - open the link in a browser signed in to the Khala console;
+   - **check that the code on the page is the same one** — this is the device-flow security check;
+   - click **Authorize**.
 
-4. **Nunca** exiba o valor completo da api-key — o script já mascara o token na saída. Não peça nem digite credenciais: o fluxo é 100% no navegador.
+4. **Keep reading** the progress every few seconds, without an endless loop (the code expires in
+   about 10 minutes):
+   - A line starting with `✓` and naming `~/.khala/credentials` means **success**: the key is saved for
+     the whole machine and works in every project from the next message on. Tell the user they do
+     not need to sign in again in other projects. Pass on any warning the output prints.
+   - A line starting with `✗` (denied, expired, timeout, server down) means it failed: show the message
+     and offer to run `/khala:login` again.
+   - If the user says they approved but nothing changed, read once more before concluding.
 
-A lógica do device-flow vive em `scripts/device-login.js`; você só a orquestra em background e relata o progresso ao usuário.
+5. **Never** show the full api-key; the script already masks it. Never ask for or type credentials:
+   the flow happens entirely in the browser.
+
+The device-flow logic lives in `scripts/device-login.js`. You only run it and report progress.

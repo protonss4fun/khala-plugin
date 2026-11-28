@@ -19,6 +19,38 @@ const { credentialsPath } = require("./machine-credentials");
 // Raiz do plugin — um `.env` ali só existe num checkout de desenvolvimento.
 const REPO_ROOT = path.join(__dirname, "..");
 const ENV_LINE = /^\s*(KHALA_[A-Z_]+)\s*=\s*(.*?)\s*$/;
+// The only variables a file may set: the user-facing settings documented in the README.
+// Internal switches (the distill worker's event file, the recursion guard, state dirs) and the
+// project-env opt-in itself are never taken from a file: an opted-in `.env` must not be able to
+// point the detached worker at an arbitrary path or re-enable itself.
+const FILE_SETTABLE = new Set([
+    "KHALA_API_KEY",
+    "KHALA_URL",
+    "KHALA_PROJECT",
+    "KHALA_PROJECT_STRICT",
+    "KHALA_SESSION_CONTEXT",
+    "KHALA_MEMORY_ANSWER",
+    "KHALA_CONTEXT_ON_PROMPT",
+    "KHALA_ERROR_RECALL",
+    "KHALA_READ_GATE",
+    // documented tuning knobs: harmless to take from a file (they change what is shown, not where
+    // anything is sent)
+    "KHALA_LANG",
+    "KHALA_CONTEXT_MIN_SCORE",
+    "KHALA_CONTEXT_MAX_SNIPPETS",
+    "KHALA_CONTEXT_TIMEOUT_MS",
+    "KHALA_MEMORY_ANSWER_SHARP",
+    "KHALA_MEMORY_ANSWER_SPLIT",
+    "KHALA_MEMORY_ANSWER_TIMEOUT_MS",
+    "KHALA_ERROR_RECALL_SHARP",
+    "KHALA_ERROR_RECALL_SPLIT",
+    "KHALA_ERROR_RECALL_TIMEOUT_MS",
+    "KHALA_READ_GATE_SUBAGENTS",
+    "KHALA_READ_GATE_MIN_BYTES",
+    "KHALA_READ_GATE_TIMEOUT_MS",
+    "KHALA_DISTILL_MODEL",
+    "KHALA_DISTILL_TIMEOUT_MS",
+]);
 
 /**
  * O `.env` do projeto entra na resolução? Só com `KHALA_PROJECT_ENV=1` (ou `true`) no AMBIENTE
@@ -60,8 +92,7 @@ function parseEnvContent(raw) {
     for (const line of raw.split("\n")) {
         const m = line.match(ENV_LINE);
         const value = m && configuredValue(m[2].replace(/^["']|["']$/g, ""));
-        // O opt-in do `.env` do projeto só vale vindo do ambiente, nunca de um arquivo.
-        if (value && m[1] !== "KHALA_PROJECT_ENV") vars[m[1]] = value;
+        if (value && FILE_SETTABLE.has(m[1])) vars[m[1]] = value;
     }
     return vars;
 }
@@ -106,4 +137,4 @@ function loadEnvFallback(env, files = envFileCandidates(process.cwd(), credentia
     return env;
 }
 
-module.exports = { loadEnvFallback, envFileCandidates, projectEnvAllowed, REPO_ROOT };
+module.exports = { loadEnvFallback, envFileCandidates, projectEnvAllowed, parseEnvContent, FILE_SETTABLE, REPO_ROOT };

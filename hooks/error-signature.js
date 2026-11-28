@@ -32,8 +32,8 @@ function clip(text, max) {
 // (1) depois de um nome sensível com `:`/`=` some o RESTO DA LINHA; (2) cabeçalho de credencial
 // some inteiro; (3) qualquer token longo com letras E dígitos some, conheça-se o formato ou não.
 // Erra para o lado de redigir demais — a assinatura continua estável, só menos legível.
-const REDACTED = "<redigido>";
-const SENSITIVE_NAME = "[A-Za-z0-9_.-]*(?:pass(?:word|wd)?|secret|token|api[_-]?key|access[_-]?key|private[_-]?key|credential)[A-Za-z0-9_.-]*";
+const REDACTED = "<redacted>";
+const SENSITIVE_NAME = "[A-Za-z0-9_.-]*(?:pass(?:word|wd)?|pwd|senha|secret|token|api[_-]?key|access[_-]?key|private[_-]?key|credential)[A-Za-z0-9_.-]*";
 const SECRET_RULES = [
     // usuário:senha@host em URL (usuário pode vir vazio: redis://:senha@host)
     [/([a-z][a-z0-9+.-]*:\/\/)[^\s/@:]*:[^\s/@]+@/gi, `$1${REDACTED}@`],
@@ -46,10 +46,13 @@ const SECRET_RULES = [
     [/\b(proxy-authorization|authorization|x-api-key|api-key|cookie|set-cookie)\b\s*[:=]?[^\S\n]*[^\n]*/gi, `$1: ${REDACTED}`],
     // NOME_SENSÍVEL = valor (com ou sem aspas, várias palavras) → até o fim da linha
     // (o valor pode começar na linha seguinte: `password:\n<senha>`)
-    [new RegExp(`\\b(${SENSITIVE_NAME})\\s*[:=][^\\S\\n]*(?:\\n[^\\n]*|[^\\n]*)`, "gi"), `$1=${REDACTED}`],
+    // (a quoted key, as in JSON `{"password":"x"}`, may close its quote before the separator)
+    [new RegExp(`\\b(${SENSITIVE_NAME})["']?\\s*[:=][^\\S\\n]*(?:\\n[^\\n]*|[^\\n]*)`, "gi"), `$1=${REDACTED}`],
+    // signed-URL and query-string credentials (?sig=…, &signature=…, X-Amz-Signature=…, &key=…)
+    [/([?&](?:sig|signature|x-amz-signature|x-amz-credential|key|access_token|code)=)[^&\s#]+/gi, `$1${REDACTED}`],
     // nome de senha/chave seguido do valor só com espaço (`password hunter2`): a palavra seguinte.
     // Nomes exatos — `pass` sozinho casaria `passed`/`passing` dos resumos de teste.
-    [/\b(pass(?:word|wd|phrase)|secret|api[_-]?key|access[_-]?key|private[_-]?key)\b[^\S\n]+\S+/gi, `$1 ${REDACTED}`],
+    [/\b(pass(?:word|wd|phrase)|senha|secret|api[_-]?key|access[_-]?key|private[_-]?key)\b[^\S\n]+\S+/gi, `$1 ${REDACTED}`],
     // Bearer/Basic/Token <valor> fora de cabeçalho
     [/\b(Bearer|Basic|Token)\s+[A-Za-z0-9._~+/=-]+/gi, `$1 ${REDACTED}`],
     // chaves com prefixo conhecido, mesmo curtas (Khala, Heimdall, Anthropic/OpenAI, GitHub, AWS, Slack)
@@ -61,6 +64,12 @@ const SECRET_RULES = [
     [/\bgh[pousr]_[A-Za-z0-9]{6,}/g, REDACTED],
     [/\bAKIA[0-9A-Z]{12,}/g, REDACTED],
     [/\bxox[abprs]-[A-Za-z0-9-]+/g, REDACTED],
+    // personal data that error output often echoes: e-mail, CPF and CNPJ
+    [/\b[A-Za-z0-9._%+-]+@[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)*\.[A-Za-z]{2,}\b/g, REDACTED],
+    [/\b\d{3}\.\d{3}\.\d{3}-\d{2}\b/g, REDACTED],
+    // an unformatted CPF (11 digits) named as one; a bare 11-digit number is too common to redact
+    [/\b(cpf)\b([^\S\n]*[:=#]?[^\S\n]*)\d{11}\b/gi, `$1$2${REDACTED}`],
+    [/\b\d{2}\.\d{3}\.\d{3}\/\d{4}-\d{2}\b/g, REDACTED],
     // qualquer token longo (24+) com letras e dígitos: base64, JWT, chave de formato desconhecido
     [/\b(?=[A-Za-z0-9_+/=]*\d)(?=[A-Za-z0-9_+/=]*[A-Za-z])[A-Za-z0-9_+/=]{24,}/g, REDACTED],
 ];

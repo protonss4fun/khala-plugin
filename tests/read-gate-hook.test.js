@@ -193,6 +193,40 @@ describe("portão no Bash — por onde a leitura passa de fato", () => {
         ["sed -n 1,60p api/a.js", []],
         ["grep -n foo api/a.js | head", []],
         ["cat a.js | grep x", []],
+        // Output redirected to a file never reaches the agent.
+        ["cat big.js > copy.js", []],
+        ["cat big.js >> copy.js", []],
+        ["cat big.js &> log.txt", []],
+        // Only the errors are redirected: the file still reaches the agent.
+        ["cat big.js 2>/dev/null", ["/r/big.js"]],
+        ["cat big.js 2> /dev/null", ["/r/big.js"]],
+        // Reading the file from stdin still hands the agent all of it.
+        ["cat < big.js", ["/r/big.js"]],
+        ["cat <big.js", ["/r/big.js"]],
+        // Output moved to another stream still reaches the agent.
+        ["cat big.js >&2", ["/r/big.js"]],
+        ["cat big.js 1>&2", ["/r/big.js"]],
+        // A shift inside arithmetic and a quote inside a comment open nothing.
+        ["echo $((1<<n))\ncat big.js", ["/r/big.js"]],
+        ["# don't\ncat big.js", ["/r/big.js"]],
+        ["cat big.js # note", ["/r/big.js"]],
+        ["grep x <<<foo\ncat big.js", ["/r/big.js"]],
+        ["cat <<EOF\nEOF\ncat big.js", ["/r/big.js"]],
+        // A heredoc writes a file; a line inside it is data, not a command.
+        ["cat > big.js <<'EOF'\ncat secret.js\nEOF", []],
+        ["cat > big.js <<EOF\nless other.js\nEOF\ncat -n real.js", ["/r/real.js"]],
+        // A newline inside quotes is part of the argument, not a new command.
+        ['git commit -m "x\nmore big.js tests"', []],
+        ["echo 'a;cat b.js'", []],
+        // `<<` inside quotes is no heredoc: the next command still counts.
+        ['echo "x <<EOF"\ncat big.js', ["/r/big.js"]],
+        // A here-string feeds a string, not a file.
+        ["cat <<< big.js", []],
+        // An escaped quote does not close the string; an escaped `;` is no separator.
+        ['echo "a\\"; cat b.js"', []],
+        ["echo a\\; cat b.js", []],
+        // Two heredocs in a row, then a real read.
+        ["cat > f <<A\nx\nA\ncat <<B\ncat in.js\nB\ncat real.js", ["/r/real.js"]],
         ["", []],
     ])("%s → %j", (command, expected) => {
         expect(gate.bashWholeFileReads(command, "/r")).toEqual(expected);

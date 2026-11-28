@@ -183,7 +183,7 @@ describe("session-capture hook — run (falha em silêncio + POST)", () => {
         };
 
         // Act + Assert (não lança, não posta)
-        await expect(hook.run(process.env, { input: event, readFile })).resolves.toBeUndefined();
+        await expect(hook.run(process.env, { input: event, readFile })).resolves.toBe(false);
         expect(global.fetch).not.toHaveBeenCalled();
     });
 
@@ -196,9 +196,10 @@ describe("session-capture hook — run (falha em silêncio + POST)", () => {
         const jsonl = JSON.stringify({ type: "user", message: { role: "user", content: "corrige o trace" } });
 
         // Act
-        await hook.run(process.env, { input: event, readFile: () => jsonl });
+        const delivered = await hook.run(process.env, { input: event, readFile: () => jsonl });
 
         // Assert
+        expect(delivered).toBe(true);
         expect(global.fetch).toHaveBeenCalledTimes(1);
         const [url, options] = global.fetch.mock.calls[0];
         expect(url).toBe("http://localhost:5001/observations/infer");
@@ -231,7 +232,7 @@ describe("session-capture hook — run (falha em silêncio + POST)", () => {
         const jsonl = JSON.stringify({ type: "user", message: { role: "user", content: "oi" } });
 
         // Act + Assert
-        await expect(hook.run(process.env, { input: event, readFile: () => jsonl })).resolves.toBeUndefined();
+        await expect(hook.run(process.env, { input: event, readFile: () => jsonl })).resolves.toBe(false);
     });
 });
 

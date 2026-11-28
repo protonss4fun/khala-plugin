@@ -40,7 +40,7 @@ describe("MCP with unresolved ${...} placeholders", () => {
         const config = getConfig(unresolvedEnv());
 
         // Assert
-        expect(config).toEqual({ url: DEFAULT_URL, apiKey: null });
+        expect(config).toEqual({ url: DEFAULT_URL, apiKey: null, project: undefined, strict: false });
     });
 
     it("getConfig reads the api-key from the .env when the environment only has the placeholder", () => {
@@ -51,7 +51,7 @@ describe("MCP with unresolved ${...} placeholders", () => {
         const config = getConfig(unresolvedEnv());
 
         // Assert
-        expect(config).toEqual({ url: DEFAULT_URL, apiKey: "p4f_live_dotenv" });
+        expect(config).toEqual({ url: DEFAULT_URL, apiKey: "p4f_live_dotenv", project: undefined, strict: false });
     });
 
     it("dev_status asks for /khala:login and never calls the network with a broken URL", async () => {
@@ -88,7 +88,7 @@ describe("MCP with the empty defaults of plugin.json (${KHALA_API_KEY:-})", () =
         const config = getConfig(emptyEnv());
 
         // Assert
-        expect(config).toEqual({ url: "http://khala.local:5001", apiKey: "p4f_live_machine" });
+        expect(config).toEqual({ url: "http://khala.local:5001", apiKey: "p4f_live_machine", project: undefined, strict: false });
     });
 
     it("dev_status asks for /khala:login when nothing is configured anywhere", async () => {

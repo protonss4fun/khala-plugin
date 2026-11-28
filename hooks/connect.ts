@@ -47,8 +47,9 @@ export function loginStep(state: Login, now: number): 'idle' | 'wait' | 'poll' |
   return now >= state.nextPollAt ? 'poll' : 'wait'
 }
 
-/** Só o começo da chave, para a mensagem: `p4f_live_…`. */
+/** Only a recognizable key prefix, for messages: `p4f_live_…`; any other key shows just `…`. */
 export function maskKey(key: string): string {
-  return `${String(key).slice(0, 9)}…`
+  const prefix = /^([a-zA-Z0-9]{1,8}_[a-zA-Z0-9]{1,8}_)/.exec(String(key ?? ''))
+  return prefix ? `${prefix[1]}…` : '…'
 }
 

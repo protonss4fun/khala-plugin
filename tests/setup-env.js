@@ -11,6 +11,9 @@ const path = require("path");
 const dir = fs.mkdtempSync(path.join(os.tmpdir(), "khala-bar-suite-"));
 process.env.KHALA_BAR_DIR = dir;
 process.env.KHALA_CREDENTIALS_FILE = path.join(dir, "credentials");
+// User-facing text is bilingual (hooks/i18n.js). The suite runs in English whatever the
+// machine's LANG is; a test that checks Portuguese passes `KHALA_LANG: "pt-BR"` itself.
+process.env.KHALA_LANG = "en";
 
 afterAll(() => {
     fs.rmSync(dir, { recursive: true, force: true });

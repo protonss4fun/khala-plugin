@@ -27,11 +27,13 @@
 // Só módulos nativos (o diretório hooks/ não tem node_modules).
 
 const path = require("path");
+const { positiveIntEnv } = require("./env-int");
 const capture = require("./session-capture");
 const files = require("./session-files");
 const sessionSeen = require("./session-seen");
 const { describeFailure, describeOutputFailure, ERROR_STATE_KIND } = require("./error-signature");
 const gate = require("./confidence-gate");
+const { cleanLine, cleanList } = require("./sanitize");
 
 const STATE_KIND = ERROR_STATE_KIND;
 
@@ -42,7 +44,7 @@ const STATE_KIND = ERROR_STATE_KIND;
 const SEARCH_AT = 1;
 
 // O agente está parado esperando o resultado da ferramenta: busca lenta é pior que nenhuma.
-const REQUEST_TIMEOUT_MS = parseInt(process.env.KHALA_ERROR_RECALL_TIMEOUT_MS || "3000", 10);
+const REQUEST_TIMEOUT_MS = positiveIntEnv("KHALA_ERROR_RECALL_TIMEOUT_MS", 3000);
 
 // Gate sharp/split (`confidence-gate.js`, calibração lá): ≥ sharp injeta a correção; na faixa
 // split, só o aviso para consultar o MCP. O recall já vem desligado, então a faixa vem aberta.
@@ -54,6 +56,9 @@ const MIN_SCORE = gate.readThresholds(process.env, "KHALA_ERROR_RECALL", THRESHO
 const CANDIDATES = 3;
 const MAX_CHARS = 600;
 const MAX_FILES = 4;
+// Caps for the observation type and title shown in the recall (characters).
+const TYPE_MAX = 40;
+const TITLE_MAX = 200;
 
 /** Ligado só por opção explícita. */
 function isEnabled(env) {
@@ -89,12 +94,12 @@ async function searchFixes({ url, apiKey, query, projectId, minScore = MIN_SCORE
  * @returns {string}
  */
 function formatRecall(hit, failure) {
-    const fileList = [...new Set([...(hit.filesModified || []), ...(hit.filesRead || [])])].slice(0, MAX_FILES);
-    const body = String(hit.text || "").replace(/\s+/g, " ").trim().slice(0, MAX_CHARS);
+    const fileList = [...new Set([...cleanList(hit.filesModified), ...cleanList(hit.filesRead)])].slice(0, MAX_FILES);
+    const body = cleanLine(hit.text, MAX_CHARS);
     return [
         `Khala: este erro (${failure.tool}) já foi visto neste projeto. O time registrou uma correção`,
         "para algo parecido — é EVIDÊNCIA, confira antes de aplicar:",
-        `- [${hit.type || "observação"}] ${hit.title || "(sem título)"}${body ? ` — ${body}` : ""}`,
+        `- [${cleanLine(hit.type, TYPE_MAX) || "observação"}] ${cleanLine(hit.title, TITLE_MAX) || "(sem título)"}${body ? ` — ${body}` : ""}`,
         ...(fileList.length ? [`Arquivos da correção: ${fileList.join(", ")}`] : []),
     ].join("\n");
 }

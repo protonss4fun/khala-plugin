@@ -21,15 +21,17 @@
 
 const fs = require("fs");
 const path = require("path");
+const { positiveIntEnv } = require("./env-int");
 const capture = require("./session-capture");
 const files = require("./session-files");
 const sessionSeen = require("./session-seen");
 const gate = require("./confidence-gate");
 const barState = require("./bar-state");
+const { cleanLine, cleanList } = require("./sanitize");
 
 const SEEN_KIND = "memory-answer";
 
-const REQUEST_TIMEOUT_MS = parseInt(process.env.KHALA_MEMORY_ANSWER_TIMEOUT_MS || "3000", 10);
+const REQUEST_TIMEOUT_MS = positiveIntEnv("KHALA_MEMORY_ANSWER_TIMEOUT_MS", 3000);
 // Calibrado em 18/10/2026 com 12 perguntas contra as observations reais: as 6 SEM relação com
 // o projeto tiveram o melhor acerto entre 0,61 e 0,734; 4 das 5 perguntas com observation certa
 // vieram com 0,795–0,854. O corte fica no vão. Amostra pequena: é ponto de partida, não verdade
@@ -47,6 +49,8 @@ const CANDIDATES = 3;
 const MIN_PROMPT_CHARS = 12;
 // O texto do fato é cortado aqui — a injeção fica no histórico e é relida a cada pedido.
 const MAX_CHARS = 600;
+// Cap for the fact title (characters).
+const TITLE_MAX = 200;
 
 function isEnabled(env) {
     return env.KHALA_MEMORY_ANSWER !== "0";
@@ -91,14 +95,14 @@ function isFresh(item, root, stat) {
 
 /** O texto injetado: um fato, seus arquivos, e o aviso de que é evidência. */
 function formatAnswer(item) {
-    const date = String(item.createdAt || "").slice(0, 10);
-    const body = String(item.text || "").replace(/\s+/g, " ").trim();
-    const cut = body.length > MAX_CHARS ? `${body.slice(0, MAX_CHARS)}…` : body;
-    const list = [...new Set([...(item.filesRead || []), ...(item.filesModified || [])])].join(", ");
+    // The date is cut, not capped: `cleanLine` would end a long timestamp with an ellipsis.
+    const date = cleanLine(String(item.createdAt || "").slice(0, 10));
+    const cut = cleanLine(item.text, MAX_CHARS + 1);
+    const list = [...new Set([...cleanList(item.filesRead), ...cleanList(item.filesModified)])].join(", ");
     return [
         "Memória do Khala — um fato verificado por este time, sobre arquivos que NÃO mudaram desde então.",
         "É evidência, não fato: confira no arquivo apontado antes de afirmar, em vez de explorar o projeto do zero.",
-        `${item.title} (${date})${cut ? ` — ${cut}` : ""}`,
+        `${cleanLine(item.title, TITLE_MAX)} (${date})${cut ? ` — ${cut}` : ""}`,
         `Arquivos: ${list}`,
     ].join("\n");
 }

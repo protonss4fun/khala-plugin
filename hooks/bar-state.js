@@ -25,6 +25,7 @@
 const fs = require("fs");
 const os = require("os");
 const path = require("path");
+const { withLock } = require("./file-lock");
 
 const DIR_MODE = 0o700;
 const FILE_MODE = 0o600;
@@ -95,11 +96,19 @@ function load(sessionId, opts = {}) {
 
 /** Lê, aplica `change` e grava. Nunca lança. @returns {boolean} se gravou */
 function mutate(sessionId, change, opts = {}) {
-    try {
+    const apply = () => {
         const next = change(load(sessionId, opts));
         if (!next) return false;
         (opts.writeFile || defaultWriteFile)(statePath(sessionId, opts.dir), JSON.stringify(next));
         return true;
+    };
+    try {
+        // Parallel tool calls run parallel hooks: without the lock, two reads of the same state
+        // each add their own count and the second write drops the first one.
+        if (opts.writeFile) return apply();
+        const file = statePath(sessionId, opts.dir);
+        fs.mkdirSync(path.dirname(file), { recursive: true, mode: DIR_MODE });
+        return withLock(`${file}.lock`, apply);
     } catch {
         return false;
     }
@@ -150,12 +159,13 @@ function prune(opts = {}) {
     let removed = 0;
     try {
         for (const name of fs.readdirSync(dir)) {
-            // `.tmp` é sobra de uma escrita interrompida: também sai depois de uma semana.
-            if (!name.endsWith(".json") && !name.endsWith(".tmp")) continue;
+            // `.tmp` é sobra de uma escrita interrompida, `.lock` de um processo que morreu
+            // segurando o lock: também saem depois de uma semana.
+            if (!name.endsWith(".json") && !name.endsWith(".tmp") && !name.endsWith(".lock")) continue;
             const file = path.join(dir, name);
             try {
                 if (now - fs.statSync(file).mtimeMs > WEEK_MS) {
-                    fs.unlinkSync(file);
+                    fs.rmSync(file, { recursive: true, force: true });
                     removed += 1;
                 }
             } catch {

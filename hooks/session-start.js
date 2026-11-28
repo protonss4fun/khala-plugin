@@ -22,6 +22,8 @@ const { classifyFreshness, FRESH, STALE } = require("./freshness");
 const localStore = require("./local-store");
 
 const { DEFAULT_URL } = require("./default-url");
+const { cleanLine, cleanList } = require("./sanitize");
+const privateTmp = require("./private-tmp");
 const REQUEST_TIMEOUT_MS = 4000;
 
 // Fuso do Brasil para exibir data/hora (o backend guarda tudo em UTC/ISO).
@@ -123,6 +125,10 @@ function buildLegend(presentTypes) {
 // português (`observacoes`, `tipo`, `titulo`, `projeto`, `arquivos`, `sessao`, `pedido`).
 // O hook lê as duas e trabalha só com a forma em inglês daqui para dentro.
 const LEGACY_DIGEST_KEY = "observacoes";
+// Caps for API text shown per observation (characters).
+const TYPE_MAX = 40;
+const TITLE_MAX = 200;
+const FILE_MAX = 300;
 const LEGACY_FIELDS = Object.freeze({
     type: "tipo",
     title: "titulo",
@@ -136,16 +142,21 @@ const LEGACY_FIELDS = Object.freeze({
 function toObservation(raw) {
     if (!raw || typeof raw !== "object") return null;
     const pick = (field) => (raw[field] !== undefined ? raw[field] : raw[LEGACY_FIELDS[field]]);
+    // Every text field is written by other sessions: clean it before it reaches the screen or the model.
+    const text = (field, max) => {
+        const value = pick(field);
+        return value === undefined || value === null ? value : cleanLine(value, max);
+    };
     return {
         id: raw.id,
-        type: pick("type"),
-        title: pick("title"),
-        projectId: pick("projectId"),
+        type: text("type", TYPE_MAX),
+        title: text("title", TITLE_MAX),
+        projectId: text("projectId", TITLE_MAX),
         createdAt: raw.createdAt,
         tokens: raw.tokens,
-        files: pick("files"),
+        files: Array.isArray(pick("files")) ? cleanList(pick("files"), FILE_MAX) : pick("files"),
         sessionId: pick("sessionId"),
-        request: pick("request"),
+        request: text("request", TITLE_MAX),
     };
 }
 
@@ -644,6 +655,9 @@ function recordForBar(sessionId, projectId, deps) {
     try {
         const state = deps.barState || barState;
         state.prune();
+        // Per-session scratch files (seen keys, distill events, login output) older than a week.
+        (deps.privateTmp || privateTmp).pruneOld("khala-");
+        (deps.privateTmp || privateTmp).pruneOld("login-");
         if (sessionId && projectId) state.recordProject(sessionId, projectId);
     } catch {
         // a barra fica sem o projeto; o início da sessão segue

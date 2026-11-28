@@ -65,7 +65,7 @@ describe("normalizeError", () => {
         for (const leaked of ["s3nh4", "ana:", "eyJhbGci", "p4f_live_AbC", "hk_live_example", "sk-ant-api03", "ghp_A1b2", "hunter2", "9f8e7d6c", "secret=abc"]) {
             expect(out).not.toContain(leaked);
         }
-        expect(out).toContain("<redigido>");
+        expect(out).toContain("<redacted>");
         expect(out).toContain("github.com");
     });
 
@@ -73,6 +73,16 @@ describe("normalizeError", () => {
         ["a key name with a suffix", "AWS_SECRET_ACCESS_KEY=wJalrXUtnFEMI/K7MDENG", "wJalrXUt"],
         ["a token name with a suffix", "GITHUB_TOKEN_VALUE=ghs_xyz123abc", "ghs_xyz"],
         ["a multi-word value", "password = my secret pass", "secret pass"],
+        ["a JSON body with a quoted key", 'Request failed: {"password":"hunter2","user":"ana"}', "hunter2"],
+        ["a Portuguese key name", "senha: hunter2", "hunter2"],
+        ["a pwd key", "PWD=hunter2", "hunter2"],
+        ["a signed URL", "GET https://bucket.example.com/f?X-Amz-Signature=abc123def&x=1 403", "abc123def"],
+        ["a sig query parameter", "403 https://cdn.example.com/a?sig=Zx9Yw8&exp=1", "Zx9Yw8"],
+        ["an e-mail address", "user ana.souza@example.com.br not found", "ana.souza"],
+        ["a CPF", "invalid document 123.456.789-09", "123.456.789-09"],
+        ["an unformatted CPF", "cpf 12345678909 invalid", "12345678909"],
+        ["an unformatted CPF after a colon", "CPF: 12345678909", "12345678909"],
+        ["a CNPJ", "invalid document 12.345.678/0001-95", "12.345.678/0001-95"],
         ["an Authorization header without scheme", "Authorization: abc123token", "abc123token"],
         ["an x-api-key header", "x-api-key: zz9yy8xx7", "zz9yy8xx7"],
         ["an unknown long token", "falhou com Qm9iOmhvbGFob2xhaG9sYTEyMzQ1Ng e saiu", "Qm9iOmhvbGFob2xh"],

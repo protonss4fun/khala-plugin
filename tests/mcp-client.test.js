@@ -72,7 +72,7 @@ describe("getConfig", () => {
         const config = getConfig(env);
 
         // Assert
-        expect(config).toEqual({ url: "https://khala.p4f.app", apiKey: "p4f_live_x" });
+        expect(config).toEqual({ url: "https://khala.p4f.app", apiKey: "p4f_live_x", project: undefined, strict: false });
     });
 
     it("falls back to DEFAULT_URL and null apiKey when nothing is configured", () => {
@@ -85,7 +85,48 @@ describe("getConfig", () => {
         const config = getConfig({});
 
         // Assert
-        expect(config).toEqual({ url: DEFAULT_URL, apiKey: null });
+        expect(config).toEqual({ url: DEFAULT_URL, apiKey: null, project: undefined, strict: false });
+    });
+});
+
+describe("getConfig — project scope from a file", () => {
+    it("returns KHALA_PROJECT and KHALA_PROJECT_STRICT resolved from the project .env", () => {
+        // Arrange
+        fs.readFileSync.mockImplementation((file) => {
+            if (String(file).endsWith(".env")) return "KHALA_PROJECT=acme\nKHALA_PROJECT_STRICT=1\n";
+            throw new Error("ENOENT");
+        });
+        const env = { KHALA_PROJECT_ENV: "1", CLAUDE_PROJECT_DIR: "/repos/acme" };
+
+        // Act
+        const config = getConfig(env);
+
+        // Assert
+        expect(config.project).toBe("acme");
+        expect(config.strict).toBe(true);
+        expect(env.KHALA_PROJECT).toBeUndefined();
+    });
+});
+
+describe("getConfig — a new login takes effect without restarting the MCP server", () => {
+    it("reads the machine credential again on every call and never caches it in the environment", () => {
+        // Arrange
+        let saved = "KHALA_API_KEY=p4f_live_first\nKHALA_URL=https://a.example.com\n";
+        fs.readFileSync.mockImplementation((file) => {
+            if (String(file).endsWith("credentials")) return saved;
+            throw new Error("ENOENT");
+        });
+        const env = {};
+
+        // Act
+        const first = getConfig(env);
+        saved = "KHALA_API_KEY=p4f_live_second\nKHALA_URL=https://b.example.com\n";
+        const second = getConfig(env);
+
+        // Assert
+        expect(first).toEqual({ url: "https://a.example.com", apiKey: "p4f_live_first", project: undefined, strict: false });
+        expect(second).toEqual({ url: "https://b.example.com", apiKey: "p4f_live_second", project: undefined, strict: false });
+        expect(env).toEqual({});
     });
 });
 

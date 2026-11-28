@@ -43,8 +43,8 @@ describe("device-login — maskToken", () => {
         expect(deviceLogin.maskToken("p4f_live_abc123XYZ")).toBe("p4f_live_…");
     });
 
-    it("falls back to the first 8 chars for a token without a recognizable prefix", () => {
-        expect(deviceLogin.maskToken("abcdefghijklmnop")).toBe("abcdefgh…");
+    it("shows only an ellipsis for a token without a recognizable prefix", () => {
+        expect(deviceLogin.maskToken("abcdefghijklmnop")).toBe("…");
     });
 
     it("returns empty string for an empty/undefined token", () => {
@@ -352,5 +352,63 @@ describe("device-login — run() (device-flow completo)", () => {
 
         // Assert
         expect(fetchImpl.mock.calls[0][0]).toBe("https://console.khala.p4f.app/api/device/code");
+    });
+});
+
+describe("device-login — background login output", () => {
+    const fs = require("node:fs");
+    const os = require("node:os");
+    let home;
+    let env;
+
+    beforeEach(() => {
+        home = fs.mkdtempSync(path.join(os.tmpdir(), "khala-login-test-"));
+        env = { KHALA_CREDENTIALS_FILE: path.join(home, ".khala", "credentials") };
+    });
+
+    afterEach(() => fs.rmSync(home, { recursive: true, force: true }));
+
+    it("starts the login detached and writes to a private 0600 file under ~/.khala/tmp", () => {
+        // Arrange
+        const child = { unref: jest.fn() };
+        const spawnImpl = jest.fn(() => child);
+
+        // Act
+        const file = deviceLogin.startBackground({ env, spawnImpl, script: "/x/device-login.js" });
+
+        // Assert
+        expect(file.startsWith(path.join(home, ".khala", "tmp", "login-"))).toBe(true);
+        expect(fs.statSync(file).mode & 0o777).toBe(0o600);
+        expect(fs.statSync(path.dirname(file)).mode & 0o777).toBe(0o700);
+        expect(spawnImpl).toHaveBeenCalledWith(process.execPath, ["/x/device-login.js"], expect.objectContaining({ detached: true }));
+        expect(child.unref).toHaveBeenCalled();
+    });
+
+    it("prints the output of a login file it created", () => {
+        // Arrange
+        const file = deviceLogin.startBackground({ env, spawnImpl: () => ({ unref() {} }) });
+        fs.writeFileSync(file, "Open: https://example/device\n");
+        const out = { write: jest.fn() };
+
+        // Act
+        const code = deviceLogin.showOutput(file, { env, out });
+
+        // Assert
+        expect(code).toBe(0);
+        expect(out.write).toHaveBeenCalledWith("Open: https://example/device\n");
+    });
+
+    it("refuses to read any file outside ~/.khala/tmp", () => {
+        // Arrange
+        const out = { write: jest.fn() };
+
+        // Act
+        const code = deviceLogin.showOutput("/etc/passwd", { env, out });
+        const traversal = deviceLogin.showOutput(path.join(home, ".khala", "tmp", "..", "credentials"), { env, out });
+
+        // Assert
+        expect(code).toBe(2);
+        expect(traversal).toBe(2);
+        expect(out.write).not.toHaveBeenCalledWith(expect.stringContaining("root"));
     });
 });

@@ -97,7 +97,7 @@ describe("mcp/server handle", () => {
             result: {
                 protocolVersion: "2025-06-18",
                 capabilities: { tools: { listChanged: false } },
-                serverInfo: { name: "khala-admin", version: expect.any(String) },
+                serverInfo: { name: "khala-admin", version: require("../.claude-plugin/plugin.json").version },
             },
         });
     });

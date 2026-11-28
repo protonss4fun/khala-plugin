@@ -27,17 +27,21 @@
 //
 // Só módulos nativos (o diretório hooks/ não tem node_modules).
 
+const { positiveIntEnv } = require("./env-int");
 const capture = require("./session-capture");
+const { cleanBlock } = require("./sanitize");
 
 // O usuário está parado esperando o turno começar: um retrieval lento é pior que nenhum.
-const REQUEST_TIMEOUT_MS = parseInt(process.env.KHALA_CONTEXT_TIMEOUT_MS || "3500", 10);
+const REQUEST_TIMEOUT_MS = positiveIntEnv("KHALA_CONTEXT_TIMEOUT_MS", 3500);
 // Poucos trechos, de alto valor — encher o contexto é o oposto do objetivo do produto.
-const MAX_SNIPPETS = parseInt(process.env.KHALA_CONTEXT_MAX_SNIPPETS || "4", 10);
+const MAX_SNIPPETS = positiveIntEnv("KHALA_CONTEXT_MAX_SNIPPETS", 4);
 // Prompt curto demais ("ok", "continua") não tem sinal para buscar nada.
 const MIN_PROMPT_CHARS = 12;
 // Corte de relevância. Medido em 16/10: trechos SEM relação com a pergunta vieram com 0,81–0,83,
 // então o corte fica acima disso. É um ponto de partida, não um número calibrado.
 const DEFAULT_MIN_SCORE = 0.85;
+// Cap for the context block injected into the turn (characters).
+const MAX_CONTEXT_CHARS = 8000;
 
 /** Ligado só por opção explícita — o padrão é não injetar nada por mensagem. */
 function isEnabled(env) {
@@ -81,7 +85,7 @@ async function fetchContext({ url, apiKey, prompt, projectId, minScore = DEFAULT
  */
 function formatContext(payload, minScore = DEFAULT_MIN_SCORE) {
     const body = (payload && payload.data) || payload || {};
-    const block = typeof body.context === "string" ? body.context.trim() : "";
+    const block = typeof body.context === "string" ? cleanBlock(body.context, MAX_CONTEXT_CHARS) : "";
     const sources = Array.isArray(body.sources) ? body.sources : [];
     if (!block || Number(body.count) === 0) return "";
     // O backend já filtra por `minScore`; conferir aqui protege contra um backend antigo que ignore o campo.
