@@ -1,7 +1,7 @@
 import { describe, expect, mock, test } from 'claude-code/testing'
 import type { On } from 'claude-code'
 import type { Engine } from 'claude-code/testing'
-import { answers, BAND, bandOf, drawn, engine, lastStatus, recordStatus, shown, start, STATE, statusLines, step, TERMINAL } from './bar-test-kit'
+import { answers, BAND, bandOf, drawn, engine, lastStatus, recordStatus, SHORT_CACHE, shown, start, STATE, statusLines, step, TERMINAL } from './bar-test-kit'
 
 /*
  * The bar module through the engine: the line above and under the prompt, Compact and Handoff,
@@ -192,12 +192,10 @@ describe('the bar above the prompt', () => {
     expect(tree).not.toContain('saved')
   })
 
-  /* With the 5 min TTL the response declared: advancing an hour of clock would fire the 1 s timer
-     3,600 times, and the case would measure the machine, not the bar. */
   test('goes cold once the TTL the response gave runs out', async ($, on) => {
     // Arrange
     engine(on, 38)
-    answers(on, { ephemeral_5m_input_tokens: 500 })
+    answers(on, SHORT_CACHE)
     const clock = mock.clock(on)
     await start($)
     await step($)
@@ -475,14 +473,14 @@ describe('in the terminal: the bar above the prompt and the line under it, both 
   test('cold cache: the upper bar and the lower line follow the chosen style', async ($, on) => {
     // Arrange
     engine(on, 30, [], WITH_HOME, { barStyle: 'mainframe' })
-    answers(on)
+    answers(on, SHORT_CACHE)
     facts(on)
     const clock = mock.clock(on)
     await start($)
     await step($)
 
     // Act
-    await clock.advance(61 * 60_000)
+    await clock.advance(6 * 60_000)
     const bar = await $.ui.mount(TERMINAL)
 
     // Assert

@@ -2,7 +2,7 @@ import { describe, expect, mock, test } from 'claude-code/testing'
 import type { On } from 'claude-code'
 import type { Engine } from 'claude-code/testing'
 import { BAR_PARTS } from './bar-format'
-import { answers, BAND, bandOf, drawn, engine, lastStatus, shown, start, STATE, step, TERMINAL } from './bar-test-kit'
+import { answers, BAND, bandOf, drawn, engine, lastStatus, SHORT_CACHE, shown, start, STATE, step, TERMINAL } from './bar-test-kit'
 
 /*
  * The bar module through the engine, talking to Khala: Connect (the device flow from the bar)
@@ -582,12 +582,12 @@ describe('bar parts, sharing, ranking and the bottom line from the portal', () =
   test('bottom line "never": the upper bar stays, nothing underneath', async ($, on) => {
     // Arrange
     engine(on, 30, [], ENV)
-    answers(on)
+    answers(on, SHORT_CACHE)
     portal(on, { barParts: DEFAULT_PARTS, barBottom: 'never', sharedConsciousness: true })
     const { bar, clock } = await mounted($, on, TERMINAL, 0)
 
     // Act
-    await clock.advance(61 * 60_000)
+    await clock.advance(6 * 60_000)
 
     // Assert
     expect(await shown(bar)).toContain('❄ cache cold')
@@ -598,15 +598,15 @@ describe('bar parts, sharing, ranking and the bottom line from the portal', () =
   test('bottom line "only on alerts": gone with a warm cache, back when it goes cold', async ($, on) => {
     // Arrange
     engine(on, 30, [], ENV)
-    answers(on)
+    answers(on, SHORT_CACHE)
     portal(on, { barParts: DEFAULT_PARTS, barBottom: 'alerts', sharedConsciousness: true })
     const { bar, clock } = await mounted($, on, TERMINAL, 0)
     await clock.advance(16_000)
-    expect(await shown(bar)).toContain('cache 59m')
+    expect(await shown(bar)).toContain('cache 4m')
     expect(lastStatus()).toBeUndefined()
 
     // Act
-    await clock.advance(61 * 60_000)
+    await clock.advance(6 * 60_000)
 
     // Assert
     expect(lastStatus()).toContain('❄ cache cold')

@@ -62,6 +62,12 @@ export function engine(
   on('session.start', (_$, e) => ({ cwd: e.cwd }) as never)
 }
 
+/**
+ * The 5 min TTL, for the cases that wait for the cache to go cold. Advancing an hour of clock
+ * would fire the 1 s timer 3,600 times, and the case would measure the machine, not the bar.
+ */
+export const SHORT_CACHE = { ephemeral_5m_input_tokens: 500 }
+
 /** A model reply with the given cache usage. */
 export function answers(on: On, cacheCreation: Record<string, number> = { ephemeral_1h_input_tokens: 500 }) {
   // eslint-disable-next-line require-yield -- the kit's turn.step hook is a generator that answers without streaming

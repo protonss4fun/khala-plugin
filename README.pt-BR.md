@@ -95,6 +95,8 @@ O plugin fala só com a API do Khala (`https://console.khala.p4f.app/api`, ou a 
 acompanha a sua chave), autenticado pela sua chave no header `x-api-key`. Sem credencial, nenhum
 hook envia nada; só o login fala com a API.
 
+Como o Khala trata esses dados: [Política de Privacidade](https://console.khala.p4f.app/privacidade/).
+
 | Envio | Conteúdo | Quando | Padrão |
 | --- | --- | --- | --- |
 | Pedido | O texto de cada pedido com 12 caracteres ou mais, como você digitou | A cada pedido, para a memória responder | Ligado (`KHALA_MEMORY_ANSWER=0` desliga) |
