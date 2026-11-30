@@ -97,6 +97,8 @@ The plugin talks only to the Khala API (`https://console.khala.p4f.app/api`, or 
 paired with your key), authenticated by your key in the `x-api-key` header. Without a credential,
 no hook sends anything; only the login talks to the API.
 
+How Khala handles this data: [Privacy Policy](https://console.khala.p4f.app/privacy/).
+
 | Upload | Content | When | Default |
 | --- | --- | --- | --- |
 | Prompt | The text of each prompt of 12 characters or more, as you typed it | Every prompt, so memory can answer | On (`KHALA_MEMORY_ANSWER=0` turns it off) |

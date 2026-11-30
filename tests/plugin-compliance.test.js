@@ -70,6 +70,24 @@ describe("plugin compliance", () => {
         expect(plugin.repository).toBe("https://github.com/protonss4fun/khala-plugin");
     });
 
+    it("points to the privacy policy, and only the manifest carries it", () => {
+        // Required because the MCP server is remote: without it, `claude plugin validate` reports
+        // PRIVACY_URL_MISSING. In marketplace.json the field is unknown, and `--strict` fails.
+        const { privacyPolicyUrl } = JSON.parse(read(".claude-plugin/plugin.json"));
+        expect(privacyPolicyUrl).toBe("https://console.khala.p4f.app/privacy/");
+        const market = JSON.parse(read(".claude-plugin/marketplace.json"));
+        expect(market.privacyPolicyUrl).toBeUndefined();
+        expect(market.plugins.every((p) => p.privacyPolicyUrl === undefined)).toBe(true);
+    });
+
+    it.each([
+        ["README.md", "https://console.khala.p4f.app/privacy/"],
+        ["README.pt-BR.md", "https://console.khala.p4f.app/privacidade/"],
+    ])("%s links the privacy policy in its own language", (readme, url) => {
+        // The manifest takes a single URL, so only the README can send pt-BR readers to their page.
+        expect(read(readme)).toContain(`](${url})`);
+    });
+
     it("the README is long enough for the plugin directory (40+ words)", () => {
         expect(read("README.md").split(/\s+/).filter(Boolean).length).toBeGreaterThanOrEqual(40);
     });
@@ -91,6 +109,12 @@ describe("plugin compliance", () => {
         const plugin = JSON.parse(read(".claude-plugin/plugin.json"));
         const market = JSON.parse(read(".claude-plugin/marketplace.json"));
         expect(market.plugins.map((p) => p.name)).toContain(plugin.name);
+    });
+
+    it("the marketplace advertises the version the manifest declares", () => {
+        const plugin = JSON.parse(read(".claude-plugin/plugin.json"));
+        const market = JSON.parse(read(".claude-plugin/marketplace.json"));
+        expect(market.plugins.find((p) => p.name === plugin.name).version).toBe(plugin.version);
     });
 
     it("the CI makes every PR that touches the installed plugin raise its version — or `plugin update` delivers nothing", () => {
