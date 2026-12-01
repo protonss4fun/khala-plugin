@@ -238,7 +238,7 @@ function isInsideDistill(env) {
  */
 async function run(env = process.env, deps = {}) {
     if (isInsideDistill(env)) return false;
-    // Hook not configured → full silence (does nothing for whoever does not use the memory).
+    // Hook not configured → nothing is sent; only the audit trail says why (no credential).
     const auth = resolveAuth(env);
     const { delivered, ...how } = auth ? await attemptInference(auth, env, deps) : { delivered: false, outcome: "skipped", reason: "no credential" };
     // One audit line per run, saying how it ended (`audit-log.js`).
