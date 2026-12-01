@@ -50,9 +50,10 @@ Dois caminhos, um device flow (RFC 8628):
 - **A barra.** Sem credencial, a barra mostra o botão **conectar**. Um clique pede o código, abre o
   navegador já nele e acompanha a aprovação no relógio da sessão. Quando você aprova, a chave vai
   para `~/.khala/credentials` e a barra confirma o seu e-mail e a sua organização. Não precisa
-  reabrir a sessão: hooks leem a credencial a cada execução. (As ferramentas MCP pegam a chave ao
-  conectar, então precisam de uma sessão nova ou de reconectar em `/mcp`; veja o README.) Quando a aprovação é negada ou
-  expira, a barra diz o motivo e oferece tentar de novo. Se a credencial não puder ser gravada (o
+  reabrir a sessão: hooks leem a credencial a cada execução, e a barra de toda outra sessão aberta
+  conecta em até 15 s. (As ferramentas MCP pegam a chave ao conectar, então precisam de uma sessão
+  nova ou de reconectar em `/mcp`; veja o README.) Quando a aprovação é negada ou expira, a barra
+  diz o motivo e oferece tentar de novo. Se a credencial não puder ser gravada (o
   `node` não rodou), o login falha com aviso: a chave nunca vai para um arquivo do projeto.
 - **`/khala:login`.** O Claude roda o `scripts/device-login.js` em segundo plano, mostra a você o
   link e o código e acompanha o progresso. O script fala com `POST /device/code` e
@@ -290,6 +291,13 @@ ficam.
 A barra sabe projeto, memória e economia pelos hooks de comando, via `~/.khala/bar/<sessão>.json`
 (`bar-state.js`: arquivo `0600`, escrita atômica, sem segredo e sem texto seu), lido a cada 15 s e ao
 fim de cada resposta.
+
+A barra também relê de onde vem a credencial a cada tick de 15 s, como os hooks a cada evento. Um
+`/khala:login` feito em outra sessão a conecta no tick seguinte e encerra um Connect pendente ou que
+falhou aqui (o polling para, e um código que responde atrasado é descartado). Um
+`~/.khala/credentials` apagado traz o **conectar** de volta depois de dois ticks seguidos, então uma
+leitura que falha uma vez não o faz piscar. A barra confere que existe uma chave, não que ela é
+válida: uma chave revogada aparece só como contexto ausente e ferramentas MCP falhando.
 
 **`/khala debug`** imprime uma linha com a versão do plugin, de onde vem a credencial, a porcentagem
 de contexto, o estado e o TTL do cache, e o último handoff. Nunca imprime segredo. Se o módulo não

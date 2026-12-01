@@ -50,9 +50,10 @@ Two ways, one device flow (RFC 8628):
 - **The bar.** Without a credential, the bar shows a **connect** button. One click requests the
   code, opens the browser on it and follows the approval on the session clock. When you approve, the
   key goes to `~/.khala/credentials` and the bar confirms your e-mail and organization. You do not
-  need to reopen the session: hooks read the credential on every run. (The MCP tools pick up the
-  key when they connect, so they need a new session or a reconnect in `/mcp`; see the README.) When the approval is
-  denied or expires, the bar says why and offers to try again. If the credential cannot be written
+  need to reopen the session: hooks read the credential on every run, and the bar of every other
+  open session connects within 15 s. (The MCP tools pick up the key when they connect, so they need
+  a new session or a reconnect in `/mcp`; see the README.) When the approval is denied or expires,
+  the bar says why and offers to try again. If the credential cannot be written
   (`node` did not run), the login fails with a warning: the key never goes to a project file.
 - **`/khala:login`.** Claude runs `scripts/device-login.js` in the background, shows you the link and
   the code, and follows the progress. The script talks to `POST /device/code` and
@@ -291,6 +292,13 @@ memory stay.
 The bar learns project, memory and savings from the command hooks through
 `~/.khala/bar/<session>.json` (`bar-state.js`: file `0600`, atomic write, no secret and no text you
 wrote), read every 15 s and at the end of each response.
+
+The bar also rereads where the credential comes from on every 15 s tick, like the hooks on every
+event. A `/khala:login` done in another session connects it on the next tick and ends a Connect
+that was pending or had failed here (its polling stops, and a device code that answers late is
+dropped). A deleted `~/.khala/credentials` brings **connect** back after two ticks in a row, so one
+failed read does not flash it. The bar checks that a key exists, not that it is valid: a revoked
+key shows only as missing context and failing MCP tools.
 
 **`/khala debug`** prints one line with the plugin version, where the credential comes from, the
 context percentage, the cache state and TTL, and the last handoff. It never prints a secret. If the

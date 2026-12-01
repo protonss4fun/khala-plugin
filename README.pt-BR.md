@@ -1,58 +1,94 @@
-[English](README.md) · **Português**
+<div align="center">
 
-# Khala para Claude Code
+<img src=".claude-plugin/khala-icon.png" width="96" height="96" alt="Logo do Khala">
+
+# Khala para o Claude Code
+
+**A memória do seu time, dentro de toda sessão do Claude Code.**
+
+[![CI](https://github.com/protonss4fun/khala-plugin/actions/workflows/ci.yml/badge.svg)](https://github.com/protonss4fun/khala-plugin/actions/workflows/ci.yml)
+[![Release](https://img.shields.io/github/v/release/protonss4fun/khala-plugin?label=release)](https://github.com/protonss4fun/khala-plugin/releases/latest)
+[![Licença: MIT](https://img.shields.io/badge/licen%C3%A7a-MIT-blue.svg)](LICENSE)
+[![Claude Code](https://img.shields.io/badge/MCP%20pede%20Claude%20Code-%E2%89%A5%202.1.333-d97757)](https://docs.claude.com/en/docs/claude-code)
+
+[Comece rápido](#comece-rápido) · [Como funciona](#como-funciona) · [Revogar acesso](#revogar-acesso) ·
+[Privacidade](#o-que-sai-da-sua-máquina) · [Configurar](#configurar) · [Problemas comuns](#problemas-comuns) ·
+[English](README.md)
+
+</div>
 
 > [!NOTE]
-> **TL;DR:** o Khala é a memória do seu time dentro do Claude Code. Ele destila cada sessão em
-> observações curtas, ligadas aos arquivos que as sustentam, e devolve esse contexto na próxima
-> sessão de qualquer pessoa da sua organização. Instale o plugin e entre com `/khala:login`.
+> **Resumo:** o Khala destila cada sessão do Claude Code em observações curtas ligadas aos arquivos
+> por trás delas, e traz esse contexto de volta na próxima sessão de qualquer pessoa da sua
+> organização. Instale o plugin, rode `/khala:login` uma vez, e toda sessão da máquina fica
+> conectada. Não há chave para copiar.
 
 **Para quem é:** pessoas e times que usam o Claude Code e têm conta no
-[console do Khala](https://console.khala.p4f.app). Ao terminar de ler, você instala o plugin,
-conecta a sua organização, ajusta o que quiser e sabe exatamente o que ele envia ao servidor.
+[console do Khala](https://console.khala.p4f.app). Ao terminar de ler, você instala e conecta o
+plugin, sabe revogar o acesso, ajusta o comportamento e sabe exatamente o que ele manda ao servidor.
 
-## Instalar
+## Por que o Khala
 
-```bash
+- **Menos releitura.** Antes de o Claude ler um arquivo grande que ele já resumiu, o Khala entrega
+  o resumo. Antes de você perguntar algo que o time já respondeu, a resposta já está lá.
+- **Compartilhado, não isolado.** O que a sessão de uma pessoa aprendeu chega a todos com acesso ao
+  projeto, com acesso por projeto, papéis e auditoria no console.
+- **Nada para rodar.** Hooks e uma barra de sessão na sua máquina; memória e busca na API do Khala.
+  Sem servidor local, sem `npm install`, sem chave em arquivo de configuração.
+
+## Comece rápido
+
+**1. Instale** (no Claude Code, não no shell):
+
+```text
 /plugin install khala --marketplace protonss4fun/khala-plugin
 ```
 
 Em versões do Claude Code anteriores à 2.1.275, adicione o marketplace antes:
 
-```bash
+```text
 /plugin marketplace add protonss4fun/khala-plugin
 /plugin install khala@khala
 ```
 
-Depois, abra uma sessão nova: hooks, barra da sessão e servidor MCP carregam no início da sessão.
-As ferramentas MCP usam o mesmo login; veja [Ferramentas MCP](#ferramentas-mcp).
+**2. Reinicie o Claude Code**, para carregar os hooks, a barra da sessão e o servidor MCP.
 
-## Entrar
+**3. Entre:**
 
-```bash
+```text
 /khala:login
 ```
 
-O login usa o device flow (RFC 8628). O Claude mostra um link e um código; você confere se o
-código da página é o mesmo e aprova no navegador. A chave vai para `~/.khala/credentials` (arquivo
-`0600`) e vale para todo projeto da máquina. Para trocar de organização ou de servidor, rode o login
-de novo. O botão
-**conectar** da barra da sessão faz o mesmo fluxo sem sair do terminal.
+O Claude mostra um link e um código. Abra o link num navegador logado no console, **confira se o
+código da página é o mesmo** e clique em **Autorizar**. Pronto: a chave vale para todo projeto e
+toda sessão desta máquina.
 
-> [!NOTE]
-> **Vindo da 0.7.2 ou anterior:** o plugin não lê mais as opções `api_key` e `url`. Se a sua chave
-> estava só na opção, rode `/khala:login` uma vez. Se ela era de outra organização ou servidor, agora
-> é o login que decide qual o plugin usa: para um servidor próprio, exporte `KHALA_URL` antes de rodar
-> o `/khala:login`.
+> [!TIP]
+> O botão **conectar** da barra da sessão faz o mesmo login sem sair do terminal.
 
-Sessões já abertas pegam o login sem entrar de novo: os hooks no próximo evento, a barra da sessão em
-até 15 segundos. As ferramentas MCP precisam de uma sessão nova, ou de reconectar o `khala` em `/mcp`,
-para o Claude Code conectar com a chave. Não há nada para copiar.
+## Como funciona
 
-O login fala com a `KHALA_URL` do ambiente, ou com o padrão `https://console.khala.p4f.app/api`.
-Ele grava essa URL junto da chave, e a chave só vai para ela.
+```mermaid
+flowchart LR
+    subgraph machine["Sua máquina"]
+        login["/khala:login"] -->|grava| cred[("~/.khala/credentials<br/>0600")]
+        cred -->|lido a cada evento| hooks["Hooks<br/>início · pedido · leitura · fim"]
+        cred -->|lido a cada 15 s| bar["Barra da sessão"]
+        cred -->|lido ao conectar| helper["Helper de headers do MCP"]
+    end
+    subgraph api["API do Khala (console.khala.p4f.app/api)"]
+        mem[("Memória do time<br/>busca kNN")]
+        mcp["/mcp"]
+    end
+    hooks -->|x-api-key| mem
+    helper -->|Authorization: Bearer| mcp
+    mcp --> mem
+```
 
-## O que o plugin faz
+A credencial é um arquivo, não uma sessão. Cada peça relê o arquivo quando precisa da chave, então
+um login feito numa sessão chega às outras: aos hooks no próximo evento, à barra da sessão em até
+15 segundos, às ferramentas MCP na próxima conexão (uma sessão nova, ou reconectar o `khala` em
+`/mcp`).
 
 | Peça | Quando age | O que faz |
 | --- | --- | --- |
@@ -62,11 +98,57 @@ Ele grava essa URL junto da chave, e a chave só vai para ela.
 | `SessionEnd` e `PreCompact` | fim da sessão e compactação | Destila a sessão em observações e as envia. |
 | `PostToolUseFailure` e `PostToolUse` (`Bash`) | uma ferramenta falha, ou um teste ou build com pipe imprime uma falha | Busca como o time corrigiu aquele erro antes. Desligado por padrão (`KHALA_ERROR_RECALL=1`). |
 | Barra da sessão | sempre | Mostra o estado da conexão, do cache e do custo. O botão **conectar** faz o login. |
-| Servidor MCP `khala` | sob demanda | Seis ferramentas servidas pela API do Khala (nada roda na sua máquina); veja [Ferramentas MCP](#ferramentas-mcp). |
+| Servidor MCP `khala` | sob demanda | Seis ferramentas servidas pela API do Khala; veja [Ferramentas MCP](#ferramentas-mcp). |
 | `/khala:login`, `/khala:share`, `/khala debug` | quando você chama | Login, a chave de compartilhamento da sua memória e um diagnóstico de uma linha da barra e da credencial. |
 
 Sem credencial, todos os hooks ficam em silêncio: nada quebra a sessão nem bloqueia a compactação.
 Cada hook está detalhado em [`hooks/README.pt-BR.md`](hooks/README.pt-BR.md).
+
+## Entrar
+
+O login usa o device flow do OAuth ([RFC 8628](https://www.rfc-editor.org/rfc/rfc8628)). O código
+que você confere na página é a checagem de segurança desse fluxo: ele prova que a aprovação no
+navegador é do seu terminal, então um link que alguém te mande não conecta a máquina dessa pessoa à
+sua organização.
+
+- A chave vai para `~/.khala/credentials` (diretório `0700`, arquivo `0600`) e vale para todo
+  projeto da máquina. Só entre de novo para trocar de organização ou de servidor, ou depois de uma
+  revogação.
+- O login fala com a `KHALA_URL` do ambiente, ou com o padrão `https://console.khala.p4f.app/api`.
+  Ele grava essa URL junto da chave, e a chave só vai para ela.
+- O plugin não tem opções: a instalação nunca pede chave.
+
+> [!NOTE]
+> **Vindo da 0.7.2 ou anterior:** o plugin não lê mais as opções `api_key` e `url`. Se a sua chave
+> estava só na opção, rode `/khala:login` uma vez. Se ela era de outra organização ou servidor, agora
+> é o login que decide qual o plugin usa: para um servidor próprio, exporte `KHALA_URL` antes de rodar
+> o `/khala:login`.
+
+## Revogar acesso
+
+Cada `/khala:login` cria uma chave de API na sua organização. As chaves são listadas e revogadas no
+console, em **Chaves de API** (`/api-keys`).
+
+| Quem | O que pode revogar |
+| --- | --- |
+| Membro | As próprias chaves. |
+| Admin da organização (`TENANT_ADMIN`) | Qualquer chave da organização, por exemplo a de quem saiu ou a de um notebook perdido. |
+| Admin da plataforma (`PLATFORM_ADMIN`) | Qualquer chave de qualquer organização. |
+
+Uma chave revogada é recusada já na próxima requisição. Na máquina que a usava:
+
+- **Hooks** param de trazer contexto, e o início de sessão apaga a cópia local do resumo do
+  projeto: quem perdeu o acesso não continua lendo.
+- **Envios** do fim da sessão vão para a fila local (até 200) e nunca são mandados: a fila só é
+  reenviada com a mesma URL e chave, e uma chave revogada não volta. Um novo `/khala:login` cria
+  outra chave, então esses envios ficam no disco até os mais novos os empurrarem para fora.
+- **Ferramentas MCP** falham na próxima chamada ou conexão.
+- A **barra da sessão** confere que existe uma chave, não que ela é válida, então continua mostrando
+  a conexão. O `/khala debug` diz de onde a chave veio.
+
+Para voltar a usar o plugin, rode `/khala:login`: ele cria uma chave nova. Para tirar o login da
+máquina, apague o `~/.khala/credentials`: toda sessão aberta volta a mostrar **conectar** em até
+30 segundos. Apagar o arquivo não revoga a chave no servidor; revogue também no console.
 
 ## Ferramentas MCP
 
@@ -80,34 +162,29 @@ Cada hook está detalhado em [`hooks/README.pt-BR.md`](hooks/README.pt-BR.md).
 | `list_projects` | admins | Os projetos indexados da organização. |
 
 O servidor MCP é remoto: o Claude Code chama `https://console.khala.p4f.app/api/mcp` por HTTP. A
-cada conexão (início da sessão e reconexão), ele roda o `hooks/mcp-headers.js`, que manda a chave
-gravada pelo `/khala:login` (`~/.khala/credentials`) como `Authorization: Bearer`. O plugin não tem
-opções, então a instalação nunca pede chave.
-
-O endereço do MCP é fixo em produção; o `KHALA_URL` não o muda. Um login em outro
-servidor nunca é mandado para lá, então as ferramentas MCP ficam desligadas com ele. O
-`KHALA_API_KEY` do ambiente não chega às ferramentas MCP: o Claude Code roda o helper sem as
-variáveis de credencial. Então as ferramentas MCP usam sempre o login da máquina, qualquer que seja a
-chave dos hooks: quando os hooks pegam o `KHALA_API_KEY` (ou o `.env` do projeto) de outra
-organização ou de um servidor próprio, as ferramentas MCP continuam consultando a organização do
-login de produção da máquina. Para alinhar, entre de novo com `/khala:login`, ou desligue-as
-apagando o `~/.khala/credentials` ou desativando o `khala` em `/mcp`.
-
-O helper precisa de uma versão do Claude Code que rode `headersHelper` em servidores MCP de plugin
-(conferido na 2.1.333). Numa versão mais antiga, as ferramentas MCP conectam sem chave e falham:
-atualize o Claude Code.
+cada conexão, ele roda o `hooks/mcp-headers.js`, que manda a chave do `/khala:login` como
+`Authorization: Bearer`, e só quando esse login é de produção.
 
 O servidor aplica a organização, o acesso por projeto, o papel do dono da chave e o plano em toda
 chamada. Membros veem só as duas ferramentas de consulta. As de gestão exigem `TENANT_ADMIN` ou
 `PLATFORM_ADMIN` e um plano que as inclua (Pro ou superior); senão respondem com o motivo. As de
 consulta funcionam em qualquer plano.
 
+> [!NOTE]
+> O endereço do MCP é fixo em produção, e o `KHALA_API_KEY` do ambiente nunca chega às ferramentas
+> MCP (o Claude Code roda o helper sem variáveis de credencial). Então as ferramentas MCP usam sempre
+> o login da máquina: quando os hooks pegam o `KHALA_API_KEY` ou o `.env` do projeto de outra
+> organização ou de um servidor próprio, as ferramentas MCP continuam consultando a organização do
+> login de produção. Para alinhar, entre de novo com `/khala:login`, ou desligue-as desativando o
+> `khala` em `/mcp`. O helper precisa do Claude Code 2.1.333 ou mais novo; numa versão anterior, as
+> ferramentas MCP conectam sem chave e falham.
+
 ## O que sai da sua máquina
 
 O plugin fala só com a API do Khala (`https://console.khala.p4f.app/api`, ou a `KHALA_URL` que
 acompanha a sua chave), autenticado pela sua chave no header `x-api-key` (as ferramentas MCP a
-mandam como `Authorization: Bearer`). Sem credencial, nenhum
-hook envia nada; só o login fala com a API.
+mandam como `Authorization: Bearer`). Sem credencial, nenhum hook envia nada; só o login fala com
+a API.
 
 Como o Khala trata esses dados: [Política de Privacidade](https://console.khala.p4f.app/privacidade/).
 
@@ -149,7 +226,7 @@ O plugin guarda o seu estado em `~/.khala/` (diretório `0700`, arquivos `0600`)
 | --- | --- |
 | `credentials` | A credencial da máquina (`KHALA_API_KEY` e `KHALA_URL`), gravada pelo `/khala:login` e pelo botão **conectar**. |
 | `projects/<projeto>/digest.json` | O último resumo de início de sessão de cada projeto, mostrado por até 7 dias quando a API está fora do ar. |
-| `projects/<projeto>/queue.json` | Até 200 envios que não chegaram à API, reenviados na próxima destilação. Nunca guarda a chave nem a URL. |
+| `projects/<projeto>/queue.json` | Até 200 envios que não chegaram à API, reenviados na próxima destilação pela mesma conta. Nunca guarda a chave nem a URL. |
 | `bar/<sessão>.json` | O estado da barra da sessão (projeto, acertos da memória, tokens poupados). Sem segredo e sem texto seu; apagado depois de 7 dias. |
 | `tmp/` | Espaço de rascunho privado para o estado por sessão e a saída do login em segundo plano. Arquivos com mais de uma semana são apagados quando uma sessão começa. |
 
@@ -202,9 +279,9 @@ Regras dos valores:
   precisam ser inteiros positivos até 2.147.483.647. Qualquer outra coisa (vazio, `abc`, `0`,
   negativo) cai no padrão.
 - **Arquivo só preenche lacuna.** Um arquivo nunca sobrescreve uma variável que o ambiente define.
-  O plugin só lê ajustes de arquivos quando a chave não vem do ambiente.
-  A exceção é o `KHALA_LANG`, preferência de exibição: um arquivo o define sempre que o ambiente
-  não define, venha a chave de onde vier. A barra de status o lê só da credencial da máquina
+  O plugin só lê ajustes de arquivos quando a chave não vem do ambiente. A exceção é o
+  `KHALA_LANG`, preferência de exibição: um arquivo o define sempre que o ambiente não define,
+  venha a chave de onde vier. A barra de status o lê só da credencial da máquina
   (`~/.khala/credentials`).
 
 ### Idioma
@@ -222,10 +299,8 @@ export KHALA_LANG=pt-BR
 
 O plugin usa a primeira fonte que tem chave. Uma chave só vai para a URL da sua própria fonte: o
 plugin nunca junta a chave de um lugar com a `KHALA_URL` de outro (`hooks/env-fallback.js`). As
-ferramentas MCP são a exceção: falam só com produção (`https://console.khala.p4f.app/api/mcp`), com a
-chave do `/khala:login` quando esse login é de produção. Com servidor próprio (`/khala:login` com
-`KHALA_URL`, ou `KHALA_API_KEY`), as ferramentas MCP ficam indisponíveis, a não ser que a máquina
-ainda guarde um login de produção.
+ferramentas MCP são a exceção: falam só com produção, com a chave do `/khala:login` quando esse login
+é de produção.
 
 | Ordem | Fonte | URL para onde a chave vai |
 | --- | --- | --- |
@@ -239,8 +314,8 @@ Um placeholder `${...}` que o Claude Code não substituiu conta como ausente em 
 > [!CAUTION]
 > **Uma chave no seu ambiente vai para a `KHALA_URL` do seu ambiente, e um repositório pode
 > definir essa variável.** O Claude Code junta o bloco `env` do `.claude/settings.json` de um
-> projeto ao ambiente dos hooks. Se você faz `export KHALA_API_KEY` no shell e
-> abre um repositório clonado cujo settings define `KHALA_URL`, a sua chave, os seus pedidos e as
+> projeto ao ambiente dos hooks. Se você faz `export KHALA_API_KEY` no shell e abre um repositório
+> clonado cujo settings define `KHALA_URL`, a sua chave, os seus pedidos e as
 > suas sessões vão para o servidor que esse repositório escolheu. O mesmo bloco `env` também pode
 > ligar o `KHALA_PROJECT_ENV` e escolher o servidor com que o `/khala:login` fala.
 >
@@ -248,6 +323,20 @@ Um placeholder `${...}` que o Claude Code não substituiu conta como ausente em 
 >   credencial da máquina só vai para a URL gravada junto dela.
 > - Antes de confiar numa pasta, leia o bloco `env` do `.claude/settings.json` dela.
 > - Só ligue o `KHALA_PROJECT_ENV` em repositórios que você controla.
+
+## Problemas comuns
+
+Comece pelo `/khala debug`: uma linha com a versão do plugin, de onde veio a chave (nunca a chave),
+contexto, cache e o último handoff.
+
+| Sintoma | Causa | Solução |
+| --- | --- | --- |
+| A barra mostra **khala · não conectado** | Não há chave na máquina. | Rode `/khala:login`, ou aperte **conectar**. As sessões abertas conectam em até 15 segundos. |
+| O `/mcp` mostra o `khala` como **Failed to connect** | Sem login, chave revogada, login em outro servidor que não o de produção, ou sessão aberta antes do login. | Rode `/khala:login` se precisar, depois reconecte o `khala` em `/mcp` ou abra uma sessão nova. |
+| A instalação abre uma tela **Configure khala** | Você está instalando a 0.7.2 ou anterior. | Deixe os campos vazios e salve, depois rode `/plugin update khala@khala`. |
+| O `/plugin update` diz que atualizou, mas nada mudou | O plugin carrega quando a sessão começa. | Reinicie o Claude Code, ou rode `/reload-plugins`. |
+| Nenhum resumo no início da sessão | Compartilhamento desligado (`/khala:share`), chave revogada ou sem acesso ao projeto. Com a API fora do ar, o último resumo aparece por até 7 dias. | Rode `/khala:share` para conferir o compartilhamento, depois confira a chave no console em **Chaves de API** (`/api-keys`) e o seu acesso ao projeto. |
+| `zsh: no such file or directory: /plugin` | O `/plugin …` foi digitado no shell. | Digite no Claude Code. No shell, use `claude plugin update khala@khala`. |
 
 ## Desenvolver
 
@@ -272,6 +361,11 @@ claude plugin validate --strict .
 > `types/`, `scripts/device-login.js`, `scripts/khala-share.js`) sobe a `version` do
 > `.claude-plugin/plugin.json`. Sem isso, `claude plugin update` não entrega nada, e o CI reprova
 > o PR.
+
+Issues e pull requests são bem-vindos em
+[protonss4fun/khala-plugin](https://github.com/protonss4fun/khala-plugin). Toda mudança vem com
+teste, e o CI roda lint, Jest com limites de cobertura, `claude plugin validate --strict` e
+`claude plugin test`.
 
 ## Licença
 
