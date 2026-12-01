@@ -30,6 +30,7 @@
 const { positiveIntEnv } = require("./env-int");
 const capture = require("./session-capture");
 const { cleanBlock } = require("./sanitize");
+const memorySettings = require("./memory-settings");
 
 // The user is idle waiting for the turn to start: a slow retrieval is worse than none.
 // Read when used, not when the module loads: the `.env` fallback fills `process.env` only
@@ -49,9 +50,14 @@ const DEFAULT_MIN_SCORE = 0.85;
 // Cap for the context block injected into the turn (characters).
 const MAX_CONTEXT_CHARS = 8000;
 
-/** On only by explicit opt-in — the default is to inject nothing per message. */
-function isEnabled(env) {
-    return env.KHALA_CONTEXT_ON_PROMPT === "1";
+/**
+ * Off by default — nothing per message. `KHALA_CONTEXT_ON_PROMPT` on the machine wins (`1` on,
+ * `0` off); without it, the org's setting saved at session start for this account.
+ * @param {object} env
+ * @param {({ url: string, apiKey: string }|null)} [auth]
+ */
+function isEnabled(env, auth = null) {
+    return memorySettings.isOn("contextOnPrompt", env, auth);
 }
 
 /** The relevance cutoff (0–1); an invalid value falls back to the default. */
@@ -113,8 +119,8 @@ function formatContext(payload, minScore = DEFAULT_MIN_SCORE) {
  */
 async function run(env = process.env, out = process.stdout, deps = {}) {
     if (capture.isInsideDistill(env)) return;
-    if (!isEnabled(env)) return; // default: nothing per message
     const auth = capture.resolveAuth(env);
+    if (!isEnabled(env, auth)) return; // default: nothing per message
     if (!auth) return; // no credentials → the hook does not act
 
     try {

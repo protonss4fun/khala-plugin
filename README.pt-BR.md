@@ -191,11 +191,12 @@ Como o Khala trata esses dados: [Política de Privacidade](https://console.khala
 | Envio | Conteúdo | Quando | Padrão |
 | --- | --- | --- | --- |
 | Pedido | O texto de cada pedido com 12 caracteres ou mais, como você digitou | A cada pedido, para a memória responder | Ligado (`KHALA_MEMORY_ANSWER=0` desliga) |
-| Caminho de arquivo | O caminho relativo ao projeto de cada arquivo de 32 KB ou mais que o Claude vai ler inteiro | Antes da leitura (`Read`, ou `cat`, `bat`, `less`, `more`, `nl` no `Bash`) | Ligado (`KHALA_READ_GATE=0` desliga) |
+| Caminho de arquivo | O caminho relativo ao projeto de cada arquivo de 32 KB ou mais que o Claude vai ler inteiro | Antes da leitura (`Read`, ou `cat`, `bat`, `less`, `more`, `nl` no `Bash`) | Ligado (configuração da sua org; `KHALA_READ_GATE=0` desliga) |
+| Economia do portão de leitura | O mesmo caminho, o tamanho do arquivo, o tamanho do resumo entregue no lugar e o id da sessão | Depois que o portão trocou uma leitura, para o console contar os tokens poupados | Ligado junto com o portão |
 | Observações destiladas | Título, subtítulo, texto, fatos, narrativa, tipo, um resumo de uma linha do pedido, os caminhos dos arquivos lidos e alterados e o id da sessão | Fim da sessão e compactação | Ligado |
 | Transcrição da sessão | As suas mensagens e as do assistente (até 48.000 caracteres) | Só quando a destilação local não roda ou falha (sem o CLI `claude`, sem assinatura, tempo esgotado, saída ilegível) ou quando a API recusa as observações destiladas. O servidor destila e guarda as observações | Ligado |
-| Erro | A mensagem do erro, com segredos e dados pessoais comuns mascarados | Uma falha de ferramenta, na 1ª ocorrência na sessão | Desligado (`KHALA_ERROR_RECALL=1` liga) |
-| Consulta de trechos | O texto do pedido | A cada pedido | Desligado (`KHALA_CONTEXT_ON_PROMPT=1` liga) |
+| Erro | A mensagem do erro, com segredos e dados pessoais comuns mascarados | Uma falha de ferramenta, na 1ª ocorrência na sessão | Desligado (configuração da sua org; `KHALA_ERROR_RECALL=1` liga) |
+| Consulta de trechos | O texto do pedido | A cada pedido | Desligado (configuração da sua org; `KHALA_CONTEXT_ON_PROMPT=1` liga) |
 | Barra da sessão | Nenhum dado; a chave vai no header de `/me` e `/ranking` | Saúde (`/health/ready`, sem chave), preferências (`/me`) e ranking (`/ranking`) | Ligado |
 | MCP `khala` | Os argumentos que o modelo escrever (uma consulta, um id de projeto ou de desenvolvedor), com a chave do `/khala:login` | Quando o modelo chama uma ferramenta | Sob demanda |
 | `/khala:share` | O liga/desliga do compartilhamento (`PATCH /me`) | Quando você roda o comando | Sob demanda |
@@ -229,6 +230,7 @@ O plugin guarda o seu estado em `~/.khala/` (diretório `0700`, arquivos `0600`)
 | `projects/<projeto>/queue.json` | Até 200 envios que não chegaram à API, reenviados na próxima destilação pela mesma conta. Nunca guarda a chave nem a URL. |
 | `bar/<sessão>.json` | O estado da barra da sessão (projeto, acertos da memória, tokens poupados). Sem segredo e sem texto seu; apagado depois de 7 dias. |
 | `audit.log` | Uma linha por passo da captura (destilação local, envio, fallback no servidor) com como terminou e por quê: sem transcrição, observação, chave ou URL. Grava também antes do login, para a falta dele aparecer. Roda para `audit.log.1` em 256 KB. Leia com `/khala:audit`. |
+| `memory-settings.json` | As configurações de memória da sua org (quais hooks agem na sessão), buscadas no início da sessão e guardadas para a conta que as buscou. Sem segredo: uma impressão digital da conta, nunca a chave. |
 | `tmp/` | Espaço de rascunho privado para o estado por sessão e a saída do login em segundo plano. Arquivos com mais de uma semana são apagados quando uma sessão começa. |
 
 Quando `~/.khala/tmp` não pode ser gravado (por exemplo, uma home somente leitura), os hooks usam
@@ -236,6 +238,12 @@ Quando `~/.khala/tmp` não pode ser gravado (por exemplo, uma home somente leitu
 simbólico.
 
 ## Configurar
+
+> [!tip] A sua org decide quais hooks agem
+> Um admin da org liga ou desliga o portão de leitura, a memória a cada pedido e o recall de erros
+> para todo o time no console do Khala (**Organização → Memória na sessão**). O plugin lê isso a
+> cada início de sessão. `KHALA_READ_GATE`, `KHALA_CONTEXT_ON_PROMPT` e `KHALA_ERROR_RECALL`
+> definidas na sua máquina ainda vencem, para um teste local.
 
 Nada é obrigatório além do login. O plugin lê estas variáveis do ambiente em que o Claude Code
 roda. Os valores marcados com **sim** na última coluna também podem vir de um `.env` do projeto (só
@@ -253,15 +261,15 @@ com `KHALA_PROJECT_ENV=1` no ambiente), do `~/.khala/credentials` ou de um `.env
 | `KHALA_MEMORY_ANSWER_SHARP` | `0.78` | Nota a partir da qual o próprio fato é injetado. | sim |
 | `KHALA_MEMORY_ANSWER_SPLIT` | igual ao sharp (faixa fechada) | Nota a partir da qual, abaixo do sharp, só um aviso para consultar o `search_memory` é injetado. | sim |
 | `KHALA_MEMORY_ANSWER_TIMEOUT_MS` | `3000` | Tempo máximo da consulta à memória. | sim |
-| `KHALA_CONTEXT_ON_PROMPT` | desligado | `1` liga a busca de trechos a cada pedido. | sim |
+| `KHALA_CONTEXT_ON_PROMPT` | configuração da sua org (desligado) | `1` liga a busca de trechos a cada pedido e `0` desliga, seja qual for a configuração da org. | sim |
 | `KHALA_CONTEXT_MIN_SCORE` | `0.85` | Relevância mínima de um trecho injetado (0 a 1). | sim |
 | `KHALA_CONTEXT_MAX_SNIPPETS` | `4` | Máximo de trechos por pedido. | sim |
 | `KHALA_CONTEXT_TIMEOUT_MS` | `3500` | Tempo máximo da busca de trechos. | sim |
-| `KHALA_READ_GATE` | ligado | `0` desliga o resumo no lugar da leitura de arquivo grande. | sim |
+| `KHALA_READ_GATE` | configuração da sua org (ligado) | `0` desliga o resumo no lugar da leitura de arquivo grande e `1` liga, seja qual for a configuração da org. | sim |
 | `KHALA_READ_GATE_MIN_BYTES` | `32768` | Menor arquivo em que o portão de leitura age, em bytes. | sim |
 | `KHALA_READ_GATE_SUBAGENTS` | desligado | `1` aplica o portão de leitura também aos subagentes (não medido). | sim |
-| `KHALA_READ_GATE_TIMEOUT_MS` | `2000` | Tempo máximo da consulta do portão de leitura. | sim |
-| `KHALA_ERROR_RECALL` | desligado | `1` liga o recall de correções para erros repetidos. | sim |
+| `KHALA_READ_GATE_TIMEOUT_MS` | `2000` | Tempo máximo da consulta do portão de leitura, no máximo `3000`: o hook tem 5 s ao todo, contando o envio da economia. | sim |
+| `KHALA_ERROR_RECALL` | configuração da sua org (desligado) | `1` liga o recall de correções para erros repetidos e `0` desliga, seja qual for a configuração da org. | sim |
 | `KHALA_ERROR_RECALL_SHARP` | `0.78` | Nota a partir da qual a correção é injetada. `KHALA_ERROR_RECALL_MIN_SCORE` é o nome antigo. | sim |
 | `KHALA_ERROR_RECALL_SPLIT` | `0.71` | Nota a partir da qual, abaixo do sharp, só um aviso para consultar o MCP é injetado. | sim |
 | `KHALA_ERROR_RECALL_TIMEOUT_MS` | `3000` | Tempo máximo da busca de correção. | sim |

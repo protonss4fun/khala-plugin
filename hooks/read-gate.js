@@ -28,12 +28,24 @@ const { toRelative, projectRoot } = require("./session-files");
 const { outline, formatOutline } = require("./file-outline");
 const barState = require("./bar-state");
 const { cleanLine } = require("./sanitize");
+const memorySettings = require("./memory-settings");
 
 // The agent is idle waiting for the tool: a slow lookup is worse than none.
 // Read when used, not when the module loads: the `.env` fallback fills `process.env` only
 // after every module is required, and a value set there must still apply.
 const DEFAULT_REQUEST_TIMEOUT_MS = 2000;
-const requestTimeoutMs = () => positiveIntEnv("KHALA_READ_GATE_TIMEOUT_MS", DEFAULT_REQUEST_TIMEOUT_MS);
+// The savings report runs after the denial is written, but Claude Code waits for the hook process
+// to exit: a short cap of its own keeps it from holding the turn. A report cut short is only a
+// saving the console does not count; the bar still does.
+const REPORT_TIMEOUT_MS = 800;
+// The hook's timeout in hooks.json is 5 s, and it includes starting Node. The lookup never takes
+// more than what is left after the report and that start, whatever KHALA_READ_GATE_TIMEOUT_MS says:
+// a hook killed by the timeout would lose a denial the bar and session-seen already counted.
+const HOOK_BUDGET_MS = 5000;
+const STARTUP_MARGIN_MS = 1200;
+const MAX_LOOKUP_MS = HOOK_BUDGET_MS - REPORT_TIMEOUT_MS - STARTUP_MARGIN_MS;
+const requestTimeoutMs = () =>
+    Math.min(positiveIntEnv("KHALA_READ_GATE_TIMEOUT_MS", DEFAULT_REQUEST_TIMEOUT_MS), MAX_LOOKUP_MS);
 // Below this, DENYING COSTS MORE than reading. Measured 2026-10-16: every denial forces at least
 // one extra tool turn, and every turn resends the whole context (~50–70 thousand tokens, even
 // cached). On a 17.6 KB file (~5 thousand tokens) the denied runs got LONGER
@@ -49,9 +61,14 @@ const TITLE_MAX = 200;
 // The token ruler used across Khala (hooks/session-start.js and the API).
 const CHARS_PER_TOKEN = 3.5;
 
-/** On by default; only `KHALA_READ_GATE=0` turns it off. */
-function isEnabled(env) {
-    return env.KHALA_READ_GATE !== "0";
+/**
+ * On by default. `KHALA_READ_GATE` on the machine wins (`0` off, `1` on); without it, the org's
+ * setting saved at session start for this account (`memory-settings.js`).
+ * @param {object} env
+ * @param {({ url: string, apiKey: string }|null)} [auth]
+ */
+function isEnabled(env, auth = null) {
+    return memorySettings.isOn("readGate", env, auth);
 }
 
 /**
@@ -327,6 +344,28 @@ function denyReason(rel, items, symbols = [], via = "Read") {
     ].join("\n");
 }
 
+/**
+ * Tells the server what this denial saved (`POST /metrics/read-gate`), so the console counts it
+ * like every other delivery. The server only records it for a file that memory of the org covers
+ * and turns both sizes into tokens itself. The path goes in the body, never in the URL. Never
+ * throws; any failure → false (the bar still counts it).
+ * @param {{ url: string, apiKey: string, projectId: string, file: string, fileBytes: number, summaryChars: number, sessionId?: string }} params
+ * @returns {Promise<boolean>}
+ */
+async function reportSaving({ url, apiKey, projectId, file, fileBytes, summaryChars, sessionId }) {
+    try {
+        const response = await fetch(`${url.replace(/\/+$/, "")}/metrics/read-gate`, {
+            method: "POST",
+            headers: { "content-type": "application/json", accept: "application/json", ...capture.buildAuthHeaders({ apiKey }) },
+            body: JSON.stringify({ projectId, path: file, fileBytes, summaryChars, ...(sessionId ? { sessionId } : {}) }),
+            signal: AbortSignal.timeout(REPORT_TIMEOUT_MS),
+        });
+        return response.ok;
+    } catch {
+        return false;
+    }
+}
+
 /** GET /observations/by-file. Any failure → null (let the read through). */
 async function fetchByFile({ url, apiKey, projectId, file }) {
     try {
@@ -370,13 +409,13 @@ function recordForBar(sessionId, projectId, tokens, deps) {
  * Hook flow. Writes the denial in Claude Code's format, or nothing (lets the read through).
  * @param {object} [env=process.env]
  * @param {{ write: Function }} [out=process.stdout]
- * @param {object} [deps] - `input`, `fetchByFile`, `stat`, `readFile`, `writeFile`, `stateDir` (tests; the last three go to session-seen), `barState` (bar tests)
+ * @param {object} [deps] - `input`, `fetchByFile`, `reportSaving`, `stat`, `readFile`, `writeFile`, `stateDir` (tests; the last three go to session-seen), `barState` (bar tests)
  */
 async function run(env = process.env, out = process.stdout, deps = {}) {
     if (capture.isInsideDistill(env)) return;
-    if (!isEnabled(env)) return;
     const auth = capture.resolveAuth(env);
     if (!auth) return;
+    if (!isEnabled(env, auth)) return;
     const seenOpts = { dir: deps.stateDir, readFile: deps.readFile, writeFile: deps.writeFile };
     const stat = deps.stat || fs.statSync;
     try {
@@ -417,12 +456,22 @@ async function run(env = process.env, out = process.stdout, deps = {}) {
             })}\n`
         );
         recordForBar(event.session_id, projectId, savedTokens(info.size, reason), deps);
+        // After the denial is written, under its own short cap (REPORT_TIMEOUT_MS): the process
+        // exits only after this, and Claude Code waits for the exit.
+        await (deps.reportSaving || reportSaving)({
+            ...auth,
+            projectId,
+            file: rel,
+            fileBytes: info.size,
+            summaryChars: reason.length,
+            sessionId: event.session_id,
+        });
     } catch {
         // Silence: let the read through.
     }
 }
 
-module.exports = { isEnabled, isFullFileRead, bashWholeFileReads, candidateOf, seenPath, memoryIsFresh, denyReason, fetchByFile, savedTokens, run, MIN_BYTES: DEFAULT_MIN_BYTES, minBytes };
+module.exports = { isEnabled, isFullFileRead, bashWholeFileReads, candidateOf, seenPath, memoryIsFresh, denyReason, fetchByFile, reportSaving, savedTokens, run, MIN_BYTES: DEFAULT_MIN_BYTES, minBytes, requestTimeoutMs, MAX_LOOKUP_MS };
 
 // Direct execution (Claude Code runs `node hooks/read-gate.js`).
 if (require.main === module) {

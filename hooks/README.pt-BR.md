@@ -156,10 +156,12 @@ e passam. O corpo de um heredoc nunca conta como leitura.
 | o arquivo está fora do projeto | a memória é por projeto |
 | o arquivo mudou depois da observação mais nova | a memória está velha |
 | é a 2ª leitura do mesmo arquivo na sessão | válvula de escape, por exemplo antes de um `Edit` |
-| a consulta falha ou demora mais que `KHALA_READ_GATE_TIMEOUT_MS` (2 s) | na dúvida, lê |
+| a consulta falha ou demora mais que `KHALA_READ_GATE_TIMEOUT_MS` (2 s, no máximo 3 s) | na dúvida, lê |
 
 A barra soma os tokens que cada negação poupou (o arquivo inteiro menos o resumo, a 3,5 caracteres
-por token). `KHALA_READ_GATE=0` desliga o portão.
+por token). A configuração da org no console decide se ele age; `KHALA_READ_GATE=0` na máquina
+desliga o portão de qualquer jeito. Depois de cada negação o hook informa o tamanho do arquivo e
+o do resumo em `POST /metrics/read-gate`, para o console contar os tokens poupados.
 
 De onde vêm os arquivos: o `session-distill.js` extrai do transcript o que a sessão leu e editou
 (`session-files.js`), o modelo atribui cada observação a alguns deles, e um caminho fora dessa lista
