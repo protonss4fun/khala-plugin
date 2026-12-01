@@ -27,6 +27,7 @@ function harness({ size = 40000, mtimeMs = MTIME, items, seen = [] } = {}) {
         },
         writeFile: (p, text) => { store[p] = text; },
         fetchByFile: jest.fn(async () => items),
+        reportSaving: jest.fn(async () => true),
     };
     return { out, deps, store };
 }
@@ -329,5 +330,144 @@ describe("read-gate — what is left for the session bar", () => {
         expect(gate.savedTokens(35, "x".repeat(700))).toBe(0);
         expect(gate.savedTokens(3500, "")).toBe(1000);
         expect(gate.savedTokens(undefined, "abc")).toBe(0);
+    });
+});
+
+describe("read-gate — reports what it saved to the console", () => {
+    it("after a denial, reports the file size and the summary size, with the session and the relative path", async () => {
+        // Arrange
+        const { out, deps } = harness({ size: 40000, items: FRESH });
+
+        // Act
+        await gate.run(ENV, out, { ...deps, input: event() });
+
+        // Assert
+        const reason = JSON.parse(out.data).hookSpecificOutput.permissionDecisionReason;
+        expect(deps.reportSaving).toHaveBeenCalledWith({
+            apiKey: "p4f_live_x",
+            url: "http://localhost:5001",
+            projectId: "khala",
+            file: "hooks/big.js",
+            fileBytes: 40000,
+            summaryChars: reason.length,
+            sessionId: "s1",
+        });
+    });
+
+    it("reports nothing when the read goes through", async () => {
+        // Arrange
+        const { out, deps } = harness({ items: [] });
+
+        // Act
+        await gate.run(ENV, out, { ...deps, input: event() });
+
+        // Assert
+        expect(out.data).toBe("");
+        expect(deps.reportSaving).not.toHaveBeenCalled();
+    });
+
+    it("keeps the denial when the report fails", async () => {
+        // Arrange
+        const { out, deps } = harness({ items: FRESH });
+        deps.reportSaving = jest.fn().mockRejectedValue(new Error("boom"));
+
+        // Act
+        await gate.run(ENV, out, { ...deps, input: event() });
+
+        // Assert
+        expect(JSON.parse(out.data).hookSpecificOutput.permissionDecision).toBe("deny");
+    });
+
+    it("reportSaving posts the sizes in the body, with the hook headers, and answers whether it was accepted", async () => {
+        // Arrange
+        const realFetch = global.fetch;
+        global.fetch = jest.fn().mockResolvedValue({ ok: true, status: 200 });
+
+        // Act
+        const ok = await gate.reportSaving({
+            url: "http://k/",
+            apiKey: "p4f_live_x",
+            projectId: "khala",
+            file: "hooks/big.js",
+            fileBytes: 40000,
+            summaryChars: 900,
+            sessionId: "s1",
+        });
+        const [url, options] = global.fetch.mock.calls[0];
+        global.fetch = realFetch;
+
+        // Assert
+        expect(ok).toBe(true);
+        expect(url).toBe("http://k/metrics/read-gate");
+        expect(options.method).toBe("POST");
+        expect(options.headers).toMatchObject({ "x-api-key": "p4f_live_x", "x-khala-source": "hook" });
+        expect(JSON.parse(options.body)).toEqual({ projectId: "khala", path: "hooks/big.js", fileBytes: 40000, summaryChars: 900, sessionId: "s1" });
+    });
+
+    it("reportSaving answers false instead of throwing when the server is unreachable", async () => {
+        // Act / Assert (the suite's default fetch fails)
+        await expect(
+            gate.reportSaving({ url: "http://k", apiKey: "p4f_live_x", projectId: "khala", file: "a.js", fileBytes: 1, summaryChars: 1 })
+        ).resolves.toBe(false);
+    });
+});
+
+describe("read-gate — follows the org's setting", () => {
+    const settings = require("../hooks/memory-settings");
+    const auth = { url: ENV.KHALA_URL, apiKey: ENV.KHALA_API_KEY };
+
+    afterEach(() => {
+        require("fs").rmSync(settings.settingsPath(auth), { force: true });
+    });
+
+    it("lets every read through when the org turned the read-gate off", async () => {
+        // Arrange
+        settings.saveSettings({ readGate: false }, auth);
+        const { out, deps } = harness({ items: FRESH });
+
+        // Act
+        await gate.run(ENV, out, { ...deps, input: event() });
+
+        // Assert
+        expect(out.data).toBe("");
+        expect(deps.fetchByFile).not.toHaveBeenCalled();
+    });
+
+    it("still denies when the machine's KHALA_READ_GATE=1 overrides the org", async () => {
+        // Arrange
+        settings.saveSettings({ readGate: false }, auth);
+        const { out, deps } = harness({ items: FRESH });
+
+        // Act
+        await gate.run({ ...ENV, KHALA_READ_GATE: "1" }, out, { ...deps, input: event() });
+
+        // Assert
+        expect(JSON.parse(out.data).hookSpecificOutput.permissionDecision).toBe("deny");
+    });
+});
+
+describe("read-gate — time budget", () => {
+    const OLD = process.env.KHALA_READ_GATE_TIMEOUT_MS;
+    afterEach(() => {
+        if (OLD === undefined) delete process.env.KHALA_READ_GATE_TIMEOUT_MS;
+        else process.env.KHALA_READ_GATE_TIMEOUT_MS = OLD;
+    });
+
+    it("keeps the default lookup at 2 s", () => {
+        // Arrange
+        delete process.env.KHALA_READ_GATE_TIMEOUT_MS;
+
+        // Act / Assert
+        expect(gate.requestTimeoutMs()).toBe(2000);
+    });
+
+    it("never lets the lookup plus the report pass the hook's 5 s, whatever the variable says", () => {
+        // Arrange
+        process.env.KHALA_READ_GATE_TIMEOUT_MS = "4500";
+
+        // Act / Assert
+        expect(gate.requestTimeoutMs()).toBe(gate.MAX_LOOKUP_MS);
+        expect(gate.MAX_LOOKUP_MS).toBe(3000);
+        expect(gate.MAX_LOOKUP_MS + 800).toBeLessThan(5000);
     });
 });

@@ -23,6 +23,7 @@ const barState = require("./bar-state");
 const { projectRoot } = require("./session-files");
 const { classifyFreshness, FRESH } = require("./freshness");
 const localStore = require("./local-store");
+const memorySettings = require("./memory-settings");
 const { DEFAULT_URL } = require("./default-url");
 const { cleanLine, cleanList } = require("./sanitize");
 const privateTmp = require("./private-tmp");
@@ -370,7 +371,14 @@ async function run(env = process.env, out = process.stdout, deps = {}) {
         const projectId = resolveProjectId(sessionRoot, env);
         const root = sessionRoot || process.cwd();
         recordForBar(event.session_id, projectId, deps);
-        const loaded = await loadDigest({ url, apiKey, projectId, sessionId: event.session_id, store: deps.store || localStore });
+        // The org's memory settings, for the other hooks of this session: fetched alongside the
+        // digest, so the start does not wait twice. A failure keeps the copy saved before.
+        const [loaded] = await Promise.all([
+            loadDigest({ url, apiKey, projectId, sessionId: event.session_id, store: deps.store || localStore }),
+            Promise.resolve()
+                .then(() => (deps.refreshSettings || memorySettings.refreshSettings)({ url, apiKey }, env))
+                .catch(() => null),
+        ]);
         if (!loaded) return; // down with no copy / not authorized / unexpected body
         // NO_COLOR (no-color.org): any non-empty value turns colors off.
         const options = {

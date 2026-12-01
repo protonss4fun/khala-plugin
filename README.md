@@ -192,11 +192,12 @@ How Khala handles this data: [Privacy Policy](https://console.khala.p4f.app/priv
 | Upload | Content | When | Default |
 | --- | --- | --- | --- |
 | Prompt | The text of each prompt of 12 characters or more, as you typed it | Every prompt, so memory can answer | On (`KHALA_MEMORY_ANSWER=0` turns it off) |
-| File path | The project-relative path of each file of 32 KB or more that Claude is about to read whole | Before the read (`Read`, or `cat`, `bat`, `less`, `more`, `nl` in `Bash`) | On (`KHALA_READ_GATE=0` turns it off) |
+| File path | The project-relative path of each file of 32 KB or more that Claude is about to read whole | Before the read (`Read`, or `cat`, `bat`, `less`, `more`, `nl` in `Bash`) | On (your org's setting; `KHALA_READ_GATE=0` turns it off) |
+| Read-gate savings | The same path, the file size and the size of the summary handed over instead, and the session id | After the read-gate replaced a read, so the console counts the tokens saved | On with the read-gate |
 | Distilled observations | Title, subtitle, text, facts, narrative, type, a one-line summary of the request, the paths of files read and changed, and the session id | End of session and compaction | On |
 | Session transcript | Your messages and the assistant's (up to 48,000 characters) | Only when local distillation does not run or fails (no `claude` CLI, no subscription, timeout, unreadable output) or when the API refuses the distilled observations. The server distills and stores the observations | On |
-| Error | The error message, with common secrets and personal data masked | A tool failure, at its first occurrence in the session | Off (`KHALA_ERROR_RECALL=1` turns it on) |
-| Context snippet query | The prompt text | Every prompt | Off (`KHALA_CONTEXT_ON_PROMPT=1` turns it on) |
+| Error | The error message, with common secrets and personal data masked | A tool failure, at its first occurrence in the session | Off (your org's setting; `KHALA_ERROR_RECALL=1` turns it on) |
+| Context snippet query | The prompt text | Every prompt | Off (your org's setting; `KHALA_CONTEXT_ON_PROMPT=1` turns it on) |
 | Session bar | No data; the key goes in the header of `/me` and `/ranking` | Health (`/health/ready`, no key), preferences (`/me`) and ranking (`/ranking`) | On |
 | MCP `khala` | The tool arguments the model writes (a query, a project or developer id), with the key from `/khala:login` | When the model calls a tool | On demand |
 | `/khala:share` | The sharing switch (`PATCH /me`) | When you run the command | On demand |
@@ -229,6 +230,7 @@ The plugin keeps its state under `~/.khala/` (directory `0700`, files `0600`):
 | `projects/<project>/queue.json` | Up to 200 uploads that did not reach the API, sent again at the next distillation by the same account. Never holds the key or the URL. |
 | `bar/<session>.json` | Session bar state (project, memory hits, tokens saved). No secret and no text you wrote; removed after 7 days. |
 | `audit.log` | One line per step of the capture (local distillation, upload, server fallback) with how it ended and why: no transcript, observation, key or URL. Written before you sign in too, so a missing login shows up. Rotates to `audit.log.1` at 256 KB. Read it with `/khala:audit`. |
+| `memory-settings.json` | Your org's memory settings (which hooks act in a session), fetched at session start and kept for the account that fetched them. No secret: a fingerprint of the account, never the key. |
 | `tmp/` | Private scratch space for per-session state and the background login's output. Files older than a week are removed when a session starts. |
 
 When `~/.khala/tmp` cannot be written (for example, a read-only home), the hooks fall back to
@@ -236,6 +238,12 @@ When `~/.khala/tmp` cannot be written (for example, a read-only home), the hooks
 symlink.
 
 ## Configure
+
+> [!tip] Your org decides which hooks act
+> An org admin turns the read-gate, the per-prompt memory and the error recall on or off for
+> everyone in the Khala console (**Organization → Memory in the session**). The plugin reads that
+> at each session start. `KHALA_READ_GATE`, `KHALA_CONTEXT_ON_PROMPT` and `KHALA_ERROR_RECALL` set
+> on your machine still win, for a local test.
 
 Nothing is required besides signing in. The plugin reads these variables from the environment
 Claude Code runs in. Values marked **yes** in the last column may also come from a project `.env`
@@ -254,15 +262,15 @@ at the plugin root.
 | `KHALA_MEMORY_ANSWER_SHARP` | `0.78` | Score from which the fact itself is injected. | yes |
 | `KHALA_MEMORY_ANSWER_SPLIT` | equal to sharp (band closed) | Score from which, below sharp, only a hint to consult `search_memory` is injected. | yes |
 | `KHALA_MEMORY_ANSWER_TIMEOUT_MS` | `3000` | Time limit of the memory lookup. | yes |
-| `KHALA_CONTEXT_ON_PROMPT` | off | `1` turns on the snippet search on each prompt. | yes |
+| `KHALA_CONTEXT_ON_PROMPT` | your org's setting (off) | `1` turns on the snippet search on each prompt, `0` turns it off, whatever the org set. | yes |
 | `KHALA_CONTEXT_MIN_SCORE` | `0.85` | Minimum relevance of an injected snippet (0 to 1). | yes |
 | `KHALA_CONTEXT_MAX_SNIPPETS` | `4` | Maximum snippets per prompt. | yes |
 | `KHALA_CONTEXT_TIMEOUT_MS` | `3500` | Time limit of the snippet search. | yes |
-| `KHALA_READ_GATE` | on | `0` turns off the summary in place of large file reads. | yes |
+| `KHALA_READ_GATE` | your org's setting (on) | `0` turns off the summary in place of large file reads, `1` turns it on, whatever the org set. | yes |
 | `KHALA_READ_GATE_MIN_BYTES` | `32768` | Smallest file the read gate acts on, in bytes. | yes |
 | `KHALA_READ_GATE_SUBAGENTS` | off | `1` applies the read gate to subagents too (not measured). | yes |
-| `KHALA_READ_GATE_TIMEOUT_MS` | `2000` | Time limit of the read-gate lookup. | yes |
-| `KHALA_ERROR_RECALL` | off | `1` turns on the recall of fixes for repeated errors. | yes |
+| `KHALA_READ_GATE_TIMEOUT_MS` | `2000` | Time limit of the read-gate lookup, at most `3000`: the hook has 5 s in all, including the savings report. | yes |
+| `KHALA_ERROR_RECALL` | your org's setting (off) | `1` turns on the recall of fixes for repeated errors, `0` turns it off, whatever the org set. | yes |
 | `KHALA_ERROR_RECALL_SHARP` | `0.78` | Score from which the fix is injected. `KHALA_ERROR_RECALL_MIN_SCORE` is the old name. | yes |
 | `KHALA_ERROR_RECALL_SPLIT` | `0.71` | Score from which, below sharp, only a hint to consult the MCP is injected. | yes |
 | `KHALA_ERROR_RECALL_TIMEOUT_MS` | `3000` | Time limit of the error-fix lookup. | yes |

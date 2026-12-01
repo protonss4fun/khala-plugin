@@ -157,10 +157,12 @@ pass. The body of a heredoc never counts as a read.
 | the file is outside the project | memory is per project |
 | the file changed after the newest observation | memory is stale |
 | it is the second read of the same file in the session | escape hatch, for example before an `Edit` |
-| the lookup fails or takes longer than `KHALA_READ_GATE_TIMEOUT_MS` (2 s) | when in doubt, read |
+| the lookup fails or takes longer than `KHALA_READ_GATE_TIMEOUT_MS` (2 s, capped at 3 s) | when in doubt, read |
 
 The bar adds up the tokens each denial saved (the whole file minus the summary, at 3.5 characters
-per token). `KHALA_READ_GATE=0` turns the gate off.
+per token). The org's setting in the console decides whether it acts; `KHALA_READ_GATE=0` on the
+machine turns the gate off anyway. After each denial the hook reports the file size and the
+summary size to `POST /metrics/read-gate`, so the console counts the tokens saved.
 
 Where the files come from: `session-distill.js` extracts from the transcript what the session read
 and edited (`session-files.js`), the model assigns each observation to some of them, and a path

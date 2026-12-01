@@ -428,3 +428,30 @@ describe("error-recall — pickFix (qual hit sharp injetar)", () => {
         expect(hook.pickFix([], T)).toBeNull();
     });
 });
+
+describe("error-recall — follows the org's setting", () => {
+    const settings = require("../hooks/memory-settings");
+    const auth = { url: "http://k", apiKey: "p4f_live_org" };
+    const isEnabled = require("../hooks/error-recall").isEnabled;
+
+    afterEach(() => {
+        require("fs").rmSync(settings.settingsPath(auth), { force: true });
+    });
+
+    it("is on when the org turned it on, for the same account only", () => {
+        // Arrange
+        settings.saveSettings({ errorRecall: true }, auth);
+
+        // Act / Assert
+        expect(isEnabled({}, auth)).toBe(true);
+        expect(isEnabled({}, { ...auth, apiKey: "p4f_live_other" })).toBe(false);
+    });
+
+    it("lets the machine's KHALA_ERROR_RECALL=0 win over the org", () => {
+        // Arrange
+        settings.saveSettings({ errorRecall: true }, auth);
+
+        // Act / Assert
+        expect(isEnabled({ KHALA_ERROR_RECALL: "0" }, auth)).toBe(false);
+    });
+});

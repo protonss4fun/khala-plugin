@@ -4,7 +4,7 @@
 // `~/.khala/bar` (hooks/bar-state.js); a test that calls a hook without injecting the target must
 // not dirty the home of whoever runs the suite. Same for the machine credential
 // (hooks/machine-credentials.js) and the audit trail (hooks/audit-log.js): the suite never reads or
-// writes the real `~/.khala/credentials` or `~/.khala/audit.log`.
+// writes the real `~/.khala/credentials`, `~/.khala/audit.log` or `~/.khala/memory-settings.json`.
 const fs = require("fs");
 const os = require("os");
 const path = require("path");
@@ -21,12 +21,20 @@ process.env.HOME = suiteHome;
 process.env.KHALA_BAR_DIR = dir;
 process.env.KHALA_CREDENTIALS_FILE = path.join(dir, "credentials");
 process.env.KHALA_AUDIT_FILE = path.join(dir, "audit.log");
+process.env.KHALA_MEMORY_SETTINGS_FILE = path.join(dir, "memory-settings.json");
 // User-facing text is bilingual (hooks/i18n.js). The suite runs in English whatever the
 // machine's LANG is; a test that checks Portuguese passes `KHALA_LANG: "pt-BR"` itself.
 process.env.KHALA_LANG = "en";
 // Dates follow `TZ` (else the machine zone, see hooks/session-view.js): pin it so the suite gives
 // the same times on a laptop and on CI.
 process.env.TZ = "America/Sao_Paulo";
+
+// No test reaches the network: the default `fetch` fails. A test that needs an answer mocks
+// `global.fetch` (or injects its own) — otherwise a hook would call the URL of the test env for
+// real, and `localhost:5001` on a developer machine can be a tunnel to another environment.
+global.fetch = async (url) => {
+    throw new Error(`network is disabled in the test suite: ${String(url).split("?")[0]}`);
+};
 
 // `os.homedir` is NOT restored: a restore could run before a test file's own `afterAll`, and the
 // next file in this worker replaces it again with its own temp dir.

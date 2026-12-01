@@ -211,3 +211,30 @@ describe("run — injection into the turn", () => {
         expect(out.data).toBe("");
     });
 });
+
+describe("prompt-context — follows the org's setting", () => {
+    const settings = require("../hooks/memory-settings");
+    const auth = { url: "http://k", apiKey: "p4f_live_org" };
+    const isEnabled = require("../hooks/prompt-context").isEnabled;
+
+    afterEach(() => {
+        require("fs").rmSync(settings.settingsPath(auth), { force: true });
+    });
+
+    it("is on when the org turned it on, for the same account only", () => {
+        // Arrange
+        settings.saveSettings({ contextOnPrompt: true }, auth);
+
+        // Act / Assert
+        expect(isEnabled({}, auth)).toBe(true);
+        expect(isEnabled({}, { ...auth, apiKey: "p4f_live_other" })).toBe(false);
+    });
+
+    it("lets the machine's KHALA_CONTEXT_ON_PROMPT=0 win over the org", () => {
+        // Arrange
+        settings.saveSettings({ contextOnPrompt: true }, auth);
+
+        // Act / Assert
+        expect(isEnabled({ KHALA_CONTEXT_ON_PROMPT: "0" }, auth)).toBe(false);
+    });
+});

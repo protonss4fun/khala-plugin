@@ -36,6 +36,7 @@ const sessionSeen = require("./session-seen");
 const { describeFailure, describeOutputFailure, ERROR_STATE_KIND } = require("./error-signature");
 const gate = require("./confidence-gate");
 const { cleanLine, cleanList } = require("./sanitize");
+const memorySettings = require("./memory-settings");
 
 const STATE_KIND = ERROR_STATE_KIND;
 
@@ -68,9 +69,14 @@ const MAX_FILES = 4;
 const TYPE_MAX = 40;
 const TITLE_MAX = 200;
 
-/** On only by explicit opt-in. */
-function isEnabled(env) {
-    return env.KHALA_ERROR_RECALL === "1";
+/**
+ * Off by default. `KHALA_ERROR_RECALL` on the machine wins (`1` on, `0` off); without it, the
+ * org's setting saved at session start for this account.
+ * @param {object} env
+ * @param {({ url: string, apiKey: string }|null)} [auth]
+ */
+function isEnabled(env, auth = null) {
+    return memorySettings.isOn("errorRecall", env, auth);
 }
 
 /**
@@ -190,8 +196,9 @@ function pickFix(hits, thresholds) {
  * @returns {Promise<void>}
  */
 async function run(env = process.env, out = process.stdout, deps = {}) {
-    if (capture.isInsideDistill(env) || !isEnabled(env)) return;
+    if (capture.isInsideDistill(env)) return;
     const auth = capture.resolveAuth(env);
+    if (!isEnabled(env, auth)) return;
     if (!auth) return;
     try {
         const raw = typeof deps.input === "string" ? deps.input : await capture.readStdin(process.stdin);

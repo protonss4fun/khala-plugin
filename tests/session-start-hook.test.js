@@ -12,7 +12,15 @@ jest.mock("../hooks/local-store", () => ({
     ownerOf: jest.requireActual("../hooks/local-store").ownerOf,
 }));
 
+// The org's memory settings are fetched alongside the digest; these tests count the digest
+// requests, so the refresh is a mock here and has its own tests below and in memory-settings.test.js.
+jest.mock("../hooks/memory-settings", () => ({
+    ...jest.requireActual("../hooks/memory-settings"),
+    refreshSettings: jest.fn(async () => null),
+}));
+
 const localStore = require("../hooks/local-store");
+const memorySettings = require("../hooks/memory-settings");
 const hook = require("../hooks/session-start");
 const { DEFAULT_URL } = require("../hooks/default-url");
 
@@ -458,5 +466,62 @@ describe("session-start hook — the project for the session bar", () => {
         await expect(hook.run(process.env, sink, { input: JSON.stringify({ session_id: "s9", cwd: "/repos/khala" }), barState: broken })).resolves.toBeUndefined();
 
         expect(quiet.recordProject).not.toHaveBeenCalled();
+    });
+});
+
+describe("session-start hook — org memory settings", () => {
+    const OLD_ENV = process.env;
+    const OLD_FETCH = global.fetch;
+
+    beforeEach(() => {
+        process.env = { ...OLD_ENV };
+        memorySettings.refreshSettings.mockClear();
+    });
+    afterEach(() => {
+        process.env = OLD_ENV;
+        global.fetch = OLD_FETCH; // back to the suite's network guard
+    });
+
+    it("refreshes the org's settings with the session's account, alongside the digest", async () => {
+        // Arrange
+        process.env.KHALA_API_KEY = "p4f_live_abc";
+        process.env.KHALA_URL = "http://k";
+        global.fetch = jest.fn().mockResolvedValue({ ok: true, status: 200, json: async () => ({}) });
+
+        // Act
+        await hook.run(process.env, { write: jest.fn() }, { input: JSON.stringify({ cwd: "/repos/khala" }) });
+
+        // Assert
+        expect(memorySettings.refreshSettings).toHaveBeenCalledWith({ url: "http://k", apiKey: "p4f_live_abc" }, process.env);
+    });
+
+    it("still writes the digest when the settings refresh fails", async () => {
+        // Arrange
+        process.env.KHALA_API_KEY = "p4f_live_abc";
+        const sink = { write: jest.fn() };
+        const refreshSettings = jest.fn().mockRejectedValue(new Error("boom"));
+        global.fetch = jest.fn().mockResolvedValue({
+            ok: true,
+            status: 200,
+            json: async () => ({ observations: [{ id: "o1", title: "A decision", type: "decision", createdAt: "2026-12-01T10:00:00Z" }] }),
+        });
+
+        // Act
+        await hook.run(process.env, sink, { input: JSON.stringify({ cwd: "/repos/khala" }), refreshSettings, stat: () => ({ mtimeMs: 0 }) });
+
+        // Assert
+        expect(refreshSettings).toHaveBeenCalled();
+        expect(sink.write).toHaveBeenCalledTimes(1);
+    });
+
+    it("needs no settings request without a key", async () => {
+        // Arrange
+        delete process.env.KHALA_API_KEY;
+
+        // Act
+        await hook.run(process.env, { write: jest.fn() }, { input: "{}" });
+
+        // Assert
+        expect(memorySettings.refreshSettings).not.toHaveBeenCalled();
     });
 });
