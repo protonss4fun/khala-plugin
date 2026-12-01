@@ -328,6 +328,8 @@ function recordForBar(sessionId, projectId, deps) {
         // Per-session scratch files (seen keys, distill events, login output) older than a week.
         (deps.privateTmp || privateTmp).pruneOld("khala-");
         (deps.privateTmp || privateTmp).pruneOld("login-");
+        // Fork summaries carry the conversation: they go after a week like the rest.
+        (deps.privateTmp || privateTmp).pruneOld("fork-");
         if (sessionId && projectId) state.recordProject(sessionId, projectId);
     } catch {
         // the bar goes without the project; the session start carries on

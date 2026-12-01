@@ -6,8 +6,8 @@ declare module 'claude-code' {
       contextPercent: number | null
       /** When the prompt cache goes cold (clock ms); 0 before the first response and after a compact/clear. */
       cacheExpires: number
-      /** What the bar is doing now: compacting, writing the handoff, or nothing. */
-      busy: 'compact' | 'handoff' | null
+      /** What the bar is doing now: compacting, writing the handoff, writing the fork summary, or nothing. */
+      busy: 'compact' | 'handoff' | 'fork' | null
       /** The login through the Connect button: waiting for approval, failed (with the reason, already translated), or nothing. */
       login:
         | { stage: 'waiting'; userCode: string; link: string; deviceCode: string; url: string; expiresAt: number; nextPollAt: number; interval: number }
@@ -20,18 +20,19 @@ declare module 'claude-code' {
       /** What the command hooks left for the bar (hooks/bar-state.js); null without a file. */
       sessionBar: {
         projectId: string | null
-        memory: { kind: 'fact' | 'hint' | 'none'; at: number } | null
         saved: { tokens: number; reads: number }
       } | null
       /** Did Khala answer /health/ready on the last check? null before the first. */
       online: boolean | null
       /** The bar style the developer chose on the portal (GET /me); null before the first read = classic. */
-      barStyle: 'classic' | 'mainframe' | 'hacker' | 'win95' | null
+      barStyle: 'classic' | 'mainframe' | 'hacker' | 'win95' | 'mirc' | 'bbs' | 'avalanche' | 'ninja' | 'matrix' | 'messenger' | 'pager' | null
       /** The current folder already short (`~/…/nodejs/portal`) and the git branch (null outside a repository); null before the first read. */
       where: { folder: string; branch: string | null } | null
       /** Parts, bottom line and sharing chosen on the portal (GET /me); null before the first read. */
       barLayout: {
-        parts: Array<'folder' | 'project' | 'sharing' | 'cache' | 'cost' | 'memory' | 'saved' | 'rank'> | null
+        /** Who is signed in (GET /me `name`/`email` and `tenantName`); null when the API did not say. */
+        who: { user: string; org: string | null } | null
+        parts: Array<'me' | 'folder' | 'project' | 'sharing' | 'cache' | 'cost' | 'saved' | 'rank'> | null
         bottom: 'never' | 'alerts' | 'always'
         sharing: boolean | null
       } | null

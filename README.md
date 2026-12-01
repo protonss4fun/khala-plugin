@@ -97,7 +97,7 @@ done in one session reaches the others: the hooks on their next event, the sessi
 | `PreToolUse` (`Read`, `Bash`) | before a file is read | When memory covers a large file and the file has not changed since, hands over the summary instead of the whole file. |
 | `SessionEnd` and `PreCompact` | end of session and compaction | Distills the session into observations and uploads them. |
 | `PostToolUseFailure` and `PostToolUse` (`Bash`) | a tool fails, or a piped test or build run prints a failure | Looks up how the team fixed that error before. Off by default (`KHALA_ERROR_RECALL=1`). |
-| Session bar | always | Shows connection, cache and cost state. The **connect** button signs you in. |
+| Session bar | always | Who is signed in, the project, cache, next-message cost and tokens saved, in one of 11 styles. Buttons: **summarize** (`/compact`), **restart** (clean chat with a summary) and **fork** (a new session with a summary). Without a login, **connect** signs you in. |
 | MCP server `khala` | on demand | Six tools served by the Khala API; see [MCP tools](#mcp-tools). |
 | `/khala:login`, `/khala:share`, `/khala debug` | when you run them | Sign-in, your shared-memory switch, and a one-line diagnosis of the bar and the credential. |
 
@@ -328,7 +328,7 @@ A `${...}` placeholder that Claude Code did not substitute counts as unset at ev
 ## Troubleshooting
 
 Start with `/khala debug`: one line with the plugin version, where the key came from (never the
-key itself), context, cache and the last handoff.
+key itself), context, cache and the last restart.
 
 | Symptom | Cause | Fix |
 | --- | --- | --- |

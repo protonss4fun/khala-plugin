@@ -660,8 +660,8 @@ describe('the bar style from GET /me', () => {
     // Assert
     expect(calls.find(call => call.url === 'http://khala.test:5001/me')?.headers['x-api-key']).toBe('p4f_live_test')
     expect(tree).toContain('ready ▏')
-    expect(tree).toContain('pf3⤓')
-    expect(tree).not.toContain('"label":"compact"')
+    expect(tree).toContain('pf3 summarize')
+    expect(tree).not.toContain('"label":"summarize"')
     // Stored so the next session starts in this style.
     expect(writes).toContainEqual({ key: 'barStyle', value: 'mainframe' })
   })
@@ -692,7 +692,7 @@ describe('the bar style from GET /me', () => {
     const tree = await drawnAfterTick($, on)
 
     // Assert
-    expect(tree).toContain('"label":"compact"')
+    expect(tree).toContain('"label":"summarize"')
   })
 
   const ME_FAILURES: [string, { ok: boolean; status: number; text: string } | null][] = [
@@ -751,13 +751,14 @@ describe('the bar style from GET /me', () => {
     const tree = await drawnAfterTick($, on)
 
     // Assert
-    expect(tree).toContain('"label":"compact"')
+    expect(tree).toContain('"label":"summarize"')
   })
 })
 
 describe('bar parts, sharing, ranking and the bottom line from the portal', () => {
   // The API's default for someone who never chose: everything but the session savings.
-  const DEFAULT_PARTS = BAR_PARTS.filter(part => part !== 'saved')
+  // The API's default for someone who never chose: every part, savings included.
+  const DEFAULT_PARTS = [...BAR_PARTS]
   const ENV = { KHALA_API_KEY: 'p4f_live_test', KHALA_URL: 'http://khala.test:5001', HOME: '/home/dev' }
   const WIDE = bandOf(200, 'terminal')
 
@@ -808,8 +809,7 @@ describe('bar parts, sharing, ranking and the bottom line from the portal', () =
     expect(ranking?.url).toBe('http://khala.test:5001/ranking?limit=1')
     expect(ranking?.key).toBe('p4f_live_test')
     expect(await shown(bar)).toContain('khala ● · ∞ team · cache 59m')
-    expect(await shown(bar)).toContain('memory 1 fact ✓ · 🏆 #2')
-    expect(await shown(bar)).not.toContain('saved')
+    expect(await shown(bar)).toContain('saved ~18k tok · 🏆 #2')
     expect(lastStatus()).toContain('∞ team')
     await bar.unmount()
   })
@@ -897,7 +897,7 @@ describe('bar parts, sharing, ranking and the bottom line from the portal', () =
 
     // Assert
     expect(calls.some(call => call.url.includes('/ranking'))).toBe(false)
-    expect(await shown(bar)).toContain('khala ● · cache 59m · next msg ~$0.06 · memory 1 fact ✓ · saved ~18k tok')
+    expect(await shown(bar)).toContain('khala ● · cache 59m · next msg ~$0.06 · saved ~18k tok')
     expect(await shown(bar)).not.toMatch(/∞|⊘|🏆/)
     expect(lastStatus()).toContain('cache 59m')
     await bar.unmount()
@@ -973,6 +973,38 @@ describe('bar parts, sharing, ranking and the bottom line from the portal', () =
     await bar.unmount()
   })
 
+  test('who is signed in comes from /me: name and organization lead the bar', async ($, on) => {
+    // Arrange
+    engine(on, 30, [], ENV)
+    answers(on)
+    portal(on, { barParts: DEFAULT_PARTS, barBottom: 'always', sharedConsciousness: true, name: 'Ana Souza', email: 'ana@acme.dev', tenantName: 'Acme' })
+
+    // Act
+    const { bar } = await mounted($, on, WIDE)
+
+    // Assert
+    expect(await shown(bar)).toContain('khala · ana@acme · ~/apps/acme/khala (main)')
+    await bar.unmount()
+  })
+
+  test("the previous session's 'who' holds from the first bar, before /me answers", async ($, on) => {
+    // Arrange
+    engine(on, 30, [], ENV, { barStyle: 'mirc', barLayout: { who: { user: 'Ana', org: 'Acme' }, parts: ['me', 'cache'], bottom: 'never', sharing: null } })
+    answers(on)
+    on('session.id', () => ({ value: 'sess-1' }) as never)
+    on('fs.read', () => {
+      throw new Error('ENOENT')
+    })
+    on('http.fetch', () => ({ value: { ok: false, status: 503, headers: {}, text: '' } }) as never)
+
+    // Act
+    const { bar } = await mounted($, on, TERMINAL, 0)
+
+    // Assert
+    expect(await shown(bar)).toBe('-=[khala]=- <ana@acme> ::: cache 59m =-')
+    await bar.unmount()
+  })
+
   test('/me stores the choices for the next session', async ($, on) => {
     // Arrange
     engine(on, 30, [], ENV, null)
@@ -992,6 +1024,6 @@ describe('bar parts, sharing, ranking and the bottom line from the portal', () =
     await clock.advance(16_000)
 
     // Assert
-    expect(writes).toContainEqual({ key: 'barLayout', value: { parts: ['cache'], bottom: 'alerts', sharing: false } })
+    expect(writes).toContainEqual({ key: 'barLayout', value: { who: null, parts: ['cache'], bottom: 'alerts', sharing: false } })
   })
 })

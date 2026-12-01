@@ -271,23 +271,26 @@ prompt and reacts to clicks. The idea and the mechanics come from
 
 | Piece | What it shows |
 | --- | --- |
+| who | Who is signed in and the organization (`ana@acme`), from `GET /me` (`name`, else the e-mail, and `tenantName`). |
 | folder and branch | The current folder and git branch (the desktop app does not draw the terminal status line). |
 | project | The session's project, and whether Khala answers `/health/ready` (checked every 60 s, only with a credential). |
 | cache | Time left on the prompt cache, counted from the last main-chat response; the TTL (5 min or 1 h) comes from the response itself. |
 | next message cost | The floor of what the next message pays to resend the context, per model price; hidden for unknown models. |
-| memory | What `memory-answer` delivered on the last lookup: a verified fact, a hint, or nothing. |
-| saved | The session's sum of what the read gate saved (an estimate). |
+| saved | The session's sum of what the read gate saved (an estimate); it shows from 0, so the savings never hide. |
 | sharing | Whether you share with the team or are isolated (`sharedConsciousness` from `GET /me`). |
 | ranking | Your position in the week's savings ranking (`GET /ranking?limit=1`); hidden when you are not in it. |
-| **compact** | Runs `/compact`; Khala's `PreCompact` distills the session first. |
-| **handoff** | Writes a summary by forking the model over the chat, runs `/clear` and sends the summary to the clean chat. `/clear` fires `SessionEnd`, so the session still reaches memory. Lights up from 60% context, or from 20% with a cold cache. |
+| **summarize** | Runs `/compact` in place; Khala's `PreCompact` distills the session first. |
+| **restart** | Writes a summary by forking the model over the chat, runs `/clear` and sends the summary to the clean chat. `/clear` fires `SessionEnd`, so the session still reaches memory. Lights up from 60% context, or from 20% with a cold cache. |
+| **fork** | Writes the same summary, but leaves this chat as it is: the summary goes to a private file (`fork-summary.js`, `~/.khala/tmp`, 0600) and the bar copies `claude "$(cat …)"`, which opens a new session with it, to the clipboard (or shows it in a toast when there is no clipboard). The new session starts light, without this chat's context. On Windows no command is built: the toast names the file (`~/.khala/tmp/fork-*.md`, the newest is the last fork) to read in a new session. A terminal too narrow for three buttons drops fork; below 72 columns some styles can break into two lines. |
 
 In the portal, **account menu → Preferences** (`/preferences`), each person picks a style
-(`classic`, `mainframe`, `hacker` or `win95`), which pieces to show, and when a copy of the bar
-appears below the prompt next to the status line (`never`, `alerts` or `always`). The choice lives
-on the user and applies on every machine; the bar reads it from `GET /me` with the hooks' key, sent
-only to the host paired with that key. A narrow terminal drops pieces in a fixed order; cache and
-memory stay.
+(the originals `classic`, `mainframe`, `hacker` and `win95`; from the IRC-script era `mirc`, `bbs`,
+`avalanche` and `ninja`; and `matrix`, `messenger` and `pager`), which pieces to show, and when a
+copy of the bar appears below the prompt next to the status line (`never`, `alerts` or `always`).
+Everything in the bar is lowercase, in every style. The choice lives on the user and applies on
+every machine; the bar reads it from `GET /me` with the hooks' key, sent only to the host paired
+with that key. A narrow terminal drops pieces in a fixed order (folder, sharing, ranking, cost,
+project, who, savings); the cache stays.
 
 The bar learns project, memory and savings from the command hooks through
 `~/.khala/bar/<session>.json` (`bar-state.js`: file `0600`, atomic write, no secret and no text you
@@ -301,7 +304,7 @@ failed read does not flash it. The bar checks that a key exists, not that it is 
 key shows only as missing context and failing MCP tools.
 
 **`/khala debug`** prints one line with the plugin version, where the credential comes from, the
-context percentage, the cache state and TTL, and the last handoff. It never prints a secret. If the
+context percentage, the cache state and TTL, and the last restart. It never prints a secret. If the
 module has not loaded, the command tells you to restart Claude Code or run `/reload-plugins`.
 
 Test the module with the Claude Code CLI (the repository's Jest does not run `hooks/`):

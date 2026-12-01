@@ -1,5 +1,6 @@
 import { describe, expect, test } from 'claude-code/testing'
 import {
+  BAR_PARTS,
   bottomShown,
   branchOf,
   cacheLabel,
@@ -8,9 +9,9 @@ import {
   costLabel,
   fitParts,
   formatTokens,
+  LEGACY_PARTS,
   handoffLit,
   isReady,
-  memoryLabel,
   mostlyCached,
   nextTtl,
   nextTurnCost,
@@ -22,6 +23,8 @@ import {
   savedLabel,
   sessionBarFile,
   shortPath,
+  whoLabel,
+  whoOf,
 } from './bar-format'
 import { format, interpolate, localeOf, placeholdersOf, resolveLocale } from './bar-i18n'
 import { barMessages } from './bar-messages'
@@ -107,12 +110,12 @@ describe('the parts, piece by piece', () => {
 
   test('the hook state is read defensively', () => {
     // Arrange / Act / Assert
+    // An older hook state still carries "memory": it is ignored.
     expect(parseSessionBar('{"projectId":"khala","memory":{"kind":"hint","at":5},"saved":{"tokens":10,"reads":1}}')).toEqual({
       projectId: 'khala',
-      memory: { kind: 'hint', at: 5 },
       saved: { tokens: 10, reads: 1 },
     })
-    expect(parseSessionBar('{"memory":{"kind":"secret"},"saved":{"tokens":-3}}')).toEqual({ projectId: null, memory: null, saved: { tokens: 0, reads: 0 } })
+    expect(parseSessionBar('{"memory":{"kind":"secret"},"saved":{"tokens":-3}}')).toEqual({ projectId: null, saved: { tokens: 0, reads: 0 } })
     expect(parseSessionBar('not json')).toBeNull()
     expect(parseSessionBar('null')).toBeNull()
     expect(sessionBarFile('/h/.khala/bar/', '../x y')).toBe('/h/.khala/bar/___x_y.json')
@@ -123,11 +126,9 @@ describe('the parts, piece by piece', () => {
     expect(formatTokens(950)).toBe('950')
     expect(formatTokens(18_400)).toBe('18k')
     expect(formatTokens(1_250_000)).toBe('1.3M')
-    expect(memoryLabel({ kind: 'fact', at: 1 }, 'en')).toBe('memory 1 fact ✓')
-    expect(memoryLabel({ kind: 'hint', at: 1 }, 'en')).toBe('memory ~ hint')
-    expect(memoryLabel({ kind: 'none', at: 1 }, 'en')).toBe('memory –')
-    expect(memoryLabel(null, 'en')).toBeNull()
-    expect(savedLabel({ tokens: 0, reads: 0 }, 'en')).toBeNull()
+    // The savings always show, zero included, so they never hide.
+    expect(savedLabel({ tokens: 0, reads: 0 }, 'en')).toBe('saved ~0 tok')
+    expect(savedLabel(undefined, 'en')).toBe('saved ~0 tok')
     expect(savedLabel({ tokens: 18_400, reads: 2 }, 'en')).toBe('saved ~18k tok')
     expect(projectLabel('khala', true, 'en')).toBe('khala ●')
     expect(projectLabel('khala', false, 'en')).toBe('khala ○ offline')
@@ -138,8 +139,6 @@ describe('the parts, piece by piece', () => {
 
   test('labels in pt-BR', () => {
     // Arrange / Act / Assert
-    expect(memoryLabel({ kind: 'fact', at: 1 }, 'pt-BR')).toBe('memória 1 fato ✓')
-    expect(memoryLabel({ kind: 'hint', at: 1 }, 'pt-BR')).toBe('memória ~ dica')
     expect(savedLabel({ tokens: 18_400, reads: 2 }, 'pt-BR')).toBe('poupou ~18k tok')
     expect(projectLabel('khala', false, 'pt-BR')).toBe('khala ○ fora')
     expect(projectLabel(null, false, 'pt-BR')).toBe('Khala ○ fora')
@@ -201,21 +200,49 @@ describe('portal preferences: parts, ranking and the bottom line', () => {
     const body = { barStyle: 'classic', barParts: ['rank', 'cache', 'hologram', 'sharing'], barBottom: 'never', sharedConsciousness: false }
 
     // Act / Assert
-    expect(parseBarLayout(JSON.stringify(body))).toEqual({ parts: ['sharing', 'cache', 'rank'], bottom: 'never', sharing: false })
+    expect(parseBarLayout(JSON.stringify(body))).toEqual({ who: null, parts: ['sharing', 'cache', 'rank'], bottom: 'never', sharing: false })
     // An empty list counts: the bar keeps only the brand and the buttons.
     expect(parseBarLayout(JSON.stringify({ barParts: [], barBottom: 'alerts', sharedConsciousness: true }))).toEqual({
+      who: null,
       parts: [],
       bottom: 'alerts',
       sharing: true,
     })
     // An API older than barParts/barBottom: the usual bar, with the bottom line all the time.
-    expect(parseBarLayout(JSON.stringify({ barStyle: 'hacker' }))).toEqual({ parts: null, bottom: 'always', sharing: null })
+    expect(parseBarLayout(JSON.stringify({ barStyle: 'hacker' }))).toEqual({ who: null, parts: null, bottom: 'always', sharing: null })
     expect(parseBarLayout(JSON.stringify({ barParts: 'cache', barBottom: 'sometimes', sharedConsciousness: 'yes' }))).toEqual({
+      who: null,
       parts: null,
       bottom: 'always',
       sharing: null,
     })
     for (const junk of ['<html>', 'null', '42', undefined]) expect(parseBarLayout(junk)).toBeNull()
+  })
+
+  test('the old "memory" part is gone: a stored choice with it keeps the rest, and "me" leads the bar', () => {
+    // Arrange
+    const body = { barParts: ['memory', 'saved', 'me', 'cache'] }
+
+    // Act / Assert
+    expect(BAR_PARTS[0]).toBe('me')
+    expect(BAR_PARTS).not.toContain('memory' as never)
+    expect(parseBarLayout(JSON.stringify(body))?.parts).toEqual(['me', 'cache', 'saved'])
+    expect(LEGACY_PARTS).toEqual(['me', 'folder', 'project', 'cache', 'cost', 'saved'])
+  })
+
+  test('who is signed in: first name (else the e-mail before @) and the organization, from GET /me', () => {
+    // Arrange / Act / Assert
+    const who = parseBarLayout(JSON.stringify({ name: 'Ana Souza', email: 'ana.souza@acme.dev', tenantName: 'Acme' }))?.who
+    expect(who).toEqual({ user: 'Ana', org: 'Acme' })
+    expect(whoLabel(who)).toBe('Ana@Acme')
+    expect(whoOf({ email: 'ana.souza@acme.dev' })).toEqual({ user: 'ana.souza', org: null })
+    expect(whoLabel(whoOf({ email: 'ana.souza@acme.dev' }))).toBe('ana.souza')
+    // An org name with spaces becomes one word; a long one gets short.
+    expect(whoOf({ name: 'Ana', tenantName: 'Acme Engenharia de Software' })).toEqual({ user: 'Ana', org: 'Acme-Engenharia…' })
+    // Nothing usable: no one.
+    expect(whoOf({ name: '  ', email: '@x' })).toBeNull()
+    expect(whoOf({ name: 42, email: null, tenantName: 'Acme' })).toBeNull()
+    expect(whoLabel(null)).toBeNull()
   })
 
   test("parseRank: only the developer's own whole, positive position", () => {

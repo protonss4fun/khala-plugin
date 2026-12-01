@@ -30,6 +30,25 @@ export function handoffMessage(text: string, locale: Locale): string {
   return barText(locale)('handoffMessage', { text: text.trim() })
 }
 
+/** Quotes a value for a POSIX shell: inside single quotes, a single quote becomes '\\''. */
+export const shellQuote = (value: string) => `'${value.replace(/'/g, `'\\''`)}'`
+
+/**
+ * The POSIX command that opens a new Claude Code session with the fork summary, in the project
+ * folder of this one: `cd` there, then the file read by `$(cat …)` as the first prompt. Only the
+ * paths are on the line, quoted; the summary comes from the file (capped under Linux's 128 KiB
+ * single-argument limit by `fork-summary.js`).
+ */
+export function forkCommand(file: string, folder: string | null): string {
+  const go = folder ? `cd ${shellQuote(folder)} && ` : ''
+  return `${go}claude "$(cat ${shellQuote(file)})"`
+}
+
+/** The message that opens a forked session: the summary, and an order to wait (the other chat goes on). */
+export function forkMessage(text: string, locale: Locale): string {
+  return barText(locale)('forkMessage', { text: text.trim() })
+}
+
 /** What happened to the last handoff, for `/khala debug`. */
 export type HandoffOutcome = 'none' | 'written' | 'empty' | 'done' | 'failed'
 
