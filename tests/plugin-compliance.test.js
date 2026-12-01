@@ -30,32 +30,28 @@ describe("plugin compliance", () => {
         expect(fs.existsSync(path.join(ROOT, "hooks", ".eslintrc.json"))).toBe(true);
     });
 
-    it("the MCP server is remote: the API's /mcp over https, authenticated by the option or the login", () => {
+    it("the MCP server is remote: the API's /mcp over https, authenticated by the login", () => {
         // 0.7.0: the server runs in the Khala API, not on the user's machine. Nothing to start, no
-        // process env to pass. 0.7.2: the key from the plugin option (sensitive) goes in
-        // `x-api-key`; the helper adds the `/khala:login` key as a bearer token, which the API
-        // reads only when `x-api-key` is empty.
-        const { mcpServers, userConfig } = JSON.parse(read(".claude-plugin/plugin.json"));
+        // process env to pass. 0.7.2: the helper sends the `/khala:login` key as a bearer token.
+        // 0.7.3: no plugin options, so no static header.
+        const { mcpServers } = JSON.parse(read(".claude-plugin/plugin.json"));
         const servers = Object.values(mcpServers);
         expect(servers).toHaveLength(1);
         const [server] = servers;
         expect(server).toEqual({
             type: "http",
             url: "https://console.khala.p4f.app/api/mcp",
-            headers: { "x-api-key": "${user_config.api_key}" },
             headersHelper: 'node "${CLAUDE_PLUGIN_ROOT}/hooks/mcp-headers.js"',
         });
-        expect(userConfig.api_key.sensitive).toBe(true);
         expect(fs.existsSync(path.join(ROOT, "mcp"))).toBe(false);
     });
 
-    it("every ${user_config.X} in the manifest names a declared option", () => {
-        // A typo in a placeholder is substituted with nothing, and the MCP would send an empty key.
+    it("declares no plugin options: installing never asks for a key", () => {
+        // 0.7.3: an option, even an optional one, opens a configuration screen on install. The key
+        // comes from `/khala:login`, so the manifest declares none and references none.
         const raw = read(".claude-plugin/plugin.json");
-        const { userConfig } = JSON.parse(raw);
-        const referenced = [...raw.matchAll(/\$\{user_config\.([A-Za-z0-9_]+)\}/g)].map((match) => match[1]);
-        expect(referenced.length).toBeGreaterThan(0);
-        for (const name of referenced) expect(Object.keys(userConfig)).toContain(name);
+        expect(JSON.parse(raw)).not.toHaveProperty("userConfig");
+        expect(raw).not.toContain("${user_config.");
     });
 
     it("is MIT everywhere: the LICENSE file and every manifest agree", () => {

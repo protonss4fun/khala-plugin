@@ -4,7 +4,7 @@
  * Configuration fallback shared by the plugin's hooks and scripts.
  *
  * Claude Code does NOT load `.env` when it starts hooks. When the credential
- * comes neither from the environment nor from the plugin option, we read the candidate files
+ * does not come from the environment, we read the candidate files
  * (best-effort): the machine credential and the plugin's `.env`, plus the project's `.env` only
  * with `KHALA_PROJECT_ENV=1` in the environment. The environment always wins; a file only fills
  * in what is missing.
@@ -14,7 +14,7 @@
 
 const fs = require("node:fs");
 const path = require("node:path");
-const { applyPluginOptions, configuredValue } = require("./plugin-options");
+const { configuredValue, dropUnresolvedPlaceholders } = require("./env-values");
 const { credentialsPath } = require("./machine-credentials");
 
 // Plugin root: a `.env` there only exists in a development checkout.
@@ -107,7 +107,7 @@ function machineCredentialsFor(env) {
 }
 
 // Display preferences, not part of the credential: a file may set them even when the key comes
-// from the environment or the plugin option (the bar reads them the same way).
+// from the environment (the bar reads them the same way).
 const DISPLAY_ONLY = Object.freeze(["KHALA_LANG"]);
 
 /** Fills the display preferences the environment lacks from the first file that has them. */
@@ -133,7 +133,7 @@ function fillMissing(env, vars) {
 }
 
 /**
- * Resolves the credential: environment → plugin option → candidate `.env` files. A `${...}`
+ * Resolves the credential: environment → candidate `.env` files. A `${...}`
  * placeholder that Claude Code did not substitute counts as absent. Never throws.
  *
  * A key that comes from a file goes only to the server that issued it: the `KHALA_URL` of the
@@ -145,7 +145,7 @@ function fillMissing(env, vars) {
  * @returns {object} the same `env`
  */
 function loadEnvFallback(env, files = envFileCandidates(process.cwd(), machineCredentialsFor(env), env)) {
-    applyPluginOptions(env);
+    dropUnresolvedPlaceholders(env);
     if (configuredValue(env.KHALA_API_KEY)) return fillDisplayOnly(env, files);
     for (const file of files) {
         let vars;

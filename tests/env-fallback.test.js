@@ -7,12 +7,7 @@
 const fs = require("node:fs");
 const path = require("node:path");
 
-const {
-    isUnresolvedPlaceholder,
-    dropUnresolvedPlaceholders,
-    applyPluginOptions,
-    credentialSource,
-} = require("../hooks/plugin-options");
+const { isUnresolvedPlaceholder, dropUnresolvedPlaceholders } = require("../hooks/env-values");
 const { loadEnvFallback, envFileCandidates, projectEnvAllowed, parseEnvContent, REPO_ROOT } = require("../hooks/env-fallback");
 
 /** Makes `readFileSync` return the map's content by path; everything else becomes ENOENT. */
@@ -31,7 +26,7 @@ afterEach(() => {
 describe("isUnresolvedPlaceholder", () => {
     it("recognizes a variable the Claude Code did not substitute", () => {
         expect(isUnresolvedPlaceholder("${KHALA_URL}")).toBe(true);
-        expect(isUnresolvedPlaceholder("${user_config.api_key}")).toBe(true);
+        expect(isUnresolvedPlaceholder("${KHALA_LANG}")).toBe(true);
         expect(isUnresolvedPlaceholder(" ${KHALA_API_KEY} ")).toBe(true);
     });
 
@@ -49,8 +44,6 @@ describe("dropUnresolvedPlaceholders", () => {
         const env = {
             KHALA_URL: "${KHALA_URL}",
             KHALA_API_KEY: "${KHALA_API_KEY}",
-            CLAUDE_PLUGIN_OPTION_API_KEY: "${user_config.api_key}",
-            CLAUDE_PLUGIN_OPTION_URL: "${user_config.url}",
             OTHER: "${OTHER}",
         };
 
@@ -65,31 +58,6 @@ describe("dropUnresolvedPlaceholders", () => {
         const env = { KHALA_URL: "https://khala.example", KHALA_API_KEY: "p4f_live_x" };
         dropUnresolvedPlaceholders(env);
         expect(env).toEqual({ KHALA_URL: "https://khala.example", KHALA_API_KEY: "p4f_live_x" });
-    });
-});
-
-describe("applyPluginOptions with placeholders", () => {
-    it("lets the plugin option fill KHALA_* when the environment only has a placeholder", () => {
-        // Arrange
-        const env = { KHALA_API_KEY: "${KHALA_API_KEY}", CLAUDE_PLUGIN_OPTION_API_KEY: "kh_opt" };
-
-        // Act
-        applyPluginOptions(env);
-
-        // Assert
-        expect(env.KHALA_API_KEY).toBe("kh_opt");
-    });
-
-    it("never copies an unresolved option into KHALA_*", () => {
-        const env = { CLAUDE_PLUGIN_OPTION_API_KEY: "${user_config.api_key}", CLAUDE_PLUGIN_OPTION_URL: "${user_config.url}" };
-        applyPluginOptions(env);
-        expect(env.KHALA_API_KEY).toBeUndefined();
-        expect(env.KHALA_URL).toBeUndefined();
-    });
-
-    it("credentialSource does not report a placeholder as the environment's credential", () => {
-        expect(credentialSource({ KHALA_API_KEY: "${KHALA_API_KEY}" })).toBe("none");
-        expect(credentialSource({ CLAUDE_PLUGIN_OPTION_API_KEY: "${user_config.api_key}" })).toBe("none");
     });
 });
 

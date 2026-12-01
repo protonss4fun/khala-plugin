@@ -271,7 +271,7 @@ module.exports = {
 // Config fallback: Claude Code does NOT load .env when running hooks. The logic (file order, raw
 // `${...}` placeholder) lives in hooks/env-fallback.js. The environment wins.
 function loadEnvFallback(env) {
-    // Environment → plugin option → the project's `.env` (only with KHALA_PROJECT_ENV=1) → the
+    // Environment → the project's `.env` (only with KHALA_PROJECT_ENV=1) → the
     // machine credential → the `.env` at the plugin root, a raw `${...}` placeholder counting as
     // missing. See hooks/env-fallback.js.
     envFallback.loadEnvFallback(env);

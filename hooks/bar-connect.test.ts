@@ -96,6 +96,22 @@ describe('Connect: the login without leaving the terminal', () => {
     await after.unmount()
   })
 
+  test('a raw ${KHALA_URL} placeholder in the environment is not a server: Connect signs in on the default', async ($, on) => {
+    // Arrange
+    engine(on, 30, [], { KHALA_URL: '${KHALA_URL}' })
+    const seen = deviceFlow(on, 'approved')
+    mock.clock(on)
+    await start($)
+    const bar = await $.ui.mount(BAND)
+
+    // Act
+    await bar.press({ key: 'khala-connect' })
+    await bar.unmount()
+
+    // Assert
+    expect(seen.fetched[0]).toBe('https://console.khala.p4f.app/api/device/code')
+  })
+
   test('in pt-BR the toasts and the waiting row speak Portuguese', async ($, on) => {
     // Arrange
     engine(on, 30, [], { KHALA_LANG: 'pt-BR' })

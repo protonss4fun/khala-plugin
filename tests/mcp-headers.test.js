@@ -1,7 +1,7 @@
 "use strict";
 
 // Tests of the MCP headers helper (rule 05, AAA). The promise: after `/khala:login`, the MCP
-// tools work without copying the key into `/plugin configure`. The helper hands Claude Code the
+// tools work with nothing else to configure. The helper hands Claude Code the
 // machine credential as a bearer token, only when that credential belongs to production (the
 // only address of the MCP server), and never prints anything but a JSON object.
 
@@ -252,8 +252,8 @@ describe("mcp-headers — the plugin manifest", () => {
         expect(server.url).toBe(`${DEFAULT_URL}/mcp`);
     });
 
-    it("keeps the key from /plugin configure, which the API reads before the bearer token", () => {
+    it("sends no static header: the login's bearer token is the only credential", () => {
         // Assert
-        expect(server.headers).toEqual({ "x-api-key": "${user_config.api_key}" });
+        expect(server).not.toHaveProperty("headers");
     });
 });

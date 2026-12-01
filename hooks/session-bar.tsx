@@ -2,7 +2,7 @@ import { atom, read, update } from 'claude-code'
 import type { ElementTable, EngineInterface, ModelForkResult, Register } from 'claude-code'
 import { CLIENT_NAME, DEFAULT_EXPIRES_S, DEFAULT_INTERVAL_S, DEFAULT_URL, loginStep, maskKey, unwrap } from './connect'
 import type { Login, Waiting } from './connect'
-import { credentialPair, envFileValue, hasKey, needsLogin, projectEnvAllowed } from './bar-credentials'
+import { credentialPair, envFileValue, hasKey, needsLogin, projectEnvAllowed, usable } from './bar-credentials'
 import type { CredentialSource } from './bar-credentials'
 import {
   bottomShown,
@@ -81,8 +81,6 @@ const where = atom({ plugin: 'khala', key: 'where' } as const, null)
 const barLayout = atom({ plugin: 'khala', key: 'barLayout' } as const, null)
 const rankNow = atom({ plugin: 'khala', key: 'rank' } as const, null)
 
-type Options = Record<string, unknown> | undefined
-
 let ttl: CacheTtl = '1h'
 let lastResponseAt: number | undefined
 let handoffText: string | undefined
@@ -157,12 +155,10 @@ async function readMachineCredentials($: EngineInterface): Promise<string> {
   return typeof text === 'string' ? text : ''
 }
 
-/** Where the credential comes from, without showing it. The command hooks resolve the same in `plugin-options.js`. */
-async function credentialOf($: EngineInterface, options: Options): Promise<CredentialSource> {
-  // Same order as the hooks and `credentialPair`: the environment first, then the plugin option.
-  const fromEnv = await settled($.env.get('KHALA_API_KEY'))
-  if (typeof fromEnv === 'string' && fromEnv.trim() && !fromEnv.includes('${')) return 'env'
-  if (typeof options?.api_key === 'string' && options.api_key.trim()) return 'option'
+/** Where the credential comes from, without showing it. The command hooks resolve the same in `env-fallback.js`. */
+async function credentialOf($: EngineInterface): Promise<CredentialSource> {
+  // Same order as the hooks and `credentialPair`: the environment first.
+  if (usable(await settled($.env.get('KHALA_API_KEY')))) return 'env'
   // The hooks' order (env-fallback.js): the PROJECT .env (only with KHALA_PROJECT_ENV=1), the
   // MACHINE credential (where /khala:login and Connect write), then the plugin's .env.
   const root = await settled($.session.root())
@@ -173,33 +169,28 @@ async function credentialOf($: EngineInterface, options: Options): Promise<Crede
 }
 
 /** The key and its URL, by the hooks' rule (`credentialPair`), from every place a key can be. */
-async function keyPairOf($: EngineInterface, options: Options): Promise<{ key: string; url: string } | null> {
+async function keyPairOf($: EngineInterface): Promise<{ key: string; url: string } | null> {
   return credentialPair({
     envKey: (await settled($.env.get('KHALA_API_KEY'))) ?? null,
     envUrl: (await settled($.env.get('KHALA_URL'))) ?? null,
-    optionKey: typeof options?.api_key === 'string' ? options.api_key : null,
-    optionUrl: typeof options?.url === 'string' ? options.url : null,
     files: [await projectEnvText($, projectDir), await readMachineCredentials($), await $.fs.read(`${$.plugin.root}/.env`).catch(() => '')],
   })
 }
 
-/** The Khala URL for Connect: environment → plugin option → default (production). */
-async function khalaUrl($: EngineInterface, options: Options): Promise<string> {
-  const fromEnv = await settled($.env.get('KHALA_URL'))
-  if (fromEnv) return String(fromEnv)
-  if (typeof options?.url === 'string' && options.url.trim()) return options.url.trim()
-  return DEFAULT_URL
+/** The Khala URL for Connect: environment → default (production). */
+async function khalaUrl($: EngineInterface): Promise<string> {
+  return usable(await settled($.env.get('KHALA_URL'))) ?? DEFAULT_URL
 }
 
 /**
  * The URL the connection dot checks: the same host the hooks send the key to
- * (`credentialPair`). With no key at all, the Connect URL (environment → option → default), the
+ * (`credentialPair`). With no key at all, the Connect URL (environment → default), the
  * same as `/khala:login`: a `KHALA_URL` in the environment, including one from a trusted
  * project `.claude/settings.json`, picks where the login happens, and that is the server shown.
  */
-async function healthUrl($: EngineInterface, options: Options): Promise<string> {
-  const pair = await keyPairOf($, options)
-  return pair ? pair.url : khalaUrl($, options)
+async function healthUrl($: EngineInterface): Promise<string> {
+  const pair = await keyPairOf($)
+  return pair ? pair.url : khalaUrl($)
 }
 
 /** A GET with the bar's cap: the engine's fetch has no timeout, so a stalled call reads as null. */
@@ -260,14 +251,14 @@ async function refreshSessionBar($: EngineInterface) {
 }
 
 /** The connection dot: does Khala answer `/health/ready`? One check at a time. */
-async function checkHealth($: EngineInterface, options: Options) {
+async function checkHealth($: EngineInterface) {
   if (healthBusy) return
   // Without a credential the bar is the Connect button; there is nothing to check yet.
   const cred = await read($, credential)
   if (cred === null || needsLogin(cred)) return
   healthBusy = true
   try {
-    const url = (await healthUrl($, options)).replace(/\/+$/, '')
+    const url = (await healthUrl($)).replace(/\/+$/, '')
     // Without the cap, a hung call would leave `healthBusy` stuck and the dot frozen forever.
     // Past the cap it counts as down.
     const res = await capped($, `${url}/health/ready`, { accept: 'application/json' })
@@ -278,7 +269,7 @@ async function checkHealth($: EngineInterface, options: Options) {
     }
     // With Khala answering (even DEGRADED), reread the style chosen on the portal: a change
     // arrives within a minute.
-    if (res?.ok) await refreshBarStyle($, options)
+    if (res?.ok) await refreshBarStyle($)
   } finally {
     healthBusy = false
   }
@@ -289,8 +280,8 @@ async function checkHealth($: EngineInterface, options: Options) {
  * (`credentialPair`). A failure, an odd response or an unknown style: what was there stays.
  * The key goes only in the header, never to the log or the store.
  */
-async function refreshBarStyle($: EngineInterface, options: Options) {
-  const pair = await keyPairOf($, options)
+async function refreshBarStyle($: EngineInterface) {
+  const pair = await keyPairOf($)
   if (!pair) return
   const res = await capped($, `${pair.url.replace(/\/+$/, '')}/me`, { 'x-api-key': pair.key, accept: 'application/json' })
   // A failed answer reads as no body: both readers turn it into null.
@@ -556,7 +547,7 @@ async function settleLogin($: EngineInterface, waiting: Waiting, body: Record<st
   }
 }
 
-function startTimers($: EngineInterface, options: Options) {
+function startTimers($: EngineInterface) {
   if (timersOn) return
   timersOn = true
   // A timer created inside a request dies with it; that is why it is born here.
@@ -569,7 +560,7 @@ function startTimers($: EngineInterface, options: Options) {
     $.ui.invalidate('ui.render')
   })
   $.clock.every(HEALTH_MS, () => {
-    void checkHealth($, options).catch(() => undefined)
+    void checkHealth($).catch(() => undefined)
   })
   void refreshSessionBar($).catch(() => undefined)
   void refreshWhere($).catch(() => undefined)
@@ -636,7 +627,7 @@ async function pushStatus($: EngineInterface, locale?: Locale) {
 }
 
 /** The `/khala debug` answer. */
-async function debugAnswer($: EngineInterface, options: Options, locale: Locale): Promise<string> {
+async function debugAnswer($: EngineInterface, locale: Locale): Promise<string> {
   const manifest = await $.fs.read(`${$.plugin.root}/.claude-plugin/plugin.json`).catch(() => '')
   let version = '?'
   try {
@@ -646,11 +637,11 @@ async function debugAnswer($: EngineInterface, options: Options, locale: Locale)
   }
   const cache = cacheLabel(await read($, cacheExpires), await $.clock.now(), locale)
   const percent = await read($, contextPercent)
-  return debugLine({ version, credential: await credentialOf($, options), percent, cache, ttl, handoff: lastHandoff }, locale)
+  return debugLine({ version, credential: await credentialOf($), percent, cache, ttl, handoff: lastHandoff }, locale)
 }
 
 /** The bar without a credential (or mid-login): the way in, before anything else. */
-function loginRow($: EngineInterface, ui: ElementTable, loginState: Login, options: Options, locale: Locale) {
+function loginRow($: EngineInterface, ui: ElementTable, loginState: Login, locale: Locale) {
   const { Box, Text, Button } = ui
   const t = barText(locale)
   const waiting = loginState?.stage === 'waiting' ? loginState : null
@@ -658,7 +649,7 @@ function loginRow($: EngineInterface, ui: ElementTable, loginState: Login, optio
     await update($, login, () => null)
     $.ui.invalidate('ui.render')
   }
-  const connect = async () => startLogin($, await khalaUrl($, options))
+  const connect = async () => startLogin($, await khalaUrl($))
   return (
     <Box key="khala-bar" flexDirection="row" gap={1}>
       {waiting ? (
@@ -678,19 +669,17 @@ function loginRow($: EngineInterface, ui: ElementTable, loginState: Login, optio
   )
 }
 
-export const register: Register = (on, options) => {
-  const opts = options as Options
-
+export const register: Register = on => {
   on('session.start', async ($, e, next) => {
     const t = barText(await localeNow($).catch(() => DEFAULT_LOCALE))
     void $.command.register({ name: 'khala', description: t('commandDescription') }).catch(() => undefined)
     projectDir = String((await settled($.session.root())) || '.')
-    startTimers($, opts)
+    startTimers($)
     await restoreCache($).catch(() => undefined)
     await restoreBarStyle($).catch(() => undefined)
-    const source = await credentialOf($, opts).catch(() => null)
+    const source = await credentialOf($).catch(() => null)
     await update($, credential, () => source)
-    void checkHealth($, opts).catch(() => undefined)
+    void checkHealth($).catch(() => undefined)
     return next(e)
   })
 
@@ -701,7 +690,7 @@ export const register: Register = (on, options) => {
     const t = barText(locale)
     if (e.args.trim().toLowerCase() !== 'debug') return { text: t('commandUsage') }
     try {
-      return { text: await debugAnswer($, opts, locale) }
+      return { text: await debugAnswer($, locale) }
     } catch (error) {
       // A diagnostic that breaks must not hang the command: it says what happened and moves on.
       return { text: t('debugFailed', { error: errorText(error) }) }
@@ -720,7 +709,7 @@ export const register: Register = (on, options) => {
 
   on('ui.render', { component: 'AbovePrompt' }, async ($, e, next) => {
     if (e.props.hasSurvey) return next(e)
-    startTimers($, opts)
+    startTimers($)
     const ui = $.ui.resolve(e)
     const { Box, Text, Button } = ui
     const columns = Number(e.props.bodyColumns) || 100
@@ -731,7 +720,7 @@ export const register: Register = (on, options) => {
     const loginState = (await read($, login)) as Login
     if (needsLogin(await read($, credential)) || loginState) {
       pinStatus($, undefined)
-      return loginRow($, ui, loginState, opts, locale)
+      return loginRow($, ui, loginState, locale)
     }
     const { styled, cold, lit } = await barNow($, Math.max(20, columns - BUTTONS_COLUMNS), locale)
     await pushStatus($, locale).catch(() => undefined)
