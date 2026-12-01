@@ -147,8 +147,8 @@ Uma chave revogada é recusada já na próxima requisição. Na máquina que a u
   a conexão. O `/khala debug` diz de onde a chave veio.
 
 Para voltar a usar o plugin, rode `/khala:login`: ele cria uma chave nova. Para tirar o login da
-máquina, apague o `~/.khala/credentials`: toda sessão aberta volta a mostrar **conectar** em até
-30 segundos. Apagar o arquivo não revoga a chave no servidor; revogue também no console.
+máquina, apague o `~/.khala/credentials`: quando a chave vinha só desse arquivo, toda sessão aberta
+volta a mostrar **conectar** em até 30 segundos. Apagar o arquivo não revoga a chave no servidor; revogue também no console.
 
 ## Ferramentas MCP
 

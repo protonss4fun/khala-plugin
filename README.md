@@ -147,7 +147,8 @@ A revoked key is refused on its next request. On the machine that held it:
   connection. `/khala debug` tells you where the key came from.
 
 To use the plugin again, run `/khala:login`: it creates a new key. To sign the machine out, delete
-`~/.khala/credentials`: every open session shows **connect** again within 30 seconds. Deleting the
+`~/.khala/credentials`: when the key came only from that file, every open session shows **connect**
+again within 30 seconds. Deleting the
 file does not revoke the key on the server; revoke it in the console too.
 
 ## MCP tools
