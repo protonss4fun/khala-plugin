@@ -260,6 +260,13 @@ sequenceDiagram
   to `POST /observations/infer`, and the server distills it.
 - **Queue.** An upload that does not reach the API waits in `~/.khala/projects/<project>/queue.json`
   (up to 200 entries, never the key or the URL) and goes first at the next distillation.
+- **Audit trail.** Every step above writes one line to `~/.khala/audit.log` (`audit-log.js`): the
+  dispatch, the start, the local `claude -p` (`ok`, `none`, or `failed` with the reason: binary not
+  found, timeout, or the exit code with a fixed label such as `usage limit reached` or the error
+  class; the CLI's own text is never copied), each upload with its HTTP status or
+  `queued`, each queued upload resent (`drain`, tagged with the session that queued it), and the server fallback with its status and how many observations it stored. Only fixed
+  fields and short values; a URL or a key in an error message is redacted. `/khala:audit` prints it;
+  `KHALA_AUDIT=0` turns it off.
 - **Recursion guard.** The child session carries `KHALA_DISTILLING=1`, and every Khala hook stays
   quiet inside it.
 

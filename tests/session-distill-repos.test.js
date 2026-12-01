@@ -139,6 +139,8 @@ describe("run — distills once, ingests per repository", () => {
                 { type: "decision", title: "D", filesRead: ["apps/a.js"], filesModified: ["apps/a.js"] },
                 { type: "change", title: "E" },
             ],
+            // Callback for the audit trail (HTTP status): not part of what goes over the wire.
+            onResult: expect.any(Function),
         });
     });
 

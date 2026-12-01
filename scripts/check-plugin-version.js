@@ -29,6 +29,7 @@ const PLUGIN_PATHS = Object.freeze([
     "types/",
     "scripts/device-login.js",
     "scripts/khala-share.js",
+    "scripts/khala-audit.js",
     // The installed plugin has no node_modules: package.json only carries dev tooling (jest).
 ]);
 

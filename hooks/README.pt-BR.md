@@ -259,6 +259,13 @@ sequenceDiagram
   `POST /observations/infer`, e o servidor a destila.
 - **Fila.** Um envio que não chega à API espera em `~/.khala/projects/<projeto>/queue.json` (até 200
   entradas, nunca a chave nem a URL) e sai primeiro na próxima destilação.
+- **Trilha de auditoria.** Cada passo acima grava uma linha em `~/.khala/audit.log` (`audit-log.js`):
+  o disparo, o início, o `claude -p` local (`ok`, `none`, ou `failed` com o motivo: binário não
+  encontrado, timeout, ou o código de saída com um rótulo fixo como `usage limit reached` ou a
+  classe do erro; o texto do próprio CLI nunca é copiado), cada envio com o status
+  HTTP ou `queued`, cada envio da fila reenviado (`drain`, marcado com a sessão que o enfileirou), e o fallback no servidor com o status e quantas observações ele gravou. Só campos
+  fixos e valores curtos; URL ou chave numa mensagem de erro sai trocada por `<redacted>`. O
+  `/khala:audit` mostra; `KHALA_AUDIT=0` desliga.
 - **Trava de recursão.** A sessão-filha carrega `KHALA_DISTILLING=1`, e todo hook do Khala fica
   quieto dentro dela.
 

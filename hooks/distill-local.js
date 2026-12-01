@@ -173,44 +173,140 @@ function parseObservations(text) {
     return parseDistillation(text).observations;
 }
 
+// How much of a captured stream is read for a failure reason: the trail keeps one short line.
+const FIRST_LINE_MAX = 1024;
+
+// How many leading stderr lines are checked: a runtime warning can come before the CLI's own
+// error. Stdout is the model's channel: only its first line is checked, or a summary would match.
+const STDERR_LINES = 3;
+// eslint-disable-next-line no-control-regex
+const ANSI = /\u001b(?:\[[0-9;?]*[A-Za-z]|\][^\u0007\u001b]*(?:\u0007|\u001b\\))/g;
+
+/** The first non-empty lines of a captured stream (at most FIRST_LINE_MAX characters in all), terminal codes removed. */
+function leadingLines(stream, count) {
+    const raw = (Buffer.isBuffer(stream) ? stream.toString("utf8") : String(stream || "")).trimStart().slice(0, FIRST_LINE_MAX);
+    return raw.replace(ANSI, "").split("\n").map((line) => line.trim()).filter(Boolean).slice(0, count);
+}
+
+// Known CLI failures, as fixed labels. Only these labels (or an error class, below) ever reach the
+// audit trail: neither stream is copied, because stdout is the channel of the model's answer and
+// any free text can carry a host, a path or a secret. The shapes are the CLI's own sentences,
+// anchored at the start of the line and followed by the end of it or a separator, so a summary
+// that merely starts with similar words does not count (a mislabel stays possible; a leak does not).
+const LINE_END = "(?=\\s*(?:$|[·∙|.,;:(]))";
+const PREFIX = "^(?:error:\\s*)?(?:claude(?: ai)? )?";
+const CLI_FAILURES = [
+    [new RegExp(`${PREFIX}(?:(?:you['’]?ve |you have )?hit your (?:\\w+ )?limit|(?:opus |sonnet |haiku |fable )?(?:usage|rate|weekly|daily|session|\\d+-hour) limit (?:reached|exceeded))${LINE_END}`, "i"), "usage limit reached"],
+    [new RegExp(`${PREFIX}credit balance is too low${LINE_END}`, "i"), "credit balance too low"],
+    [new RegExp(`${PREFIX}(?:not logged in|please run /login|invalid api key|oauth token has expired)${LINE_END}`, "i"), "not logged in"],
+    [new RegExp(`${PREFIX}(?:api error: (?:repeated )?5\\d\\d\\b.*overloaded|api error: 5\\d\\d${LINE_END}|overloaded(?:_error)?\\s*$)`, "i"), "service unavailable"],
+];
+// Otherwise only the class of the error is kept, from closed lists: a system code (`ENOENT`) or a
+// known error name (`TypeError`, `APIConnectionError`). Nothing else from stderr is copied.
+const SYSTEM_CODES = "E(?:NOENT|ACCES|PERM|EXIST|NOTDIR|ISDIR|NOSPC|ROFS|MFILE|NOMEM|PIPE|NOTFOUND|CONNREFUSED|CONNRESET|TIMEDOUT|AI_AGAIN|HOSTUNREACH|NETUNREACH)";
+const ERROR_NAMES =
+    "(?:Type|Range|Syntax|Reference|Abort|Timeout|Fetch|System|API|APIConnection|APIConnectionTimeout|APIUserAbort|Authentication|PermissionDenied|RateLimit|InternalServer|BadRequest|NotFound)?Error";
+const ERROR_CODE = new RegExp(`^(?:uncaught\\s+)?(?:[a-z]*error:\\s*)?(${SYSTEM_CODES})\\b`, "i");
+const ERROR_CLASS = new RegExp(`^(?:uncaught\\s+)?(?:DOMException \\[)?(${ERROR_NAMES})\\b`);
+
+/** A fixed label for a known CLI failure in the first `count` lines of a stream, or "". An answer (JSON, code) never counts. */
+function knownFailure(stream, count) {
+    const lines = leadingLines(stream, count);
+    if (lines.length && /^[{[`]/.test(lines[0])) return "";
+    const known = CLI_FAILURES.find(([shape]) => lines.some((line) => shape.test(line)));
+    return known ? known[1] : "";
+}
+
+/** The error class the CLI printed on stderr (`ENOENT`, `TypeError`), "unrecognized error" for any other text, or "". */
+function stderrClass(stderr) {
+    const [line] = leadingLines(stderr, 1);
+    if (!line) return "";
+    const code = ERROR_CODE.exec(line);
+    if (code) return code[1].toUpperCase();
+    const named = ERROR_CLASS.exec(line);
+    return named ? named[1] : "unrecognized error";
+}
+
+/** Was the CLI killed by the time cap? */
+function isTimeout(error) {
+    return error.code === "ETIMEDOUT" || (error.signal === "SIGTERM" && error.status === null);
+}
+
+/** `exit N`, with a fixed label for a known CLI failure, else the class of the stderr error. */
+function exitReason(error) {
+    const said = knownFailure(error.stderr, STDERR_LINES) || knownFailure(error.stdout, 1) || stderrClass(error.stderr);
+    return said ? `exit ${error.status}: ${said}` : `exit ${error.status}`;
+}
+
+/**
+ * Why the CLI call failed, in one line for the audit trail: a timeout, or the exit code with what
+ * the CLI said (a weekly limit, a missing login…). Never the prompt, the transcript or an answer.
+ * @param {Error & { code?: string, signal?: string, status?: number, stderr?: unknown, stdout?: unknown }} error
+ * @param {number} timeoutMs
+ * @returns {string}
+ */
+function failureReason(error, timeoutMs) {
+    if (!error) return "unknown";
+    if (isTimeout(error)) return `timeout after ${timeoutMs}ms`;
+    if (error.code === "ENOBUFS") return "output over the size cap";
+    if (typeof error.status === "number") return exitReason(error);
+    if (error.code) return error.code;
+    return error.signal ? `killed by ${error.signal}` : "unknown";
+}
+
 /**
  * Runs `claude` headless to distill the transcript, UNDER the developer's subscription. Any
  * failure (missing binary, timeout, unreadable output) returns `null`: the caller then falls back
  * to the server side. `[]` means the distillation ran and found nothing durable; in that case the
- * transcript never leaves the machine.
+ * transcript never leaves the machine. `report` gets one entry saying how it went (the audit
+ * trail): `{ outcome: "ok" | "none" | "failed", count?, reason?, ms }`.
  * @param {object} params
  * @param {string} params.transcript
  * @param {object} params.env
  * @param {Function} [params.exec] - injected by tests (default: execFileSync)
  * @param {string} [params.filesBlock] - prompt block listing the touched files
  * @param {string} [params.errorsBlock] - prompt block listing the session's tool errors
+ * @param {Function} [params.report] - receives how the call went (default: ignored)
+ * @param {Function} [params.now] - clock in ms (tests)
  * @returns {(Array<object>|null)} raw observations (the backend validates the schema again), or null on failure
  */
-function distillLocally({ transcript, env, exec, filesBlock = "", errorsBlock = "" }) {
+function distillLocally({ transcript, env, exec, filesBlock = "", errorsBlock = "", report = () => undefined, now = Date.now }) {
     const runner = exec || execFileSync;
     const binary = resolveClaudeBinary(env);
-    if (!binary) return null;
+    if (!binary) {
+        report({ outcome: "failed", reason: "claude binary not found" });
+        return null;
+    }
 
+    const procEnv = env || process.env;
+    const timeoutMs = distillTimeoutMs(procEnv);
+    const started = now();
     try {
         // The transcript is untrusted text: the child gets no tools and no MCP server, so an
         // instruction hidden in it cannot read files or call anything. The prompt goes through
-        // stdin, not argv, so it never shows up in `ps`.
-        const procEnv = env || process.env;
+        // stdin, not argv, so it never shows up in `ps`. Stderr is captured (not shown) so a
+        // failure can say why in the audit trail; `maxBuffer` caps it too, and a child that prints
+        // over 1 MB of errors fails like a runaway answer does (server fallback).
         const stdout = runner(binary, distillArgs(procEnv), {
             env: buildChildEnv(env),
             input: `${PROMPT}${filesBlock}${errorsBlock}\n\n<transcript>\n${transcript}\n</transcript>`,
-            timeout: distillTimeoutMs(procEnv),
+            timeout: timeoutMs,
             maxBuffer: MAX_OUTPUT_BYTES,
             encoding: "utf8",
-            stdio: ["pipe", "pipe", "ignore"],
+            stdio: ["pipe", "pipe", "pipe"],
         });
         // The request travels on every observation of the session: that is how the summary groups by session.
         const parsed = readDistillation(stdout);
-        if (!parsed) return null;
+        if (!parsed) {
+            report({ outcome: "failed", reason: "unreadable output", ms: now() - started });
+            return null;
+        }
         const { request, observations } = parsed;
+        report({ outcome: observations.length ? "ok" : "none", count: observations.length, ms: now() - started });
         return request ? observations.map((obs) => ({ ...obs, request })) : observations;
-    } catch {
+    } catch (error) {
         // CLI missing, no subscription, rate limit, timeout… → server-side fallback.
+        report({ outcome: "failed", reason: failureReason(error, timeoutMs), ms: now() - started });
         return null;
     }
 }
@@ -224,5 +320,6 @@ module.exports = {
     buildChildEnv,
     parseObservations,
     parseDistillation,
+    failureReason,
     distillLocally,
 };

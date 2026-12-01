@@ -358,6 +358,31 @@ describe("parseEnvContent", () => {
         expect(vars).toEqual({ KHALA_READ_GATE_SUBAGENTS: "1", KHALA_CONTEXT_MIN_SCORE: "0.95", KHALA_LANG: "pt-BR" });
     });
 
+    it("turns the audit trail off from a file even when the key comes from the environment", () => {
+        // Arrange
+        const file = path.join(require("node:os").tmpdir(), `khala-audit-switch-${process.pid}.env`);
+        fs.writeFileSync(file, "KHALA_AUDIT=0\n");
+        const env = { KHALA_API_KEY: "p4f_live_env" };
+
+        // Act
+        try {
+            loadEnvFallback(env, [file]);
+        } finally {
+            fs.rmSync(file, { force: true });
+        }
+
+        // Assert
+        expect(env.KHALA_AUDIT).toBe("0");
+    });
+
+    it("takes the audit switch from a file, but never the audit file's path", () => {
+        // Act
+        const vars = parseEnvContent("KHALA_AUDIT=0\nKHALA_AUDIT_FILE=/etc/passwd\n");
+
+        // Assert
+        expect(vars).toEqual({ KHALA_AUDIT: "0" });
+    });
+
     it("drops KHALA_PROJECT_STRICT, which nothing reads since the MCP moved to the API", () => {
         // Act
         const vars = parseEnvContent("KHALA_PROJECT_STRICT=1\nKHALA_PROJECT=acme\n");

@@ -31,6 +31,7 @@ describe("check-plugin-version — what counts as the plugin", () => {
             "types/index.d.ts",
             "scripts/device-login.js",
             "scripts/khala-share.js",
+            "scripts/khala-audit.js",
         ];
 
         // Act / Assert

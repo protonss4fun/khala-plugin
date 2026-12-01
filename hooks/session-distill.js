@@ -33,6 +33,7 @@ const { privateTmpDir, ensurePrivateTmpDir } = require("./private-tmp");
 const distillLocal = require("./distill-local");
 const distillTranscript = require("./distill-transcript");
 const distillErrors = require("./distill-errors");
+const audit = require("./audit-log");
 
 const { distillLocally } = distillLocal;
 const { readTail, readTranscriptFrom, distilledOffset, recordDistilled, subagentTranscripts } = distillTranscript;
@@ -47,6 +48,16 @@ const DISTILL_EVENT_PREFIX = "khala-distill-";
 //   REJECTED → any other 4xx: the server said the PAYLOAD is no good, and resending does not change that.
 const INGEST = Object.freeze({ ACCEPTED: "accepted", RETRY: "retry", REJECTED: "rejected" });
 const RETRYABLE_STATUS = new Set([401, 403, 408, 429]);
+
+/**
+ * The audit trail of one run (see `audit-log.js`): each call writes one line with the hook, the
+ * session and the step. Tests inject `deps.audit` to see the lines without touching a file.
+ * @returns {(step: string, fields?: object) => void}
+ */
+function trailOf(env, deps, sessionId) {
+    const record = deps.audit || ((entry) => audit.record(entry, env));
+    return (step, fields = {}) => record({ hook: "distill", step, session: sessionId, ...fields });
+}
 
 /** Outcome of an HTTP response (see INGEST). */
 function outcomeOfStatus(status) {
@@ -69,7 +80,7 @@ function outcomeOf(result) {
  * Sends the finished observations to `POST /observations/ingest`. Never throws.
  * @returns {Promise<string>} one of the INGEST values
  */
-async function postIngest({ url, apiKey, projectId, observations, sessionId }) {
+async function postIngest({ url, apiKey, projectId, observations, sessionId, onResult = () => undefined }) {
     try {
         const response = await fetch(`${url.replace(/\/+$/, "")}/observations/ingest`, {
             method: "POST",
@@ -80,9 +91,11 @@ async function postIngest({ url, apiKey, projectId, observations, sessionId }) {
             body: JSON.stringify({ projectId, observations, sessionId }),
             signal: AbortSignal.timeout(15000),
         });
+        onResult({ status: response.status });
         return outcomeOfStatus(response.status);
-    } catch {
+    } catch (error) {
         // Network down, DNS, timeout: the API (or the OpenSearch behind it) comes back, so keep it for later.
+        onResult({ reason: audit.errorLabel(error) });
         return INGEST.RETRY;
     }
 }
@@ -92,12 +105,21 @@ async function postIngest({ url, apiKey, projectId, observations, sessionId }) {
  * stopping at the first one that still does not go in. A REJECTED item (payload 4xx) leaves the
  * queue: resending it will never work, and keeping it would block everything behind it forever.
  */
-async function drainPending({ store, projectIds: ids, auth, send }) {
+async function drainPending({ store, projectIds: ids, auth, send, trail = () => undefined }) {
     // Only resends what THIS account queued (fingerprint of url + key, never the key).
     const owner = localStore.ownerOf(auth);
+    const resend = async (payload) => {
+        let result = {};
+        const outcome = outcomeOf(await send({ ...auth, ...payload, onResult: (seen) => (result = seen) }));
+        // A REJECTED item leaves the queue for good: this line is the only trace of it.
+        // Tagged with the session that QUEUED it: that is the session someone investigates.
+        const how = { outcome: outcome === INGEST.RETRY ? "still queued" : outcome, project: payload.projectId, count: (payload.observations || []).length };
+        trail("drain", { ...how, ...result, session: payload.sessionId });
+        return outcome !== INGEST.RETRY;
+    };
     for (const id of [...new Set(ids)]) {
         try {
-            await store.drainQueue(id, async (payload) => outcomeOf(await send({ ...auth, ...payload })) !== INGEST.RETRY, { owner });
+            await store.drainQueue(id, resend, { owner });
         } catch {
             // unreadable queue: carry on, this session's distillation matters more
         }
@@ -210,13 +232,15 @@ function assignToRepos(distilled, groups) {
  * The queue keeps only the payload: the API key and the URL stay out of it.
  * @returns {Promise<number>} how many batches went in or were kept
  */
-async function ingestBatches({ batches, auth, send, store, sessionId }) {
+async function ingestBatches({ batches, auth, send, store, sessionId, trail = () => undefined }) {
     let kept = 0;
     for (const batch of batches) {
         const payload = { ...batch, sessionId };
-        const outcome = outcomeOf(await send({ ...auth, ...payload }));
-        if (outcome === INGEST.ACCEPTED) kept += 1;
-        else if (outcome === INGEST.RETRY && store.enqueueIngest(batch.projectId, payload, { owner: localStore.ownerOf(auth) })) kept += 1;
+        let result = {};
+        const outcome = outcomeOf(await send({ ...auth, ...payload, onResult: (seen) => (result = seen) }));
+        const queued = outcome === INGEST.RETRY && store.enqueueIngest(batch.projectId, payload, { owner: localStore.ownerOf(auth) });
+        if (outcome === INGEST.ACCEPTED || queued) kept += 1;
+        trail("ingest", { outcome: queued ? "queued" : outcome, project: batch.projectId, count: batch.observations.length, ...result });
     }
     return kept;
 }
@@ -307,10 +331,13 @@ function sessionWorthDistilling(groups, jsonl) {
  * path that cannot deliver ends in `handOff` (the server fallback).
  * @returns {Promise<void>}
  */
-async function distillSession({ env, deps, event, jsonl, transcript, auth, readFile, handOff }) {
+async function distillSession({ env, deps, event, jsonl, transcript, auth, readFile, handOff, trail }) {
     const cwd = files.projectRoot(event, env);
     const projectId = capture.resolveProjectId(cwd, env);
-    if (!projectId || !auth) return handOff();
+    if (!projectId || !auth) {
+        trail("skip", { outcome: "handoff", reason: projectId ? "no credential" : "no project" });
+        return handOff();
+    }
 
     // The files the session touched, PER REPOSITORY: the model attributes each observation to
     // some of them, and `attachFiles` drops any path outside the list (it is the read gate's key).
@@ -319,7 +346,7 @@ async function distillSession({ env, deps, event, jsonl, transcript, auth, readF
     const send = deps.postIngest || postIngest;
     const store = deps.store || localStore;
     // What the API did not take last time goes FIRST: the queue keeps the order of the sessions.
-    await drainPending({ store, projectIds: groups.map((group) => group.projectId), auth, send });
+    await drainPending({ store, projectIds: groups.map((group) => group.projectId), auth, send, trail });
     // A session that read or edited no file (a question answered by grep) does not become memory:
     // measured on 16/10, each one produced 1–2 nearly identical observations, and an ambiguous
     // answer ("40") became a "fact" that fed the following answers.
@@ -330,24 +357,31 @@ async function distillSession({ env, deps, event, jsonl, transcript, auth, readF
     // A repeated error counts too: it is what the error recall needs to find later.
     const errors = sessionErrors(event.session_id, deps, jsonl);
     const mainGroups = repoGroups({ jsonl, cwd, projectId, env, deps });
-    if (!sessionWorthDistilling(mainGroups, jsonl) && !errorAloneWorthDistilling(errors)) return undefined;
-    return distillAndIngest({ env, deps, event, transcript, auth, groups, errors, send, store, handOff });
+    if (!sessionWorthDistilling(mainGroups, jsonl) && !errorAloneWorthDistilling(errors)) {
+        trail("skip", { outcome: "not worth", project: projectId, reason: "no file touched, nothing recorded" });
+        return undefined;
+    }
+    return distillAndIngest({ env, deps, event, transcript, auth, groups, errors, send, store, handOff, trail });
 }
 
 /** The single `claude -p` of the session, then one ingest per project. */
-async function distillAndIngest({ env, deps, event, transcript, auth, groups, errors, send, store, handOff }) {
+async function distillAndIngest({ env, deps, event, transcript, auth, groups, errors, send, store, handOff, trail }) {
     // ONE distillation for the whole session, not one per repository: each `claude -p` costs.
     const filesBlock = files.filesPromptBlock(promptTouched(groups));
     const errorsBlock = errorsPromptBlock(errors);
-    const distilled = (deps.distill || distillLocally)({ transcript, env, exec: deps.exec, filesBlock, errorsBlock });
+    const report = (how) => trail("local", { project: groups[0].projectId, ...how });
+    const distilled = (deps.distill || distillLocally)({ transcript, env, exec: deps.exec, filesBlock, errorsBlock, report });
     // The distillation failed (no CLI, no subscription, timeout) → old path (the server's LLM).
     if (!Array.isArray(distilled)) return handOff();
     // It ran and found nothing durable: the transcript does not leave the machine.
     if (distilled.length === 0) return undefined;
     const batches = assignToRepos(keepKnownConcepts(distilled, errors), groups);
-    if (batches.length === 0) return handOff();
+    if (batches.length === 0) {
+        trail("assign", { outcome: "handoff", reason: "no observation kept" });
+        return handOff();
+    }
 
-    const kept = await ingestBatches({ batches, auth, send, store, sessionId: event.session_id });
+    const kept = await ingestBatches({ batches, auth, send, store, sessionId: event.session_id, trail });
     // Fallback only when NOTHING went in or was kept: if one repo accepted (or was queued),
     // resending the raw transcript to the cwd's project would duplicate what was already stored.
     if (kept === 0) return handOff();
@@ -368,47 +402,67 @@ function readNewPart(event, deps, readFile) {
 }
 
 /**
- * The hook's flow: reads the event, extracts the transcript, distills LOCALLY and sends the
- * result. Without a usable distillation, hands off to `session-capture` (raw transcript → the
- * server's LLM), keeping the behaviour for whoever has no subscription.
- * @param {object} [env=process.env]
- * @param {object} [deps] - `input`, `readFile`, `exec`, `postIngest`, `fallback`, `store` (tests)
- * @returns {Promise<void>}
+ * The work on one event. `progress` is this run's record, shared with `run`: `sessionId`,
+ * `processed` (the transcript offset reached, cleared when the part must be retried) and `trail`
+ * (the audit trail, tagged with the session once it is known). `run` reads it after a throw too.
+ * @returns {Promise<unknown>}
  */
-async function run(env = process.env, deps = {}) {
-    if (capture.isInsideDistill(env)) return undefined;
+async function distillEvent(env, deps, progress) {
     const auth = capture.resolveAuth(env);
     // Transcripts are read up to their last MAX_TRANSCRIPT_BYTES (also on the fallback path).
     const readFile = deps.readFile || ((p) => readTail(p));
     const fallback = deps.fallback || capture.run;
+    const raw = await readInput(deps);
+    const event = raw ? JSON.parse(raw) : null;
+    if (!event || !event.transcript_path) {
+        progress.trail("start", { outcome: "handoff", reason: "no transcript path" });
+        return fallback(env, { input: raw, readFile });
+    }
+    progress.sessionId = event.session_id;
+    progress.trail = trailOf(env, deps, event.session_id);
+    const { trail } = progress;
 
-    let processed;
-    let sessionId;
+    const { text: jsonl, size } = readNewPart(event, deps, readFile);
+    const transcript = capture.extractTranscript(jsonl);
+    if (!transcript) {
+        trail("start", { outcome: "nothing new" });
+        return undefined;
+    }
+    trail("start", { outcome: "read" });
+    // From here on every path ends the work for this part of the transcript (sent, queued,
+    // handed to the server fallback or found not worth keeping). Only a throw leaves it to retry.
+    progress.processed = size;
+    // The server fallback reads the transcript itself: hand it the same new part, not the file.
+    const readNew = (file) => (file === event.transcript_path ? jsonl : readFile(file));
+    // The fallback swallows its own failures: the part counts as done only when it delivered,
+    // or the next run (SessionEnd after PreCompact) would skip a part the server never got.
+    const handOff = async () => {
+        trail("handoff", { outcome: "server inference" });
+        if ((await fallback(env, { input: raw, readFile: readNew })) !== true) progress.processed = undefined;
+    };
+    return distillSession({ env, deps, event, jsonl, transcript, auth, readFile, handOff, trail });
+}
+
+/**
+ * The hook's flow: reads the event, extracts the transcript, distills LOCALLY and sends the
+ * result. Without a usable distillation, hands off to `session-capture` (raw transcript → the
+ * server's LLM), keeping the behaviour for whoever has no subscription.
+ * @param {object} [env=process.env]
+ * @param {object} [deps] - `input`, `readFile`, `exec`, `postIngest`, `fallback`, `store`, `audit` (tests)
+ * @returns {Promise<void>}
+ */
+async function run(env = process.env, deps = {}) {
+    if (capture.isInsideDistill(env)) return undefined;
+    const progress = { sessionId: undefined, processed: undefined, trail: trailOf(env, deps) };
     try {
-        const raw = await readInput(deps);
-        const event = raw ? JSON.parse(raw) : null;
-        if (!event || !event.transcript_path) return fallback(env, { input: raw, readFile });
-        sessionId = event.session_id;
-
-        const { text: jsonl, size } = readNewPart(event, deps, readFile);
-        const transcript = capture.extractTranscript(jsonl);
-        if (!transcript) return;
-        // From here on every path ends the work for this part of the transcript (sent, queued,
-        // handed to the server fallback or found not worth keeping). Only a throw leaves it to retry.
-        processed = size;
-        // The server fallback reads the transcript itself: hand it the same new part, not the file.
-        const readNew = (file) => (file === event.transcript_path ? jsonl : readFile(file));
-        // The fallback swallows its own failures: the part counts as done only when it delivered,
-        // or the next run (SessionEnd after PreCompact) would skip a part the server never got.
-        const handOff = async () => {
-            if ((await fallback(env, { input: raw, readFile: readNew })) !== true) processed = undefined;
-        };
-        await distillSession({ env, deps, event, jsonl, transcript, auth, readFile, handOff });
-    } catch {
+        await distillEvent(env, deps, progress);
+    } catch (error) {
         // Silence: the end of the session must never break because of the memory.
-        processed = undefined;
+        // Only the error's code or name: a message can carry a path or a piece of the event.
+        progress.trail("error", { outcome: "failed", reason: audit.errorLabel(error) });
+        progress.processed = undefined;
     } finally {
-        if (processed !== undefined) recordDistilled(sessionId, processed, deps);
+        if (progress.processed !== undefined) recordDistilled(progress.sessionId, progress.processed, deps);
     }
     return undefined;
 }
@@ -441,7 +495,17 @@ function dispatch(raw, deps = {}) {
         env: { ...process.env, KHALA_DISTILL_WORKER: "1", KHALA_DISTILL_EVENT_FILE: file },
     });
     if (child && typeof child.unref === "function") child.unref();
+    trailOf(process.env, deps, sessionOf(raw))("dispatch", { outcome: "spawned" });
     return file;
+}
+
+/** The session id of a raw event, for the audit trail only; undefined when it does not parse. */
+function sessionOf(raw) {
+    try {
+        return JSON.parse(raw).session_id;
+    } catch {
+        return undefined;
+    }
 }
 
 /**
@@ -502,6 +566,7 @@ if (require.main === module) {
             input = "";
         }
         if (input) run(process.env, { input });
+        else audit.record({ hook: "distill", step: "worker", outcome: "no event" }, process.env);
     } else {
         // Hook: only dispatches and returns, SessionEnd has 1.5 s.
         capture.readStdin(process.stdin).then((raw) => dispatch(raw)).catch(() => undefined);

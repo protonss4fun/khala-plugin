@@ -1,0 +1,36 @@
+---
+description: Show the last steps of the Khala capture, to see why a session's memory did or did not reach Khala.
+argument-hint: "[how many, default 30]"
+allowed-tools: Bash(node:*)
+disable-model-invocation: true
+---
+
+Show the newest lines of the Khala **audit trail** (`~/.khala/audit.log`). At each session end and
+compaction, the plugin records every step of the capture: the local distillation (`claude -p`), the
+upload of the observations and, when that fails, the server fallback. Each line says how the step
+ended and why. Talk to the user in the language they use.
+
+## Steps
+
+1. The argument is `$ARGUMENTS`. Accept only empty or a whole number from 1 to 200. For anything
+   else, tell the user the accepted values and stop without running anything.
+2. Run the script with that argument (omit it when empty):
+
+   ```bash
+   node "${CLAUDE_PLUGIN_ROOT}/scripts/khala-audit.js" 30
+   ```
+
+3. Show the script's output as it is, in a code block.
+4. Then explain in a few lines what the newest session's steps mean:
+   - `local failed` with a reason: the local `claude -p` did not run (binary not found, timeout,
+     usage limit, exit code). The session then went to the server (`handoff`).
+   - `ingest accepted` / `queued` / `rejected` with `http NNN`: what the server said about the
+     upload. `queued` is resent at the next session end.
+   - `drain` lines resend uploads queued by an earlier session (tagged with that session):
+     `accepted`, `still queued`, or `rejected` (dropped from the queue for good).
+   - `infer` lines are the server fallback: `n=0` means the server stored nothing.
+   - `skip`: the session was not sent, with the reason (no project, no credential, nothing worth
+     keeping).
+
+The trail holds no transcript, observation, key or URL. The logic lives in `scripts/khala-audit.js`;
+you only run it and report the result.
