@@ -190,13 +190,15 @@ const ANSI = /\u001b(?:\[[0-9;?]*[A-Za-z]|\][^\u0007\u001b]*(?:\u0007|\u001b\\))
 /** What a line shows once drawn: its last `\r` drawing (or first), terminal codes removed, cut at LINE_MAX. */
 function drawingOf(whole, redraws) {
     if (!whole.trim()) return "";
-    // Bound the work on one huge line: a redrawn line's last drawing sits at its end; anything else
-    // (and stdout's first drawing) at its start.
-    const fromEnd = redraws && whole.includes("\r");
-    const fits = whole.length <= LINE_SCAN_MAX;
-    const line = fits ? whole : fromEnd ? whole.slice(-LINE_SCAN_MAX) : whole.slice(0, LINE_SCAN_MAX);
-    const parts = line.split("\r").map((part) => part.replace(ANSI, "").trim()).filter(Boolean);
-    return ((redraws ? parts.pop() : parts[0]) || "").slice(0, LINE_MAX);
+    // Walk the `\r`-separated drawings from the end (stderr redraws) or the start (stdout) and keep
+    // the first one with visible text; each is read on at most LINE_SCAN_MAX characters.
+    const drawings = whole.split("\r");
+    if (redraws) drawings.reverse();
+    for (const drawing of drawings) {
+        const shown = drawing.slice(0, LINE_SCAN_MAX).replace(ANSI, "").trim();
+        if (shown) return shown.slice(0, LINE_MAX);
+    }
+    return "";
 }
 
 /**
@@ -260,16 +262,29 @@ function errorClassOf(line) {
 }
 
 /**
+ * The class a group of lines names: the last specific one (a wrapper's plain `Error`, "giving up",
+ * says less than it), else `Error` when only that appears, else "".
+ */
+function classIn(lines) {
+    const names = lines.map(errorClassOf).filter(Boolean);
+    return names.filter((name) => name !== "Error").pop() || names.pop() || "";
+}
+
+/**
  * The error class the CLI printed in the first stderr lines, "unrecognized error" for any other
- * text, or "". The LAST line that names one wins: in Node's crash frame the source line comes
- * before the error, and it may mention another error class.
+ * text, or "". In Node's crash frame (`file:N`, the source line, a caret `^`) the source line may
+ * mention any class, so it is skipped: what follows the caret counts first, then what came before
+ * the frame.
+ *
+ * Known limits, all a wrong label from the closed lists and never copied text: a frame whose caret
+ * falls past STDERR_LINES, two frames in a row, or an error printed right above a lone caret.
  */
 function stderrClass(stderr) {
     const lines = leadingLines(stderr, STDERR_LINES);
     if (!lines.length) return "";
-    const found = lines.map(errorClassOf).filter(Boolean);
-    // A wrapper's plain `Error` ("giving up") says less than the specific class before it.
-    return found.filter((name) => name !== "Error").pop() || found.pop() || "unrecognized error";
+    const caret = lines.map((line) => /^\^+$/.test(line)).lastIndexOf(true);
+    if (caret < 0) return classIn(lines) || "unrecognized error";
+    return classIn(lines.slice(caret + 1)) || classIn(lines.slice(0, Math.max(0, caret - 1))) || "unrecognized error";
 }
 
 /** Was the CLI killed by the time cap? */
