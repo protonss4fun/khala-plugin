@@ -28,18 +28,18 @@ import type { BarLayout, BarStyle, CacheTtl, SessionBar } from './bar-format'
 import { DEFAULT_LOCALE, resolveLocale } from './bar-i18n'
 import type { Locale } from './bar-i18n'
 import { barText } from './bar-messages'
-import { styledBar } from './bar-styles'
-import { connectedNote, debugLine, HANDOFF_PROMPT, handoffMessage } from './bar-text'
+import { styledBar, styledWithButtons } from './bar-styles'
+import { connectedNote, debugLine, forkCommand, forkMessage, HANDOFF_PROMPT, handoffMessage } from './bar-text'
 import type { HandoffOutcome } from './bar-text'
 
 /**
  * Khala's session bar. In the terminal it sits under the prompt (`$.ui.status`, next to the
  * status line), with the buttons above only when the handoff lights up; in the desktop app it
  * sits whole above the prompt. It shows the project and whether Khala answers, how long the
- * prompt cache is still good for, what the next message costs, what the memory delivered on
- * the last prompt, how much the read gate saved, and two buttons, Compact and Handoff. The
- * context % does not show (Claude Code's status line already does), but it still decides when
- * the Handoff lights up.
+ * prompt cache is still good for, what the next message costs, who is signed in, how much the
+ * read gate saved, and three buttons: summarize (/compact), restart (a clean chat with a summary,
+ * the old Handoff) and fork (a new session with a summary). The context % does not show (Claude
+ * Code's status line already does), but it still decides when restart lights up.
  *
  * Idea and mechanics come from effortless (github.com/HeyCubit/effortless, MIT License,
  * Copyright (c) 2026 HeyCubit): the cache clock, reading the TTL off the response itself and
@@ -62,11 +62,14 @@ const HEALTH_MS = 60_000
 const HEALTH_TIMEOUT_MS = 5_000
 // Writing the credential (`node machine-credentials.js`) fits easily in a polling interval (5 s).
 const SAVE_TIMEOUT_MS = 4_000
-// Room for the two buttons (Compact and Handoff) and the gaps, in columns.
-const BUTTONS_COLUMNS = 28
 const GIT_TIMEOUT_MS = 2_000
 // Before the first GET /me: the usual parts, and the bottom line all the time.
-const NO_LAYOUT: BarLayout = { parts: null, bottom: 'always', sharing: null }
+const NO_LAYOUT: BarLayout = { who: null, parts: null, bottom: 'always', sharing: null }
+// Writing the fork summary (`node fork-summary.js`) and copying the command are quick.
+const FORK_SAVE_TIMEOUT_MS = 4_000
+const CLIPBOARD_TIMEOUT_MS = 2_000
+// The clipboard commands to try; the first that runs wins (macOS, Wayland, X11).
+const CLIPBOARD_COMMANDS: readonly string[][] = [['pbcopy'], ['wl-copy'], ['xclip', '-selection', 'clipboard']]
 
 const contextPercent = atom({ plugin: 'khala', key: 'contextPercent' } as const, null)
 const cacheExpires = atom({ plugin: 'khala', key: 'cacheExpires' } as const, 0)
@@ -376,7 +379,15 @@ async function restoreBarStyle($: EngineInterface) {
   // Stored in the bar's shape; revalidated by the same reader as /me (an older store does not break it).
   const restored =
     layout && typeof layout === 'object'
-      ? parseBarLayout(JSON.stringify({ barParts: layout.parts, barBottom: layout.bottom, sharedConsciousness: layout.sharing }))
+      ? parseBarLayout(
+          JSON.stringify({
+            barParts: layout.parts,
+            barBottom: layout.bottom,
+            sharedConsciousness: layout.sharing,
+            name: layout.who?.user,
+            tenantName: layout.who?.org,
+          }),
+        )
       : null
   if (restored) await update($, barLayout, () => restored)
 }
@@ -432,6 +443,65 @@ async function startHandoff($: EngineInterface) {
   await update($, busy, () => null)
   $.ui.toast(barText(await localeNow($))('handoffNotWritten'))
   $.ui.invalidate('ui.render')
+}
+
+/** Windows? The engine has no platform call; Windows sets OS=Windows_NT for every process. */
+async function onWindows($: EngineInterface): Promise<boolean> {
+  return (await settled($.env.get('OS'))) === 'Windows_NT'
+}
+
+/** Copies `text` to the clipboard with the first command this platform has; false when none ran. */
+async function copyToClipboard($: EngineInterface, text: string): Promise<boolean> {
+  for (const argv of CLIPBOARD_COMMANDS) {
+    const done = await $.process.run([...argv], { stdin: text, timeoutMs: CLIPBOARD_TIMEOUT_MS }).catch(() => null)
+    if (done && done.exitCode === 0) return true
+  }
+  return false
+}
+
+/** Saves the fork summary through `fork-summary.js` (0600, private dir); returns its path or throws why. */
+async function saveForkSummary($: EngineInterface, summary: string): Promise<string> {
+  const argv = ['node', `${$.plugin.root}/hooks/fork-summary.js`]
+  const saved = await $.process.run(argv, { stdin: summary, timeoutMs: FORK_SAVE_TIMEOUT_MS })
+  const file = String(saved?.stdout ?? '').trim()
+  if (!saved || saved.exitCode !== 0 || !file) throw new Error(String(saved?.stderr ?? '').trim() || 'the summary was not saved')
+  return file
+}
+
+/**
+ * Fork: writes the same summary as the restart, by fork, but leaves this chat as it is. The
+ * summary goes to a private file (`fork-summary.js`, 0600) and the bar copies the command that
+ * opens a NEW session with it, in this session's project folder (`forkCommand`); without a
+ * clipboard, the toast shows it. On Windows no command is built (PowerShell 5.1 splits an
+ * argument at its inner quotes, and `clip` mangles accents): the toast names the file to read in
+ * a new session. The forked session is told to wait: this chat goes on by itself.
+ */
+async function startFork($: EngineInterface) {
+  if (await read($, busy)) return
+  await update($, busy, () => 'fork')
+  $.ui.invalidate('ui.render')
+  const locale = await localeNow($).catch(() => DEFAULT_LOCALE)
+  const t = barText(locale)
+  try {
+    const forked = (await $.model.fork({ prompt: HANDOFF_PROMPT }).catch(() => null)) as ModelForkResult | null
+    if (!forked?.isAnswered || !forked.text.trim()) {
+      $.ui.toast(t('forkNotWritten'))
+      return
+    }
+    const file = await saveForkSummary($, forkMessage(forked.text, locale))
+    if (await onWindows($)) {
+      $.ui.toast(t('forkWindows', { file }))
+      return
+    }
+    const folder = String((await settled($.session.root())) || (await settled($.session.cwd())) || '') || null
+    const command = forkCommand(file, folder)
+    $.ui.toast((await copyToClipboard($, command)) ? t('forkCopied') : t('forkRun', { command }))
+  } catch (error) {
+    $.ui.toast(t('forkFailed', { error: errorText(error) }))
+  } finally {
+    await update($, busy, () => null)
+    $.ui.invalidate('ui.render')
+  }
 }
 
 /**
@@ -649,7 +719,8 @@ function startTimers($: EngineInterface) {
  * and the project, the connection and the buttons already hold. `withFolder: false` drops the
  * folder: under the prompt the terminal status line already shows it.
  */
-async function barNow($: EngineInterface, columns: number, locale: Locale, withFolder = true) {
+/** `buttons`: fit the line next to the three buttons, or next to the busy text while one works. */
+async function barNow($: EngineInterface, columns: number, locale: Locale, withFolder = true, buttons: { busy: string | null } | null = null) {
   const percent = await read($, contextPercent)
   const now = await $.clock.now()
   const expires = await read($, cacheExpires)
@@ -667,15 +738,27 @@ async function barNow($: EngineInterface, columns: number, locale: Locale, withF
     up,
     cacheMinutes: cacheMinutesLeft(expires, now),
     costUsd: nextTurnCost(m?.tokens, m?.model, cold, ttl),
-    memory: bar?.memory?.kind ?? null,
     savedTokens: bar?.saved?.tokens ?? 0,
     lit,
     parts: layout.parts,
     sharing: layout.sharing,
+    who: layout.who,
     rank: await read($, rankNow),
   }
-  const styled = styledBar((await read($, barStyle)) as BarStyle | null, facts, columns, locale)
-  return { styled, cold, lit, up, bottom: layout.bottom }
+  const style = (await read($, barStyle)) as BarStyle | null
+  // The buttons' labels change with the style, the language and the lit state: measure them on
+  // the same facts, then fit the line in what is left.
+  const { styled, showFork } = buttons
+    ? styledWithButtons(style, facts, columns, locale, buttons.busy)
+    : { styled: styledBar(style, facts, columns, locale), showFork: false }
+  return { styled, cold, lit, up, bottom: layout.bottom, showFork }
+}
+
+/** What the bar says while a button works. */
+function busyLabel(state: unknown, t: ReturnType<typeof barText>): string {
+  if (state === 'handoff') return t('busyHandoff')
+  if (state === 'fork') return t('busyFork')
+  return t('busyCompact')
 }
 
 /** Pins Khala's line under the prompt; calls the app only when the text changes. */
@@ -686,7 +769,7 @@ function pinStatus($: EngineInterface, text: string | undefined) {
 }
 
 /**
- * The line under the prompt, next to the status line: project, cache, cost, memory and
+ * The line under the prompt, next to the status line: who, project, cache, cost and
  * savings, as text (the app's line takes no colour). Without a credential it disappears;
  * without a measurement it comes out without cache and cost.
  */
@@ -794,14 +877,15 @@ export const register: Register = on => {
       pinStatus($, undefined)
       return loginRow($, ui, loginState, locale)
     }
-    const { styled, cold, lit } = await barNow($, Math.max(20, columns - BUTTONS_COLUMNS), locale)
+    const { styled, cold, lit, showFork } = await barNow($, columns, locale, true, { busy: state ? busyLabel(state, t) : null })
     await pushStatus($, locale).catch(() => undefined)
     const buttons = state ? (
-      <Text key="khala-busy" dimColor>{state === 'handoff' ? t('busyHandoff') : t('busyCompact')}</Text>
+      <Text key="khala-busy" dimColor>{busyLabel(state, t)}</Text>
     ) : (
       [
         <Button key="khala-compact" variant="secondary" label={styled.compact} onPress={() => compact($)} />,
         <Button key="khala-handoff" variant={lit ? 'primary' : 'secondary'} label={styled.handoff} onPress={() => startHandoff($)} />,
+        ...(showFork ? [<Button key="khala-fork" variant="secondary" label={styled.fork} onPress={() => startFork($)} />] : []),
       ]
     )
     // The whole bar, coloured and with the buttons, sits above the prompt on every surface. In

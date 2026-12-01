@@ -95,7 +95,7 @@ describe('the bar above the prompt', () => {
 
     // Assert
     expect(fetched).toContain('https://console.khala.p4f.app/api/health/ready')
-    expect(text).toContain('khala · khala ● · cache 59m · next msg ~$0.06 · memory 1 fact ✓ · saved ~18k tok')
+    expect(text).toContain('khala · khala ● · cache 59m · next msg ~$0.06 · saved ~18k tok')
   })
 
   test('Khala down shows the hollow dot, and a bar without hook state just omits those parts', async ($, on) => {
@@ -110,7 +110,8 @@ describe('the bar above the prompt', () => {
     // Assert
     expect(tree).toContain('khala ○ offline')
     expect(tree).not.toContain('memory')
-    expect(tree).not.toContain('saved')
+    // The savings always show, at 0 before the hooks wrote anything.
+    expect(tree).toContain('saved ~0 tok')
   })
 
   test('a network failure counts as down', async ($, on) => {
@@ -177,7 +178,7 @@ describe('the bar above the prompt', () => {
     expect(calls).toBe(2)
   })
 
-  test('a narrow terminal drops the saving first, then the cost, then the project', async ($, on) => {
+  test('a narrow terminal drops the cost before the savings, and keeps the cache', async ($, on) => {
     // Arrange
     engine(on, 30, [], WITH_HOME)
     answers(on)
@@ -187,9 +188,9 @@ describe('the bar above the prompt', () => {
     const { tree } = await barAfterReply($, on, bandOf(90))
 
     // Assert
-    expect(tree).toContain('memory 1 fact ✓')
     expect(tree).toContain('cache 59m')
-    expect(tree).not.toContain('saved')
+    expect(tree).toContain('saved ~18k tok')
+    expect(tree).not.toContain('$0.06')
   })
 
   test('goes cold once the TTL the response gave runs out', async ($, on) => {
@@ -292,6 +293,163 @@ describe('the bar above the prompt', () => {
     expect(toasts.join(' ')).toContain('nothing was cleared')
     await bar.unmount()
   })
+
+  /** The engine for a fork: the model's summary, the private save and the clipboards, all recorded. */
+  async function forkBar(
+    $: Engine,
+    on: On,
+    opts: { summary?: string; saved?: { exitCode: number; stdout: string; stderr?: string }; clipboard?: boolean; env?: Record<string, string> } = {},
+  ) {
+    engine(on, 30, [], { KHALA_API_KEY: 'p4f_live_test', ...opts.env })
+    answers(on)
+    const ran: string[] = []
+    const runs: { argv: string; stdin: string }[] = []
+    const toasts: string[] = []
+    on('command.run', (_$, e) => {
+      ran.push(e.command)
+      return { text: 'ok' }
+    })
+    on('ui.toast', (_$, e) => {
+      toasts.push(String((e as { text?: string }).text ?? e))
+      return { value: undefined } as never
+    })
+    const summary = opts.summary ?? '- Goal: the Khala bar'
+    on('model.fork', () => ({ value: { isAnswered: Boolean(summary), text: summary } }) as never)
+    on('process.run', (_$, e) => {
+      const argv = e.argv.join(' ')
+      runs.push({ argv, stdin: String(e.init?.stdin ?? '') })
+      if (e.argv[0] === 'node') return { value: { stderr: '', ...(opts.saved ?? { exitCode: 0, stdout: '/home/dev/.khala/tmp/fork-ab.md\n' }) } } as never
+      return { value: { exitCode: opts.clipboard === false ? 1 : 0, stdout: '', stderr: '' } } as never
+    })
+    const clock = mock.clock(on)
+    await start($)
+    await step($)
+    const bar = await $.ui.mount(BAND)
+    await bar.press({ key: 'khala-fork' })
+    await clock.advance(2_000)
+    await bar.unmount()
+    return { ran, runs, toasts }
+  }
+
+  test('fork writes the summary by fork, saves it privately and copies the command; this chat stays', async ($, on) => {
+    // Arrange / Act
+    const { ran, runs, toasts } = await forkBar($, on)
+
+    // Assert: nothing cleared or compacted here
+    expect(ran).toEqual([])
+    const save = runs.find(run => run.argv.endsWith('/hooks/fork-summary.js'))
+    expect(save?.stdin).toContain('Forked from another chat, which goes on by itself:\n\n- Goal: the Khala bar')
+    // The forked session waits: this chat goes on with the work.
+    expect(save?.stdin).toContain('wait for the instruction')
+    // The summary goes on stdin, never on the command line.
+    expect(save?.argv).not.toContain('Goal')
+    const copy = runs.find(run => run.argv === 'pbcopy')
+    expect(copy?.stdin).toBe(`claude "$(cat '/home/dev/.khala/tmp/fork-ab.md')"`)
+    expect(toasts.join(' ')).toContain('the command copied')
+  })
+
+  test('without a clipboard, the toast shows the command to run', async ($, on) => {
+    // Arrange / Act
+    const { runs, toasts } = await forkBar($, on, { clipboard: false })
+
+    // Assert: every clipboard was tried, then the command went to the toast
+    expect(runs.map(run => run.argv)).toEqual(expect.arrayContaining(['pbcopy', 'wl-copy', 'xclip -selection clipboard']))
+    // `clip` is for Windows only, where the command is PowerShell's.
+    expect(runs.map(run => run.argv)).not.toContain('clip')
+    expect(toasts.join(' ')).toContain(`claude "$(cat '/home/dev/.khala/tmp/fork-ab.md')"`)
+  })
+
+  test('a path with a quote stays one shell word in the command', async ($, on) => {
+    // Arrange / Act
+    const { runs } = await forkBar($, on, { saved: { exitCode: 0, stdout: "/home/o'neil/.khala/tmp/fork-ab.md\n" } })
+
+    // Assert
+    expect(runs.find(run => run.argv === 'pbcopy')?.stdin).toBe(`claude "$(cat '/home/o'\\''neil/.khala/tmp/fork-ab.md')"`)
+  })
+
+  test("the command opens the new session in the session's project folder", async ($, on) => {
+    // Arrange / Act
+    on('session.root', () => ({ value: "/home/dev/apps/o'neil/portal" }) as never)
+    const { runs } = await forkBar($, on)
+
+    // Assert
+    expect(runs.find(run => run.argv === 'pbcopy')?.stdin).toBe(
+      `cd '/home/dev/apps/o'\\''neil/portal' && claude "$(cat '/home/dev/.khala/tmp/fork-ab.md')"`,
+    )
+  })
+
+  test('without a project root, the command opens the new session in the current folder', async ($, on) => {
+    // Arrange / Act
+    on('session.root', () => ({ value: '' }) as never)
+    on('session.cwd', () => ({ value: '/home/dev/apps/portal/sub' }) as never)
+    const { runs } = await forkBar($, on)
+
+    // Assert
+    expect(runs.find(run => run.argv === 'pbcopy')?.stdin).toBe(`cd '/home/dev/apps/portal/sub' && claude "$(cat '/home/dev/.khala/tmp/fork-ab.md')"`)
+  })
+
+  test('the line and the buttons fit the terminal; too narrow, fork leaves before the line breaks', async ($, on) => {
+    // Arrange
+    engine(on)
+    answers(on)
+    sessionFacts(on)
+    const fits = (tree: string, text: string, columns: number) => {
+      const labels = [...tree.matchAll(/"label":"([^"]+)"/g)].map(match => match[1] as string)
+      return text.length + labels.reduce((n, label) => n + label.length + 8, 0) <= columns
+    }
+
+    const clock = mock.clock(on)
+    await start($)
+    await step($)
+    await clock.advance(16_000)
+    const at = async (columns: number) => {
+      const bar = await $.ui.mount(bandOf(columns))
+      const result = { text: await shown(bar), tree: await drawn(bar) }
+      await bar.unmount()
+      return result
+    }
+
+    // Act
+    const wide = await at(100)
+    const narrow = await at(60)
+
+    // Assert
+    expect(wide.tree).toContain('"key":"khala-fork"')
+    expect(fits(wide.tree, wide.text, 100)).toBe(true)
+    expect(narrow.tree).not.toContain('"key":"khala-fork"')
+    expect(narrow.tree).toContain('"key":"khala-handoff"')
+    expect(fits(narrow.tree, narrow.text, 60)).toBe(true)
+  })
+
+  test('on Windows no command is built: the toast names the file to read in a new session', async ($, on) => {
+    // Arrange / Act
+    const { runs, toasts } = await forkBar($, on, { env: { OS: 'Windows_NT' }, saved: { exitCode: 0, stdout: 'C:\\Users\\ana\\.khala\\tmp\\fork-ab.md\n' } })
+
+    // Assert: the summary was saved, nothing was copied
+    expect(runs.some(run => run.argv.endsWith('/hooks/fork-summary.js'))).toBe(true)
+    expect(runs.filter(run => !run.argv.startsWith('node '))).toEqual([])
+    expect(toasts.join(' ')).toContain('send: Read C:\\Users\\ana\\.khala\\tmp\\fork-ab.md.')
+    // The file itself tells the new session to wait; the toast adds no order of its own.
+    expect(toasts.join(' ')).not.toContain('continue')
+  })
+
+  test('a fork that writes nothing saves nothing, and says so', async ($, on) => {
+    // Arrange / Act
+    const { runs, toasts } = await forkBar($, on, { summary: '' })
+
+    // Assert
+    expect(runs.filter(run => run.argv.includes('fork-summary.js') || run.argv === 'pbcopy')).toEqual([])
+    expect(toasts.join(' ')).toContain('nothing changed')
+  })
+
+  test('a summary that cannot be saved says why, and copies nothing', async ($, on) => {
+    // Arrange / Act
+    const { runs, toasts } = await forkBar($, on, { saved: { exitCode: 1, stdout: '', stderr: 'fork summary not saved: summary too big' } })
+
+    // Assert
+    expect(runs.find(run => run.argv === 'pbcopy')).toBeUndefined()
+    expect(toasts.join(' ')).toContain('could not fork (fork summary not saved: summary too big)')
+  })
 })
 
 describe('/khala debug', () => {
@@ -378,7 +536,7 @@ describe('/khala debug', () => {
 
     // Assert
     expect(said).toContain('credencial: ambiente')
-    expect(said).toContain('último handoff: nenhum nesta sessão')
+    expect(said).toContain('último recomeço: nenhum nesta sessão')
     expect(said).not.toContain('kh_secret_123')
   })
 
@@ -446,8 +604,8 @@ describe('in the terminal: the bar above the prompt and the line under it, both 
 
     // Assert
     expect(text).toMatch(/^khala · /)
-    expect(tree).toContain('"label":"compact"')
-    expect(lastStatus()).toContain('khala · khala ● · cache 59m · next msg ~$0.06 · memory 1 fact ✓ · saved ~18k tok')
+    expect(tree).toContain('"label":"summarize"')
+    expect(lastStatus()).toContain('khala · khala ● · cache 59m · next msg ~$0.06 · saved ~18k tok')
     // The status line already shows the folder.
     expect(lastStatus()).not.toContain('~/')
     // The same text is not sent again on every redraw.
@@ -465,8 +623,8 @@ describe('in the terminal: the bar above the prompt and the line under it, both 
 
     // Assert
     expect(text).toContain('cache 59m')
-    expect(tree).toContain('"label":"compact"')
-    expect(tree).toContain('"label":"handoff","variant":"primary"')
+    expect(tree).toContain('"label":"summarize"')
+    expect(tree).toContain('"label":"restart","variant":"primary"')
   })
 
   test('cold cache: the upper bar and the lower line follow the chosen style', async ($, on) => {
@@ -484,7 +642,7 @@ describe('in the terminal: the bar above the prompt and the line under it, both 
 
     // Assert
     expect(await shown(bar)).toMatch(/^ready ▏ .*◷ cold/)
-    expect(await drawn(bar)).toContain('"label":"pf4⇄"')
+    expect(await drawn(bar)).toContain('"label":"pf4 restart"')
     expect(lastStatus()).toMatch(/^ready ▏ ⌂ khala ● {2}◷ cold/)
     await bar.unmount()
   })
@@ -564,8 +722,8 @@ describe('the folder and branch through the engine', () => {
     answers(on)
     const ran = folderOf(on, { exitCode: 0, stdout: 'main\n' })
 
-    // Act
-    const { text } = await barAfterReply($, on)
+    // Act: wide enough for the folder (narrow, it is the first part to leave).
+    const { text } = await barAfterReply($, on, bandOf(160))
 
     // Assert
     expect(ran).toContain('git -C /home/dev/apps/acme/nodejs/portal branch --show-current')
@@ -579,7 +737,7 @@ describe('the folder and branch through the engine', () => {
     folderOf(on, { exitCode: 128, stdout: '' })
 
     // Act
-    const { text } = await barAfterReply($, on)
+    const { text } = await barAfterReply($, on, bandOf(160))
 
     // Assert
     expect(text).toContain('khala · ~/…/nodejs/portal · ')
@@ -598,9 +756,9 @@ describe('the locale through the engine', () => {
     const { text, tree } = await barAfterReply($, on, bandOf(140))
 
     // Assert
-    expect(text).toContain('khala · khala ● · cache 59m · próx. msg ~$0.06 · memória 1 fato ✓ · poupou ~18k tok')
-    expect(tree).toContain('"label":"compactar"')
-    expect(lastStatus()).toContain('memória 1 fato ✓')
+    expect(text).toContain('khala · khala ● · cache 59m · próx. msg ~$0.06 · poupou ~18k tok')
+    expect(tree).toContain('"label":"resumir"')
+    expect(lastStatus()).toContain('poupou ~18k tok')
   })
 
   test('LANG=pt_BR.UTF-8 without a credential: the Connect row speaks Portuguese', async ($, on) => {

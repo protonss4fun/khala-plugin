@@ -444,6 +444,7 @@ describe("session-start hook — the project for the session bar", () => {
         // Assert
         expect(barState.prune).toHaveBeenCalled();
         expect(privateTmp.pruneOld).toHaveBeenCalledWith("khala-");
+        expect(privateTmp.pruneOld).toHaveBeenCalledWith("fork-");
         expect(privateTmp.pruneOld).toHaveBeenCalledWith("login-");
         expect(barState.recordProject).toHaveBeenCalledWith("s9", "khala");
     });

@@ -97,7 +97,7 @@ um login feito numa sessão chega às outras: aos hooks no próximo evento, à b
 | `PreToolUse` (`Read`, `Bash`) | antes de ler um arquivo | Quando a memória cobre um arquivo grande e ele não mudou desde então, entrega o resumo no lugar do arquivo inteiro. |
 | `SessionEnd` e `PreCompact` | fim da sessão e compactação | Destila a sessão em observações e as envia. |
 | `PostToolUseFailure` e `PostToolUse` (`Bash`) | uma ferramenta falha, ou um teste ou build com pipe imprime uma falha | Busca como o time corrigiu aquele erro antes. Desligado por padrão (`KHALA_ERROR_RECALL=1`). |
-| Barra da sessão | sempre | Mostra o estado da conexão, do cache e do custo. O botão **conectar** faz o login. |
+| Barra da sessão | sempre | Quem está logado, o projeto, o cache, o custo da próxima mensagem e os tokens poupados, num de 11 estilos. Botões: **resumir** (`/compact`), **recomeçar** (chat limpo com um resumo) e **bifurcar** (sessão nova com um resumo). Sem login, **conectar** faz o login. |
 | Servidor MCP `khala` | sob demanda | Seis ferramentas servidas pela API do Khala; veja [Ferramentas MCP](#ferramentas-mcp). |
 | `/khala:login`, `/khala:share`, `/khala debug` | quando você chama | Login, a chave de compartilhamento da sua memória e um diagnóstico de uma linha da barra e da credencial. |
 
@@ -327,7 +327,7 @@ Um placeholder `${...}` que o Claude Code não substituiu conta como ausente em 
 ## Problemas comuns
 
 Comece pelo `/khala debug`: uma linha com a versão do plugin, de onde veio a chave (nunca a chave),
-contexto, cache e o último handoff.
+contexto, cache e o último recomeço.
 
 | Sintoma | Causa | Solução |
 | --- | --- | --- |

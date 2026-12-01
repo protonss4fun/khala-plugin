@@ -270,23 +270,26 @@ acima do prompt e reage a cliques. A ideia e a mecânica vêm do
 
 | Peça | O que mostra |
 | --- | --- |
+| eu | Quem está logado e a organização (`ana@acme`), pelo `GET /me` (`name`, senão o e-mail, e `tenantName`). |
 | pasta e branch | A pasta atual e a branch do git (o app desktop não desenha a statusline do terminal). |
 | projeto | O projeto da sessão, e se o Khala responde ao `/health/ready` (checado a cada 60 s, só com credencial). |
 | cache | O tempo que resta no cache do prompt, contado da última resposta do chat principal; o TTL (5 min ou 1 h) vem da própria resposta. |
 | custo da próxima mensagem | O piso do que a próxima mensagem paga para reenviar o contexto, pelo preço do modelo; some para modelo desconhecido. |
-| memória | O que o `memory-answer` entregou na última consulta: um fato verificado, um aviso, ou nada. |
-| poupado | A soma da sessão do que o portão de leitura poupou (estimativa). |
+| poupado | A soma da sessão do que o portão de leitura poupou (estimativa); aparece desde 0, então a economia nunca some. |
 | compartilhamento | Se você compartilha com o time ou está isolado (`sharedConsciousness` do `GET /me`). |
 | ranking | A sua posição no ranking de economia da semana (`GET /ranking?limit=1`); some quando você não está nele. |
-| **compactar** | Roda o `/compact`; o `PreCompact` do Khala destila a sessão antes. |
-| **handoff** | Escreve um resumo por *fork* do modelo sobre o chat, roda `/clear` e manda o resumo para o chat limpo. O `/clear` dispara o `SessionEnd`, então a sessão chega à memória mesmo assim. Acende a partir de 60% de contexto, ou de 20% com o cache frio. |
+| **resumir** | Roda o `/compact` no lugar; o `PreCompact` do Khala destila a sessão antes. |
+| **recomeçar** | Escreve um resumo por *fork* do modelo sobre o chat, roda `/clear` e manda o resumo para o chat limpo. O `/clear` dispara o `SessionEnd`, então a sessão chega à memória mesmo assim. Acende a partir de 60% de contexto, ou de 20% com o cache frio. |
+| **bifurcar** | Escreve o mesmo resumo, mas deixa este chat como está: o resumo vai para um arquivo privado (`fork-summary.js`, `~/.khala/tmp`, 0600) e a barra copia `claude "$(cat …)"`, que abre uma sessão nova com ele (ou mostra o comando num aviso quando não há clipboard). A sessão nova começa leve, sem o contexto deste chat. No Windows nenhum comando é montado: o aviso diz o arquivo (`~/.khala/tmp/fork-*.md`, o mais novo é a última bifurcação) a ler numa sessão nova. Num terminal estreito demais para três botões, o bifurcar sai; abaixo de 72 colunas alguns estilos podem quebrar em duas linhas. |
 
 No portal, **menu da conta → Preferências** (`/preferences`), cada pessoa escolhe um estilo
-(`classic`, `mainframe`, `hacker` ou `win95`), quais peças mostrar e quando uma cópia da barra
-aparece embaixo do prompt, ao lado da statusline (`never`, `alerts` ou `always`). A escolha fica no
-usuário e vale em todas as máquinas; a barra a lê no `GET /me` com a chave dos hooks, enviada só ao
-host que acompanha essa chave. Num terminal estreito, as peças saem numa ordem fixa; cache e memória
-ficam.
+(os originais `classic`, `mainframe`, `hacker` e `win95`; da era dos scripts de IRC `mirc`, `bbs`,
+`avalanche` e `ninja`; e `matrix`, `messenger` e `pager`), quais peças mostrar e quando uma cópia da
+barra aparece embaixo do prompt, ao lado da statusline (`never`, `alerts` ou `always`). Tudo na barra
+sai em minúsculas, em todo estilo. A escolha fica no usuário e vale em todas as máquinas; a barra a
+lê no `GET /me` com a chave dos hooks, enviada só ao host que acompanha essa chave. Num terminal
+estreito, as peças saem numa ordem fixa (pasta, compartilhamento, ranking, custo, projeto, eu,
+economia); o cache fica.
 
 A barra sabe projeto, memória e economia pelos hooks de comando, via `~/.khala/bar/<sessão>.json`
 (`bar-state.js`: arquivo `0600`, escrita atômica, sem segredo e sem texto seu), lido a cada 15 s e ao
@@ -300,7 +303,7 @@ leitura que falha uma vez não o faz piscar. A barra confere que existe uma chav
 válida: uma chave revogada aparece só como contexto ausente e ferramentas MCP falhando.
 
 **`/khala debug`** imprime uma linha com a versão do plugin, de onde vem a credencial, a porcentagem
-de contexto, o estado e o TTL do cache, e o último handoff. Nunca imprime segredo. Se o módulo não
+de contexto, o estado e o TTL do cache, e o último recomeço. Nunca imprime segredo. Se o módulo não
 carregou, o comando diz para reiniciar o Claude Code ou rodar `/reload-plugins`.
 
 Teste o módulo com o CLI do Claude Code (o Jest do repositório não roda `hooks/`):

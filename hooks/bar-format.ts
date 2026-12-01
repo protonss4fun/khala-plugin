@@ -145,7 +145,6 @@ export function costLabel(usd: number | null, locale: Locale): string | null {
 
 export type SessionBar = {
   projectId: string | null
-  memory: { kind: 'fact' | 'hint' | 'none'; at: number } | null
   saved: { tokens: number; reads: number }
 }
 
@@ -158,12 +157,10 @@ export function parseSessionBar(text: unknown): SessionBar | null {
     return null
   }
   if (!raw || typeof raw !== 'object') return null
-  const r = raw as { projectId?: unknown; memory?: { kind?: unknown; at?: unknown } | null; saved?: { tokens?: unknown; reads?: unknown } }
+  const r = raw as { projectId?: unknown; saved?: { tokens?: unknown; reads?: unknown } }
   const n = (v: unknown) => (typeof v === 'number' && Number.isFinite(v) && v > 0 ? Math.floor(v) : 0)
-  const kind = r.memory?.kind
   return {
     projectId: typeof r.projectId === 'string' && r.projectId ? r.projectId : null,
-    memory: kind === 'fact' || kind === 'hint' || kind === 'none' ? { kind, at: n(r.memory?.at) } : null,
     saved: { tokens: n(r.saved?.tokens), reads: n(r.saved?.reads) },
   }
 }
@@ -180,19 +177,9 @@ export function formatTokens(n: number): string {
   return String(Math.round(n))
 }
 
-/** The last prompt: "memory 1 fact ✓", "memory ~ hint", "memory –"; nothing before the first. */
-export function memoryLabel(memory: SessionBar['memory'], locale: Locale): string | null {
-  if (!memory) return null
-  const t = barText(locale)
-  if (memory.kind === 'fact') return t('memoryFact')
-  if (memory.kind === 'hint') return t('memoryHint')
-  return t('memoryNone')
-}
-
-/** "saved ~18k tok" when the read gate avoided some read. */
-export function savedLabel(saved: SessionBar['saved'] | undefined, locale: Locale): string | null {
-  if (!saved || saved.tokens <= 0) return null
-  return barText(locale)('saved', { tokens: formatTokens(saved.tokens) })
+/** "saved ~18k tok": always shown, "saved ~0 tok" included, so the savings never hide. */
+export function savedLabel(saved: SessionBar['saved'] | undefined, locale: Locale): string {
+  return barText(locale)('saved', { tokens: formatTokens(saved?.tokens ?? 0) })
 }
 
 /** "khala ●" (answered), "khala ○ offline" (did not answer), "khala" (not checked yet). */
@@ -225,7 +212,7 @@ export function fitParts(parts: Array<{ text: string | null; drop?: number }>, c
  * portal). "classic" is the usual bar; the others are old-terminal satires that use icons in
  * place of words to fit more on the line. Mirrors the API's `BAR_STYLES`.
  */
-export const BAR_STYLES = ['classic', 'mainframe', 'hacker', 'win95'] as const
+export const BAR_STYLES = ['classic', 'mainframe', 'hacker', 'win95', 'mirc', 'bbs', 'avalanche', 'ninja', 'matrix', 'messenger', 'pager'] as const
 export type BarStyle = (typeof BAR_STYLES)[number]
 
 export const isBarStyle = (value: unknown): value is BarStyle => (BAR_STYLES as readonly unknown[]).includes(value)
@@ -241,21 +228,26 @@ export function parseBarStyle(text: unknown): BarStyle | null {
 }
 
 /** The parts of the upper bar, in the order they appear. Mirrors the API's `BAR_PARTS`. */
-export const BAR_PARTS = ['folder', 'project', 'sharing', 'cache', 'cost', 'memory', 'saved', 'rank'] as const
+export const BAR_PARTS = ['me', 'folder', 'project', 'sharing', 'cache', 'cost', 'saved', 'rank'] as const
 export type BarPart = (typeof BAR_PARTS)[number]
 
 /**
  * The parts for when the API does not say which yet (a version before `barParts`): the usual
  * bar, without the new parts. Someone who never chose on the portal gets the API's own default.
  */
-export const LEGACY_PARTS: readonly BarPart[] = ['folder', 'project', 'cache', 'cost', 'memory', 'saved']
+export const LEGACY_PARTS: readonly BarPart[] = ['me', 'folder', 'project', 'cache', 'cost', 'saved']
 
 /** When the line under the prompt shows. Mirrors the API's `BAR_BOTTOMS`. */
 export const BAR_BOTTOMS = ['never', 'alerts', 'always'] as const
 export type BarBottom = (typeof BAR_BOTTOMS)[number]
 
+/** Who is signed in, as the bar shows it: the user's short name and the organization's. */
+export type Who = { user: string; org: string | null }
+
 /** What GET /me says about the look of the bar, besides the style. */
 export type BarLayout = {
+  /** Who is signed in (`name`/`email` and `tenantName`); null = the API did not say. */
+  who: Who | null
   /** The chosen parts, in canonical order; null = the API did not say (`LEGACY_PARTS` applies). */
   parts: BarPart[] | null
   /** The bottom line; without the field (an older API) it stays as it always was: all the time. */
@@ -269,7 +261,7 @@ export type BarLayout = {
  * ignored; an unreadable body becomes null (the bar stays as it is).
  */
 export function parseBarLayout(text: unknown): BarLayout | null {
-  let body: { barParts?: unknown; barBottom?: unknown; sharedConsciousness?: unknown } | null
+  let body: { barParts?: unknown; barBottom?: unknown; sharedConsciousness?: unknown; name?: unknown; email?: unknown; tenantName?: unknown } | null
   try {
     body = JSON.parse(String(text))
   } catch {
@@ -278,10 +270,39 @@ export function parseBarLayout(text: unknown): BarLayout | null {
   if (!body || typeof body !== 'object') return null
   const chosen = Array.isArray(body.barParts) ? (body.barParts as unknown[]) : null
   return {
+    who: whoOf(body),
     parts: chosen ? BAR_PARTS.filter(part => chosen.includes(part)) : null,
     bottom: (BAR_BOTTOMS as readonly unknown[]).includes(body.barBottom) ? (body.barBottom as BarBottom) : 'always',
     sharing: typeof body.sharedConsciousness === 'boolean' ? body.sharedConsciousness : null,
   }
+}
+
+/** How long a user or organization name gets in the bar before it turns into "…". */
+const WHO_NAME_MAX = 16
+
+/** A name as one bar word: trimmed, inner spaces as "-", short. Empty → null. */
+function barWord(value: unknown): string | null {
+  if (typeof value !== 'string') return null
+  const word = value.trim().replace(/\s+/g, '-')
+  if (!word) return null
+  return word.length > WHO_NAME_MAX ? `${word.slice(0, WHO_NAME_MAX - 1)}…` : word
+}
+
+/**
+ * Who is signed in, from GET /me: the first name (else the e-mail before the `@`) and the
+ * organization's name (`tenantName`, absent in an older API). Nothing usable → null.
+ */
+export function whoOf(body: { name?: unknown; email?: unknown; tenantName?: unknown }): Who | null {
+  const first = typeof body.name === 'string' ? body.name.trim().split(/\s+/)[0] : ''
+  const local = typeof body.email === 'string' ? body.email.split('@')[0] : ''
+  const user = barWord(first) ?? barWord(local)
+  return user ? { user, org: barWord(body.tenantName) } : null
+}
+
+/** "ana@acme", or "ana" without an organization; null without anyone. */
+export function whoLabel(who: Who | null | undefined): string | null {
+  if (!who) return null
+  return who.org ? `${who.user}@${who.org}` : who.user
 }
 
 /** The developer's position in the weekly ranking (`me.rank` of GET /ranking); null outside it or unreadable. */
