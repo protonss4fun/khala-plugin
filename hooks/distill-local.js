@@ -173,19 +173,49 @@ function parseObservations(text) {
     return parseDistillation(text).observations;
 }
 
-// How much of a captured stream is read for a failure reason: the trail keeps one short line.
-const FIRST_LINE_MAX = 1024;
+// How much of each line is judged: a crash in a minified bundle prints a source line of many
+// kilobytes before the error, so lines are walked one by one and only the chosen drawing is cut.
+// The stream itself is bounded by the CLI call's `maxBuffer`.
+const LINE_MAX = 512;
+// How much of one line is looked at to pick its drawing (spinner redraws, color codes).
+const LINE_SCAN_MAX = 8 * 1024;
 
-// How many leading stderr lines are checked: a runtime warning can come before the CLI's own
-// error. Stdout is the model's channel: only its first line is checked, or a summary would match.
-const STDERR_LINES = 3;
+// How many leading stderr lines are checked: a runtime warning, or Node's crash frame (file, code,
+// caret), can come before the error itself. Stdout is the model's channel: only its first line is
+// checked, or a summary would match.
+const STDERR_LINES = 6;
 // eslint-disable-next-line no-control-regex
 const ANSI = /\u001b(?:\[[0-9;?]*[A-Za-z]|\][^\u0007\u001b]*(?:\u0007|\u001b\\))/g;
 
-/** The first non-empty lines of a captured stream (at most FIRST_LINE_MAX characters in all), terminal codes removed. */
-function leadingLines(stream, count) {
-    const raw = (Buffer.isBuffer(stream) ? stream.toString("utf8") : String(stream || "")).trimStart().slice(0, FIRST_LINE_MAX);
-    return raw.replace(ANSI, "").split("\n").map((line) => line.trim()).filter(Boolean).slice(0, count);
+/** What a line shows once drawn: its last `\r` drawing (or first), terminal codes removed, cut at LINE_MAX. */
+function drawingOf(whole, redraws) {
+    if (!whole.trim()) return "";
+    // Bound the work on one huge line: a redrawn line's last drawing sits at its end; anything else
+    // (and stdout's first drawing) at its start.
+    const fromEnd = redraws && whole.includes("\r");
+    const fits = whole.length <= LINE_SCAN_MAX;
+    const line = fits ? whole : fromEnd ? whole.slice(-LINE_SCAN_MAX) : whole.slice(0, LINE_SCAN_MAX);
+    const parts = line.split("\r").map((part) => part.replace(ANSI, "").trim()).filter(Boolean);
+    return ((redraws ? parts.pop() : parts[0]) || "").slice(0, LINE_MAX);
+}
+
+/**
+ * The first `count` non-empty lines of a captured stream, terminal codes removed, each cut at
+ * LINE_MAX. On stderr a `\r` redraws the line (spinners) and the last drawing counts; stdout keeps
+ * the first, so a later drawing cannot become the line an answer is judged by.
+ */
+function leadingLines(stream, count, { redraws = true } = {}) {
+    const text = Buffer.isBuffer(stream) ? stream.toString("utf8") : String(stream || "");
+    const lines = [];
+    let start = 0;
+    while (start < text.length && lines.length < count) {
+        const end = text.indexOf("\n", start);
+        const whole = text.slice(start, end < 0 ? text.length : end);
+        start = end < 0 ? text.length : end + 1;
+        const drawn = drawingOf(whole, redraws);
+        if (drawn) lines.push(drawn);
+    }
+    return lines;
 }
 
 // Known CLI failures, as fixed labels. Only these labels (or an error class, below) ever reach the
@@ -207,24 +237,39 @@ const SYSTEM_CODES = "E(?:NOENT|ACCES|PERM|EXIST|NOTDIR|ISDIR|NOSPC|ROFS|MFILE|N
 const ERROR_NAMES =
     "(?:Type|Range|Syntax|Reference|Abort|Timeout|Fetch|System|API|APIConnection|APIConnectionTimeout|APIUserAbort|Authentication|PermissionDenied|RateLimit|InternalServer|BadRequest|NotFound)?Error";
 const ERROR_CODE = new RegExp(`^(?:uncaught\\s+)?(?:[a-z]*error:\\s*)?(${SYSTEM_CODES})\\b`, "i");
-const ERROR_CLASS = new RegExp(`^(?:uncaught\\s+)?(?:DOMException \\[)?(${ERROR_NAMES})\\b`);
+// No `i` flag: the names are matched exactly; only the `Uncaught` prefix takes either case.
+const ERROR_CLASS = new RegExp(`^(?:[Uu]ncaught\\s+)?(?:DOMException \\[)?(${ERROR_NAMES})\\b`);
 
-/** A fixed label for a known CLI failure in the first `count` lines of a stream, or "". An answer (JSON, code) never counts. */
-function knownFailure(stream, count) {
-    const lines = leadingLines(stream, count);
-    if (lines.length && /^[{[`]/.test(lines[0])) return "";
+/**
+ * A fixed label for a known CLI failure in the first `count` lines of a stream, or "". Every shape
+ * starts with a letter, so a line that opens an answer (JSON, code) never matches; what keeps the
+ * model's answer out is reading stdout with `count = 1`.
+ */
+function knownFailure(stream, count, options) {
+    const lines = leadingLines(stream, count, options);
     const known = CLI_FAILURES.find(([shape]) => lines.some((line) => shape.test(line)));
     return known ? known[1] : "";
 }
 
-/** The error class the CLI printed on stderr (`ENOENT`, `TypeError`), "unrecognized error" for any other text, or "". */
-function stderrClass(stderr) {
-    const [line] = leadingLines(stderr, 1);
-    if (!line) return "";
+/** The class of an error line (`ENOENT`, `TypeError`), or "" when the line is not one. */
+function errorClassOf(line) {
     const code = ERROR_CODE.exec(line);
     if (code) return code[1].toUpperCase();
     const named = ERROR_CLASS.exec(line);
-    return named ? named[1] : "unrecognized error";
+    return named ? named[1] : "";
+}
+
+/**
+ * The error class the CLI printed in the first stderr lines, "unrecognized error" for any other
+ * text, or "". The LAST line that names one wins: in Node's crash frame the source line comes
+ * before the error, and it may mention another error class.
+ */
+function stderrClass(stderr) {
+    const lines = leadingLines(stderr, STDERR_LINES);
+    if (!lines.length) return "";
+    const found = lines.map(errorClassOf).filter(Boolean);
+    // A wrapper's plain `Error` ("giving up") says less than the specific class before it.
+    return found.filter((name) => name !== "Error").pop() || found.pop() || "unrecognized error";
 }
 
 /** Was the CLI killed by the time cap? */
@@ -234,7 +279,7 @@ function isTimeout(error) {
 
 /** `exit N`, with a fixed label for a known CLI failure, else the class of the stderr error. */
 function exitReason(error) {
-    const said = knownFailure(error.stderr, STDERR_LINES) || knownFailure(error.stdout, 1) || stderrClass(error.stderr);
+    const said = knownFailure(error.stderr, STDERR_LINES) || knownFailure(error.stdout, 1, { redraws: false }) || stderrClass(error.stderr);
     return said ? `exit ${error.status}: ${said}` : `exit ${error.status}`;
 }
 
