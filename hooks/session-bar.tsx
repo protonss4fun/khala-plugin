@@ -250,6 +250,47 @@ async function refreshSessionBar($: EngineInterface) {
   }
 }
 
+// Ticks in a row that found no key while the bar had one. A read that fails once (the file is
+// unreadable for a moment) is not a logout: it takes two in a row to bring Connect back.
+const MISSING_TICKS_TO_DISCONNECT = 2
+let missingTicks = 0
+
+/**
+ * Rereads where the credential comes from, on every tick, like the hooks do on every event. A
+ * `/khala:login` done in another session connects this bar on the next tick and ends a Connect
+ * that was pending or had failed here. A deleted `~/.khala/credentials` brings Connect back after
+ * two ticks.
+ */
+async function refreshCredential($: EngineInterface) {
+  const before = await read($, credential)
+  const source = await credentialOf($).catch(() => null)
+  if (source === null || source === before) {
+    // A read that threw also resets the count: it proves nothing either way.
+    missingTicks = 0
+    // Connected, yet a Connect row is still up (a pending or failed login from before): end it.
+    if (source !== null && !needsLogin(source) && (await read($, login))) await clearLogin($)
+    return
+  }
+  if (needsLogin(source) && before !== null && ++missingTicks < MISSING_TICKS_TO_DISCONNECT) return
+  missingTicks = 0
+  // Conditional: a Connect approved during the read already set the credential, and wins.
+  await update($, credential, cur => (cur === before ? source : cur))
+  if (!needsLogin(source)) {
+    // Connected from elsewhere: a Connect pending or failed here is over, and its polling stops.
+    await update($, login, () => null)
+    // A new source may mean another server: check it now (unless a check is already out; the
+    // next health period then catches up). A new login to another URL with the same source
+    // shows at the next health period too.
+    void checkHealth($).catch(() => undefined)
+  }
+  $.ui.invalidate('ui.render')
+}
+
+async function clearLogin($: EngineInterface) {
+  await update($, login, () => null)
+  $.ui.invalidate('ui.render')
+}
+
 /** The connection dot: does Khala answer `/health/ready`? One check at a time. */
 async function checkHealth($: EngineInterface) {
   if (healthBusy) return
@@ -448,6 +489,16 @@ async function openBrowser($: EngineInterface, link: string): Promise<boolean> {
   return false
 }
 
+/**
+ * Did a login elsewhere connect this machine while a Connect request was out? Read from the files,
+ * not the bar's state, which can be up to a tick behind. Then the code is not needed (approving it
+ * would save a second key over that one) and its failure is moot.
+ */
+async function connectedElsewhere($: EngineInterface): Promise<boolean> {
+  const source = await credentialOf($).catch(() => null)
+  return source !== null && !needsLogin(source)
+}
+
 /** Connect button: asks the backend for a code and opens the browser on it. */
 async function startLogin($: EngineInterface, url: string) {
   const t = barText(await localeNow($))
@@ -456,6 +507,11 @@ async function startLogin($: EngineInterface, url: string) {
     status: 0,
     text: String(error),
   }))
+  if (await connectedElsewhere($)) {
+    // Show it now instead of at the next tick: the bar connects and any old login row goes.
+    await refreshCredential($)
+    return
+  }
   const body = res.ok ? unwrap(res.text) : null
   if (!body || !body.deviceCode || !body.userCode || !body.verificationUriComplete) {
     const why = res.status ? t('whyStatus', { status: res.status }) : t('whyNoAnswer', { url })
@@ -502,13 +558,20 @@ async function approveLogin($: EngineInterface, waiting: Waiting, body: Record<s
   // The login leaves "waiting" BEFORE saving: no later tick polls the same code.
   await update($, login, () => null)
   if (!(await saveCredential($, apiKey, waiting.url))) {
-    await update($, login, (): Login => ({ stage: 'failed', why: t('whyNotSaved') }))
+    // Only over an empty row: a Connect started while the key was being saved keeps its own state.
+    await update($, login, (cur): Login => (cur ? (cur as Login) : { stage: 'failed', why: t('whyNotSaved') }))
     return
   }
   await update($, credential, () => 'machine')
   const shadowed = hasKey(await projectEnvText($, projectDir))
   const note = connectedNote(shadowed, locale)
   $.ui.toast(t('connected', { email: String(body.userEmail ?? ''), tenant: String(body.tenantName ?? ''), key: maskKey(apiKey), note }))
+}
+
+/** Is `cur` still the login `waiting` describes (not cancelled, cleared or replaced since)? */
+function sameLogin(cur: unknown, waiting: Waiting): boolean {
+  const login = cur as Login
+  return login?.stage === 'waiting' && login.deviceCode === waiting.deviceCode
 }
 
 /**
@@ -522,16 +585,24 @@ async function pollLogin($: EngineInterface) {
   if (step === 'idle' || step === 'wait') return
   const waiting = state as Waiting
   const t = barText(await localeNow($))
+  // Every write is conditional: the 15 s tick may clear the login (a key arrived from elsewhere)
+  // or Cancel may end it between our read and this write, and neither must come back.
   if (step === 'expired') {
-    await update($, login, (): Login => ({ stage: 'failed', why: t('whyExpired') }))
+    await update($, login, (cur): Login => (sameLogin(cur, waiting) ? { stage: 'failed', why: t('whyExpired') } : (cur as Login)))
     $.ui.invalidate('ui.render')
     return
   }
-  await update($, login, (): Login => ({ ...waiting, nextPollAt: now + waiting.interval * 1000 }))
+  await update($, login, (cur): Login => (sameLogin(cur, waiting) ? { ...waiting, nextPollAt: now + waiting.interval * 1000 } : (cur as Login)))
+  if (!sameLogin(await read($, login), waiting)) return // ended meanwhile: do not poll for it
   const res = await post($, `${waiting.url.replace(/\/+$/, '')}/device/token`, { deviceCode: waiting.deviceCode }).catch(() => null)
   const body = res && res.ok ? unwrap(res.text) : null
   // A network failure on one tick does not end the login: it tries again on the next.
   if (!body || !body.status) return
+  // The login was cancelled or ended elsewhere while the request was out: its answer is stale.
+  // An `approved` dropped here leaves a key issued on the server and never saved; it shows in the
+  // portal's key list and can be revoked there. A Cancel pressed after this check, while the
+  // approval is being handled, still saves the key: the browser approved it.
+  if (!sameLogin(await read($, login), waiting)) return
   await settleLogin($, waiting, body, t)
   $.ui.invalidate('ui.render')
 }
@@ -539,9 +610,9 @@ async function pollLogin($: EngineInterface) {
 /** What a `/device/token` status means for the login: denied, expired, approved, or still pending. */
 async function settleLogin($: EngineInterface, waiting: Waiting, body: Record<string, unknown>, t: ReturnType<typeof barText>) {
   if (body.status === 'denied') {
-    await update($, login, (): Login => ({ stage: 'failed', why: t('whyDenied') }))
+    await update($, login, (cur): Login => (sameLogin(cur, waiting) ? { stage: 'failed', why: t('whyDenied') } : (cur as Login)))
   } else if (body.status === 'expired') {
-    await update($, login, (): Login => ({ stage: 'failed', why: t('whyExpired') }))
+    await update($, login, (cur): Login => (sameLogin(cur, waiting) ? { stage: 'failed', why: t('whyExpired') } : (cur as Login)))
   } else if (body.status === 'approved' && typeof body.apiKey === 'string') {
     await approveLogin($, waiting, body, body.apiKey)
   }
@@ -552,6 +623,7 @@ function startTimers($: EngineInterface) {
   timersOn = true
   // A timer created inside a request dies with it; that is why it is born here.
   $.clock.every(TICK_MS, () => {
+    void refreshCredential($).catch(() => undefined)
     void refreshUsage($).catch(() => undefined)
     void refreshSessionBar($).catch(() => undefined)
     void refreshWhere($).catch(() => undefined)

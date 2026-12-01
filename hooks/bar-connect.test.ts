@@ -14,7 +14,7 @@ describe('Connect: the login without leaving the terminal', () => {
    * A fake backend for the device flow; returns what the module did. `saver` is the exit code
    * of `node machine-credentials.js`: 0 writes the machine credential; 1 fails.
    */
-  function deviceFlow(on: On, outcome: 'approved' | 'denied', saver = 0, projectEnv = { text: 'OTHER=1\n' }, link = 'http://localhost:5010/device?code=ABCD-EFGH') {
+  function deviceFlow(on: On, outcome: 'approved' | 'denied' | 'pending', saver = 0, projectEnv = { text: 'OTHER=1\n' }, link = 'http://localhost:5010/device?code=ABCD-EFGH', machine: { text: string | null } = { text: null }) {
     const seen = {
       fetched: [] as string[],
       opened: [] as string[],
@@ -45,6 +45,7 @@ describe('Connect: the login without leaving the terminal', () => {
     on('fs.read', (_$, e) => {
       const path = String((e as { path?: string }).path ?? '')
       if (path === '/work/proj/.env') return { value: projectEnv.text } as never
+      if (path === '/home/dev/.khala/credentials' && machine.text !== null) return { value: machine.text } as never
       throw new Error('ENOENT')
     })
     on('fs.write', (_$, e) => {
@@ -246,6 +247,313 @@ describe('Connect: the login without leaving the terminal', () => {
     expect(await bar.find({ key: 'khala-connect' })).toBeUndefined()
     expect(fetched).toContain('http://khala.local:5001/health/ready')
     await bar.unmount()
+  })
+
+  /** A bar with no key at start; the machine credential's text can change while the session runs. */
+  async function barWithMachineFile($: Engine, on: On, machine: { text: string | null }) {
+    engine(on, 30, [], { HOME: '/home/dev' })
+    const clock = mock.clock(on)
+    on('session.root', () => ({ value: '/work/other' }) as never)
+    on('fs.read', (_$, e) => {
+      const path = String((e as { path?: string }).path ?? '')
+      if (path === '/home/dev/.khala/credentials' && machine.text !== null) return { value: machine.text } as never
+      throw new Error('ENOENT')
+    })
+    const fetched: string[] = []
+    on('http.fetch', (_$, e) => {
+      fetched.push(e.url)
+      return { value: { ok: true, status: 200, headers: {}, text: '{"status":"UP"}' } } as never
+    })
+    await start($)
+    return { clock, fetched }
+  }
+
+  test('a login done in another session connects this one on the next tick, without pressing Connect', async ($, on) => {
+    // Arrange: the session opens before any login on the machine
+    const machine = { text: null as string | null }
+    const { clock, fetched } = await barWithMachineFile($, on, machine)
+    const before = await $.ui.mount(BAND)
+    expect(await drawn(before)).toContain('not connected')
+    await before.unmount()
+
+    // Act: another session runs /khala:login, then the clock ticks
+    machine.text = 'KHALA_API_KEY=p4f_live_machine\nKHALA_URL=http://khala.local:5001\n'
+    await clock.advance(16_000)
+
+    // Assert
+    const after = await $.ui.mount(BAND)
+    expect(await drawn(after)).not.toContain('not connected')
+    expect(await after.find({ key: 'khala-connect' })).toBeUndefined()
+    expect(fetched).toContain('http://khala.local:5001/health/ready')
+    await after.unmount()
+  })
+
+  test('one tick without the machine credential is not a logout: the bar stays connected', async ($, on) => {
+    // Arrange: the session opens with a login on the machine
+    const machine = { text: 'KHALA_API_KEY=p4f_live_machine\n' as string | null }
+    const { clock } = await barWithMachineFile($, on, machine)
+
+    // Act: one tick cannot read the file
+    machine.text = null
+    await clock.advance(16_000)
+
+    // Assert: no Connect flash on that tick
+    const during = await $.ui.mount(BAND)
+    expect(await drawn(during)).not.toContain('not connected')
+    expect(await during.find({ key: 'khala-connect' })).toBeUndefined()
+    await during.unmount()
+  })
+
+  test('two missed ticks hours apart are not a logout: a good read in between resets the count', async ($, on) => {
+    // Arrange: the session opens with a login on the machine
+    const key = 'KHALA_API_KEY=p4f_live_machine\n'
+    const machine = { text: key as string | null }
+    const { clock } = await barWithMachineFile($, on, machine)
+
+    // Act: miss, read, miss, one tick each
+    machine.text = null
+    await clock.advance(16_000)
+    machine.text = key
+    await clock.advance(15_000)
+    machine.text = null
+    await clock.advance(15_000)
+
+    // Assert
+    const after = await $.ui.mount(BAND)
+    expect(await drawn(after)).not.toContain('not connected')
+    await after.unmount()
+  })
+
+  test('an approval that answers after Cancel is dropped: nothing is saved and Connect stays', async ($, on) => {
+    // Arrange: the first /device/token call hangs until the test answers it
+    engine(on, 30, [], {})
+    let answer: (value: unknown) => void = () => undefined
+    let tokenCalls = 0
+    const saved: string[] = []
+    on('http.fetch', (_$, e) => {
+      if (e.url.endsWith('/device/code')) {
+        return { value: { ok: true, status: 200, headers: {}, text: JSON.stringify({ data: { deviceCode: 'dev-1', userCode: 'ABCD-EFGH', verificationUriComplete: 'http://localhost:5010/device?code=ABCD-EFGH', expiresIn: 600, interval: 5 } }) } } as never
+      }
+      if (e.url.endsWith('/device/token')) tokenCalls++
+      return new Promise(resolve => {
+        answer = resolve
+      }) as never
+    })
+    on('process.run', (_$, e) => {
+      if (e.argv[0] === 'node') saved.push(e.argv.join(' '))
+      return { value: { exitCode: 0, stdout: '', stderr: '' } } as never
+    })
+    on('fs.read', () => {
+      throw new Error('ENOENT')
+    })
+    const clock = mock.clock(on)
+    await start($)
+    const bar = await $.ui.mount(BAND)
+    await bar.press({ key: 'khala-connect' })
+    await bar.unmount()
+    await clock.advance(6_000)
+    expect(tokenCalls).toBe(1)
+    const waiting = await $.ui.mount(BAND)
+    await waiting.press({ key: 'khala-login-cancel' })
+    await waiting.unmount()
+
+    // Act: the browser approval arrives for the cancelled login
+    answer({ value: { ok: true, status: 200, headers: {}, text: JSON.stringify({ status: 'approved', apiKey: 'p4f_live_late', userEmail: 'm@x.dev', tenantName: 'Acme' }) } })
+    await clock.advance(2_000)
+
+    // Assert
+    expect(saved).toEqual([])
+    const after = await $.ui.mount(BAND)
+    expect(await drawn(after)).toContain('not connected')
+    expect(await after.find({ key: 'khala-connect' })).toBeDefined()
+    await after.unmount()
+  })
+
+  test('a device code that answers after the bar connected is dropped: no row, no browser, no polling', async ($, on) => {
+    // Arrange: /device/code answers late, after a login elsewhere already connected the bar
+    engine(on, 30, [], { HOME: '/home/dev' })
+    const machine = { text: null as string | null }
+    let answerCode: (value: unknown) => void = () => undefined
+    let tokenCalls = 0
+    on('http.fetch', (_$, e) => {
+      if (e.url.endsWith('/device/code')) {
+        return new Promise(resolve => {
+          answerCode = resolve
+        }) as never
+      }
+      if (e.url.endsWith('/device/token')) tokenCalls++
+      return { value: { ok: true, status: 200, headers: {}, text: '{"status":"pending"}' } } as never
+    })
+    const opened: string[] = []
+    on('process.run', (_$, e) => {
+      opened.push(e.argv.join(' '))
+      return { value: { exitCode: 0, stdout: '', stderr: '' } } as never
+    })
+    on('session.root', () => ({ value: '/work/proj' }) as never)
+    on('fs.read', (_$, e) => {
+      const path = String((e as { path?: string }).path ?? '')
+      if (path === '/home/dev/.khala/credentials' && machine.text !== null) return { value: machine.text } as never
+      throw new Error('ENOENT')
+    })
+    const clock = mock.clock(on)
+    await start($)
+    await clock.advance(12_000)
+    const bar = await $.ui.mount(BAND)
+    const pressed = bar.press({ key: 'khala-connect' }) // resolves once /device/code answers
+    machine.text = 'KHALA_API_KEY=p4f_live_machine\n'
+    await clock.advance(4_000) // the 15 s tick connects the bar; /device/code is still out
+    answerCode({ value: { ok: true, status: 200, headers: {}, text: JSON.stringify({ data: { deviceCode: 'dev-1', userCode: 'ABCD-EFGH', verificationUriComplete: 'http://localhost:5010/device?code=ABCD-EFGH', expiresIn: 600, interval: 5 } }) } })
+    await pressed
+    await bar.unmount()
+
+    // Act
+    await clock.advance(30_000)
+
+    // Assert: the late code never became a login row, a browser tab or a poll
+    const after = await $.ui.mount(BAND)
+    const tree = await drawn(after)
+    expect(tree).not.toContain('authorize code')
+    expect(tree).not.toContain('not connected')
+    expect(opened).toEqual([])
+    expect(tokenCalls).toBe(0)
+    await after.unmount()
+  })
+
+  /** Connect pressed with no key; /device/code answers (with `code`) after a login elsewhere, before any tick. */
+  async function lateCodeWithoutTick($: Engine, on: On, code: unknown) {
+    engine(on, 30, [], { HOME: '/home/dev' })
+    const machine = { text: null as string | null }
+    let answerCode: (value: unknown) => void = () => undefined
+    const opened: string[] = []
+    on('http.fetch', (_$, e) => {
+      if (e.url.endsWith('/device/code')) {
+        return new Promise(resolve => {
+          answerCode = resolve
+        }) as never
+      }
+      return { value: { ok: true, status: 200, headers: {}, text: '{"status":"UP"}' } } as never
+    })
+    on('process.run', (_$, e) => {
+      opened.push(e.argv.join(' '))
+      return { value: { exitCode: 0, stdout: '', stderr: '' } } as never
+    })
+    on('session.root', () => ({ value: '/work/proj' }) as never)
+    on('fs.read', (_$, e) => {
+      const path = String((e as { path?: string }).path ?? '')
+      if (path === '/home/dev/.khala/credentials' && machine.text !== null) return { value: machine.text } as never
+      throw new Error('ENOENT')
+    })
+    const clock = mock.clock(on)
+    await start($)
+    const bar = await $.ui.mount(BAND)
+    const pressed = bar.press({ key: 'khala-connect' })
+    machine.text = 'KHALA_API_KEY=p4f_live_machine\n' // /khala:login in another session
+    await clock.advance(1_000) // well before the 15 s tick
+    answerCode(code)
+    await pressed
+    await bar.unmount()
+    return { opened }
+  }
+
+  test('a device code that answers right after a login elsewhere is dropped at once, without waiting for a tick', async ($, on) => {
+    // Arrange / Act
+    const { opened } = await lateCodeWithoutTick($, on, { value: { ok: true, status: 200, headers: {}, text: JSON.stringify({ data: { deviceCode: 'dev-1', userCode: 'ABCD-EFGH', verificationUriComplete: 'http://localhost:5010/device?code=ABCD-EFGH', expiresIn: 600, interval: 5 } }) } })
+
+    // Assert: no login row, no browser, and the bar already shows the connection
+    const after = await $.ui.mount(BAND)
+    const tree = await drawn(after)
+    expect(tree).not.toContain('authorize code')
+    expect(tree).not.toContain('not connected')
+    expect(opened).toEqual([])
+    await after.unmount()
+  })
+
+  test('a device-code failure right after a login elsewhere shows no failure: the bar is connected', async ($, on) => {
+    // Arrange / Act
+    await lateCodeWithoutTick($, on, { value: { ok: false, status: 500, headers: {}, text: 'boom' } })
+
+    // Assert
+    const after = await $.ui.mount(BAND)
+    const tree = await drawn(after)
+    expect(tree).not.toContain('try again')
+    expect(tree).not.toContain('not connected')
+    await after.unmount()
+  })
+
+  test('a machine credential removed while the session runs brings Connect back after two ticks', async ($, on) => {
+    // Arrange: the session opens with a login on the machine
+    const machine = { text: 'KHALA_API_KEY=p4f_live_machine\n' as string | null }
+    const { clock } = await barWithMachineFile($, on, machine)
+    const before = await $.ui.mount(BAND)
+    expect(await drawn(before)).not.toContain('not connected')
+    await before.unmount()
+
+    // Act: the credential is deleted (the hooks lose the key too), then two ticks pass
+    machine.text = null
+    await clock.advance(16_000)
+    const oneTick = await $.ui.mount(BAND)
+    const afterOneTick = await drawn(oneTick)
+    await oneTick.unmount()
+    await clock.advance(15_000)
+
+    // Assert
+    expect(afterOneTick).not.toContain('not connected')
+    const after = await $.ui.mount(BAND)
+    expect(await drawn(after)).toContain('not connected')
+    expect(await after.find({ key: 'khala-connect' })).toBeDefined()
+    await after.unmount()
+  })
+
+  test('a Connect that failed here gives way to a login done in another session', async ($, on) => {
+    // Arrange: Connect is denied in the browser, so the bar shows the failure and "try again"
+    engine(on, 30, [], { HOME: '/home/dev' })
+    const machine = { text: null as string | null }
+    deviceFlow(on, 'denied', 0, undefined, undefined, machine)
+    const clock = mock.clock(on)
+    await start($)
+    const bar = await $.ui.mount(BAND)
+    await bar.press({ key: 'khala-connect' })
+    await bar.unmount()
+    await clock.advance(12_000)
+
+    // Act: /khala:login succeeds in another session, then the clock ticks
+    machine.text = 'KHALA_API_KEY=p4f_live_machine\n'
+    await clock.advance(15_000)
+
+    // Assert
+    const after = await $.ui.mount(BAND)
+    const tree = await drawn(after)
+    expect(tree).not.toContain('denied')
+    expect(tree).not.toContain('not connected')
+    expect(await after.find({ key: 'khala-connect' })).toBeUndefined()
+    await after.unmount()
+  })
+
+  test('a Connect still waiting here stops polling once a login in another session connects the bar', async ($, on) => {
+    // Arrange: Connect is pending (nobody approves it in the browser)
+    engine(on, 30, [], { HOME: '/home/dev' })
+    const machine = { text: null as string | null }
+    const seen = deviceFlow(on, 'pending', 0, undefined, undefined, machine)
+    const clock = mock.clock(on)
+    await start($)
+    const bar = await $.ui.mount(BAND)
+    await bar.press({ key: 'khala-connect' })
+    await bar.unmount()
+
+    // Act: /khala:login succeeds in another session, a tick passes, then much more time
+    machine.text = 'KHALA_API_KEY=p4f_live_machine\n'
+    await clock.advance(16_000)
+    const polls = seen.fetched.filter(url => url.endsWith('/device/token')).length
+    await clock.advance(60_000)
+
+    // Assert: no more polling, nothing saved over the other session's key, and the bar is connected
+    expect(seen.fetched.filter(url => url.endsWith('/device/token'))).toHaveLength(polls)
+    expect(seen.saved).toEqual([])
+    const after = await $.ui.mount(BAND)
+    const tree = await drawn(after)
+    expect(tree).not.toContain('authorize code')
+    expect(tree).not.toContain('not connected')
+    await after.unmount()
   })
 
   test('a project .env with only a URL does not steer the health check away from the host the hooks use', async ($, on) => {

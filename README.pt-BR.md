@@ -45,8 +45,9 @@ de novo. O botão
 > é o login que decide qual o plugin usa: para um servidor próprio, exporte `KHALA_URL` antes de rodar
 > o `/khala:login`.
 
-O login também vale para as ferramentas MCP: depois dele, abra uma sessão nova ou reconecte o `khala`
-em `/mcp`, para o Claude Code conectar com a chave. Não há nada para copiar.
+Sessões já abertas pegam o login sem entrar de novo: os hooks no próximo evento, a barra da sessão em
+até 15 segundos. As ferramentas MCP precisam de uma sessão nova, ou de reconectar o `khala` em `/mcp`,
+para o Claude Code conectar com a chave. Não há nada para copiar.
 
 O login fala com a `KHALA_URL` do ambiente, ou com o padrão `https://console.khala.p4f.app/api`.
 Ele grava essa URL junto da chave, e a chave só vai para ela.
