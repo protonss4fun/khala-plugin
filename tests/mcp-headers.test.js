@@ -166,18 +166,28 @@ describe("mcp-headers — the process Claude Code runs", () => {
     });
 
     it("prints an empty object, still exit 0, when reading the login throws unexpectedly", () => {
-        // Arrange
-        const spy = jest.spyOn(fs, "readFileSync").mockReturnValue(null);
+        // Arrange — a fresh copy of the helper whose credential parser throws
+        fs.writeFileSync(file, `KHALA_API_KEY=${KEY}\n`);
         const out = sink();
+        let isolatedMain;
 
         try {
+            jest.isolateModules(() => {
+                jest.doMock("../hooks/env-fallback", () => ({
+                    parseEnvContent: () => {
+                        throw new Error("unexpected parser failure");
+                    },
+                }));
+                ({ main: isolatedMain } = require("../hooks/mcp-headers"));
+            });
+
             // Act
-            const code = main(out, { KHALA_CREDENTIALS_FILE: file });
+            const code = isolatedMain(out, { KHALA_CREDENTIALS_FILE: file });
 
             // Assert
             expect([code, out.text()]).toEqual([0, "{}\n"]);
         } finally {
-            spy.mockRestore();
+            jest.dontMock("../hooks/env-fallback");
         }
     });
 
@@ -235,6 +245,11 @@ describe("mcp-headers — the plugin manifest", () => {
     it("asks Claude Code to run the helper from the plugin's own folder", () => {
         // Assert
         expect(server.headersHelper).toBe('node "${CLAUDE_PLUGIN_ROOT}/hooks/mcp-headers.js"');
+    });
+
+    it("points the MCP server at the production URL the helper checks the login against", () => {
+        // Assert — the helper only sends the key when the login is for DEFAULT_URL
+        expect(server.url).toBe(`${DEFAULT_URL}/mcp`);
     });
 
     it("keeps the key from /plugin configure, which the API reads before the bearer token", () => {
