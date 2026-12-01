@@ -30,9 +30,11 @@ describe("plugin compliance", () => {
         expect(fs.existsSync(path.join(ROOT, "hooks", ".eslintrc.json"))).toBe(true);
     });
 
-    it("the MCP server is remote: the API's /mcp over https, authenticated by the plugin option", () => {
+    it("the MCP server is remote: the API's /mcp over https, authenticated by the option or the login", () => {
         // 0.7.0: the server runs in the Khala API, not on the user's machine. Nothing to start, no
-        // process env to pass; the only secret is the key from the plugin option (sensitive).
+        // process env to pass. 0.7.2: the key from the plugin option (sensitive) goes in
+        // `x-api-key`; the helper adds the `/khala:login` key as a bearer token, which the API
+        // reads only when `x-api-key` is empty.
         const { mcpServers, userConfig } = JSON.parse(read(".claude-plugin/plugin.json"));
         const servers = Object.values(mcpServers);
         expect(servers).toHaveLength(1);
@@ -41,6 +43,7 @@ describe("plugin compliance", () => {
             type: "http",
             url: "https://console.khala.p4f.app/api/mcp",
             headers: { "x-api-key": "${user_config.api_key}" },
+            headersHelper: 'node "${CLAUDE_PLUGIN_ROOT}/hooks/mcp-headers.js"',
         });
         expect(userConfig.api_key.sensitive).toBe(true);
         expect(fs.existsSync(path.join(ROOT, "mcp"))).toBe(false);
