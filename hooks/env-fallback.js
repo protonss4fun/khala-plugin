@@ -15,7 +15,7 @@
 const fs = require("node:fs");
 const path = require("node:path");
 const { configuredValue, dropUnresolvedPlaceholders } = require("./env-values");
-const { credentialsPath } = require("./machine-credentials");
+const { credentialsPathFor } = require("./machine-credentials");
 
 // Plugin root: a `.env` there only exists in a development checkout.
 const REPO_ROOT = path.join(__dirname, "..");
@@ -75,11 +75,11 @@ function projectEnvAllowed(env = process.env) {
  *   3. the `.env` at the plugin root (development checkout). When the plugin comes from the
  *      install cache, the root has no `.env` (and should not).
  * @param {string} [cwd=process.cwd()]
- * @param {string} [machineFile=credentialsPath()]
+ * @param {string} [machineFile=credentialsPathFor()]
  * @param {object} [env=process.env]
  * @returns {string[]}
  */
-function envFileCandidates(cwd = process.cwd(), machineFile = credentialsPath(), env = process.env) {
+function envFileCandidates(cwd = process.cwd(), machineFile = credentialsPathFor(), env = process.env) {
     const project = projectEnvAllowed(env) ? [path.join(cwd, ".env")] : [];
     return [...new Set([...project, machineFile, path.join(REPO_ROOT, ".env")])];
 }
@@ -105,7 +105,7 @@ function parseEnvContent(raw) {
  * (a copy of the environment resolves like the environment itself), else `~/.khala/credentials`.
  */
 function machineCredentialsFor(env) {
-    return credentialsPath({ KHALA_CREDENTIALS_FILE: process.env.KHALA_CREDENTIALS_FILE, ...env });
+    return credentialsPathFor(env);
 }
 
 // Local preferences, not part of the credential: a file may set them even when the key comes

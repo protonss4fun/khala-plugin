@@ -16,7 +16,7 @@ const PROCESSES = 6;
 /** Runs `script` in a fresh Node process with `baseDir` as argv[2]; resolves with its stdout. */
 function runChild(script, baseDir) {
     return new Promise((resolve, reject) => {
-        const child = spawn(process.execPath, ["-e", script, baseDir], { stdio: ["ignore", "pipe", "inherit"] });
+        const child = spawn(process.execPath, ["-e", script, baseDir], { stdio: ["ignore", "pipe", "inherit"], env: process.env });
         let out = "";
         child.stdout.on("data", (chunk) => {
             out += chunk;

@@ -40,6 +40,15 @@ function credentialsPath(env = process.env) {
 }
 
 /**
+ * Like `credentialsPath`, but a copy of the environment, or a partial one, resolves like the
+ * environment itself: its own `KHALA_CREDENTIALS_FILE`, else the process's, else the home default.
+ * Every file kept next to the credential (`audit.log`, `tmp/`) goes through here.
+ */
+function credentialsPathFor(env = process.env) {
+    return credentialsPath({ KHALA_CREDENTIALS_FILE: env.KHALA_CREDENTIALS_FILE || process.env.KHALA_CREDENTIALS_FILE });
+}
+
+/**
  * Replaces `NAME=value` or appends the line, leaving the others alone. Repeated lines for the
  * same name are dropped: the reader keeps the LAST one, and an old copy below the new one would
  * hide it. The value goes in literally (no `$&` replacement patterns).
@@ -145,7 +154,7 @@ async function main(stdin = process.stdin, out = process.stdout, errOut = proces
     }
 }
 
-module.exports = { credentialsPath, upsertLine, writeCredentials, main, FILE_MODE };
+module.exports = { credentialsPath, credentialsPathFor, upsertLine, writeCredentials, main, FILE_MODE };
 
 if (require.main === module) {
     main().then((code) => process.exit(code));

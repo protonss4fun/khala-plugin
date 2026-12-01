@@ -42,6 +42,26 @@ describe("machine-credentials — location", () => {
         // Assert
         expect(where).toBe("/tmp/x");
     });
+
+    it("credentialsPathFor: the environment's own file wins", () => {
+        // Act
+        const where = creds.credentialsPathFor({ KHALA_CREDENTIALS_FILE: "/own/credentials" });
+
+        // Assert
+        expect(where).toBe("/own/credentials");
+    });
+
+    it.each([
+        ["a partial environment", {}],
+        ["an empty value", { KHALA_CREDENTIALS_FILE: "" }],
+        ["an explicit undefined", { KHALA_CREDENTIALS_FILE: undefined }],
+    ])("credentialsPathFor: %s falls back to the process's file, never to the home", (_label, env) => {
+        // Act
+        const where = creds.credentialsPathFor(env);
+
+        // Assert
+        expect(where).toBe(process.env.KHALA_CREDENTIALS_FILE);
+    });
 });
 
 describe("machine-credentials — writing", () => {

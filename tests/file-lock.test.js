@@ -123,7 +123,7 @@ describe("bar-state — parallel hooks", () => {
         const script = `require(${JSON.stringify(module)}).recordSaved("s1", { tokens: 10 }, { dir: process.argv[1] });`;
         const run = () =>
             new Promise((resolve, reject) => {
-                const child = spawn(process.execPath, ["-e", script, dir], { stdio: "inherit" });
+                const child = spawn(process.execPath, ["-e", script, dir], { stdio: "inherit", env: process.env });
                 child.on("error", reject);
                 child.on("exit", resolve);
             });

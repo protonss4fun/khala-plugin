@@ -16,7 +16,7 @@
 
 const fs = require("fs");
 const path = require("path");
-const { credentialsPath } = require("./machine-credentials");
+const { credentialsPathFor } = require("./machine-credentials");
 const fileLock = require("./file-lock");
 
 const FILE_MODE = 0o600;
@@ -62,9 +62,24 @@ const STALE_LOCK_MS = 60 * 1000;
 // Append without following a symbolic link planted at the trail's path.
 const APPEND_FLAGS = fs.constants.O_WRONLY | fs.constants.O_APPEND | fs.constants.O_CREAT | (fs.constants.O_NOFOLLOW || 0);
 
-/** Where the audit file lives for this environment. */
+/**
+ * The explicit audit file for this environment, if any: its own `KHALA_AUDIT_FILE`; else, when it
+ * names no credential of its own, the process's. An environment with its own credential keeps its
+ * trail next to that credential.
+ */
+function auditOverride(env) {
+    if (env.KHALA_AUDIT_FILE) return env.KHALA_AUDIT_FILE;
+    return env.KHALA_CREDENTIALS_FILE ? undefined : process.env.KHALA_AUDIT_FILE;
+}
+
+/**
+ * Where the audit file lives for this environment: the override (`auditOverride`), else next to
+ * the machine credential (`credentialsPathFor`). A copy of the environment, or a partial one,
+ * resolves like the environment itself: it never falls through to the real home just because the
+ * override was not copied.
+ */
 function auditPath(env = process.env) {
-    return env.KHALA_AUDIT_FILE || path.join(path.dirname(credentialsPath(env)), "audit.log");
+    return auditOverride(env) || path.join(path.dirname(credentialsPathFor(env)), "audit.log");
 }
 
 /** One short line of text: no line breaks, control characters, URL or key; cut at TEXT_MAX. */
@@ -131,7 +146,7 @@ function tighten(apply) {
 function appendLine(file, line, env, fsImpl) {
     const dir = path.dirname(file);
     fsImpl.mkdirSync(dir, { recursive: true, mode: DIR_MODE });
-    if (!env.KHALA_AUDIT_FILE) tighten(() => fsImpl.chmodSync(dir, DIR_MODE));
+    if (!auditOverride(env)) tighten(() => fsImpl.chmodSync(dir, DIR_MODE));
     const fd = fsImpl.openSync(file, APPEND_FLAGS, FILE_MODE);
     try {
         tighten(() => fsImpl.fchmodSync(fd, FILE_MODE));
