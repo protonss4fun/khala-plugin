@@ -1,7 +1,7 @@
 {
   "name": "khala",
   "description": "Khala, by P4F: team memory for Claude Code. Distills each session into short observations tied to the files behind them and brings that context back in your team's next sessions through semantic search. Multi-tenant governance (roles, per-project access, audit, revocable keys) and device-flow sign-in with /khala:login.",
-  "version": "0.7.1",
+  "version": "0.7.2",
   "types": "./types/index.d.ts",
   "icon": "./.claude-plugin/khala-icon.png",
   "author": {
@@ -30,7 +30,7 @@
     "api_key": {
       "type": "string",
       "title": "Khala API key",
-      "description": "Your organization's API key, kept in Claude Code's secure storage. The MCP tools need it here; the hooks also accept KHALA_API_KEY or ~/.khala/credentials, which /khala:login writes.",
+      "description": "Optional. Leave empty to use the key that /khala:login saves, which the hooks and the MCP tools already read. A key here is kept in Claude Code's secure storage and wins over the login.",
       "sensitive": true,
       "default": ""
     },
@@ -47,7 +47,8 @@
       "url": "https://console.khala.p4f.app/api/mcp",
       "headers": {
         "x-api-key": "${user_config.api_key}"
-      }
+      },
+      "headersHelper": "node \"${CLAUDE_PLUGIN_ROOT}/hooks/mcp-headers.js\""
     }
   }
 }

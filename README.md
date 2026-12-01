@@ -25,7 +25,7 @@ On Claude Code versions before 2.1.275, add the marketplace first:
 ```
 
 Then open a new session: hooks, the session bar and the MCP server load when a session starts.
-The MCP tools also need your key in the plugin option; see [MCP tools](#mcp-tools).
+The MCP tools use the same login; see [MCP tools](#mcp-tools).
 
 ## Sign in
 
@@ -39,9 +39,8 @@ on the page matches and approve in the browser. The key goes to `~/.khala/creden
 again (and update the `api_key` option too, if you set it: it wins over the login). The **connect**
 button on the session bar runs the same flow without leaving the terminal.
 
-The login does not reach the MCP tools: they read the key only from the plugin option. Open
-`~/.khala/credentials` yourself, copy the value of `KHALA_API_KEY`, and paste it into
-`/plugin configure khala@khala`.
+The login also covers the MCP tools: open a new session after it, or reconnect `khala` in `/mcp`,
+so Claude Code connects with the key. There is nothing to copy.
 
 The login talks to the `KHALA_URL` of the environment, or to the default
 `https://console.khala.p4f.app/api`. It stores that URL next to the key, and the key is only ever
@@ -74,17 +73,27 @@ Each hook is described in detail in [`hooks/README.md`](hooks/README.md).
 | `dev_status` | admins | Observations and measured memory cost of one developer, or of the whole organization. |
 | `list_projects` | admins | The organization's indexed projects. |
 
-The MCP server is remote: Claude Code calls `https://console.khala.p4f.app/api/mcp` over HTTP, with
-your key in the `x-api-key` header. It reads the key only from the plugin option `api_key`, so set
-it there even if you signed in with `/khala:login`:
+The MCP server is remote: Claude Code calls `https://console.khala.p4f.app/api/mcp` over HTTP.
+Each time it connects (session start and reconnect), it runs `hooks/mcp-headers.js`, which sends
+the key that `/khala:login` saved (`~/.khala/credentials`) as `Authorization: Bearer`. A key in the
+plugin option `api_key` goes in the `x-api-key` header and wins, even when it is revoked: the API
+does not fall back to the login, so clear the option to use the login again:
 
 ```bash
 /plugin configure khala@khala
 ```
 
-The credential that `/khala:login` writes (`~/.khala/credentials`) and `KHALA_API_KEY` serve the
-hooks and the session bar, not the MCP tools. The MCP address is fixed to production; the `url`
-option and `KHALA_URL` do not change it.
+The MCP address is fixed to production; the `url` option and `KHALA_URL` do not change it. A login
+to another server is never sent there, so the MCP tools stay off with it. `KHALA_API_KEY` in the
+environment does not reach the MCP tools: Claude Code runs the helper without credential variables.
+So the MCP tools always use the machine login, whatever key the hooks use: when the hooks take
+`KHALA_API_KEY` (or a project `.env`) for another organization or a self-hosted server, the MCP
+tools still query the organization of the production login on the machine. To align them, sign in
+again with `/khala:login`, set the same key in the `api_key` option, or keep them off by deleting
+`~/.khala/credentials` or disabling `khala` in `/mcp`.
+
+The helper needs a Claude Code version that runs `headersHelper` for plugin MCP servers (checked
+on 2.1.333). On an older one, paste the key into `/plugin configure khala@khala` instead.
 
 The server enforces the organization, per-project access, the key owner's role and the plan on
 every call. Members see only the two query tools. The management tools need `TENANT_ADMIN` or
@@ -108,7 +117,7 @@ How Khala handles this data: [Privacy Policy](https://console.khala.p4f.app/priv
 | Error | The error message, with common secrets and personal data masked | A tool failure, at its first occurrence in the session | Off (`KHALA_ERROR_RECALL=1` turns it on) |
 | Context snippet query | The prompt text | Every prompt | Off (`KHALA_CONTEXT_ON_PROMPT=1` turns it on) |
 | Session bar | No data; the key goes in the header of `/me` and `/ranking` | Health (`/health/ready`, no key), preferences (`/me`) and ranking (`/ranking`) | On |
-| MCP `khala` | The tool arguments the model writes (a query, a project or developer id), with the key from the `api_key` option | When the model calls a tool | On demand |
+| MCP `khala` | The tool arguments the model writes (a query, a project or developer id), with the key from the `api_key` option, else the one from `/khala:login` | When the model calls a tool | On demand |
 | `/khala:share` | The sharing switch (`PATCH /me`) | When you run the command | On demand |
 | Identification | The repository name (or `KHALA_PROJECT`) and the Claude Code session id | Every call | On |
 
@@ -211,9 +220,11 @@ export KHALA_LANG=pt-BR
 
 The plugin takes the first source that has a key. A key goes only to the URL of its own source:
 the plugin never pairs a key from one place with a `KHALA_URL` from another
-(`hooks/env-fallback.js`). The MCP tools are the exception: they send the `api_key` option to
-production only (`https://console.khala.p4f.app/api/mcp`). With a self-hosted server, keep the key
-out of the option (use `/khala:login` or `KHALA_API_KEY`); the MCP tools are then unavailable.
+(`hooks/env-fallback.js`). The MCP tools are the exception: they talk to production only
+(`https://console.khala.p4f.app/api/mcp`), with the `api_key` option, else the `/khala:login` key
+when that login is for production. With a self-hosted server, keep the key out of the option (use
+`/khala:login` or `KHALA_API_KEY`); the MCP tools are then unavailable, unless the machine still
+holds a production login.
 
 | Order | Source | URL the key is sent to |
 | --- | --- | --- |

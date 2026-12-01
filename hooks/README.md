@@ -50,8 +50,8 @@ Two ways, one device flow (RFC 8628):
 - **The bar.** Without a credential, the bar shows a **connect** button. One click requests the
   code, opens the browser on it and follows the approval on the session clock. When you approve, the
   key goes to `~/.khala/credentials` and the bar confirms your e-mail and organization. You do not
-  need to reopen the session: hooks read the credential on every run. (The MCP tools take the key
-  from the plugin option `api_key` instead; see the README.) When the approval is
+  need to reopen the session: hooks read the credential on every run. (The MCP tools pick up the
+  key when they connect, so they need a new session or a reconnect in `/mcp`; see the README.) When the approval is
   denied or expires, the bar says why and offers to try again. If the credential cannot be written
   (`node` did not run), the login fails with a warning: the key never goes to a project file.
 - **`/khala:login`.** Claude runs `scripts/device-login.js` in the background, shows you the link and
