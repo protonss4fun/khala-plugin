@@ -45,8 +45,9 @@ button on the session bar runs the same flow without leaving the terminal.
 > organization or server, the login now decides which one the plugin uses: for a self-hosted server,
 > export `KHALA_URL` before running `/khala:login`.
 
-The login also covers the MCP tools: open a new session after it, or reconnect `khala` in `/mcp`,
-so Claude Code connects with the key. There is nothing to copy.
+Sessions that are already open pick up the login without signing in again: the hooks on their next
+event, the session bar within 15 seconds. The MCP tools need a new session, or a reconnect of
+`khala` in `/mcp`, so Claude Code connects with the key. There is nothing to copy.
 
 The login talks to the `KHALA_URL` of the environment, or to the default
 `https://console.khala.p4f.app/api`. It stores that URL next to the key, and the key is only ever
