@@ -22,6 +22,7 @@
 
 const fs = require("node:fs");
 const envFallback = require("./env-fallback");
+const audit = require("./audit-log");
 const { projectIdForPath } = require("./project-id");
 
 const { DEFAULT_URL } = require("./default-url");
@@ -142,10 +143,11 @@ function readStdin(stream) {
 
 /**
  * Triggers the inference on the backend. Resolves `false` on a non-2xx status; a network error
- * or timeout rejects, and `run` turns it into `false`. The response is never logged.
+ * or timeout rejects, and `run` turns it into `false`. The response is never logged; `onResult`
+ * gets only the status and how many observations the server stored (the audit trail).
  * @returns {Promise<boolean>} true when the backend accepted the transcript
  */
-async function postInference({ url, apiKey, projectId, transcript, sessionId }) {
+async function postInference({ url, apiKey, projectId, transcript, sessionId, onResult = () => undefined }) {
     const endpoint = `${String(url).replace(/\/+$/, "")}/observations/infer`;
     const response = await fetch(endpoint, {
         method: "POST",
@@ -157,13 +159,20 @@ async function postInference({ url, apiKey, projectId, transcript, sessionId }) 
         body: JSON.stringify({ projectId, transcript, sessionId }),
         signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
     });
-    // The body does not matter (collection is best-effort); it is drained to free the socket.
-    if (!response.ok) return false;
+    // The body does not matter for the outcome (collection is best-effort); it is drained to free
+    // the socket, and its count goes to the audit trail.
+    if (!response.ok) {
+        onResult({ status: response.status });
+        return false;
+    }
+    let body;
     try {
-        await response.json();
+        body = await response.json();
     } catch {
         // an unexpected body is irrelevant here
     }
+    const inferred = body && Number.isFinite(body.inferred) ? body.inferred : undefined;
+    onResult({ status: response.status, count: inferred });
     return true;
 }
 
@@ -231,25 +240,39 @@ async function run(env = process.env, deps = {}) {
     if (isInsideDistill(env)) return false;
     // Hook not configured → full silence (does nothing for whoever does not use the memory).
     const auth = resolveAuth(env);
-    if (!auth) return false;
+    const { delivered, ...how } = auth ? await attemptInference(auth, env, deps) : { delivered: false, outcome: "skipped", reason: "no credential" };
+    // One audit line per run, saying how it ended (`audit-log.js`).
+    (deps.audit || ((entry) => audit.record(entry, env)))({ hook: "infer", step: "infer", ...how });
+    return delivered;
+}
 
+/**
+ * Reads the event and the transcript and posts them. Never throws.
+ * @returns {Promise<{ delivered: boolean, outcome: string, session?: string, project?: string, reason?: string, status?: number, count?: number }>}
+ */
+async function attemptInference(auth, env, deps) {
     const readFile = deps.readFile || ((p) => fs.readFileSync(p, "utf8"));
-
+    const skipped = (reason, session) => ({ delivered: false, outcome: "skipped", reason, session });
+    let session;
     try {
         const raw = typeof deps.input === "string" ? deps.input : await readStdin(process.stdin);
         const event = parseEvent(raw);
-        if (!event) return false;
+        if (!event) return skipped("no event");
+        session = event.session_id;
 
         const transcript = loadTranscript(event, readFile);
-        if (transcript.length === 0) return false; // nothing readable → nothing to send
+        if (transcript.length === 0) return skipped("empty transcript", session); // nothing readable → nothing to send
 
         const projectId = resolveProjectId(event.cwd, env);
-        if (!projectId) return false; // no project, nowhere to store it
+        if (!projectId) return skipped("no project", session); // no project, nowhere to store it
 
-        return await postInference({ ...auth, projectId, transcript, sessionId: event.session_id });
-    } catch {
-        // Fail silently: NEVER break the end of the session or the compaction.
-        return false;
+        let result = {};
+        const delivered = await postInference({ ...auth, projectId, transcript, sessionId: session, onResult: (seen) => (result = seen) });
+        return { delivered, session, outcome: delivered ? "accepted" : "rejected", project: projectId, ...result };
+    } catch (error) {
+        // Fail silently: NEVER break the end of the session or the compaction. Only the error's
+        // name or code goes to the trail: a fetch message can carry the URL.
+        return { delivered: false, session, outcome: "failed", reason: audit.errorLabel(error) };
     }
 }
 

@@ -99,7 +99,7 @@ done in one session reaches the others: the hooks on their next event, the sessi
 | `PostToolUseFailure` and `PostToolUse` (`Bash`) | a tool fails, or a piped test or build run prints a failure | Looks up how the team fixed that error before. Off by default (`KHALA_ERROR_RECALL=1`). |
 | Session bar | always | Who is signed in, the project, cache, next-message cost and tokens saved, in one of 11 styles. Buttons: **summarize** (`/compact`), **restart** (clean chat with a summary) and **fork** (a new session with a summary). Without a login, **connect** signs you in. |
 | MCP server `khala` | on demand | Six tools served by the Khala API; see [MCP tools](#mcp-tools). |
-| `/khala:login`, `/khala:share`, `/khala debug` | when you run them | Sign-in, your shared-memory switch, and a one-line diagnosis of the bar and the credential. |
+| `/khala:login`, `/khala:share`, `/khala:audit`, `/khala debug` | when you run them | Sign-in, your shared-memory switch, the last steps of the capture, and a one-line diagnosis of the bar and the credential. |
 
 Without a credential every hook stays silent: nothing breaks the session or blocks compaction.
 Each hook is described in detail in [`hooks/README.md`](hooks/README.md).
@@ -228,6 +228,7 @@ The plugin keeps its state under `~/.khala/` (directory `0700`, files `0600`):
 | `projects/<project>/digest.json` | The last session-start summary of each project, shown for up to 7 days when the API is down. |
 | `projects/<project>/queue.json` | Up to 200 uploads that did not reach the API, sent again at the next distillation by the same account. Never holds the key or the URL. |
 | `bar/<session>.json` | Session bar state (project, memory hits, tokens saved). No secret and no text you wrote; removed after 7 days. |
+| `audit.log` | One line per step of the capture (local distillation, upload, server fallback) with how it ended and why: no transcript, observation, key or URL. Written before you sign in too, so a missing login shows up. Rotates to `audit.log.1` at 256 KB. Read it with `/khala:audit`. |
 | `tmp/` | Private scratch space for per-session state and the background login's output. Files older than a week are removed when a session starts. |
 
 When `~/.khala/tmp` cannot be written (for example, a read-only home), the hooks fall back to
@@ -267,6 +268,7 @@ at the plugin root.
 | `KHALA_ERROR_RECALL_TIMEOUT_MS` | `3000` | Time limit of the error-fix lookup. | yes |
 | `KHALA_DISTILL_MODEL` | `haiku` | Model alias the local distillation passes to `claude -p --model`. | yes |
 | `KHALA_DISTILL_TIMEOUT_MS` | `45000` | Time limit of the local distillation; past it, the transcript goes to the server instead. | yes |
+| `KHALA_AUDIT` | on | `0` stops writing `~/.khala/audit.log`. | yes |
 | `CLAUDE_CODE_PATH` | `~/.claude/local/claude`, then `claude` on `PATH` | Path to the `claude` binary the local distillation runs. | no |
 | `NO_COLOR` | unset | Any non-empty value turns off colors in the terminal summary ([no-color.org](https://no-color.org)). | no |
 
@@ -337,6 +339,7 @@ key itself), context, cache and the last restart.
 | Installing opens a **Configure khala** screen | You are installing 0.7.2 or earlier. | Leave the fields empty and save, then `/plugin update khala@khala`. |
 | `/plugin update` says it updated, but nothing changed | The plugin loads when a session starts. | Restart Claude Code, or run `/reload-plugins`. |
 | No summary at session start | Sharing is off (`/khala:share`), the key was revoked, or you have no access to the project. When the API is down, the last summary shows for up to 7 days. | Run `/khala:share` to check sharing, then check the key in the console under **Chaves de API** (`/api-keys`) and your project access. |
+| Sessions end but nothing new shows up in Khala | The local distillation failed (usage limit, `claude` not found, timeout), the upload was refused, or the session had nothing worth keeping. | Run `/khala:audit`: each line says at which step the capture stopped and why. |
 | `zsh: no such file or directory: /plugin` | `/plugin …` was typed in the shell. | Type it in Claude Code. From a shell, use `claude plugin update khala@khala`. |
 
 ## Develop
