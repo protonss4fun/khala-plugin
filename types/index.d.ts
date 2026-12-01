@@ -14,7 +14,7 @@ declare module 'claude-code' {
         | { stage: 'failed'; why: string }
         | null
       /** Where the credential comes from (`/khala debug` names it); `none` = the bar offers Connect; null before the first read. */
-      credential: 'env' | 'option' | 'projectEnv' | 'machine' | 'pluginEnv' | 'none' | null
+      credential: 'env' | 'projectEnv' | 'machine' | 'pluginEnv' | 'none' | null
       /** Context tokens and the session model (for the next-message cost); null before the first read. */
       meter: { tokens: number; model: string | null } | null
       /** What the command hooks left for the bar (hooks/bar-state.js); null without a file. */

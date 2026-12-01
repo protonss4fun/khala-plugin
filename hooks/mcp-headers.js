@@ -6,11 +6,8 @@
 // Claude Code runs this file (the `headersHelper` of the `khala` MCP server in plugin.json) when
 // it connects, and sends what it prints as extra HTTP headers. It prints the key that
 // `/khala:login` saved in `~/.khala/credentials` as `Authorization: Bearer p4f_live_...`, so the
-// MCP tools work right after the login, without copying the key into `/plugin configure`.
-//
-// The key from `/plugin configure` still wins: it goes in the static `x-api-key` header, and the
-// API reads `x-api-key` before the bearer token. An empty option sends an empty `x-api-key`,
-// which the API ignores.
+// MCP tools work right after the login, with nothing else to configure. The plugin has no
+// options (0.7.3), so this header is the only credential the MCP server sends.
 //
 // The key is only ever sent to the URL it was issued for (README). The MCP server is fixed to
 // production, so a login to another environment (`KHALA_URL=http://localhost:5001`) prints
@@ -29,7 +26,7 @@ const { credentialsPath } = require("./machine-credentials");
 const { DEFAULT_URL } = require("./default-url");
 
 // What the API accepts as a bearer api-key: the plaintext prefix, then one ASCII token (a header
-// value outside ASCII would break the connection, even for a key set in the option).
+// value outside ASCII would break the connection).
 const API_KEY = /^p4f_live_[A-Za-z0-9_-]+$/;
 
 /** True when `url` is the production API, ignoring letter case in the host, a default port and a trailing slash. */
@@ -73,7 +70,7 @@ function main(out = process.stdout, env = process.env) {
     try {
         headers = headersFor(env);
     } catch {
-        headers = {}; // never fail the MCP connection, which also carries the option's key
+        headers = {}; // never fail the MCP connection: Claude Code then connects without the header
     }
     out.write(`${JSON.stringify(headers)}\n`);
     return 0;

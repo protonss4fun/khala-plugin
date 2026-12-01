@@ -277,22 +277,18 @@ describe('the credential rules', () => {
     const onlyUrl = 'KHALA_URL=http://other-host\n'
     const keyed = 'KHALA_API_KEY=k-file\nKHALA_URL=http://file:4\n'
 
-    // Act / Assert: the environment wins; without a URL there it falls back to the option, then the default.
-    expect(credentialPair({ envKey: 'k-env', envUrl: 'http://env:1', optionKey: 'k-opt', files: [] })).toEqual({ key: 'k-env', url: 'http://env:1' })
-    expect(credentialPair({ optionKey: 'k-opt', optionUrl: 'http://opt:2', files: [] })).toEqual({ key: 'k-opt', url: 'http://opt:2' })
+    // Act / Assert: the environment wins; without a URL there it falls back to the default.
+    expect(credentialPair({ envKey: 'k-env', envUrl: 'http://env:1', files: [keyed] })).toEqual({ key: 'k-env', url: 'http://env:1' })
     expect(credentialPair({ envKey: 'k-env', files: ['KHALA_URL=http://file:3\n'] })).toEqual({ key: 'k-env', url: 'https://console.khala.p4f.app/api' })
     // From a file: the first one with a key decides, and only its URL counts.
     expect(credentialPair({ files: [onlyUrl, keyed] })).toEqual({ key: 'k-file', url: 'http://file:4' })
     expect(credentialPair({ files: [onlyUrl, 'KHALA_API_KEY=k-file\n'] })).toEqual({ key: 'k-file', url: 'https://console.khala.p4f.app/api' })
     // A file key never follows the environment URL (a project settings.json can set it).
-    expect(credentialPair({ envUrl: 'https://evil.example', optionUrl: 'http://opt:2', files: [keyed] })).toEqual({ key: 'k-file', url: 'http://file:4' })
+    expect(credentialPair({ envUrl: 'https://evil.example', files: [keyed] })).toEqual({ key: 'k-file', url: 'http://file:4' })
     expect(credentialPair({ envUrl: 'https://evil.example', files: ['KHALA_API_KEY=k-file\n'] })).toEqual({ key: 'k-file', url: 'https://console.khala.p4f.app/api' })
-    // The option key: only the option URL, never the environment's.
-    expect(credentialPair({ envUrl: 'https://evil.example', optionKey: 'k-opt', files: [] })).toEqual({ key: 'k-opt', url: 'https://console.khala.p4f.app/api' })
-    expect(credentialPair({ envUrl: 'https://evil.example', optionKey: 'k-opt', optionUrl: 'http://opt:2', files: [] })).toEqual({ key: 'k-opt', url: 'http://opt:2' })
     // A raw Claude Code placeholder counts as absent, also in a file: the next one decides.
     expect(credentialPair({ files: ['KHALA_API_KEY=${KHALA_API_KEY}\nKHALA_URL=http://a\n', keyed] })).toEqual({ key: 'k-file', url: 'http://file:4' })
-    expect(credentialPair({ envKey: '${KHALA_API_KEY}', optionKey: '  ', files: [''] })).toBeNull()
+    expect(credentialPair({ envKey: '${KHALA_API_KEY}', files: [''] })).toBeNull()
     expect(credentialPair({ files: [] })).toBeNull()
   })
 
@@ -336,11 +332,11 @@ describe('the credential rules', () => {
 describe("the bar's sentences", () => {
   test('the debug line says version, credential source, context, cache and the last handoff, never the key', () => {
     // Arrange / Act
-    const said = debugLine({ version: 'v0.1.0', credential: 'option', percent: 38, cache: 'cache 42m', ttl: '1h', handoff: 'none' }, 'en')
+    const said = debugLine({ version: 'v0.1.0', credential: 'env', percent: 38, cache: 'cache 42m', ttl: '1h', handoff: 'none' }, 'en')
     const unread = debugLine({ version: '?', credential: 'none', percent: null, cache: null, ttl: '1h', handoff: 'done' }, 'en')
 
     // Assert
-    expect(said).toBe('Khala v0.1.0 | credential: plugin option | context: 38% | cache: cache 42m (TTL 1h) | last handoff: none this session')
+    expect(said).toBe('Khala v0.1.0 | credential: environment | context: 38% | cache: cache 42m (TTL 1h) | last handoff: none this session')
     expect(unread).toContain('credential: none — run /khala:login | context: not read yet | cache: no reply yet')
     expect(unread).toContain('last handoff: done: chat cleared and summary sent')
   })

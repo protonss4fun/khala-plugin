@@ -4,12 +4,12 @@ import type { Locale } from './bar-i18n'
 
 /**
  * Where the bar takes its credential from, by the SAME rules as the command hooks
- * (`env-fallback.js` and `plugin-options.js`). Pure: the engine reads (`$.env`, `$.fs`) stay in
+ * (`env-fallback.js`). Pure: the engine reads (`$.env`, `$.fs`) stay in
  * `session-bar.tsx`.
  */
 
 /** Where the key came from, in the hooks' order. `none` means the bar offers Connect. */
-export type CredentialSource = 'env' | 'option' | 'projectEnv' | 'machine' | 'pluginEnv' | 'none'
+export type CredentialSource = 'env' | 'projectEnv' | 'machine' | 'pluginEnv' | 'none'
 
 /** No credential at all? Then the bar offers Connect. */
 export function needsLogin(source: CredentialSource | null): boolean {
@@ -18,7 +18,6 @@ export function needsLogin(source: CredentialSource | null): boolean {
 
 const SOURCE_KEYS = {
   env: 'sourceEnv',
-  option: 'sourceOption',
   projectEnv: 'sourceProjectEnv',
   machine: 'sourceMachine',
   pluginEnv: 'sourcePluginEnv',
@@ -34,12 +33,11 @@ export function credentialSourceLabel(source: CredentialSource, locale: Locale):
 export type CredentialSources = {
   envKey?: string | null
   envUrl?: string | null
-  optionKey?: string | null
-  optionUrl?: string | null
   files: readonly unknown[]
 }
 
-const usable = (value: unknown): string | null => {
+/** A usable value: a trimmed non-empty string that is not a raw `${...}` placeholder, else null. */
+export const usable = (value: unknown): string | null => {
   const text = typeof value === 'string' ? value.trim() : ''
   return text && !/^\$\{[^}]+\}$/.test(text) ? text : null
 }
@@ -65,18 +63,14 @@ export function envFileValue(text: unknown, key: string): string | null {
 
 /**
  * The key and the URL it may go to, by the SAME rule as the hooks: the key comes from the
- * environment, else from the plugin option, else from the first file that has it. An
- * environment key goes to the environment URL, else the option's; an option key only to the
- * option URL; a file key only to the URL of the SAME file — never to a `KHALA_URL` from the
+ * environment, else from the first file that has it. An environment key goes to the
+ * environment URL; a file key only to the URL of the SAME file — never to a `KHALA_URL` from the
  * environment, which a project `.claude/settings.json` can set. Without a URL, the default.
  * @returns null when there is no key anywhere
  */
 export function credentialPair(sources: CredentialSources): { key: string; url: string } | null {
   const envKey = usable(sources.envKey)
-  if (envKey) return { key: envKey, url: usable(sources.envUrl) ?? usable(sources.optionUrl) ?? DEFAULT_URL }
-  // The option key follows only the option URL, never the environment's (as in plugin-options.js).
-  const optionKey = usable(sources.optionKey)
-  if (optionKey) return { key: optionKey, url: usable(sources.optionUrl) ?? DEFAULT_URL }
+  if (envKey) return { key: envKey, url: usable(sources.envUrl) ?? DEFAULT_URL }
   // A `${...}` placeholder in a file is not a key: the next file decides (as in env-fallback.js).
   const owner = sources.files.find(text => usable(envFileValue(text, 'KHALA_API_KEY')))
   if (owner === undefined) return null

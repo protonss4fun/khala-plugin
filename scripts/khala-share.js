@@ -12,11 +12,11 @@
 //   node scripts/khala-share.js off     # turns it off (PATCH /me)
 //
 // Zero external dependencies: uses Node 20's global `fetch`. Reads KHALA_URL/KHALA_API_KEY from
-// the environment, falling back to the plugin option and the `.env` files (same fallback as the
+// the environment, falling back to the `.env` files and the machine credential (same fallback as the
 // hooks, `hooks/env-fallback.js`: Claude Code does not load .env when running hooks/scripts).
 // NEVER logs the full api-key. Text for a person comes from `hooks/messages/khala-share.js`.
 
-const { configuredValue } = require("../hooks/plugin-options");
+const { configuredValue } = require("../hooks/env-values");
 const envFallback = require("../hooks/env-fallback");
 const { format, translator } = require("../hooks/i18n");
 const messages = require("../hooks/messages/khala-share");
@@ -131,7 +131,7 @@ async function run(
     deps = {}
 ) {
     const fetchImpl = deps.fetchImpl || fetch;
-    // An unsubstituted `${...}` placeholder counts as absent (see hooks/plugin-options.js).
+    // An unsubstituted `${...}` placeholder counts as absent (see hooks/env-values.js).
     const t = translator(messages, env);
     const fail = (error) => (error.code && Object.hasOwn(messages.en, error.code) ? t(error.code, error.vars) : error.message);
     const url = configuredValue(env.KHALA_URL) || DEFAULT_URL;

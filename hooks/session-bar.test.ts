@@ -312,9 +312,9 @@ describe('/khala debug', () => {
     return { clock, say: async () => String((await $.command.run({ command: 'khala', args: 'debug' } as never)).text) }
   }
 
-  test('answers through the module, with the credential from the plugin option', { options: { api_key: 'kh_secret_123' } } as never, async ($, on) => {
+  test('answers through the module, with the credential from the environment', async ($, on) => {
     // Arrange
-    const { clock, say } = await debugSays($, on, {})
+    const { clock, say } = await debugSays($, on, { KHALA_API_KEY: 'kh_secret_123' })
     await step($)
     await clock.advance(16_000)
 
@@ -323,21 +323,20 @@ describe('/khala debug', () => {
 
     // Assert
     expect(said).toContain('Khala v0.1.0')
-    expect(said).toContain('credential: plugin option')
+    expect(said).toContain('credential: environment')
     expect(said).toContain('context: 38%')
     expect(said).not.toContain('kh_secret_123')
   })
 
-  test('with a key in both the environment and the plugin option, the environment wins (same order as the hooks)', { options: { api_key: 'kh_option_123' } } as never, async ($, on) => {
+  test('ignores a key left in the old plugin option: the plugin has no options since 0.7.3', { options: { api_key: 'kh_option_123' } } as never, async ($, on) => {
     // Arrange
-    const { say } = await debugSays($, on, { KHALA_API_KEY: 'kh_env_456' })
+    const { say } = await debugSays($, on, {})
 
     // Act
     const said = await say()
 
     // Assert
-    expect(said).toContain('credential: environment')
-    expect(said).not.toContain('kh_env_456')
+    expect(said).toContain('credential: none')
     expect(said).not.toContain('kh_option_123')
   })
 
@@ -370,15 +369,15 @@ describe('/khala debug', () => {
     expect(said).toContain('credential: none')
   })
 
-  test('answers in pt-BR with KHALA_LANG=pt-BR', { options: { api_key: 'kh_secret_123' } } as never, async ($, on) => {
+  test('answers in pt-BR with KHALA_LANG=pt-BR', async ($, on) => {
     // Arrange
-    const { say } = await debugSays($, on, { KHALA_LANG: 'pt-BR' })
+    const { say } = await debugSays($, on, { KHALA_LANG: 'pt-BR', KHALA_API_KEY: 'kh_secret_123' })
 
     // Act
     const said = await say()
 
     // Assert
-    expect(said).toContain('credencial: opção do plugin')
+    expect(said).toContain('credencial: ambiente')
     expect(said).toContain('último handoff: nenhum nesta sessão')
     expect(said).not.toContain('kh_secret_123')
   })

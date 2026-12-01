@@ -39,8 +39,7 @@ user in the language they use.
        (`search_memory`, `get_context`) use this login too, from a new session or after they
        reconnect `khala` in `/mcp`. There is nothing to copy.
      - any other server: tell them the MCP tools only talk to Khala's production server, so they
-       stay off with this login (the plugin does not send it to production), and that they must NOT
-       paste this key into the plugin option (it would be sent to production).
+       stay off with this login (the plugin does not send it to production).
 
      Do not read `~/.khala/credentials` or print the key yourself.
    - A line starting with `✗` (denied, expired, timeout, server down) means it failed: show the message
