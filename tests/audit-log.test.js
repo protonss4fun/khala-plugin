@@ -23,6 +23,18 @@ afterEach(() => {
     fs.rmSync(dir, { recursive: true, force: true });
 });
 
+function withoutSuiteAuditFile(fn) {
+    // The default location is only reached without the suite's KHALA_AUDIT_FILE override.
+    const saved = process.env.KHALA_AUDIT_FILE;
+    delete process.env.KHALA_AUDIT_FILE;
+    try {
+        return fn();
+    } finally {
+        if (saved === undefined) delete process.env.KHALA_AUDIT_FILE;
+        else process.env.KHALA_AUDIT_FILE = saved;
+    }
+}
+
 function lines() {
     return fs.readFileSync(file, "utf8").trim().split("\n").map((line) => JSON.parse(line));
 }
@@ -34,6 +46,42 @@ describe("audit-log — location", () => {
 
         // Assert
         expect(where).toBe("/home/x/.khala/audit.log");
+    });
+
+    it("a partial environment still resolves to the process's override, never to the real home", () => {
+        // Arrange — what a hook test passes: its own env object, without the suite's overrides
+        const partial = { KHALA_API_KEY: "p4f_live_x", KHALA_PROJECT: "khala" };
+
+        // Act
+        const where = audit.auditPath(partial);
+
+        // Assert
+        expect(where).toBe(process.env.KHALA_AUDIT_FILE);
+    });
+
+    it("an environment with its own credential keeps its trail there, even when the process has an audit file", () => {
+        // Act
+        const where = audit.auditPath({ KHALA_CREDENTIALS_FILE: "/own/credentials" });
+
+        // Assert
+        expect(process.env.KHALA_AUDIT_FILE).toBeTruthy();
+        expect(where).toBe("/own/audit.log");
+    });
+
+    it("a partial environment without any audit override sits next to the process's credential", () => {
+        // Act
+        const where = withoutSuiteAuditFile(() => audit.auditPath({ KHALA_API_KEY: "p4f_live_x" }));
+
+        // Assert
+        expect(where).toBe(path.join(path.dirname(process.env.KHALA_CREDENTIALS_FILE), "audit.log"));
+    });
+
+    it("the suite never reaches the real home: os.homedir() points inside the suite's temp dir", () => {
+        // Act
+        const home = require("os").homedir();
+
+        // Assert
+        expect(home).toBe(path.join(process.env.KHALA_BAR_DIR, "home"));
     });
 
     it("KHALA_AUDIT_FILE overrides the path", () => {
@@ -147,6 +195,28 @@ describe("audit-log — writing", () => {
         // Assert
         expect(fs.statSync(trail).mode & 0o777).toBe(0o600);
         expect(fs.statSync(home).mode & 0o777).toBe(0o700);
+    });
+
+    it("leaves the folder of the process's KHALA_AUDIT_FILE as it is when a partial environment writes", () => {
+        // Arrange — a partial env (no audit file, no credential) falls back to the process's audit file
+        const trail = path.join(dir, "process-trail", "audit.log");
+        fs.mkdirSync(path.dirname(trail), { recursive: true });
+        fs.chmodSync(path.dirname(trail), 0o755);
+        const previous = process.env.KHALA_AUDIT_FILE;
+        process.env.KHALA_AUDIT_FILE = trail;
+
+        try {
+            // Act
+            const written = audit.record({ hook: "distill", step: "start" }, {});
+
+            // Assert
+            expect(written).toBe(true);
+            expect(fs.existsSync(trail)).toBe(true);
+            expect(fs.statSync(path.dirname(trail)).mode & 0o777).toBe(0o755);
+        } finally {
+            if (previous === undefined) delete process.env.KHALA_AUDIT_FILE;
+            else process.env.KHALA_AUDIT_FILE = previous;
+        }
     });
 
     it("leaves the folder of a KHALA_AUDIT_FILE elsewhere as it is", () => {

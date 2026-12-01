@@ -117,7 +117,7 @@ function failureText(error, t) {
 function diskOf(env, deps) {
     return {
         fsImpl: deps.fsImpl || fs,
-        credentialsFile: deps.credentialsFile || machineCredentials.credentialsPath(env),
+        credentialsFile: deps.credentialsFile || machineCredentials.credentialsPathFor(env),
         cwd: deps.cwd || process.cwd(),
     };
 }

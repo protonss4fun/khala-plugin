@@ -33,6 +33,24 @@ function sink() {
 }
 
 describe("mcp-headers — which credential becomes a header", () => {
+    it("reads the process's credential when the environment it gets does not name one", () => {
+        // Arrange
+        fs.writeFileSync(file, `KHALA_API_KEY=${KEY}\nKHALA_URL=${DEFAULT_URL}\n`);
+        const previous = process.env.KHALA_CREDENTIALS_FILE;
+        process.env.KHALA_CREDENTIALS_FILE = file;
+
+        try {
+            // Act
+            const headers = headersFor({});
+
+            // Assert
+            expect(headers).toEqual({ Authorization: `Bearer ${KEY}` });
+        } finally {
+            if (previous === undefined) delete process.env.KHALA_CREDENTIALS_FILE;
+            else process.env.KHALA_CREDENTIALS_FILE = previous;
+        }
+    });
+
     it("sends the login's key as a bearer token when the login is for production", () => {
         // Arrange
         fs.writeFileSync(file, `KHALA_API_KEY=${KEY}\nKHALA_URL=${DEFAULT_URL}\n`);

@@ -76,6 +76,35 @@ describe("device-login — run() (device-flow completo)", () => {
         return { ok, status, json: async () => body };
     }
 
+    it("without an injected file, writes to the process's credential even when the environment it gets does not name one", async () => {
+        // Arrange
+        const fetchImpl = jest
+            .fn()
+            .mockResolvedValueOnce(
+                jsonResponse({
+                    deviceCode: "dc-1",
+                    userCode: "WXYZ-1234",
+                    verificationUriComplete: "http://localhost:5000/device?code=WXYZ-1234",
+                    expiresIn: 600,
+                    interval: 5,
+                })
+            )
+            .mockResolvedValueOnce(jsonResponse({ status: "approved", apiKey: "p4f_live_secret123" }));
+        const fakeFs = createFakeFs();
+
+        // Act
+        const exitCode = await deviceLogin.run({ KHALA_URL: BASE_URL }, createSink(), createSink(), {
+            fetchImpl,
+            fsImpl: fakeFs,
+            sleepImpl: jest.fn().mockResolvedValue(undefined),
+            cwd: "/nowhere",
+        });
+
+        // Assert
+        expect(exitCode).toBe(0);
+        expect(Object.keys(fakeFs.files)).toEqual([process.env.KHALA_CREDENTIALS_FILE]);
+    });
+
     it("happy path: code → pending → approved, writes the machine credential and exits 0", async () => {
         // Arrange
         const fetchImpl = jest

@@ -18,6 +18,14 @@ describe("private-tmp", () => {
         fs.rmSync(home, { recursive: true, force: true });
     });
 
+    it("a partial environment lives next to the process's credential, never in the real home", () => {
+        // Act
+        const dir = privateTmpDir({ KHALA_API_KEY: "p4f_live_x" });
+
+        // Assert
+        expect(dir).toBe(path.join(path.dirname(process.env.KHALA_CREDENTIALS_FILE), "tmp"));
+    });
+
     it("lives next to the machine credentials", () => {
         // Arrange / Act
         const dir = privateTmpDir(env);

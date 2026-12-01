@@ -22,7 +22,7 @@
 
 const fs = require("fs");
 const { parseEnvContent } = require("./env-fallback");
-const { credentialsPath } = require("./machine-credentials");
+const { credentialsPathFor } = require("./machine-credentials");
 const { DEFAULT_URL } = require("./default-url");
 
 // What the API accepts as a bearer api-key: the plaintext prefix, then one ASCII token (a header
@@ -49,7 +49,7 @@ function isProduction(url) {
 function headersFor(env = process.env) {
     let raw;
     try {
-        raw = fs.readFileSync(credentialsPath(env), "utf8");
+        raw = fs.readFileSync(credentialsPathFor(env), "utf8");
     } catch {
         return {}; // no login on this machine
     }

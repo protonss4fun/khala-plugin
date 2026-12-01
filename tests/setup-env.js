@@ -10,6 +10,14 @@ const os = require("os");
 const path = require("path");
 
 const dir = fs.mkdtempSync(path.join(os.tmpdir(), "khala-bar-suite-"));
+// Last line of defence: a module that falls back to the home directory lands in this temp dir, never
+// in the real `~/.khala` of whoever runs the suite. `os.homedir()` is replaced itself: inside Jest,
+// `process.env` is a copy and setting HOME there would not change what `os.homedir()` returns. HOME
+// is set too, but a child process only sees it (and the KHALA_* overrides) when it is spawned with
+// `env: process.env`: without that option it inherits the real environment, real home included.
+const suiteHome = path.join(dir, "home");
+os.homedir = () => suiteHome;
+process.env.HOME = suiteHome;
 process.env.KHALA_BAR_DIR = dir;
 process.env.KHALA_CREDENTIALS_FILE = path.join(dir, "credentials");
 process.env.KHALA_AUDIT_FILE = path.join(dir, "audit.log");
@@ -20,6 +28,8 @@ process.env.KHALA_LANG = "en";
 // the same times on a laptop and on CI.
 process.env.TZ = "America/Sao_Paulo";
 
+// `os.homedir` is NOT restored: a restore could run before a test file's own `afterAll`, and the
+// next file in this worker replaces it again with its own temp dir.
 afterAll(() => {
     fs.rmSync(dir, { recursive: true, force: true });
 });

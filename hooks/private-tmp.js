@@ -16,7 +16,7 @@
 const fs = require("fs");
 const os = require("os");
 const path = require("path");
-const { credentialsPath } = require("./machine-credentials");
+const { credentialsPathFor } = require("./machine-credentials");
 
 const DIR_MODE = 0o700;
 const WEEK_MS = 7 * 24 * 60 * 60 * 1000;
@@ -33,7 +33,7 @@ function privateTmpDir(env = process.env) {
 
 /** `tmp` next to the machine credentials. */
 function primaryDir(env) {
-    return path.join(path.dirname(credentialsPath(env)), "tmp");
+    return path.join(path.dirname(credentialsPathFor(env)), "tmp");
 }
 
 /** `<system tmp>/khala-<uid>`: per user, never shared. `TMPDIR` is read from `env` like the rest. */
