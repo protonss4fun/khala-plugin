@@ -56,8 +56,8 @@ export function mircBar(f: BarFacts, columns: number, t: T): StyledBar {
     [{ text: '-=[', color: MIRC.gray }, { text: 'Khala', color: MIRC.teal, bold: true }, { text: ']=- ', color: MIRC.gray }],
     [
       mePart(f, label => ({ text: `<${label}>`, color: MIRC.yellow })),
-      { segment: only(f, 'project', project ? { text: project, color: f.up === false ? MIRC.red : MIRC.cyan } : null), drop: DROP.project },
       wherePart(f, branch => `@${branch}`, text => `(${text})`, MIRC.light),
+      { segment: only(f, 'project', project ? { text: project, color: f.up === false ? MIRC.red : MIRC.cyan } : null), drop: DROP.project },
       social.sharing,
       { segment: only(f, 'cache', cachePart(f, { text: t('mircCold'), color: MIRC.red, bold: true }, { text: '', color: MIRC.green })) },
       { segment: only(f, 'cost', shortCost(f, t) ? { text: shortCost(f, t) as string, color: MIRC.pink } : null), drop: DROP.cost },
@@ -88,8 +88,8 @@ export function bbsBar(f: BarFacts, columns: number, t: T): StyledBar {
     [{ text: '▓▒░ ', color: BBS.cyan }],
     [
       mePart(f, label => ({ text: label, color: BBS.yellow, bold: true })),
-      { segment: only(f, 'project', project ? { text: project, color: BBS.white, bold: true } : null), drop: DROP.project },
       wherePart(f, branch => `·${branch}`, text => text, BBS.light),
+      { segment: only(f, 'project', project ? { text: project, color: BBS.white, bold: true } : null), drop: DROP.project },
       social.sharing,
       { segment: only(f, 'cache', cachePart(f, { text: t('bbsCold'), color: BBS.white, backgroundColor: BBS.alarm, bold: true }, { text: '', color: BBS.white })) },
       { segment: only(f, 'cost', shortCost(f, t) ? { text: shortCost(f, t) as string, color: BBS.white } : null), drop: DROP.cost },
@@ -121,8 +121,8 @@ export function avalancheBar(f: BarFacts, columns: number, t: T): StyledBar {
     [{ text: '¸.·´¯[', color: ICE.wave }, { text: ' Khala ', color: ICE.white, bold: true }, { text: ']¯`·.¸ ', color: ICE.wave }],
     [
       mePart(f, label => ({ text: `«${label}»`, color: ICE.frost })),
-      { segment: only(f, 'project', project ? { text: `«${project}»`, color: ICE.pale } : null), drop: DROP.project },
       wherePart(f, branch => `@${branch}`, text => `«${text}»`, ICE.blue),
+      { segment: only(f, 'project', project ? { text: `«${project}»`, color: ICE.pale } : null), drop: DROP.project },
       social.sharing,
       { segment: only(f, 'cache', cachePart(f, { text: t('avalancheCold'), color: ICE.white, bold: true }, { text: '', color: ICE.frost })) },
       { segment: only(f, 'cost', cost ? { text: cost, color: ICE.lilac } : null), drop: DROP.cost },
@@ -154,8 +154,8 @@ export function ninjaBar(f: BarFacts, columns: number, t: T): StyledBar {
     [{ text: '»»» Khala «««', color: NINJA.red, bold: true }, { text: ' ×÷· ', color: NINJA.blood }],
     [
       mePart(f, label => ({ text: label, color: NINJA.white })),
-      { segment: only(f, 'project', project ? { text: project, color: NINJA.rose } : null), drop: DROP.project },
       wherePart(f, branch => `@${branch}`, text => text, NINJA.gray),
+      { segment: only(f, 'project', project ? { text: project, color: NINJA.rose } : null), drop: DROP.project },
       social.sharing,
       { segment: only(f, 'cache', cachePart(f, { text: t('ninjaCold'), color: NINJA.red, bold: true }, { text: '', color: NINJA.paper })) },
       { segment: only(f, 'cost', cost ? { text: cost, color: NINJA.paper } : null), drop: DROP.cost },
@@ -187,8 +187,8 @@ export function matrixBar(f: BarFacts, columns: number, t: T): StyledBar {
     [{ text: 'ｱ ﾊ ﾐ ', color: RAIN.dim }],
     [
       mePart(f, label => ({ text: t('matrixWake', { who: label }), color: RAIN.bright, bold: true })),
-      { segment: only(f, 'project', project ? { text: project } : null), drop: DROP.project },
       wherePart(f, branch => `@${branch}`, text => text, RAIN.mid),
+      { segment: only(f, 'project', project ? { text: project } : null), drop: DROP.project },
       social.sharing,
       { segment: only(f, 'cache', cachePart(f, { text: t('matrixCold'), color: RAIN.red, bold: true })) },
       { segment: only(f, 'cost', cost ? { text: cost } : null), drop: DROP.cost },
@@ -222,8 +222,8 @@ export function messengerBar(f: BarFacts, columns: number, t: T): StyledBar {
     [{ text: '● ', color: cold ? MSN.away : MSN.online, bold: true }],
     [
       mePart(f, (label, who) => ({ text: t(cold ? 'messengerAway' : 'messengerSays', { who: nick(label, who.org, who.user) }), color: MSN.navy, bold: true })),
-      { segment: only(f, 'project', project ? { text: t('messengerAt', { name: project }), color: MSN.navy } : null), drop: DROP.project },
       wherePart(f, branch => `@${branch}`, text => text, MSN.muted),
+      { segment: only(f, 'project', project ? { text: t('messengerAt', { name: project }), color: MSN.navy } : null), drop: DROP.project },
       social.sharing,
       { segment: only(f, 'cache', cachePart(f, { text: t('messengerCold'), color: MSN.warn, bold: true })) },
       { segment: only(f, 'cost', cost ? { text: cost } : null), drop: DROP.cost },
@@ -256,8 +256,8 @@ export function pagerBar(f: BarFacts, columns: number, t: T): StyledBar {
     [{ text: '✿ ', color: cold ? PAGER.alarm : PAGER.online, bold: true }],
     [
       mePart(f, label => ({ text: label, bold: true })),
-      { segment: only(f, 'project', project ? { text: project } : null), drop: DROP.project },
       wherePart(f, branch => `@${branch}`, text => text, PAGER.muted),
+      { segment: only(f, 'project', project ? { text: project } : null), drop: DROP.project },
       social.sharing,
       { segment: only(f, 'cache', cachePart(f, { text: t('pagerCold'), color: PAGER.alarm, bold: true }, { text: '', color: PAGER.online })) },
       { segment: only(f, 'cost', cost ? { text: cost } : null), drop: DROP.cost },

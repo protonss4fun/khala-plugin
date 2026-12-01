@@ -94,7 +94,7 @@ describe('the bar style, chosen on the portal', () => {
     const facts = { ...FACTS, who: WHO, folder: '~/…/p4f/khala', branch: 'main' }
 
     // Act / Assert
-    expect(line('mirc', facts, 300)).toBe('-=[khala]=- <ana@acme> ::: #khala ● ::: (~/…/p4f/khala@main) ::: cache 59m ::: next $0.06 ::: saved 18k tok =-')
+    expect(line('mirc', facts, 300)).toBe('-=[khala]=- <ana@acme> ::: (~/…/p4f/khala@main) ::: #khala ● ::: cache 59m ::: next $0.06 ::: saved 18k tok =-')
     expect(buttons('mirc')).toEqual(['[summarize]', '[restart]', '[fork]'])
     expect(buttons('mirc', { ...FACTS, lit: true })[1]).toBe('[*restart*]')
     expect(colorOf('mirc', { ...FACTS, cacheMinutes: -1 }, '*cache cold*')).toBe('#f87171')
@@ -118,7 +118,7 @@ describe('the bar style, chosen on the portal', () => {
     const facts = { ...FACTS, who: WHO, folder: '~/…/p4f/khala', branch: 'main' }
 
     // Act / Assert
-    expect(line('avalanche', facts, 300)).toBe('¸.·´¯[ khala ]¯`·.¸ «ana@acme» ¤ «khala ●» ¤ «~/…/p4f/khala@main» ¤ cache 59m ¤ next $0.06 ¤ saved 18k tok')
+    expect(line('avalanche', facts, 300)).toBe('¸.·´¯[ khala ]¯`·.¸ «ana@acme» ¤ «~/…/p4f/khala@main» ¤ «khala ●» ¤ cache 59m ¤ next $0.06 ¤ saved 18k tok')
     expect(buttons('avalanche')).toEqual(['«summarize»', '«restart»', '«fork»'])
     expect(line('avalanche', { ...FACTS, cacheMinutes: -1 })).toContain('❄ cache froze')
   })
@@ -264,7 +264,7 @@ describe('the bar style, chosen on the portal', () => {
 })
 
 describe('folder and branch in every style', () => {
-  test('every style shows folder + branch as they came (outside the lowercase)', () => {
+  test('every style shows folder + branch as they came (outside the lowercase), before the project', () => {
     // Arrange
     const here = { ...FACTS, folder: '~/…/nodejs/Portal', branch: 'feat/KHALA-12' }
 
@@ -274,7 +274,12 @@ describe('folder and branch in every style', () => {
     expect(line('hacker', here, 300)).toContain('─[~/…/nodejs/Portal@feat/KHALA-12]─[⌂ kh4l4 ●]')
     expect(line('win95', here, 300)).toContain('│ ~/…/nodejs/Portal ⎇ feat/KHALA-12 │ ⌂ khala ●')
     expect(line('mirc', here, 300)).toContain('(~/…/nodejs/Portal@feat/KHALA-12)')
-    for (const style of BAR_STYLES) expect(line(style, here, 300)).toContain('~/…/nodejs/Portal')
+    for (const style of BAR_STYLES) {
+      const text = line(style, here, 300)
+      expect(text).toContain('~/…/nodejs/Portal')
+      // The canonical order (BAR_PARTS): the folder comes before the project in every style.
+      expect(text.indexOf('~/…/nodejs/Portal')).toBeLessThan(text.search(/khala ●|kh4l4 ●/))
+    }
     // Without a repository: only the folder.
     expect(line('classic', { ...here, branch: null }, 300)).toContain('khala · ~/…/nodejs/Portal · khala ●')
   })
