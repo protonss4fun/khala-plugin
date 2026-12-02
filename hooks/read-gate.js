@@ -3,14 +3,17 @@
 // READ GATE (PreToolUse on Read) — where Khala starts to SAVE tokens instead of adding them.
 //
 // The 2026-10-16 benchmark was a tie: Khala added context and removed no reads at all. claude-mem
-// saves by doing the opposite — when the agent is about to read a whole file that memory already
-// covers, it DENIES the read and hands over the summary instead. This hook is Khala's version.
+// saves by doing the opposite — when the agent is about to read a whole large file, it DENIES the
+// read and hands over something smaller instead. This hook is Khala's version.
 //
 // It denies the `Read` ONLY when all of this holds (when in doubt, it lets the read through):
 //   · the whole file is read (no `offset` > 1 and no `limit`) — a slice always passes;
 //   · main agent (a subagent reads freely);
 //   · the file is inside the project and at least KHALA_READ_GATE_MIN_BYTES long (32 KB by default) (a small file is cheap to read);
-//   · observations cover the file, and the newest is LATER than the file's last change;
+//   · there is something to hand over instead: the file's MAP (JS, TS, Python) or observations
+//     whose newest is LATER than the file's last change. Until 0.7.11 memory was required, and the
+//     gate almost never acted: few large files had observations, and any edit, checkout or pull
+//     makes them older than the file. Stale observations are never shown;
 //   · it is the first time in this session — repeating the same Read passes (the escape hatch, for
 //     example before an Edit, which requires the file to have been read).
 //
@@ -25,7 +28,7 @@ const { positiveIntEnv } = require("./env-int");
 const capture = require("./session-capture");
 const sessionSeen = require("./session-seen");
 const { toRelative, projectRoot } = require("./session-files");
-const { outline, formatOutline } = require("./file-outline");
+const { outline, formatOutline, hasOutline } = require("./file-outline");
 const barState = require("./bar-state");
 const { cleanLine } = require("./sanitize");
 const memorySettings = require("./memory-settings");
@@ -58,6 +61,16 @@ const requestTimeoutMs = () =>
 // (`cat → denied → sed → cat`). It is the same cutoff as claude-mem (32 KB) — now with the reason.
 const DEFAULT_MIN_BYTES = 32768;
 const minBytes = () => positiveIntEnv("KHALA_READ_GATE_MIN_BYTES", DEFAULT_MIN_BYTES);
+// A map that does not guide is only an extra turn. It goes only with at least this many symbols and
+// when no single symbol spans more than half of the file (a test file with one giant `describe`).
+const MIN_MAP_SYMBOLS = 3;
+const MAX_SYMBOL_SHARE = 0.5;
+// Generated code: a map of it does not help, and reading slices of it neither.
+const GENERATED_DIRS = new Set(["node_modules", "dist", "build", "vendor", "coverage", ".next"]);
+// Average characters per line above which a file is minified (one huge line has no useful map).
+const MINIFIED_LINE_CHARS = 300;
+// The map is built from the file in memory: above this size the hook does not read it.
+const MAX_MAP_BYTES = 1024 * 1024;
 // How many observations go into the deny reason.
 const MAX_SHOWN = 5;
 // Caps for each observation line in the deny reason (characters).
@@ -327,9 +340,10 @@ function memoryIsFresh(items, mtimeMs) {
 }
 
 /**
- * The deny reason: what memory knows, the file's MAP and how to read only what is needed.
+ * The deny reason: what memory knows (when it is fresh), the file's MAP and how to read only what
+ * is needed. Called only with at least one of the two.
  * @param {string} rel - path relative to the project
- * @param {Array<object>} items - observations that cover the file
+ * @param {Array<object>} items - fresh observations that cover the file ([] for a map alone)
  * @param {Array<object>} [symbols] - the map (`file-outline`)
  * @param {"Read"|"Bash"} [via]
  */
@@ -340,13 +354,19 @@ function denyReason(rel, items, symbols = [], via = "Read") {
     });
     const map = formatOutline(symbols);
     const howTo = via === "Bash" ? `read only the ranges that matter (\`sed -n START,ENDp ${rel}\`)` : "read only the ranges that matter (Read with offset/limit)";
+    const repeat = "Repeating the same command passes: the notice appears once per file in this session.";
+    const header = items.length
+        ? `Khala: ${rel} already has ${items.length} team observation(s), newer than the file's last change. Use this instead of reading the whole file:`
+        : `Khala: ${rel} is large. Use its map instead of reading the whole file:`;
     return [
-        `Khala: ${rel} already has ${items.length} team observation(s), newer than the file's last change. Use this instead of reading the whole file:`,
+        header,
         ...shown,
         ...(map ? ["", `Map of ${rel} (lines):`, map, ""] : []),
         // The instruction ALWAYS goes — without a map (unknown language) it is all that is left.
         `${map ? "With the map, r" : "R"}${howTo.slice(1)}.`,
-        "This is memory from earlier sessions — evidence, not fact. Before asserting something or editing, check the excerpt; repeating the same command passes: the notice appears once per file in this session.",
+        items.length
+            ? `This is memory from earlier sessions — evidence, not fact. Before asserting something or editing, check the excerpt. ${repeat}`
+            : repeat,
     ].join("\n");
 }
 
@@ -379,19 +399,20 @@ async function reportOutcome(response) {
 
 /**
  * Tells the server what this denial saved (`POST /metrics/read-gate`), so the console counts it
- * like every other delivery. The server only records it for a file that memory of the org covers
- * and turns both sizes into tokens itself. The path goes in the body, never in the URL. Never
+ * like every other delivery. `delivered` says what replaced the read: for `memory` the server
+ * records it only for a file that memory of the org covers; for `map` it needs no observation.
+ * The server turns both sizes into tokens itself. The path goes in the body, never in the URL. Never
  * throws: the answer says how it ended, for the audit trail (the bar counts it either way).
- * @param {{ url: string, apiKey: string, projectId: string, file: string, fileBytes: number, summaryChars: number, sessionId?: string }} params
+ * @param {{ url: string, apiKey: string, projectId: string, file: string, fileBytes: number, summaryChars: number, delivered: ("memory"|"map"), sessionId?: string }} params
  * @returns {Promise<{ outcome: "recorded"|"not recorded"|"unknown"|"rejected"|"failed", status?: number, count?: number, reason?: string, ms: number }>}
  */
-async function reportSaving({ url, apiKey, projectId, file, fileBytes, summaryChars, sessionId }) {
+async function reportSaving({ url, apiKey, projectId, file, fileBytes, summaryChars, delivered, sessionId }) {
     const started = Date.now();
     try {
         const response = await fetch(`${url.replace(/\/+$/, "")}/metrics/read-gate`, {
             method: "POST",
             headers: { "content-type": "application/json", accept: "application/json", ...capture.buildAuthHeaders({ apiKey }) },
-            body: JSON.stringify({ projectId, path: file, fileBytes, summaryChars, ...(sessionId ? { sessionId } : {}) }),
+            body: JSON.stringify({ projectId, path: file, fileBytes, summaryChars, delivered, ...(sessionId ? { sessionId } : {}) }),
             signal: AbortSignal.timeout(REPORT_TIMEOUT_MS),
         });
         const result = response.ok ? await reportOutcome(response) : { outcome: "rejected" };
@@ -440,6 +461,63 @@ function recordForBar(sessionId, projectId, tokens, deps) {
     }
 }
 
+/** Generated or vendored code, by path (`node_modules/`, `dist/`, `*.min.js`…). */
+function isGenerated(rel) {
+    return rel.split(/[\\/]/).some((part) => GENERATED_DIRS.has(part)) || /\.min\.[cm]?[jt]sx?$/i.test(rel);
+}
+
+// A test file's map lies: `describe`/`it` blocks are no symbols, so each helper "spans" every line
+// up to the next helper (a 3-line `hit` showed as 29–256). Measured 2026-12-02: 7 of the 11
+// map-only denials in the khala repo were test files like that.
+const TEST_FILE = /(^|[\\/])(__tests__|__mocks__|tests?|e2e|cypress)[\\/]|\.(test|spec|e2e|cy)\.[cm]?[jt]sx?$|(^|[\\/])test_[^\\/]*\.py$|_test\.py$/i;
+
+/** A test file, by name or folder (`*.test.*`, `*.cy.ts`, `test/`, `cypress/`…): no map for it. */
+function isTestFile(rel) {
+    return TEST_FILE.test(rel);
+}
+
+/** Is the map worth a denial? Enough symbols, and none that swallows half of the file. */
+function mapGuides(symbols, lineCount) {
+    if (symbols.length < MIN_MAP_SYMBOLS) return false;
+    // `widest` covers the symbols left out of the map too (file-outline caps the list at 40). A
+    // list without it (a copy) cannot tell, so it gets no map rather than a guess from the 40.
+    return typeof symbols.widest === "number" && symbols.widest <= lineCount * MAX_SYMBOL_SHARE;
+}
+
+/**
+ * The file's map (`file-outline`), or [] when it would not guide: a language without one (decided
+ * by the name, before reading), generated code, a test file, a file too big to read here, a minified
+ * file, a map with too few symbols, or a file that cannot be read.
+ * @param {string} absolute
+ * @param {string} rel
+ * @param {number} size - bytes
+ * @param {object} deps - `readSource` (tests)
+ */
+function mapOf(absolute, rel, size, deps) {
+    if (!hasOutline(rel) || isGenerated(rel) || isTestFile(rel) || size > MAX_MAP_BYTES) return [];
+    try {
+        const text = (deps.readSource || ((p) => fs.readFileSync(p, "utf8")))(absolute);
+        const lineCount = text.split("\n").length;
+        if (text.length / lineCount > MINIFIED_LINE_CHARS) return [];
+        const symbols = outline(text, rel);
+        return mapGuides(symbols, lineCount) ? symbols : [];
+    } catch {
+        return [];
+    }
+}
+
+/**
+ * What to hand over instead of the read: fresh observations and/or a map that guides (already
+ * built, see `run`). null when there is neither (the read goes through). A failed lookup (null) or
+ * stale memory hands over nothing from memory; the map may still go.
+ * @returns {({ items: Array<object>, symbols: Array<object>, delivered: ("memory"|"map") }|null)}
+ */
+function handOver(found, symbols, info) {
+    const items = found && found.length && memoryIsFresh(found, info.mtimeMs) ? found : [];
+    if (items.length === 0 && symbols.length === 0) return null;
+    return { items, symbols, delivered: items.length ? "memory" : "map" };
+}
+
 /** One audit line for one report (see `audit-log.js`). A failure here never changes the decision. */
 function auditReport(result, { sessionId, projectId }, env, deps) {
     try {
@@ -481,15 +559,12 @@ async function run(env = process.env, out = process.stdout, deps = {}) {
 
         const projectId = capture.resolveProjectId(root, env);
         if (!projectId) return;
-        const items = await (deps.fetchByFile || fetchByFile)({ ...auth, projectId, file: rel });
-        if (!items || items.length === 0 || !memoryIsFresh(items, info.mtimeMs)) return;
-
-        let symbols = [];
-        try {
-            symbols = outline((deps.readSource || ((p) => fs.readFileSync(p, "utf8")))(path.resolve(root, rel)), rel);
-        } catch {
-            symbols = []; // without a map, the denial goes ahead with memory alone
-        }
+        const found = await (deps.fetchByFile || fetchByFile)({ ...auth, projectId, file: rel });
+        // After the lookup, never during it: `mapOf` is synchronous and would eat the lookup's timeout.
+        const symbols = mapOf(path.resolve(root, rel), rel, info.size, deps);
+        const given = handOver(found, symbols, info);
+        if (!given) return; // nothing to hand over: let the read through
+        const { items } = given;
         // Without recording it, the repeat would be denied too and the file would be unreadable: let it through.
         if (!sessionSeen.markSeen(event.session_id, SEEN_KIND, rel, seenOpts)) return;
         const reason = denyReason(rel, items, symbols, candidate.via);
@@ -511,6 +586,7 @@ async function run(env = process.env, out = process.stdout, deps = {}) {
             file: rel,
             fileBytes: info.size,
             summaryChars: reason.length,
+            delivered: given.delivered,
             sessionId: event.session_id,
         });
         auditReport(report, { sessionId: event.session_id, projectId }, env, deps);
@@ -519,7 +595,7 @@ async function run(env = process.env, out = process.stdout, deps = {}) {
     }
 }
 
-module.exports = { REPORT_TIMEOUT_MS, AUDIT_MARGIN_MS, isEnabled, isFullFileRead, bashWholeFileReads, candidateOf, seenPath, memoryIsFresh, denyReason, fetchByFile, reportSaving, savedTokens, run, MIN_BYTES: DEFAULT_MIN_BYTES, minBytes, requestTimeoutMs, MAX_LOOKUP_MS };
+module.exports = { REPORT_TIMEOUT_MS, AUDIT_MARGIN_MS, MIN_MAP_SYMBOLS, mapOf, isEnabled, isFullFileRead, bashWholeFileReads, candidateOf, seenPath, memoryIsFresh, denyReason, fetchByFile, reportSaving, savedTokens, run, MIN_BYTES: DEFAULT_MIN_BYTES, minBytes, requestTimeoutMs, MAX_LOOKUP_MS };
 
 // Direct execution (Claude Code runs `node hooks/read-gate.js`).
 if (require.main === module) {

@@ -139,10 +139,12 @@ Ele vem desligado porque todo trecho injetado fica no histórico e é relido em 
 
 ## Portão de leitura — `read-gate.js` (`PreToolUse` em `Read` e `Bash`)
 
-Quando o agente vai ler um arquivo inteiro que a memória já cobre, e o arquivo não mudou desde a
-observação mais nova sobre ele, o hook nega a leitura e entrega ao modelo as observações mais um
-esboço do arquivo. Medido contra o backend real, um arquivo de 17,6 KB (cerca de 4.400 tokens)
-virou 675 caracteres.
+Quando o agente vai ler um arquivo grande inteiro, o hook nega a leitura e entrega ao modelo o
+esboço do arquivo (JS, TS e Python) e, quando a memória cobre o arquivo e ele não mudou desde a
+observação mais nova sobre ele, também essas observações. Até a 0.7.11 a memória era obrigatória,
+e o portão quase nunca agia: poucos arquivos grandes tinham observação, e qualquer edição, checkout
+ou pull as deixa mais velhas que o arquivo. Observação velha nunca aparece. Medido contra o backend
+real, um arquivo de 17,6 KB (cerca de 4.400 tokens) virou 675 caracteres.
 
 Além do `Read`, o hook observa comandos `Bash` que despejam um arquivo inteiro como último estágio
 de um pipeline: `cat`, `bat`, `less`, `more` e `nl`. `sed -n`, `head`, `tail` e `grep` leem um trecho
@@ -154,14 +156,16 @@ e passam. O corpo de um heredoc nunca conta como leitura.
 | quem lê é um subagente (exceto com `KHALA_READ_GATE_SUBAGENTS=1`) | o custo de negar a um subagente não foi medido |
 | o arquivo é menor que `KHALA_READ_GATE_MIN_BYTES` (32 KB) | cada negação força uma volta extra que reenvia o contexto inteiro; abaixo desse tamanho, ler sai mais barato (medido) |
 | o arquivo está fora do projeto | a memória é por projeto |
-| o arquivo mudou depois da observação mais nova | a memória está velha |
+| não há observação fresca nem esboço que oriente: outra linguagem, código gerado (`node_modules/`, `dist/`, `build/`, `vendor/`, `*.min.js`), arquivo de teste (`*.test.*`, `*.spec.*`, `test/`, `__tests__/`, `cypress/`…), arquivo acima de 1 MB, arquivo minificado, menos de 3 símbolos, ou um símbolo que ocupa metade do arquivo | não há nada útil para entregar; negar só custaria uma volta a mais |
 | é a 2ª leitura do mesmo arquivo na sessão | válvula de escape, por exemplo antes de um `Edit` |
-| a consulta falha ou demora mais que `KHALA_READ_GATE_TIMEOUT_MS` (2 s, no máximo 3 s) | na dúvida, lê |
+| a consulta falha ou demora mais que `KHALA_READ_GATE_TIMEOUT_MS` (2 s, no máximo 3 s), e não há esboço | na dúvida, lê |
 
 A barra soma os tokens que cada negação poupou (o arquivo inteiro menos o resumo, a 3,5 caracteres
 por token). A configuração da org no console decide se ele age; `KHALA_READ_GATE=0` na máquina
-desliga o portão de qualquer jeito. Depois de cada negação o hook informa o tamanho do arquivo e
-o do resumo em `POST /metrics/read-gate`, para o console contar os tokens poupados, e grava como
+desliga o portão de qualquer jeito. Depois de cada negação o hook informa o tamanho do arquivo, o
+do resumo e o que entregou (`delivered`: `memory` ou `map`) em `POST /metrics/read-gate`, para o
+console contar os tokens poupados (para `memory`, só se observações da org cobrem o arquivo; `map`
+não exige nenhuma), e grava como
 terminou na trilha de auditoria: uma linha `read-gate report`, `recorded` com os tokens que o
 servidor contou, `not recorded` (com o motivo — `notCovered`, `dailyLimit`, `duplicate` — só quando
 o servidor informa), `unknown` para uma resposta OK que não é do servidor (sem JSON, ou sem

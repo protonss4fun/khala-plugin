@@ -140,10 +140,12 @@ prompt.
 
 ## Read gate — `read-gate.js` (`PreToolUse` on `Read` and `Bash`)
 
-When the agent is about to read a whole file that memory already covers, and the file has not
-changed since the newest observation about it, the hook denies the read and hands the model the
-observations plus an outline of the file. Measured against the real backend, a 17.6 KB file
-(about 4,400 tokens) became 675 characters.
+When the agent is about to read a whole large file, the hook denies the read and hands the model
+the file's outline (JS, TS and Python) and, when memory covers the file and the file has not
+changed since the newest observation about it, those observations too. Up to 0.7.11 memory was
+required, and the gate almost never acted: few large files had observations, and any edit, checkout
+or pull makes them older than the file. Stale observations are never shown. Measured against the
+real backend, a 17.6 KB file (about 4,400 tokens) became 675 characters.
 
 Besides `Read`, the hook watches `Bash` commands that dump a whole file as the last stage of a
 pipeline: `cat`, `bat`, `less`, `more` and `nl`. `sed -n`, `head`, `tail` and `grep` read a slice and
@@ -155,14 +157,16 @@ pass. The body of a heredoc never counts as a read.
 | a subagent reads (unless `KHALA_READ_GATE_SUBAGENTS=1`) | the cost of denying a subagent has not been measured |
 | the file is smaller than `KHALA_READ_GATE_MIN_BYTES` (32 KB) | each denial forces an extra turn that resends the whole context; below this size reading is cheaper (measured) |
 | the file is outside the project | memory is per project |
-| the file changed after the newest observation | memory is stale |
+| there is no fresh observation and no outline that guides: another language, generated code (`node_modules/`, `dist/`, `build/`, `vendor/`, `*.min.js`), a test file (`*.test.*`, `*.spec.*`, `test/`, `__tests__/`, `cypress/`…), a file above 1 MB, a minified file, fewer than 3 symbols, or one symbol spanning half the file | nothing useful to hand over instead; a denial would only cost an extra turn |
 | it is the second read of the same file in the session | escape hatch, for example before an `Edit` |
-| the lookup fails or takes longer than `KHALA_READ_GATE_TIMEOUT_MS` (2 s, capped at 3 s) | when in doubt, read |
+| the lookup fails or takes longer than `KHALA_READ_GATE_TIMEOUT_MS` (2 s, capped at 3 s), and there is no outline | when in doubt, read |
 
 The bar adds up the tokens each denial saved (the whole file minus the summary, at 3.5 characters
 per token). The org's setting in the console decides whether it acts; `KHALA_READ_GATE=0` on the
-machine turns the gate off anyway. After each denial the hook reports the file size and the
-summary size to `POST /metrics/read-gate`, so the console counts the tokens saved, and writes how
+machine turns the gate off anyway. After each denial the hook reports the file size, the summary
+size and what it handed over (`delivered`: `memory` or `map`) to `POST /metrics/read-gate`, so the
+console counts the tokens saved (for `memory` only when observations of the org cover the file;
+`map` needs none), and writes how
 that ended to the audit trail: a `read-gate report` line, `recorded` with the tokens the server
 counted, `not recorded` (with the reason — `notCovered`, `dailyLimit`, `duplicate` — only when the
 server sends one), `unknown` for an OK answer that is not the server's (no JSON, or no `recorded`),

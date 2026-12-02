@@ -1,7 +1,8 @@
 "use strict";
 
-// Tests for the read gate (rule 05, AAA). What is pinned here is the hook's promise: DENY only
-// when memory covers the file as it is, and let the read through in any doubt.
+// Tests for the read gate (rule 05, AAA). What is pinned here is the hook's promise: DENY a whole
+// read of a large file only when there is something to hand over instead (the file's map, or memory
+// that covers the file as it is), and let the read through in any doubt.
 
 const gate = require("../hooks/read-gate");
 const files = require("../hooks/session-files");
@@ -15,7 +16,24 @@ function event(input = {}, extra = {}) {
     return JSON.stringify({ session_id: "s1", cwd: CWD, tool_name: "Read", tool_input: { file_path: `${CWD}/hooks/big.js`, ...input }, ...extra });
 }
 
-function harness({ size = 40000, mtimeMs = MTIME, items, seen = [] } = {}) {
+// The file's content as the map sees it. `undefined`: the file cannot be read, so there is no map.
+// Four symbols, none wider than half of the file: a map that guides.
+const SOURCE = [
+    "const a = 1;",
+    "async function listDocuments({ tenantId }) {",
+    "  return [];",
+    "}",
+    "function ping() {",
+    "  return 1;",
+    "}",
+    "function pong() {",
+    "  return 2;",
+    "}",
+    "function done() {}",
+    "",
+].join("\n");
+
+function harness({ size = 40000, mtimeMs = MTIME, items, seen = [], source } = {}) {
     const store = { "/tmp/state/khala-read-gate-s1.json": JSON.stringify(seen) };
     const out = { data: "", write(text) { this.data += text; } };
     const deps = {
@@ -27,6 +45,10 @@ function harness({ size = 40000, mtimeMs = MTIME, items, seen = [] } = {}) {
         },
         writeFile: (p, text) => { store[p] = text; },
         fetchByFile: jest.fn(async () => items),
+        readSource: () => {
+            if (source === undefined) throw new Error("ENOENT");
+            return source;
+        },
         reportSaving: jest.fn(async () => ({ outcome: "recorded", count: 9700, ms: 12 })),
         audit: jest.fn(),
     };
@@ -91,14 +113,189 @@ describe("read-gate — when it denies", () => {
     });
 });
 
+describe("read-gate — the map alone is enough", () => {
+    it.each([
+        ["the memory has nothing on the file", []],
+        ["the lookup failed", null],
+    ])("denies a whole read of a large mapped file when %s, with the map and no memory text", async (_label, items) => {
+        // Arrange
+        const { out, deps } = harness({ items, source: SOURCE });
+
+        // Act
+        await gate.run(ENV, out, { ...deps, input: event() });
+
+        // Assert
+        const { permissionDecision, permissionDecisionReason: reason } = JSON.parse(out.data).hookSpecificOutput;
+        expect(permissionDecision).toBe("deny");
+        expect(reason).toContain("Khala: hooks/big.js is large. Use its map instead of reading the whole file:");
+        expect(reason).toMatch(/Map of hooks\/big\.js \(lines\):\n.*listDocuments/);
+        expect(reason).toContain("Read with offset/limit");
+        expect(reason).not.toContain("observation");
+        expect(reason).not.toContain("evidence, not fact");
+        expect(deps.reportSaving).toHaveBeenCalledWith(expect.objectContaining({ delivered: "map", summaryChars: reason.length }));
+    });
+
+    it("never shows stale memory: the file changed after it, so only the map goes", async () => {
+        // Arrange
+        const { out, deps } = harness({ mtimeMs: Date.parse("2026-10-17T00:00:00Z"), items: FRESH, source: SOURCE });
+
+        // Act
+        await gate.run(ENV, out, { ...deps, input: event() });
+
+        // Assert
+        const reason = JSON.parse(out.data).hookSpecificOutput.permissionDecisionReason;
+        expect(reason).not.toContain("Relevance cutoff");
+        expect(reason).toContain("listDocuments");
+        expect(deps.reportSaving).toHaveBeenCalledWith(expect.objectContaining({ delivered: "map" }));
+    });
+
+    it("hands over the fresh memory together with the map and reports it as memory", async () => {
+        // Arrange
+        const { out, deps } = harness({ items: FRESH, source: SOURCE });
+
+        // Act
+        await gate.run(ENV, out, { ...deps, input: event() });
+
+        // Assert
+        const reason = JSON.parse(out.data).hookSpecificOutput.permissionDecisionReason;
+        expect(reason).toContain("already has 1 team observation(s)");
+        expect(reason).toContain("Relevance cutoff 0.85");
+        expect(reason).toContain("listDocuments");
+        expect(reason).toContain("evidence, not fact");
+        expect(deps.reportSaving).toHaveBeenCalledWith(expect.objectContaining({ delivered: "memory" }));
+    });
+
+    it.each([
+        ["generated code (node_modules)", "node_modules/pkg/index.js", SOURCE, 40000],
+        ["generated code (dist)", "dist/app.js", SOURCE, 40000],
+        ["a minified bundle", "web/app.min.js", SOURCE, 40000],
+        ["a minified file by its long lines", "web/app.js", `${"x".repeat(5000)}\nfunction a() {}\nfunction b() {}\nfunction c() {}\n`, 40000],
+        ["a map with too few symbols", "hooks/big.js", "function a() {}\nfunction b() {}\n", 40000],
+        ["a test file (*.test.js)", "tests/read-gate-hook.test.js", SOURCE, 40000],
+        ["a test file (*.spec.ts)", "web/src/app.spec.ts", SOURCE, 40000],
+        ["a test file (__tests__/)", "web/src/__tests__/app.js", SOURCE, 40000],
+        ["a mock (__mocks__/)", "web/__mocks__/api.js", SOURCE, 40000],
+        ["a python test file (*_test.py)", "src/gate_test.py", "def a():\n  pass\ndef b():\n  pass\ndef c():\n  pass\n", 40000],
+        ["a mocha test without suffix (test/)", "test/users.js", SOURCE, 40000],
+        ["a cypress spec", "cypress/e2e/users.cy.ts", SOURCE, 40000],
+        ["an e2e file by suffix", "web/src/login.e2e.ts", SOURCE, 40000],
+        ["a python test file", "tests/test_gate.py", "def a():\n  pass\ndef b():\n  pass\ndef c():\n  pass\n", 40000],
+        ["one symbol that spans most of the file", "hooks/big.js", `function a() {}\nfunction b() {}\nfunction c() {\n${"  x();\n".repeat(40)}}\n`, 40000],
+    ])("has no map for %s, so without memory the read goes through", async (_label, file, source, size) => {
+        // Arrange
+        const { out, deps } = harness({ items: [], source, size });
+
+        // Act
+        await gate.run(ENV, out, { ...deps, input: event({ file_path: `${CWD}/${file}` }) });
+
+        // Assert
+        expect(out.data).toBe("");
+    });
+
+    it.each([["scripts/load-test.js"], ["api/spec/openapi.js"]])("keeps %s out of the test-file rule", async (file) => {
+        // Arrange
+        const { out, deps } = harness({ items: [], source: SOURCE });
+
+        // Act
+        await gate.run(ENV, out, { ...deps, input: event({ file_path: `${CWD}/${file}` }) });
+
+        // Assert: no test file, so its map still goes
+        expect(JSON.parse(out.data).hookSpecificOutput.permissionDecision).toBe("deny");
+    });
+
+    it("measures widest over every symbol, the omitted ones too, without showing it as a key", () => {
+        // Arrange
+        const small = Array.from({ length: 40 }, (_, i) => `function f${i}() {}`);
+        const text = [...small, "function giant() {", ...Array.from({ length: 100 }, () => "  x();"), "}", ""].join("\n");
+
+        // Act
+        const symbols = fileOutline.outline(text, "a.js");
+
+        // Assert
+        expect(symbols).toHaveLength(40);
+        expect(symbols.omitted).toBe(1);
+        expect(symbols.widest).toBe(103);
+        expect(Object.keys(symbols)).not.toContain("widest");
+    });
+
+    it("lets the read through, silently, when the lookup rejects", async () => {
+        // Arrange
+        const { out, deps, store } = harness({ source: SOURCE });
+        deps.fetchByFile = jest.fn(async () => {
+            throw new Error("boom");
+        });
+
+        // Act
+        await gate.run(ENV, out, { ...deps, input: event() });
+
+        // Assert
+        expect(out.data).toBe("");
+        expect(JSON.parse(store["/tmp/state/khala-read-gate-s1.json"])).toEqual([]);
+        expect(deps.reportSaving).not.toHaveBeenCalled();
+    });
+
+    it("has no map when a giant symbol sits past the 40 shown ones", () => {
+        // Arrange: 40 small functions, then one that spans most of the file
+        const small = Array.from({ length: 40 }, (_, i) => `function f${i}() {}`);
+        const source = [...small, "function giant() {", ...Array.from({ length: 400 }, () => "  x();"), "}", ""].join("\n");
+
+        // Act
+        const symbols = gate.mapOf("/repo/a.js", "a.js", 40000, { readSource: () => source });
+
+        // Assert
+        expect(symbols).toEqual([]);
+    });
+
+    it("never reads a file whose language has no map, nor one above the read cap", () => {
+        // Arrange
+        const readSource = jest.fn(() => SOURCE);
+
+        // Act
+        const json = gate.mapOf("/repo/data.json", "data.json", 40000, { readSource });
+        const huge = gate.mapOf("/repo/huge.js", "huge.js", 5 * 1024 * 1024, { readSource });
+
+        // Assert
+        expect(json).toEqual([]);
+        expect(huge).toEqual([]);
+        expect(readSource).not.toHaveBeenCalled();
+    });
+
+    it("hands over fresh memory of a test file without its map", async () => {
+        // Arrange
+        const { out, deps } = harness({ items: FRESH, source: SOURCE });
+
+        // Act
+        await gate.run(ENV, out, { ...deps, input: event({ file_path: `${CWD}/tests/gate.test.js` }) });
+
+        // Assert
+        const reason = JSON.parse(out.data).hookSpecificOutput.permissionDecisionReason;
+        expect(reason).toContain("Relevance cutoff 0.85");
+        expect(reason).not.toContain("Map of");
+        expect(deps.reportSaving).toHaveBeenCalledWith(expect.objectContaining({ delivered: "memory" }));
+    });
+
+    it("lets the second whole read of a map-only file through (escape hatch)", async () => {
+        // Arrange
+        const { out, deps } = harness({ items: [], seen: ["hooks/big.js"], source: SOURCE });
+
+        // Act
+        await gate.run(ENV, out, { ...deps, input: event() });
+
+        // Assert
+        expect(out.data).toBe("");
+        expect(deps.reportSaving).not.toHaveBeenCalled();
+    });
+});
+
 describe("read-gate — when it lets the read through", () => {
     it.each([
-        ["the file changed after the newest observation", { mtimeMs: Date.parse("2026-10-17T00:00:00Z"), items: FRESH }],
+        ["the file changed after the newest observation (no map)", { mtimeMs: Date.parse("2026-10-17T00:00:00Z"), items: FRESH }],
         ["the file is small (cheap to read)", { size: 2000, items: FRESH }],
         // 17.6 KB: measured 10-16, denying forced extra turns and cost more — below 32 KB, it reads.
         ["the file is medium-sized (a denial costs more than the read)", { size: 17650, items: FRESH }],
-        ["the memory has nothing on the file", { items: [] }],
-        ["the lookup failed", { items: null }],
+        ["the memory has nothing on the file and there is no map", { items: [] }],
+        ["the lookup failed and there is no map", { items: null }],
+        ["the file is small, even with a map", { size: 2000, items: [], source: SOURCE }],
     ])("lets it read when %s", async (_label, opts) => {
         const { out, deps } = harness(opts);
         await gate.run(ENV, out, { ...deps, input: event() });
@@ -243,7 +440,7 @@ describe("Bash gate — where the read really goes through", () => {
     it("denies `cat -n` of a covered file with the memory AND the file map, pointing to sed ranges", async () => {
         // Arrange
         const { out, deps } = harness({ items: FRESH });
-        deps.readSource = () => "const a = 1;\nasync function listDocuments({ tenantId }) {\n  return [];\n}\nfunction ping() {}\n";
+        deps.readSource = () => SOURCE;
         const bash = JSON.stringify({ session_id: "s1", cwd: CWD, tool_name: "Bash", tool_input: { command: "wc -l hooks/big.js && cat -n hooks/big.js" } });
 
         // Act
@@ -357,6 +554,7 @@ describe("read-gate — reports what it saved to the console", () => {
             file: "hooks/big.js",
             fileBytes: 40000,
             summaryChars: reason.length,
+            delivered: "memory",
             sessionId: "s1",
         });
     });
@@ -402,6 +600,7 @@ describe("read-gate — reports what it saved to the console", () => {
             file: "hooks/big.js",
             fileBytes: 40000,
             summaryChars: 900,
+            delivered: "map",
             sessionId: "s1",
         });
         const [url, options] = global.fetch.mock.calls[0];
@@ -413,7 +612,7 @@ describe("read-gate — reports what it saved to the console", () => {
         expect(url).toBe("http://k/metrics/read-gate");
         expect(options.method).toBe("POST");
         expect(options.headers).toMatchObject({ "x-api-key": "p4f_live_x", "x-khala-source": "hook" });
-        expect(JSON.parse(options.body)).toEqual({ projectId: "khala", path: "hooks/big.js", fileBytes: 40000, summaryChars: 900, sessionId: "s1" });
+        expect(JSON.parse(options.body)).toEqual({ projectId: "khala", path: "hooks/big.js", fileBytes: 40000, summaryChars: 900, delivered: "map", sessionId: "s1" });
     });
 
     it.each([
@@ -667,5 +866,164 @@ describe("read-gate — time budget", () => {
         expect(gate.requestTimeoutMs()).toBe(gate.MAX_LOOKUP_MS);
         expect(gate.MAX_LOOKUP_MS).toBe(3000);
         expect(gate.MAX_LOOKUP_MS + gate.REPORT_TIMEOUT_MS + gate.AUDIT_MARGIN_MS).toBeLessThan(5000);
+    });
+});
+
+describe("file-outline — definitions, not calls", () => {
+    it("keeps a multi-line definition and drops a multi-line call", () => {
+        // Arrange
+        const text = [
+            "class Invitations {",
+            "    async invite({",
+            "        tenantId,",
+            "    }) {",
+            "        emitAudit({",
+            "            action: \"invite\",",
+            "        });",
+            "        expect(",
+            "            value",
+            "        ).toBe(1);",
+            "    }",
+            "    async accept(",
+            "        token,",
+            "    ): Promise<void> {",
+            "    }",
+            "}",
+            "",
+        ].join("\n");
+
+        // Act
+        const names = fileOutline.outline(text, "src/x.ts").map((s) => s.name);
+
+        // Assert
+        expect(names).toEqual(["Invitations", "invite", "accept"]);
+    });
+
+    it("keeps definitions with a default string, a braced return type or a parenthesis in a string", () => {
+        // Arrange
+        const text = [
+            "class Jobs {",
+            "    async runIngestionJob({ tenantId, source = \"api\" }) {",
+            "    }",
+            "    async load(",
+            "        id,",
+            "    ): Promise<{ a: string }> {",
+            "    }",
+            "    split(",
+            "        text,",
+            "        sep = \"(\", // see (note",
+            "    ) {",
+            "    }",
+            "}",
+            "",
+        ].join("\n");
+
+        // Act
+        const names = fileOutline.outline(text, "src/jobs.ts").map((s) => s.name);
+
+        // Assert
+        expect(names).toEqual(["Jobs", "runIngestionJob", "load", "split"]);
+    });
+
+    it("keeps a one-line TypeScript method with a return type", () => {
+        // Act
+        const names = fileOutline.outline("class A {\n    foo(a: number): Promise<void> {\n    }\n}\n", "src/a.ts").map((s) => s.name);
+
+        // Assert
+        expect(names).toEqual(["A", "foo"]);
+    });
+
+    it("stops at the line cap: a 60 KB line inside a signature ends the look, fast and without a symbol", () => {
+        // Arrange
+        const text = ["class A {", "    run(", `        x = \`${'\\"a'.repeat(20000)}\`,`, "    ) {", "    }", "}", ""].join("\n");
+        const started = Date.now();
+
+        // Act
+        const names = fileOutline.outline(text, "src/a.js").map((s) => s.name);
+
+        // Assert
+        expect(Date.now() - started).toBeLessThan(1000); // ~10 ms here; a slow CI keeps a wide margin
+        expect(names).toEqual(["A"]);
+    });
+
+    it("stays linear on closing lines built to backtrack (500 signatures, 2000-char lines)", () => {
+        // Arrange
+        const chunk = ["    foo(a,", `        b = ${'"):{ x'.repeat(330)}") {`].join("\n");
+        const text = ["class A {", ...Array.from({ length: 500 }, () => chunk), "}", ""].join("\n");
+        const started = Date.now();
+
+        // Act
+        const symbols = fileOutline.outline(text, "src/a.ts");
+
+        // Assert: every signature is followed (the class plus 500 methods), in linear time (~10 ms;
+        // a quadratic scan took seconds)
+        expect(symbols.length + symbols.omitted).toBe(501);
+        expect(Date.now() - started).toBeLessThan(1000);
+    });
+
+    it("follows at most 500 multi-line signatures; later ones are left out", () => {
+        // Arrange: 510 multi-line definitions in a row
+        const defs = Array.from({ length: 510 }, (_, i) => `    m${i}(\n        a,\n    ) {\n    }`);
+        const text = ["class A {", ...defs, "}", ""].join("\n");
+
+        // Act
+        const symbols = fileOutline.outline(text, "src/a.js");
+
+        // Assert: the class plus the first 500 methods, of which 40 are shown
+        expect(symbols.length + symbols.omitted).toBe(501);
+    });
+
+    it("keeps a definition whose closing line has a comment with a quote, or a regex literal", () => {
+        // Arrange
+        const text = ["class A {", "    run(", "        a,", "    ) { // it's here", "    }", "    test(", "        re = /\\(/,", "    ) {", "    }", "}", ""].join("\n");
+
+        // Act
+        const names = fileOutline.outline(text, "src/a.js").map((s) => s.name);
+
+        // Assert
+        expect(names).toEqual(["A", "run", "test"]);
+    });
+
+    it("drops calls that pass a callback function", () => {
+        // Act
+        const names = fileOutline.outline("function a() {\n    setTimeout(function () {\n    }, 1);\n}\n", "src/a.js").map((s) => s.name);
+
+        // Assert
+        expect(names).toEqual(["a"]);
+    });
+
+    it("maps a line with an unclosed quote and many backslashes without backtracking", () => {
+        // Arrange
+        const text = ["class A {", "    run(", `        x = "${"\\".repeat(60)}`, "    ) {", "    }", "}", ""].join("\n");
+        const started = Date.now();
+
+        // Act
+        fileOutline.outline(text, "src/a.js");
+
+        // Assert
+        expect(Date.now() - started).toBeLessThan(1000); // ~10 ms here; a slow CI keeps a wide margin
+    });
+
+    it("keeps methods named like test calls and drops calls that pass a string", () => {
+        // Arrange
+        const text = [
+            "class Runner {",
+            "    test(value) {",
+            "    }",
+            "    it(x) {",
+            "    }",
+            "    run() {",
+            "        describe(\"y\", function () {",
+            "        });",
+            "    }",
+            "}",
+            "",
+        ].join("\n");
+
+        // Act
+        const names = fileOutline.outline(text, "src/runner.js").map((s) => s.name);
+
+        // Assert
+        expect(names).toEqual(["Runner", "test", "it", "run"]);
     });
 });

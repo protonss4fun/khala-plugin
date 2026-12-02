@@ -94,7 +94,7 @@ done in one session reaches the others: the hooks on their next event, the sessi
 | --- | --- | --- |
 | `SessionStart` | start, resume and compaction | Shows you a summary of the project's memory and gives the model up to 8 recent facts. |
 | `UserPromptSubmit` | every prompt | Answers from memory when one fact covers the prompt with high confidence. The per-prompt snippet search (`KHALA_CONTEXT_ON_PROMPT=1`) is off by default. |
-| `PreToolUse` (`Read`, `Bash`) | before a file is read | When memory covers a large file and the file has not changed since, hands over the summary instead of the whole file. |
+| `PreToolUse` (`Read`, `Bash`) | before a file is read | Before a large file is read whole, hands over its outline and, when memory covers the file as it is, what memory knows about it. |
 | `SessionEnd` and `PreCompact` | end of session and compaction | Distills the session into observations and uploads them. |
 | `PostToolUseFailure` and `PostToolUse` (`Bash`) | a tool fails, or a piped test or build run prints a failure | Looks up how the team fixed that error before. Off by default (`KHALA_ERROR_RECALL=1`). |
 | Session bar | always | Who is signed in, the project, cache, next-message cost and tokens saved, in one of 11 styles. Buttons: **summarize** (`/compact`), **restart** (clean chat with a summary) and **fork** (a new session with a summary). Without a login, **connect** signs you in. |
