@@ -96,6 +96,8 @@ function assistantMessageOf(entry) {
 /** Is this UTC day inside what the server accepts? */
 function dayInWindow(date, now) {
     const ms = Date.parse(`${date}T00:00:00Z`);
+    // `2026-02-30` parses (as March 2): only a day that reads back as itself is a real day.
+    if (!Number.isFinite(ms) || new Date(ms).toISOString().slice(0, 10) !== date) return false;
     // A line of the transcript is never from the future: a day after today means a wrong clock, and
     // the server would refuse the whole report for it.
     return ms >= now - MAX_DAYS_BACK * DAY_MS && ms <= now;

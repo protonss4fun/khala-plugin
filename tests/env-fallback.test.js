@@ -375,6 +375,24 @@ describe("parseEnvContent", () => {
         expect(env.KHALA_AUDIT).toBe("0");
     });
 
+    it("turns the session usage report off from a file even when the key comes from the environment", () => {
+        // Arrange
+        const file = path.join(require("node:os").tmpdir(), `khala-usage-switch-${process.pid}.env`);
+        fs.writeFileSync(file, "KHALA_SESSION_USAGE=0\nKHALA_READ_GATE=0\n");
+        const env = { KHALA_API_KEY: "p4f_live_env" };
+
+        // Act
+        try {
+            loadEnvFallback(env, [file]);
+        } finally {
+            fs.rmSync(file, { force: true });
+        }
+
+        // Assert: the off switch is honoured; nothing else of the file is (the key is the environment's)
+        expect(env.KHALA_SESSION_USAGE).toBe("0");
+        expect(env.KHALA_READ_GATE).toBeUndefined();
+    });
+
     it("takes the session usage switch and its interval from a file, never the worker's internals", () => {
         // Act
         const vars = parseEnvContent(

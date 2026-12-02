@@ -148,6 +148,14 @@ describe("usage-transcript — adding up", () => {
         expect(collector.buckets()[0].requests).toBe(2);
     });
 
+    it("leaves out a day that does not exist (a corrupted timestamp)", () => {
+        // Act
+        const buckets = collect([line({ id: "bad", ts: "2026-02-30T10:00:00.000Z" }), line({ id: "good" })]);
+
+        // Assert
+        expect(buckets.map((b) => b.date)).toEqual(["2026-12-02"]);
+    });
+
     it("leaves out a day the server would refuse: older than 399 days, or after today", () => {
         // Act
         const buckets = collect([
@@ -371,7 +379,7 @@ describe("session-usage — the report", () => {
         // Assert
         expect(deps.usageBuckets).toHaveBeenCalledWith("/t/s1.jsonl", "s1");
         expect(deps.postUsage).toHaveBeenCalledWith({ url: "http://localhost:5001", apiKey: "p4f_live_x", projectId: "khala", sessionId: "s1", buckets });
-        expect(deps.audit).toHaveBeenCalledWith({ hook: "usage", step: "report", session: "s1", project: "khala", count: 1, outcome: "recorded", status: 200, ms: 12 });
+        expect(deps.audit).toHaveBeenCalledWith({ hook: "usage", step: "report", session: "s1", project: "khala", outcome: "recorded", status: 200, ms: 12, count: 1 });
     });
 
     it("sends more rows than one report takes in several reports, oldest first", async () => {
@@ -407,7 +415,8 @@ describe("session-usage — the report", () => {
 
         // Assert
         expect(deps.postUsage).toHaveBeenCalledTimes(2);
-        expect(deps.audit.mock.calls[0][0]).toMatchObject({ outcome: "rejected", status: 429 });
+        // Only the rows the server took are counted
+        expect(deps.audit.mock.calls[0][0]).toMatchObject({ outcome: "rejected", status: 429, count: 200 });
     });
 
     it("sends nothing when the transcript has no request yet", async () => {
@@ -420,6 +429,18 @@ describe("session-usage — the report", () => {
         // Assert: nothing sent, and the trail says why
         expect(deps.postUsage).not.toHaveBeenCalled();
         expect(deps.audit).toHaveBeenCalledWith({ hook: "usage", step: "report", session: "s1", project: "khala", outcome: "empty", count: 0 });
+    });
+
+    it("says skipped in the trail when there is no credential", async () => {
+        // Arrange
+        const deps = { usageBuckets: jest.fn(), postUsage: jest.fn(), audit: jest.fn() };
+
+        // Act
+        await usage.report(raw, {}, deps);
+
+        // Assert
+        expect(deps.usageBuckets).not.toHaveBeenCalled();
+        expect(deps.audit).toHaveBeenCalledWith({ hook: "usage", step: "report", session: "s1", outcome: "skipped", reason: "no project" });
     });
 
     it.each([["broken JSON", "{"], ["no credential", raw, {}]])("never throws on %s", async (_label, input, env = ENV) => {
@@ -469,5 +490,56 @@ describe("session-usage — the report", () => {
         // Assert
         expect(rejected).toMatchObject({ outcome: "rejected", status: 400 });
         expect(failed).toMatchObject({ outcome: "failed", reason: "TimeoutError" });
+    });
+});
+
+describe("session-usage — direct execution", () => {
+    it("as the worker, reads the event file and reports it", async () => {
+        // Arrange
+        const env = { ...ENV, KHALA_USAGE_WORKER: "1", KHALA_USAGE_EVENT_FILE: "/tmp/state/khala-usage-1-2.json" };
+        const deps = { readEvent: jest.fn(() => "EVENT"), report: jest.fn(async () => undefined), loadEnv: jest.fn(), dispatch: jest.fn() };
+
+        // Act
+        await usage.main(env, deps);
+
+        // Assert: the worker never resolves the environment again nor dispatches
+        expect(deps.readEvent).toHaveBeenCalledWith("/tmp/state/khala-usage-1-2.json");
+        expect(deps.report).toHaveBeenCalledWith("EVENT", env);
+        expect(deps.loadEnv).not.toHaveBeenCalled();
+        expect(deps.dispatch).not.toHaveBeenCalled();
+    });
+
+    it.each([
+        ["an empty event file", () => ""],
+        ["an event file that cannot be read", () => { throw new Error("EACCES"); }],
+    ])("as the worker, reports nothing with %s", async (_label, readEvent) => {
+        // Arrange
+        const deps = { readEvent, report: jest.fn() };
+
+        // Act / Assert
+        await expect(usage.main({ KHALA_USAGE_WORKER: "1" }, deps)).resolves.toBeUndefined();
+        expect(deps.report).not.toHaveBeenCalled();
+    });
+
+    it("as the hook, loads the environment, reads the event from stdin and dispatches it", async () => {
+        // Arrange
+        const deps = { loadEnv: jest.fn(), readStdin: jest.fn(async () => "RAW"), dispatch: jest.fn(() => "file"), report: jest.fn() };
+
+        // Act
+        await usage.main(ENV, deps);
+
+        // Assert
+        expect(deps.loadEnv).toHaveBeenCalledWith(ENV);
+        expect(deps.dispatch).toHaveBeenCalledWith("RAW", ENV);
+        expect(deps.report).not.toHaveBeenCalled();
+    });
+
+    it("as the hook, never throws when stdin fails", async () => {
+        // Arrange
+        const deps = { loadEnv: jest.fn(), readStdin: jest.fn(async () => { throw new Error("EPIPE"); }), dispatch: jest.fn() };
+
+        // Act / Assert
+        await expect(usage.main(ENV, deps)).resolves.toBeUndefined();
+        expect(deps.dispatch).not.toHaveBeenCalled();
     });
 });

@@ -103,18 +103,24 @@ async function postUsage({ url, apiKey, projectId, sessionId, buckets }) {
  */
 async function report(raw, env = process.env, deps = {}) {
     try {
-        const target = targetOf(JSON.parse(raw), env);
-        if (!target) return;
+        const event = JSON.parse(raw);
+        const record = deps.audit || ((entry) => audit.record(entry, env));
+        const target = targetOf(event, env);
+        if (!target) {
+            // In practice: no project (the hook already checked the credential and the session). Said
+            // in the trail, since the session is already marked as reported for the next 10 minutes.
+            record({ hook: "usage", step: "report", session: event && event.session_id, outcome: "skipped", reason: "no project" });
+            return;
+        }
         const { auth, projectId, sessionId } = target;
         const buckets = await (deps.usageBuckets || usageBuckets)(target.transcriptPath, sessionId);
-        const record = deps.audit || ((entry) => audit.record(entry, env));
         if (buckets.length === 0) {
             // Said in the trail: a session that never reports would otherwise leave no clue.
             record({ hook: "usage", step: "report", session: sessionId, project: projectId, outcome: "empty", count: 0 });
             return;
         }
         const result = await sendInBatches({ auth, projectId, sessionId, buckets }, deps.postUsage || postUsage);
-        record({ hook: "usage", step: "report", session: sessionId, project: projectId, count: buckets.length, ...result });
+        record({ hook: "usage", step: "report", session: sessionId, project: projectId, ...result });
     } catch {
         // Silence: a metric never breaks anything.
     }
@@ -123,15 +129,18 @@ async function report(raw, env = process.env, deps = {}) {
 /**
  * Sends the rows in reports of at most MAX_BUCKETS (what the server takes in one), oldest first,
  * and stops at the first that does not go through: the next report sends everything again.
- * @returns {Promise<object>} the outcome of the last report sent
+ * @returns {Promise<object>} the outcome of the last report sent, with `count` = the rows the server took
  */
 async function sendInBatches({ auth, projectId, sessionId, buckets }, send) {
     let result = { outcome: "failed", reason: "nothing sent", ms: 0 };
+    let count = 0;
     for (let from = 0; from < buckets.length; from += MAX_BUCKETS) {
-        result = await send({ ...auth, projectId, sessionId, buckets: buckets.slice(from, from + MAX_BUCKETS) });
+        const batch = buckets.slice(from, from + MAX_BUCKETS);
+        result = await send({ ...auth, projectId, sessionId, buckets: batch });
         if (result.outcome !== "recorded") break;
+        count += batch.length;
     }
-    return result;
+    return { ...result, count };
 }
 
 /** Where a report goes and what it is about; null without a credential, a session or a project. */
@@ -205,23 +214,30 @@ function dispatch(raw, env = process.env, deps = {}) {
     }
 }
 
-module.exports = { dispatch, report, postUsage, shouldReport, reportedRecently, markPath, isEventFile, readEventFile, isEnabled, DEFAULT_INTERVAL_MS };
-
-// Direct execution (Claude Code runs `node hooks/session-usage.js`).
-if (require.main === module) {
-    if (process.env.KHALA_USAGE_WORKER === "1") {
-        // Detached process: does the work, with no Claude Code deadline. It inherits the credential
-        // the hook already resolved.
+/**
+ * Direct execution: the detached worker does the work; the hook only dispatches and returns.
+ * @param {object} [env=process.env]
+ * @param {object} [deps] - `readEvent`, `report`, `loadEnv`, `readStdin`, `dispatch` (tests)
+ * @returns {Promise<unknown>}
+ */
+function main(env = process.env, deps = {}) {
+    if (env.KHALA_USAGE_WORKER === "1") {
+        // It inherits the credential the hook already resolved.
         let input = "";
         try {
-            input = readEventFile(process.env.KHALA_USAGE_EVENT_FILE);
+            input = (deps.readEvent || readEventFile)(env.KHALA_USAGE_EVENT_FILE);
         } catch {
             input = "";
         }
-        if (input) report(input);
-    } else {
-        // Hook: only dispatches and returns.
-        capture.loadEnvFallback(process.env);
-        capture.readStdin(process.stdin).then((raw) => dispatch(raw)).catch(() => undefined);
+        return input ? (deps.report || report)(input, env) : Promise.resolve(undefined);
     }
+    (deps.loadEnv || capture.loadEnvFallback)(env);
+    return (deps.readStdin || (() => capture.readStdin(process.stdin)))()
+        .then((raw) => (deps.dispatch || dispatch)(raw, env))
+        .catch(() => undefined);
 }
+
+module.exports = { main, dispatch, report, postUsage, shouldReport, reportedRecently, markPath, isEventFile, readEventFile, isEnabled, DEFAULT_INTERVAL_MS };
+
+// Direct execution (Claude Code runs `node hooks/session-usage.js`).
+if (require.main === module) main();
