@@ -39,7 +39,7 @@ describe("khala-audit — reading the trail", () => {
         // Assert
         expect(code).toBe(0);
         const [header, first, second] = out.text().trim().split("\n");
-        expect(header).toBe(`Last 2 steps of the Khala capture (${env.KHALA_AUDIT_FILE}):`);
+        expect(header).toBe(`Last 2 steps of the Khala capture and read gate (${env.KHALA_AUDIT_FILE}):`);
         expect(first).toMatch(/^\d{4}-\d\d-\d\d \d\d:\d\d:\d\d {2}distill {2}local {2}failed {2}1a2b3c4d {2}khala {2}812ms {2}exit 1: weekly limit$/);
         expect(second).toMatch(/infer {2}infer {2}accepted {2}khala {2}http 200 {2}n=0$/);
     });
@@ -57,6 +57,18 @@ describe("khala-audit — reading the trail", () => {
         expect(out.text()).toMatch(/distill {2}b\n.*distill {2}c\n$/);
     });
 
+    it("says there is nothing yet, naming the read gate as a way the trail starts", () => {
+        // Arrange
+        const out = sink();
+
+        // Act
+        reader.run({ env, out });
+
+        // Assert
+        expect(out.text()).toContain("No step recorded yet");
+        expect(out.text()).toContain("read the read gate answers with memory");
+    });
+
     it("says there is nothing yet, in Portuguese when the language asks", () => {
         // Arrange
         const out = sink();
@@ -65,7 +77,8 @@ describe("khala-audit — reading the trail", () => {
         reader.run({ env: { ...env, KHALA_LANG: "pt-BR" }, out });
 
         // Assert
-        expect(out.text()).toContain("Nenhum passo da captura registrado ainda");
+        expect(out.text()).toContain("Nenhum passo registrado ainda");
+        expect(out.text()).toContain("leitura que o read-gate responder com a memória");
     });
 
     it("tells the trail is off when KHALA_AUDIT=0 is written in the machine credential file", () => {

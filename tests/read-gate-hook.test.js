@@ -27,10 +27,17 @@ function harness({ size = 40000, mtimeMs = MTIME, items, seen = [] } = {}) {
         },
         writeFile: (p, text) => { store[p] = text; },
         fetchByFile: jest.fn(async () => items),
-        reportSaving: jest.fn(async () => true),
+        reportSaving: jest.fn(async () => ({ outcome: "recorded", count: 9700, ms: 12 })),
+        audit: jest.fn(),
     };
     return { out, deps, store };
 }
+
+// A test that mocks `global.fetch` and throws before restoring it must not leak the mock.
+const SUITE_FETCH = global.fetch;
+afterEach(() => {
+    global.fetch = SUITE_FETCH;
+});
 
 const FRESH = [{ id: "o1", type: "decision", title: "Relevance cutoff 0.85", text: "unrelated snippets scored 0.81", createdAt: "2026-10-16T12:00:00Z" }];
 
@@ -378,13 +385,17 @@ describe("read-gate — reports what it saved to the console", () => {
         expect(JSON.parse(out.data).hookSpecificOutput.permissionDecision).toBe("deny");
     });
 
-    it("reportSaving posts the sizes in the body, with the hook headers, and answers whether it was accepted", async () => {
+    it("reportSaving posts the sizes in the body, with the hook headers, and answers what the server recorded", async () => {
         // Arrange
         const realFetch = global.fetch;
-        global.fetch = jest.fn().mockResolvedValue({ ok: true, status: 200 });
+        global.fetch = jest.fn().mockResolvedValue({
+            ok: true,
+            status: 200,
+            json: async () => ({ recorded: true, baselineTokens: 10000, contextTokens: 225 }),
+        });
 
         // Act
-        const ok = await gate.reportSaving({
+        const result = await gate.reportSaving({
             url: "http://k/",
             apiKey: "p4f_live_x",
             projectId: "khala",
@@ -397,18 +408,205 @@ describe("read-gate — reports what it saved to the console", () => {
         global.fetch = realFetch;
 
         // Assert
-        expect(ok).toBe(true);
+        expect(result).toMatchObject({ outcome: "recorded", status: 200, count: 9775 });
+        expect(result.ms).toBeGreaterThanOrEqual(0);
         expect(url).toBe("http://k/metrics/read-gate");
         expect(options.method).toBe("POST");
         expect(options.headers).toMatchObject({ "x-api-key": "p4f_live_x", "x-khala-source": "hook" });
         expect(JSON.parse(options.body)).toEqual({ projectId: "khala", path: "hooks/big.js", fileBytes: 40000, summaryChars: 900, sessionId: "s1" });
     });
 
-    it("reportSaving answers false instead of throwing when the server is unreachable", async () => {
-        // Act / Assert (the suite's default fetch fails)
-        await expect(
-            gate.reportSaving({ url: "http://k", apiKey: "p4f_live_x", projectId: "khala", file: "a.js", fileBytes: 1, summaryChars: 1 })
-        ).resolves.toBe(false);
+    it.each([
+        ["notCovered", "notCovered"],
+        ["dailyLimit", "dailyLimit"],
+        ["duplicate", "duplicate"],
+        ["http://evil/?key=1", undefined],
+        [undefined, undefined],
+    ])("reportSaving passes on a known server reason (%s) when nothing was recorded, nothing else", async (sent, expected) => {
+        // Arrange
+        const realFetch = global.fetch;
+        global.fetch = jest.fn().mockResolvedValue({
+            ok: true,
+            status: 200,
+            json: async () => ({ recorded: false, baselineTokens: 0, contextTokens: 0, reason: sent }),
+        });
+
+        // Act
+        const result = await gate.reportSaving({ url: "http://k", apiKey: "p4f_live_x", projectId: "khala", file: "a.js", fileBytes: 1, summaryChars: 1 });
+        global.fetch = realFetch;
+
+        // Assert
+        expect(result.outcome).toBe("not recorded");
+        expect(result.status).toBe(200);
+        expect(result.reason).toBe(expected);
+        expect(result.count).toBeUndefined();
+    });
+
+    it("reportSaving answers rejected with the HTTP status when the server refuses the report", async () => {
+        // Arrange
+        const realFetch = global.fetch;
+        global.fetch = jest.fn().mockResolvedValue({ ok: false, status: 403, json: async () => ({}) });
+
+        // Act
+        const result = await gate.reportSaving({ url: "http://k", apiKey: "p4f_live_x", projectId: "khala", file: "a.js", fileBytes: 1, summaryChars: 1 });
+        global.fetch = realFetch;
+
+        // Assert
+        expect(result).toMatchObject({ outcome: "rejected", status: 403 });
+        expect(result.reason).toBeUndefined();
+    });
+
+    it.each([
+        ["a null body", async () => null],
+        ["an array body", async () => []],
+        ["a JSON body without the server's answer", async () => ({ error: "bad gateway" })],
+        ["a body whose recorded is not a boolean", async () => ({ recorded: "true", baselineTokens: 10 })],
+        ["a body that does not parse", async () => { throw new SyntaxError("bad json"); }],
+    ])("reportSaving answers unknown for an OK answer with %s", async (_label, json) => {
+        // Arrange
+        const realFetch = global.fetch;
+        global.fetch = jest.fn().mockResolvedValue({ ok: true, status: 200, json });
+
+        // Act
+        const result = await gate.reportSaving({ url: "http://k", apiKey: "p4f_live_x", projectId: "khala", file: "a.js", fileBytes: 1, summaryChars: 1 });
+        global.fetch = realFetch;
+
+        // Assert
+        expect(result).toMatchObject({ outcome: "unknown", status: 200 });
+    });
+
+    it("reportSaving answers failed with TimeoutError when the cap runs out while the body is read", async () => {
+        // Arrange
+        const realFetch = global.fetch;
+        const timeout = Object.assign(new Error("timed out"), { name: "TimeoutError" });
+        global.fetch = jest.fn().mockResolvedValue({ ok: true, status: 200, json: async () => { throw timeout; } });
+
+        // Act
+        const result = await gate.reportSaving({ url: "http://k", apiKey: "p4f_live_x", projectId: "khala", file: "a.js", fileBytes: 1, summaryChars: 1 });
+        global.fetch = realFetch;
+
+        // Assert
+        expect(result).toMatchObject({ outcome: "failed", reason: "TimeoutError" });
+    });
+
+    it("reportSaving answers failed with the error class when the socket drops while the body is read", async () => {
+        // Arrange
+        const realFetch = global.fetch;
+        const dropped = Object.assign(new TypeError("terminated"), { cause: { code: "UND_ERR_SOCKET" } });
+        global.fetch = jest.fn().mockResolvedValue({ ok: true, status: 200, json: async () => { throw dropped; } });
+
+        // Act
+        const result = await gate.reportSaving({ url: "http://k", apiKey: "p4f_live_x", projectId: "khala", file: "a.js", fileBytes: 1, summaryChars: 1 });
+        global.fetch = realFetch;
+
+        // Assert
+        expect(result).toMatchObject({ outcome: "failed", reason: "UND_ERR_SOCKET" });
+    });
+
+    it("reportSaving answers failed with the error class instead of throwing when the server is unreachable", async () => {
+        // Act (the suite's default fetch fails)
+        const result = await gate.reportSaving({ url: "http://k", apiKey: "p4f_live_x", projectId: "khala", file: "a.js", fileBytes: 1, summaryChars: 1 });
+
+        // Assert
+        expect(result).toMatchObject({ outcome: "failed", reason: "Error" });
+        expect(result.status).toBeUndefined();
+    });
+});
+
+describe("read-gate — writes each report to the audit trail", () => {
+    it("writes one read-gate line with the outcome, the session, the project, the tokens and the time", async () => {
+        // Arrange
+        const { out, deps } = harness({ items: FRESH });
+
+        // Act
+        await gate.run(ENV, out, { ...deps, input: event() });
+
+        // Assert
+        expect(deps.audit).toHaveBeenCalledTimes(1);
+        expect(deps.audit).toHaveBeenCalledWith({
+            hook: "read-gate",
+            step: "report",
+            outcome: "recorded",
+            session: "s1",
+            project: "khala",
+            count: 9700,
+            ms: 12,
+        });
+    });
+
+    it("writes the server's reason and status when the saving was not recorded", async () => {
+        // Arrange
+        const { out, deps } = harness({ items: FRESH });
+        deps.reportSaving = jest.fn(async () => ({ outcome: "not recorded", status: 200, reason: "dailyLimit", ms: 30 }));
+
+        // Act
+        await gate.run(ENV, out, { ...deps, input: event() });
+
+        // Assert
+        expect(deps.audit).toHaveBeenCalledWith(expect.objectContaining({ outcome: "not recorded", status: 200, reason: "dailyLimit" }));
+    });
+
+    it.each([
+        ["nothing", undefined],
+        ["the old boolean", true],
+    ])("writes a failed line when the report answers %s", async (_label, answer) => {
+        // Arrange
+        const { out, deps } = harness({ items: FRESH });
+        deps.reportSaving = jest.fn(async () => answer);
+
+        // Act
+        await gate.run(ENV, out, { ...deps, input: event() });
+
+        // Assert
+        expect(deps.audit).toHaveBeenCalledWith(expect.objectContaining({ hook: "read-gate", outcome: "failed", reason: "unknown" }));
+    });
+
+    it("writes nothing when the read goes through (no denial, no report)", async () => {
+        // Arrange
+        const { out, deps } = harness({ items: [] });
+
+        // Act
+        await gate.run(ENV, out, { ...deps, input: event() });
+
+        // Assert
+        expect(deps.audit).not.toHaveBeenCalled();
+    });
+
+    it("keeps the denial when the audit trail throws", async () => {
+        // Arrange
+        const { out, deps } = harness({ items: FRESH });
+        deps.audit = jest.fn(() => { throw new Error("disk full"); });
+
+        // Act
+        await gate.run(ENV, out, { ...deps, input: event() });
+
+        // Assert
+        expect(JSON.parse(out.data).hookSpecificOutput.permissionDecision).toBe("deny");
+    });
+
+    it("writes the line to the real trail file without the key, the URL or the path", async () => {
+        // Arrange
+        const audit = require("../hooks/audit-log");
+        const { out, deps } = harness({ items: FRESH });
+        delete deps.audit;
+        delete deps.reportSaving;
+        const realFetch = global.fetch;
+        global.fetch = jest.fn().mockResolvedValue({
+            ok: true,
+            status: 200,
+            json: async () => ({ recorded: false, reason: "http://localhost:5001/x?key=p4f_live_x hooks/big.js" }),
+        });
+
+        // Act
+        await gate.run(ENV, out, { ...deps, input: event() });
+        global.fetch = realFetch;
+
+        // Assert
+        const line = audit.readRecent(1, process.env)[0];
+        expect(line).toMatchObject({ hook: "read-gate", step: "report", outcome: "not recorded", project: "khala", status: 200 });
+        expect(line.reason).toBeUndefined();
+        const raw = require("fs").readFileSync(audit.auditPath(process.env), "utf8");
+        expect(raw).not.toMatch(/p4f_live_x|localhost:5001|big\.js/);
     });
 });
 
@@ -468,6 +666,6 @@ describe("read-gate — time budget", () => {
         // Act / Assert
         expect(gate.requestTimeoutMs()).toBe(gate.MAX_LOOKUP_MS);
         expect(gate.MAX_LOOKUP_MS).toBe(3000);
-        expect(gate.MAX_LOOKUP_MS + 800).toBeLessThan(5000);
+        expect(gate.MAX_LOOKUP_MS + gate.REPORT_TIMEOUT_MS + gate.AUDIT_MARGIN_MS).toBeLessThan(5000);
     });
 });
