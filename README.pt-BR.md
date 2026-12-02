@@ -94,7 +94,7 @@ um login feito numa sessão chega às outras: aos hooks no próximo evento, à b
 | --- | --- | --- |
 | `SessionStart` | início, retomada e compactação | Mostra a você um resumo da memória do projeto e entrega ao modelo até 8 fatos recentes. |
 | `UserPromptSubmit` | a cada pedido | Responde pela memória quando um fato cobre o pedido com alta confiança. A busca de trechos por pedido (`KHALA_CONTEXT_ON_PROMPT=1`) vem desligada. |
-| `PreToolUse` (`Read`, `Bash`) | antes de ler um arquivo | Quando a memória cobre um arquivo grande e ele não mudou desde então, entrega o resumo no lugar do arquivo inteiro. |
+| `PreToolUse` (`Read`, `Bash`) | antes de ler um arquivo | Antes de um arquivo grande ser lido inteiro, entrega o esboço dele e, quando a memória cobre o arquivo como ele está, o que ela sabe dele. |
 | `SessionEnd` e `PreCompact` | fim da sessão e compactação | Destila a sessão em observações e as envia. |
 | `PostToolUseFailure` e `PostToolUse` (`Bash`) | uma ferramenta falha, ou um teste ou build com pipe imprime uma falha | Busca como o time corrigiu aquele erro antes. Desligado por padrão (`KHALA_ERROR_RECALL=1`). |
 | Barra da sessão | sempre | Quem está logado, o projeto, o cache, o custo da próxima mensagem e os tokens poupados, num de 11 estilos. Botões: **resumir** (`/compact`), **recomeçar** (chat limpo com um resumo) e **bifurcar** (sessão nova com um resumo). Sem login, **conectar** faz o login. |
