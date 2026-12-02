@@ -203,6 +203,49 @@ describe("read-gate — the map alone is enough", () => {
         expect(JSON.parse(out.data).hookSpecificOutput.permissionDecision).toBe("deny");
     });
 
+    it("measures widest over every symbol, the omitted ones too, without showing it as a key", () => {
+        // Arrange
+        const small = Array.from({ length: 40 }, (_, i) => `function f${i}() {}`);
+        const text = [...small, "function giant() {", ...Array.from({ length: 100 }, () => "  x();"), "}", ""].join("\n");
+
+        // Act
+        const symbols = fileOutline.outline(text, "a.js");
+
+        // Assert
+        expect(symbols).toHaveLength(40);
+        expect(symbols.omitted).toBe(1);
+        expect(symbols.widest).toBe(103);
+        expect(Object.keys(symbols)).not.toContain("widest");
+    });
+
+    it("lets the read through, silently, when the lookup rejects", async () => {
+        // Arrange
+        const { out, deps, store } = harness({ source: SOURCE });
+        deps.fetchByFile = jest.fn(async () => {
+            throw new Error("boom");
+        });
+
+        // Act
+        await gate.run(ENV, out, { ...deps, input: event() });
+
+        // Assert
+        expect(out.data).toBe("");
+        expect(JSON.parse(store["/tmp/state/khala-read-gate-s1.json"])).toEqual([]);
+        expect(deps.reportSaving).not.toHaveBeenCalled();
+    });
+
+    it("has no map when a giant symbol sits past the 40 shown ones", () => {
+        // Arrange: 40 small functions, then one that spans most of the file
+        const small = Array.from({ length: 40 }, (_, i) => `function f${i}() {}`);
+        const source = [...small, "function giant() {", ...Array.from({ length: 400 }, () => "  x();"), "}", ""].join("\n");
+
+        // Act
+        const symbols = gate.mapOf("/repo/a.js", "a.js", 40000, { readSource: () => source });
+
+        // Assert
+        expect(symbols).toEqual([]);
+    });
+
     it("never reads a file whose language has no map, nor one above the read cap", () => {
         // Arrange
         const readSource = jest.fn(() => SOURCE);
@@ -899,7 +942,7 @@ describe("file-outline — definitions, not calls", () => {
         const names = fileOutline.outline(text, "src/a.js").map((s) => s.name);
 
         // Assert
-        expect(Date.now() - started).toBeLessThan(500);
+        expect(Date.now() - started).toBeLessThan(1000); // ~10 ms here; a slow CI keeps a wide margin
         expect(names).toEqual(["A"]);
     });
 
@@ -912,7 +955,8 @@ describe("file-outline — definitions, not calls", () => {
         // Act
         const symbols = fileOutline.outline(text, "src/a.ts");
 
-        // Assert: every signature is followed (the class plus 500 methods), in linear time
+        // Assert: every signature is followed (the class plus 500 methods), in linear time (~10 ms;
+        // a quadratic scan took seconds)
         expect(symbols.length + symbols.omitted).toBe(501);
         expect(Date.now() - started).toBeLessThan(1000);
     });
@@ -957,7 +1001,7 @@ describe("file-outline — definitions, not calls", () => {
         fileOutline.outline(text, "src/a.js");
 
         // Assert
-        expect(Date.now() - started).toBeLessThan(500);
+        expect(Date.now() - started).toBeLessThan(1000); // ~10 ms here; a slow CI keeps a wide margin
     });
 
     it("keeps methods named like test calls and drops calls that pass a string", () => {

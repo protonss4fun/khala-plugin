@@ -144,8 +144,10 @@ function outline(text, file) {
     // last shown symbol would claim every line up to the end of a long file.
     const withEnds = found.map((sym, i) => ({ ...sym, end: i + 1 < found.length ? found[i + 1].start - 1 : lines.length }));
     const shown = withEnds.slice(0, MAX_SYMBOLS);
-    // Not enumerable: the list stays a plain list of symbols for every other reader.
+    // Not enumerable: the list stays a plain list of symbols for every other reader. `widest` is
+    // measured over EVERY symbol, the omitted ones too: a giant one past the cap still counts.
     Object.defineProperty(shown, "omitted", { value: withEnds.length - shown.length });
+    Object.defineProperty(shown, "widest", { value: withEnds.reduce((max, s) => Math.max(max, s.end - s.start + 1), 0) });
     return shown;
 }
 

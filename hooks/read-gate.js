@@ -479,8 +479,9 @@ function isTestFile(rel) {
 /** Is the map worth a denial? Enough symbols, and none that swallows half of the file. */
 function mapGuides(symbols, lineCount) {
     if (symbols.length < MIN_MAP_SYMBOLS) return false;
-    const widest = Math.max(...symbols.map((s) => s.end - s.start + 1));
-    return widest <= lineCount * MAX_SYMBOL_SHARE;
+    // `widest` covers the symbols left out of the map too (file-outline caps the list at 40). A
+    // list without it (a copy) cannot tell, so it gets no map rather than a guess from the 40.
+    return typeof symbols.widest === "number" && symbols.widest <= lineCount * MAX_SYMBOL_SHARE;
 }
 
 /**
@@ -506,14 +507,13 @@ function mapOf(absolute, rel, size, deps) {
 }
 
 /**
- * What to hand over instead of the read: fresh observations and/or a map that guides. null when
- * there is neither (the read goes through). A failed lookup (null) or stale memory hands over
- * nothing from memory; the map may still go.
+ * What to hand over instead of the read: fresh observations and/or a map that guides (already
+ * built, see `run`). null when there is neither (the read goes through). A failed lookup (null) or
+ * stale memory hands over nothing from memory; the map may still go.
  * @returns {({ items: Array<object>, symbols: Array<object>, delivered: ("memory"|"map") }|null)}
  */
-function handOver(found, info, absolute, rel, deps) {
+function handOver(found, symbols, info) {
     const items = found && found.length && memoryIsFresh(found, info.mtimeMs) ? found : [];
-    const symbols = mapOf(absolute, rel, info.size, deps);
     if (items.length === 0 && symbols.length === 0) return null;
     return { items, symbols, delivered: items.length ? "memory" : "map" };
 }
@@ -560,9 +560,11 @@ async function run(env = process.env, out = process.stdout, deps = {}) {
         const projectId = capture.resolveProjectId(root, env);
         if (!projectId) return;
         const found = await (deps.fetchByFile || fetchByFile)({ ...auth, projectId, file: rel });
-        const given = handOver(found, info, path.resolve(root, rel), rel, deps);
+        // After the lookup, never during it: `mapOf` is synchronous and would eat the lookup's timeout.
+        const symbols = mapOf(path.resolve(root, rel), rel, info.size, deps);
+        const given = handOver(found, symbols, info);
         if (!given) return; // nothing to hand over: let the read through
-        const { items, symbols } = given;
+        const { items } = given;
         // Without recording it, the repeat would be denied too and the file would be unreadable: let it through.
         if (!sessionSeen.markSeen(event.session_id, SEEN_KIND, rel, seenOpts)) return;
         const reason = denyReason(rel, items, symbols, candidate.via);
