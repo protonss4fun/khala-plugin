@@ -162,7 +162,12 @@ pass. The body of a heredoc never counts as a read.
 The bar adds up the tokens each denial saved (the whole file minus the summary, at 3.5 characters
 per token). The org's setting in the console decides whether it acts; `KHALA_READ_GATE=0` on the
 machine turns the gate off anyway. After each denial the hook reports the file size and the
-summary size to `POST /metrics/read-gate`, so the console counts the tokens saved.
+summary size to `POST /metrics/read-gate`, so the console counts the tokens saved, and writes how
+that ended to the audit trail: a `read-gate report` line, `recorded` with the tokens the server
+counted, `not recorded` (with the reason — `notCovered`, `dailyLimit`, `duplicate` — only when the
+server sends one), `unknown` for an OK answer that is not the server's (no JSON, or no `recorded`),
+`rejected` with the HTTP status, or `failed` with the error class. A read that goes through writes
+nothing.
 
 Where the files come from: `session-distill.js` extracts from the transcript what the session read
 and edited (`session-files.js`), the model assigns each observation to some of them, and a path
@@ -267,7 +272,8 @@ sequenceDiagram
   found, timeout, or the exit code with a fixed label such as `usage limit reached` or the error
   class; the CLI's own text is never copied), each upload with its HTTP status or
   `queued`, each queued upload resent (`drain`, tagged with the session that queued it), and the server fallback with its status and how many observations it stored. Only fixed
-  fields and short values; a URL or a key in an error message is redacted. `/khala:audit` prints it;
+  fields and short values; a URL or a key in an error message is redacted. The read gate writes its
+  reports there too (see above). `/khala:audit` prints it;
   `KHALA_AUDIT=0` turns it off.
 - **Recursion guard.** The child session carries `KHALA_DISTILLING=1`, and every Khala hook stays
   quiet inside it.

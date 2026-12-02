@@ -29,6 +29,7 @@ const { outline, formatOutline } = require("./file-outline");
 const barState = require("./bar-state");
 const { cleanLine } = require("./sanitize");
 const memorySettings = require("./memory-settings");
+const audit = require("./audit-log");
 
 // The agent is idle waiting for the tool: a slow lookup is worse than none.
 // Read when used, not when the module loads: the `.env` fallback fills `process.env` only
@@ -37,13 +38,18 @@ const DEFAULT_REQUEST_TIMEOUT_MS = 2000;
 // The savings report runs after the denial is written, but Claude Code waits for the hook process
 // to exit: a short cap of its own keeps it from holding the turn. A report cut short is only a
 // saving the console does not count; the bar still does.
-const REPORT_TIMEOUT_MS = 800;
+const REPORT_TIMEOUT_MS = 750;
+// Why the server did not count a saving (`POST /metrics/read-gate`). Only these labels reach the
+// audit trail: anything else in the body is dropped, never written.
+const REPORT_REASONS = new Set(["notCovered", "dailyLimit", "duplicate"]);
 // The hook's timeout in hooks.json is 5 s, and it includes starting Node. The lookup never takes
 // more than what is left after the report and that start, whatever KHALA_READ_GATE_TIMEOUT_MS says:
 // a hook killed by the timeout would lose a denial the bar and session-seen already counted.
 const HOOK_BUDGET_MS = 5000;
 const STARTUP_MARGIN_MS = 1200;
-const MAX_LOOKUP_MS = HOOK_BUDGET_MS - REPORT_TIMEOUT_MS - STARTUP_MARGIN_MS;
+// The audit line after the report (one small synchronous append, see audit-log.js).
+const AUDIT_MARGIN_MS = 50;
+const MAX_LOOKUP_MS = HOOK_BUDGET_MS - REPORT_TIMEOUT_MS - AUDIT_MARGIN_MS - STARTUP_MARGIN_MS;
 const requestTimeoutMs = () =>
     Math.min(positiveIntEnv("KHALA_READ_GATE_TIMEOUT_MS", DEFAULT_REQUEST_TIMEOUT_MS), MAX_LOOKUP_MS);
 // Below this, DENYING COSTS MORE than reading. Measured 2026-10-16: every denial forces at least
@@ -344,15 +350,43 @@ function denyReason(rel, items, symbols = [], via = "Read") {
     ].join("\n");
 }
 
+/** Tokens the server counted for a recorded saving: the file minus the summary, never below 0. */
+const countedTokens = (body) => Math.max(0, (Number(body.baselineTokens) || 0) - (Number(body.contextTokens) || 0));
+
+/**
+ * What the server said about a report it answered: `recorded` with the tokens it counted, `not
+ * recorded` (with the server's reason when it sends a known label), or `unknown` when the body does
+ * not parse as JSON. Any other error while reading the body is rethrown: `reportSaving` turns it
+ * into `failed`.
+ * @param {Response} response - an OK response
+ * @returns {Promise<{ outcome: string, count?: number, reason?: string }>}
+ */
+async function reportOutcome(response) {
+    let body;
+    try {
+        body = await response.json();
+    } catch (error) {
+        // Only a body that is not JSON (a proxy page) is `unknown`. The cap running out or the socket
+        // dropping while the body streams in is a failed report: `reportSaving` labels it.
+        if (error instanceof SyntaxError) return { outcome: "unknown" };
+        throw error;
+    }
+    // Only the server's own answer says `recorded: true|false`; anything else (a proxy's JSON) is unknown.
+    if (!body || typeof body !== "object" || typeof body.recorded !== "boolean") return { outcome: "unknown" };
+    if (body.recorded) return { outcome: "recorded", count: countedTokens(body) };
+    return { outcome: "not recorded", ...(REPORT_REASONS.has(body.reason) ? { reason: body.reason } : {}) };
+}
+
 /**
  * Tells the server what this denial saved (`POST /metrics/read-gate`), so the console counts it
  * like every other delivery. The server only records it for a file that memory of the org covers
  * and turns both sizes into tokens itself. The path goes in the body, never in the URL. Never
- * throws; any failure → false (the bar still counts it).
+ * throws: the answer says how it ended, for the audit trail (the bar counts it either way).
  * @param {{ url: string, apiKey: string, projectId: string, file: string, fileBytes: number, summaryChars: number, sessionId?: string }} params
- * @returns {Promise<boolean>}
+ * @returns {Promise<{ outcome: "recorded"|"not recorded"|"unknown"|"rejected"|"failed", status?: number, count?: number, reason?: string, ms: number }>}
  */
 async function reportSaving({ url, apiKey, projectId, file, fileBytes, summaryChars, sessionId }) {
+    const started = Date.now();
     try {
         const response = await fetch(`${url.replace(/\/+$/, "")}/metrics/read-gate`, {
             method: "POST",
@@ -360,9 +394,10 @@ async function reportSaving({ url, apiKey, projectId, file, fileBytes, summaryCh
             body: JSON.stringify({ projectId, path: file, fileBytes, summaryChars, ...(sessionId ? { sessionId } : {}) }),
             signal: AbortSignal.timeout(REPORT_TIMEOUT_MS),
         });
-        return response.ok;
-    } catch {
-        return false;
+        const result = response.ok ? await reportOutcome(response) : { outcome: "rejected" };
+        return { ...result, status: response.status, ms: Date.now() - started };
+    } catch (error) {
+        return { outcome: "failed", reason: audit.errorLabel(error), ms: Date.now() - started };
     }
 }
 
@@ -405,11 +440,23 @@ function recordForBar(sessionId, projectId, tokens, deps) {
     }
 }
 
+/** One audit line for one report (see `audit-log.js`). A failure here never changes the decision. */
+function auditReport(result, { sessionId, projectId }, env, deps) {
+    try {
+        const record = deps.audit || ((entry) => audit.record(entry, env));
+        const known = result && typeof result === "object" && typeof result.outcome === "string";
+        const { outcome, status, count, reason, ms } = known ? result : { outcome: "failed", reason: "unknown" };
+        record({ hook: "read-gate", step: "report", outcome, session: sessionId, project: projectId, status, count, reason, ms });
+    } catch {
+        // the trail loses one line; the denial stands all the same
+    }
+}
+
 /**
  * Hook flow. Writes the denial in Claude Code's format, or nothing (lets the read through).
  * @param {object} [env=process.env]
  * @param {{ write: Function }} [out=process.stdout]
- * @param {object} [deps] - `input`, `fetchByFile`, `reportSaving`, `stat`, `readFile`, `writeFile`, `stateDir` (tests; the last three go to session-seen), `barState` (bar tests)
+ * @param {object} [deps] - `input`, `fetchByFile`, `reportSaving`, `audit`, `stat`, `readFile`, `writeFile`, `stateDir` (tests; the last three go to session-seen), `barState` (bar tests)
  */
 async function run(env = process.env, out = process.stdout, deps = {}) {
     if (capture.isInsideDistill(env)) return;
@@ -458,7 +505,7 @@ async function run(env = process.env, out = process.stdout, deps = {}) {
         recordForBar(event.session_id, projectId, savedTokens(info.size, reason), deps);
         // After the denial is written, under its own short cap (REPORT_TIMEOUT_MS): the process
         // exits only after this, and Claude Code waits for the exit.
-        await (deps.reportSaving || reportSaving)({
+        const report = await (deps.reportSaving || reportSaving)({
             ...auth,
             projectId,
             file: rel,
@@ -466,12 +513,13 @@ async function run(env = process.env, out = process.stdout, deps = {}) {
             summaryChars: reason.length,
             sessionId: event.session_id,
         });
+        auditReport(report, { sessionId: event.session_id, projectId }, env, deps);
     } catch {
         // Silence: let the read through.
     }
 }
 
-module.exports = { isEnabled, isFullFileRead, bashWholeFileReads, candidateOf, seenPath, memoryIsFresh, denyReason, fetchByFile, reportSaving, savedTokens, run, MIN_BYTES: DEFAULT_MIN_BYTES, minBytes, requestTimeoutMs, MAX_LOOKUP_MS };
+module.exports = { REPORT_TIMEOUT_MS, AUDIT_MARGIN_MS, isEnabled, isFullFileRead, bashWholeFileReads, candidateOf, seenPath, memoryIsFresh, denyReason, fetchByFile, reportSaving, savedTokens, run, MIN_BYTES: DEFAULT_MIN_BYTES, minBytes, requestTimeoutMs, MAX_LOOKUP_MS };
 
 // Direct execution (Claude Code runs `node hooks/read-gate.js`).
 if (require.main === module) {

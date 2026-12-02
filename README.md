@@ -99,7 +99,7 @@ done in one session reaches the others: the hooks on their next event, the sessi
 | `PostToolUseFailure` and `PostToolUse` (`Bash`) | a tool fails, or a piped test or build run prints a failure | Looks up how the team fixed that error before. Off by default (`KHALA_ERROR_RECALL=1`). |
 | Session bar | always | Who is signed in, the project, cache, next-message cost and tokens saved, in one of 11 styles. Buttons: **summarize** (`/compact`), **restart** (clean chat with a summary) and **fork** (a new session with a summary). Without a login, **connect** signs you in. |
 | MCP server `khala` | on demand | Six tools served by the Khala API; see [MCP tools](#mcp-tools). |
-| `/khala:login`, `/khala:share`, `/khala:audit`, `/khala debug` | when you run them | Sign-in, your shared-memory switch, the last steps of the capture, and a one-line diagnosis of the bar and the credential. |
+| `/khala:login`, `/khala:share`, `/khala:audit`, `/khala debug` | when you run them | Sign-in, your shared-memory switch, the last steps of the capture and of the read gate, and a one-line diagnosis of the bar and the credential. |
 
 Without a credential every hook stays silent: nothing breaks the session or blocks compaction.
 Each hook is described in detail in [`hooks/README.md`](hooks/README.md).
@@ -229,7 +229,7 @@ The plugin keeps its state under `~/.khala/` (directory `0700`, files `0600`):
 | `projects/<project>/digest.json` | The last session-start summary of each project, shown for up to 7 days when the API is down. |
 | `projects/<project>/queue.json` | Up to 200 uploads that did not reach the API, sent again at the next distillation by the same account. Never holds the key or the URL. |
 | `bar/<session>.json` | Session bar state (project, memory hits, tokens saved). No secret and no text you wrote; removed after 7 days. |
-| `audit.log` | One line per step of the capture (local distillation, upload, server fallback) with how it ended and why: no transcript, observation, key or URL. Written before you sign in too, so a missing login shows up. Rotates to `audit.log.1` at 256 KB. Read it with `/khala:audit`. |
+| `audit.log` | One line per step of the capture (local distillation, upload, server fallback) and per read-gate report, with how it ended and why: no transcript, observation, key or URL. Written before you sign in too, so a missing login shows up. Rotates to `audit.log.1` at 256 KB. Read it with `/khala:audit`. |
 | `memory-settings.json` | Your org's memory settings (which hooks act in a session), fetched at session start and kept for the account that fetched them. No secret: a fingerprint of the account, never the key. |
 | `tmp/` | Private scratch space for per-session state and the background login's output. Files older than a week are removed when a session starts. |
 

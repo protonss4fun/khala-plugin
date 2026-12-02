@@ -161,7 +161,12 @@ e passam. O corpo de um heredoc nunca conta como leitura.
 A barra soma os tokens que cada negação poupou (o arquivo inteiro menos o resumo, a 3,5 caracteres
 por token). A configuração da org no console decide se ele age; `KHALA_READ_GATE=0` na máquina
 desliga o portão de qualquer jeito. Depois de cada negação o hook informa o tamanho do arquivo e
-o do resumo em `POST /metrics/read-gate`, para o console contar os tokens poupados.
+o do resumo em `POST /metrics/read-gate`, para o console contar os tokens poupados, e grava como
+terminou na trilha de auditoria: uma linha `read-gate report`, `recorded` com os tokens que o
+servidor contou, `not recorded` (com o motivo — `notCovered`, `dailyLimit`, `duplicate` — só quando
+o servidor informa), `unknown` para uma resposta OK que não é do servidor (sem JSON, ou sem
+`recorded`), `rejected` com o status HTTP, ou `failed` com a classe do erro. Uma leitura que passa
+não grava nada.
 
 De onde vêm os arquivos: o `session-distill.js` extrai do transcript o que a sessão leu e editou
 (`session-files.js`), o modelo atribui cada observação a alguns deles, e um caminho fora dessa lista
@@ -267,6 +272,7 @@ sequenceDiagram
   classe do erro; o texto do próprio CLI nunca é copiado), cada envio com o status
   HTTP ou `queued`, cada envio da fila reenviado (`drain`, marcado com a sessão que o enfileirou), e o fallback no servidor com o status e quantas observações ele gravou. Só campos
   fixos e valores curtos; URL ou chave numa mensagem de erro sai trocada por `<redacted>`. O
+  read-gate grava ali os seus envios também (veja acima). O
   `/khala:audit` mostra; `KHALA_AUDIT=0` desliga.
 - **Trava de recursão.** A sessão-filha carrega `KHALA_DISTILLING=1`, e todo hook do Khala fica
   quieto dentro dela.

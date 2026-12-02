@@ -3,7 +3,8 @@
 
 // Audit trail reader (Khala), behind /khala:audit. Prints the newest steps of the capture path
 // (`hooks/audit-log.js`): when a session's memory did not reach Khala, each line says at which
-// step and why — the local `claude -p`, the ingest, or the server fallback.
+// step and why — the local `claude -p`, the ingest, or the server fallback — and whether the server
+// counted each saving of the read gate.
 //
 // Usage:
 //   node scripts/khala-audit.js        # the last 30 steps
