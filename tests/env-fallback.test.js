@@ -375,6 +375,16 @@ describe("parseEnvContent", () => {
         expect(env.KHALA_AUDIT).toBe("0");
     });
 
+    it("takes the session usage switch and its interval from a file, never the worker's internals", () => {
+        // Act
+        const vars = parseEnvContent(
+            "KHALA_SESSION_USAGE=0\nKHALA_SESSION_USAGE_INTERVAL_MS=60000\nKHALA_USAGE_WORKER=1\nKHALA_USAGE_EVENT_FILE=/etc/passwd\n"
+        );
+
+        // Assert
+        expect(vars).toEqual({ KHALA_SESSION_USAGE: "0", KHALA_SESSION_USAGE_INTERVAL_MS: "60000" });
+    });
+
     it("takes the audit switch from a file, but never the audit file's path", () => {
         // Act
         const vars = parseEnvContent("KHALA_AUDIT=0\nKHALA_AUDIT_FILE=/etc/passwd\n");

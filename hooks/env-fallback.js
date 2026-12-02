@@ -33,6 +33,7 @@ const FILE_SETTABLE = new Set([
     "KHALA_CONTEXT_ON_PROMPT",
     "KHALA_ERROR_RECALL",
     "KHALA_READ_GATE",
+    "KHALA_SESSION_USAGE",
     // documented tuning knobs: harmless to take from a file (they change what is shown, not where
     // anything is sent)
     "KHALA_LANG",
@@ -48,6 +49,7 @@ const FILE_SETTABLE = new Set([
     "KHALA_READ_GATE_SUBAGENTS",
     "KHALA_READ_GATE_MIN_BYTES",
     "KHALA_READ_GATE_TIMEOUT_MS",
+    "KHALA_SESSION_USAGE_INTERVAL_MS",
     "KHALA_DISTILL_MODEL",
     "KHALA_DISTILL_TIMEOUT_MS",
     // only turns the local audit trail off; its path (`KHALA_AUDIT_FILE`) never comes from a file

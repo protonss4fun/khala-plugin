@@ -282,6 +282,26 @@ sequenceDiagram
 - **Recursion guard.** The child session carries `KHALA_DISTILLING=1`, and every Khala hook stays
   quiet inside it.
 
+## Session usage — `session-usage.js` (`Stop`, `PreCompact` and `SessionEnd`)
+
+Tells Khala what the session really spent, so the console shows measured cost next to its
+estimates. The hook adds up the `usage` the model reported for every request in the session's
+transcript (the subagents' too) and sends the totals per UTC day and model to
+`POST /metrics/session-usage`. It reads numbers only: no prompt, no answer, no file path.
+
+| Rule | Why |
+| --- | --- |
+| one request = one message id, with the highest value seen for each meter | a message is written over several lines, and a line written while the answer streams carries a smaller output count |
+| the report carries the session's totals so far | the server raises its totals and never lowers them, so a repeated or late report changes nothing |
+| `Stop` reports at most once every `KHALA_SESSION_USAGE_INTERVAL_MS` (10 minutes) per session; `PreCompact` and `SessionEnd` always report | a session can stay open for days, and the console should not wait for its end |
+| the hook only dispatches; a detached process reads the transcript and sends | a long transcript does not fit `SessionEnd`'s 1.5 s |
+| only lines whose session id is this session's count | a resumed or forked session starts with a copy of the earlier session's lines; counting them again inflated the totals by about 20% (measured) |
+| above 200 (day, model) rows, the rows go in several reports | the server takes 200 in one |
+
+`KHALA_SESSION_USAGE=0` turns it off. Each report writes one line to the audit trail (`usage
+report`, with `recorded`, `rejected` and the HTTP status, or `failed` and the error class). Any
+failure is silent.
+
 ## Session bar — `session-bar.tsx`
 
 A Claude Code **module** (`"modules"` in `hooks.json`), not a command hook: it draws above the

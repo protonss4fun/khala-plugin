@@ -1,5 +1,5 @@
 {
-  "description": "Khala memory. SessionStart shows you a summary of the project's memory and gives the model the recent observations. UserPromptSubmit answers from memory when one verified fact covers the prompt (kNN search, no LLM); the per-prompt snippet search is off by default. PreToolUse on Read and Bash denies a whole read of a large file and hands over its map (JS, TS, Python) and, when memory covers the file as it is, what memory knows about it; with neither, the read goes through. SessionEnd and PreCompact distill the session locally under your Claude Code subscription and upload the finished observations, falling back to server-side inference when local distillation is not available. PostToolUseFailure, and PostToolUse on Bash (a failure printed by a piped command that exited 0, such as `npm test | tail`), with KHALA_ERROR_RECALL=1 (off by default) look up in Khala how the error was fixed in an earlier session, at its first occurrence in this session, and inject the fix. The org admin turns the read-gate, the per-prompt snippet search and the error recall on or off in the Khala console; SessionStart reads that setting, and KHALA_READ_GATE, KHALA_CONTEXT_ON_PROMPT and KHALA_ERROR_RECALL on the machine still win. After each denial the read-gate reports the tokens saved to the console. Every hook stays silent without a credential (run /khala:login): it never breaks the session nor blocks compaction.",
+  "description": "Khala memory. SessionStart shows you a summary of the project's memory and gives the model the recent observations. UserPromptSubmit answers from memory when one verified fact covers the prompt (kNN search, no LLM); the per-prompt snippet search is off by default. PreToolUse on Read and Bash denies a whole read of a large file and hands over its map (JS, TS, Python) and, when memory covers the file as it is, what memory knows about it; with neither, the read goes through. SessionEnd and PreCompact distill the session locally under your Claude Code subscription and upload the finished observations, falling back to server-side inference when local distillation is not available. PostToolUseFailure, and PostToolUse on Bash (a failure printed by a piped command that exited 0, such as `npm test | tail`), with KHALA_ERROR_RECALL=1 (off by default) look up in Khala how the error was fixed in an earlier session, at its first occurrence in this session, and inject the fix. The org admin turns the read-gate, the per-prompt snippet search and the error recall on or off in the Khala console; SessionStart reads that setting, and KHALA_READ_GATE, KHALA_CONTEXT_ON_PROMPT and KHALA_ERROR_RECALL on the machine still win. After each denial the read-gate reports the tokens saved to the console. Stop (at most once every 10 minutes per session), PreCompact and SessionEnd report what the session really spent: token totals per day and model, read from the transcript's usage numbers, never its text (KHALA_SESSION_USAGE=0 turns it off). Every hook stays silent without a credential (run /khala:login): it never breaks the session nor blocks compaction.",
   "modules": [
     "./session-bar.tsx"
   ],
@@ -27,6 +27,15 @@
             "statusMessage": "Distilling the session into Khala..."
           }
         ]
+      },
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "node \"${CLAUDE_PLUGIN_ROOT}/hooks/session-usage.js\"",
+            "timeout": 5
+          }
+        ]
       }
     ],
     "PreCompact": [
@@ -38,6 +47,16 @@
             "command": "node \"${CLAUDE_PLUGIN_ROOT}/hooks/session-distill.js\"",
             "timeout": 60,
             "statusMessage": "Distilling the session into Khala..."
+          }
+        ]
+      },
+      {
+        "matcher": "manual|auto",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "node \"${CLAUDE_PLUGIN_ROOT}/hooks/session-usage.js\"",
+            "timeout": 5
           }
         ]
       }
@@ -89,6 +108,17 @@
           {
             "type": "command",
             "command": "node \"${CLAUDE_PLUGIN_ROOT}/hooks/error-recall.js\"",
+            "timeout": 5
+          }
+        ]
+      }
+    ],
+    "Stop": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "node \"${CLAUDE_PLUGIN_ROOT}/hooks/session-usage.js\"",
             "timeout": 5
           }
         ]
