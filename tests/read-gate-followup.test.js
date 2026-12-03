@@ -208,6 +208,12 @@ describe("read-gate-followup — what counts", () => {
         expect(files("grep -n x \\\na.js")).toEqual(["/p/a.js"]);
         expect(files("sed -n 1,5p api/a\\\n.js")).toEqual(["/p/api/a.js"]);
         expect(files("cd /p/api && \\\n  sed -n 1,5p a.js")).toEqual(["/p/api/a.js"]);
+        // An apostrophe inside double quotes is text: it does not shield the continuation after it.
+        expect(files('grep -n "don\'t" \\\napi/a.js --include=\'*.js\'')).toEqual(["/p/api/a.js"]);
+        expect(files('rg -n "user\'s" api/a.js\\\n  -g \'!*.test.js\'')).toContain("/p/api/a.js");
+        // Inside double quotes the join applies; inside single quotes the backslash is text.
+        expect(files('cat "api/a\\\n.js"')).toEqual(["/p/api/a.js"]);
+        expect([...followup.bashReads("cat 'api/a\\\n.js'", "/p")]).toEqual(["/p/api/a\\\n.js"]);
         // Joined with nothing in between: `5` and `a.js` become one word, which is not a.js.
         expect(files("head -n 5\\\na.js")).toEqual(["/p/5a.js"]);
         // A backslash before CR LF escapes the CR: the line break still ends the command.
@@ -447,6 +453,10 @@ describe("read-gate-followup — what counts", () => {
         ["a dash-named file after --", "cat -- api/a.js"],
         ["a path that goes up a directory", "cat x/../api/a.js"],
         ["a path that starts by going up", "cat ../khala/api/a.js"],
+        ["a glob the shell may expand to another file", "cat api/[a].js"],
+        ["a star", "cat api/*.js"],
+        ["a question mark", "cat api/a.j?"],
+        ["a tilde", "cat ~/api/a.js"],
         ["an escaped character", "cat api/a.js\\ x"],
         ["a comment sign", "cat api/a.js #x"],
         ["a variable", "cat $HOME/api/a.js"],

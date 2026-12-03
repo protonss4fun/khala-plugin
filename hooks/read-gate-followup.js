@@ -36,7 +36,8 @@
 //   · known blind spots. Not seen (the net saving comes out high): a file reached through a
 //     variable, a glob, `xargs`, a script, a command substitution (`echo $(cat f)`, backticks) or
 //     a command outside the list (`git diff`, `tac`, `jq`, `diff`); output sent to a device
-//     (`cat f > /dev/stdout`); a command behind a shell keyword or in braces (`if … then cat f`, `! grep x f`,
+//     (`cat f > /dev/stdout`); a command after a single `&` (`sleep 1 & cat f`); a word in
+//     `$'…'` quotes with an escaped quote in it; a command behind a shell keyword or in braces (`if … then cat f`, `! grep x f`,
 //     `{ cat f; }`) or behind a prefix with flags (`sudo -u x cat f`); a search over a directory
 //     (`Grep`, `grep -r x dir/`); a command longer than 64 KB, or what comes after its 200th
 //     `cd` or after a `cd` to a path longer than 4096 characters; and a `cd` inside the branches
@@ -112,6 +113,9 @@ const INPUT_REDIRECT_PREFIX = /^0?<(?![<&])/;
 // A word of the shell: quoted pieces may sit in the middle of it (`-d" "`, `"sub/"a.js`), and a
 // backslash takes the next character literally (`\"` opens no string).
 const SHELL_TOKEN = /(?:\\[\s\S]|'[^']*'|"(?:\\[\s\S]|[^"\\])*"|[^\s'"\\])+/g;
+// `\`+newline to drop (group 1: an escape or a single-quoted string to keep; group 2: a double-quoted string).
+const LINE_JOIN = /\\\n|(\\[\s\S]|'[^']*')|("(?:\\[\s\S]|[^"\\])*")/g;
+const INNER_JOIN = /\\\n|(\\[\s\S])/g;
 // The pieces of a word: an escaped character, a single-quoted string, a double-quoted one.
 const WORD_PIECE = /\\([\s\S])|'([^']*)'|"((?:\\[\s\S]|[^"\\])*)"/g;
 // A redirect token (`2>`, `>>`, `<`), with or without its target glued on.
@@ -129,9 +133,9 @@ const unquote = (token) =>
  */
 function stageOf(stage) {
     // A backslash at the end of a line joins it to the next, as in the shell. Done here, after the
-    // command was split outside quotes, comments and heredocs, and never for an escaped backslash
-    // (`\\` + newline) nor inside single quotes.
-    const joined = stage.replace(/\\\n|(\\[\s\S]|'[^']*')/g, (_match, keep) => keep ?? "");
+    // command was split outside quotes, comments and heredocs. An escaped character and a
+    // single-quoted string are kept as they are; inside a double-quoted string the join applies too.
+    const joined = stage.replace(LINE_JOIN, (_match, keep, double) => (double ? double.replace(INNER_JOIN, (_m, kept) => kept ?? "") : keep ?? ""));
     const tokens = joined.trim().match(SHELL_TOKEN) || [];
     const toFile = tokens.some((token) => STDOUT_REDIRECT.test(token));
     // A redirect is one only as written: with a quote or a backslash in it, the same characters are a plain word.
@@ -206,9 +210,10 @@ const count = (text, char) => text.split(char).length - 1;
 // a cut output look as large as the file.
 const PLAIN_PRINTERS = new Set(["cat", "less", "more"]);
 // Anything that makes a command more than one plain call written in plain words: a separator, a
-// pipe, a group, a redirect, a substitution, a variable, a comment, an escape, a quote, and any
-// character that is not printable ASCII (a line break, a tab-like or no-break space).
-const NOT_PLAIN = /[;&|()<>`$#{}\\'"]|[^\x20-\x7e]/;
+// pipe, a group, a redirect, a substitution, a variable, a comment, an escape, a quote, a glob or
+// a tilde (the shell may open another file), and any character that is not printable ASCII (a
+// line break, a tab-like or no-break space).
+const NOT_PLAIN = /[;&|()<>`$#{}\\'"*?[\]~]|[^\x20-\x7e]/;
 /**
  * Is this command ONE plain call that prints ONE file as it is: `cat f`, `less f` or `more f`?
  * Only then may a Bash read be reported as whole. The server never takes that mark back, so the
