@@ -23,6 +23,8 @@ const fs = require("fs");
 const path = require("path");
 const { credentialsPathFor } = require("./machine-credentials");
 const { ownerOf } = require("./local-store");
+// One builder for the hook headers (key, source, plugin build): a new header goes everywhere.
+const { buildAuthHeaders } = require("./session-capture");
 
 const FILE_MODE = 0o600;
 const DIR_MODE = 0o700;
@@ -151,7 +153,7 @@ async function refreshSettings(auth, env = process.env, deps = {}) {
         const fetchImpl = deps.fetchImpl || fetch;
         const response = await fetchImpl(`${String(auth.url).replace(/\/+$/, "")}/organization/memory-settings`, {
             method: "GET",
-            headers: { "x-api-key": auth.apiKey, "x-khala-source": "hook", accept: "application/json" },
+            headers: { ...buildAuthHeaders({ apiKey: auth.apiKey }), accept: "application/json" },
             signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
         });
         if (!response.ok) return null;

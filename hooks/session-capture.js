@@ -26,6 +26,7 @@ const audit = require("./audit-log");
 const { projectIdForPath } = require("./project-id");
 
 const { DEFAULT_URL } = require("./default-url");
+const { clientHeader } = require("./client-version");
 // Short timeout: the end of the session must not hang waiting for the inference. The inference
 // itself runs on the backend (asynchronous to the user); here it is only triggered.
 const REQUEST_TIMEOUT_MS = 8000;
@@ -121,7 +122,7 @@ function resolveProjectId(cwd, env = process.env, { exec } = {}) {
  * the tenant on its own. Never logged.
  */
 function buildAuthHeaders({ apiKey }) {
-    return { "x-api-key": apiKey, "x-khala-source": "hook" };
+    return { "x-api-key": apiKey, "x-khala-source": "hook", ...clientHeader() };
 }
 
 /**

@@ -18,7 +18,12 @@
 // `hooks/messages/session-start.js` (the person's strings).
 
 const envFallback = require("./env-fallback");
-const { isInsideDistill, resolveProjectId, readStdin } = require("./session-capture");
+const {
+    isInsideDistill,
+    resolveProjectId,
+    readStdin,
+    buildAuthHeaders: captureAuthHeaders,
+} = require("./session-capture");
 const barState = require("./bar-state");
 const { projectRoot } = require("./session-files");
 const { classifyFreshness, FRESH } = require("./freshness");
@@ -249,7 +254,7 @@ function hookOutput(digest, projectId, options = {}) {
  * @returns {Object<string,string>}
  */
 function buildAuthHeaders({ apiKey }) {
-    return { "x-api-key": apiKey, "x-khala-source": "hook" };
+    return captureAuthHeaders({ apiKey });
 }
 
 /**

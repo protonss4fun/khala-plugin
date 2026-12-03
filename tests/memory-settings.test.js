@@ -194,7 +194,11 @@ describe("memory-settings — refresh from the server", () => {
         expect(result).toEqual({ contextOnPrompt: true, readGate: true, errorRecall: false });
         const [url, options] = fetchImpl.mock.calls[0];
         expect(url).toBe("https://console.khala.p4f.app/api/organization/memory-settings");
-        expect(options.headers).toMatchObject({ "x-api-key": "p4f_live_abc", "x-khala-source": "hook" });
+        expect(options.headers).toMatchObject({
+            "x-api-key": "p4f_live_abc",
+            "x-khala-source": "hook",
+            "x-khala-client": `khala-plugin/${require("../.claude-plugin/plugin.json").version}`,
+        });
         expect(settings.isOn("contextOnPrompt", env, auth)).toBe(true);
     });
 

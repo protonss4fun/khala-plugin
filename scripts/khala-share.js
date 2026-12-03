@@ -16,6 +16,7 @@
 // hooks, `hooks/env-fallback.js`: Claude Code does not load .env when running hooks/scripts).
 // NEVER logs the full api-key. Text for a person comes from `hooks/messages/khala-share.js`.
 
+const { clientHeader } = require("../hooks/client-version");
 const { configuredValue } = require("../hooks/env-values");
 const envFallback = require("../hooks/env-fallback");
 const { format, translator } = require("../hooks/i18n");
@@ -50,7 +51,7 @@ async function getMe({ url, apiKey, fetchImpl }) {
     const endpoint = `${String(url).replace(/\/+$/, "")}/me`;
     const response = await fetchImpl(endpoint, {
         method: "GET",
-        headers: { "x-api-key": apiKey, accept: "application/json" },
+        headers: { "x-api-key": apiKey, accept: "application/json", ...clientHeader() },
         signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
     });
     if (!response.ok) {
@@ -74,6 +75,7 @@ async function patchMe({ url, apiKey, fetchImpl, sharedConsciousness }) {
             "x-api-key": apiKey,
             "content-type": "application/json",
             accept: "application/json",
+            ...clientHeader(),
         },
         body: JSON.stringify({ sharedConsciousness }),
         signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),

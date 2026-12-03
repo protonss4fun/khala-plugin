@@ -151,7 +151,11 @@ describe("session-start hook — fails silently", () => {
         // Assert
         const [url, options] = global.fetch.mock.calls[0];
         expect(url).toBe("http://k:5001/context/session-start?projectId=core%20x&sessionId=sess%201");
-        expect(options.headers).toMatchObject({ "x-api-key": "p4f_live_abc", "x-khala-source": "hook" });
+        expect(options.headers).toMatchObject({
+            "x-api-key": "p4f_live_abc",
+            "x-khala-source": "hook",
+            "x-khala-client": `khala-plugin/${require("../.claude-plugin/plugin.json").version}`,
+        });
     });
 
     it("run reads session_id from the event and sends it in the digest query", async () => {

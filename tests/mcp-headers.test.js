@@ -13,6 +13,8 @@ const { headersFor, main } = require("../hooks/mcp-headers");
 const { DEFAULT_URL } = require("../hooks/default-url");
 
 const KEY = "p4f_live_" + "a".repeat(64);
+// The plugin build the MCP helper names, from the manifest it ships with.
+const CLIENT = `khala-plugin/${require("../.claude-plugin/plugin.json").version}`;
 const HELPER = path.join(__dirname, "..", "hooks", "mcp-headers.js");
 
 let dir;
@@ -44,7 +46,7 @@ describe("mcp-headers — which credential becomes a header", () => {
             const headers = headersFor({});
 
             // Assert
-            expect(headers).toEqual({ Authorization: `Bearer ${KEY}` });
+            expect(headers).toEqual({ Authorization: `Bearer ${KEY}`, "x-khala-client": CLIENT });
         } finally {
             if (previous === undefined) delete process.env.KHALA_CREDENTIALS_FILE;
             else process.env.KHALA_CREDENTIALS_FILE = previous;
@@ -59,7 +61,7 @@ describe("mcp-headers — which credential becomes a header", () => {
         const headers = headersFor({ KHALA_CREDENTIALS_FILE: file });
 
         // Assert
-        expect(headers).toEqual({ Authorization: `Bearer ${KEY}` });
+        expect(headers).toEqual({ Authorization: `Bearer ${KEY}`, "x-khala-client": CLIENT });
     });
 
     it("treats a login without a URL as production, the default", () => {
@@ -67,7 +69,7 @@ describe("mcp-headers — which credential becomes a header", () => {
         fs.writeFileSync(file, `KHALA_API_KEY=${KEY}\n`);
 
         // Act + Assert
-        expect(headersFor({ KHALA_CREDENTIALS_FILE: file })).toEqual({ Authorization: `Bearer ${KEY}` });
+        expect(headersFor({ KHALA_CREDENTIALS_FILE: file })).toEqual({ Authorization: `Bearer ${KEY}`, "x-khala-client": CLIENT });
     });
 
     it.each([
@@ -78,7 +80,7 @@ describe("mcp-headers — which credential becomes a header", () => {
         fs.writeFileSync(file, `KHALA_API_KEY=${KEY}\nKHALA_URL=${url}\n`);
 
         // Act + Assert
-        expect(headersFor({ KHALA_CREDENTIALS_FILE: file })).toEqual({ Authorization: `Bearer ${KEY}` });
+        expect(headersFor({ KHALA_CREDENTIALS_FILE: file })).toEqual({ Authorization: `Bearer ${KEY}`, "x-khala-client": CLIENT });
     });
 
     it("ignores a trailing slash in the login's URL", () => {
@@ -86,7 +88,7 @@ describe("mcp-headers — which credential becomes a header", () => {
         fs.writeFileSync(file, `KHALA_API_KEY=${KEY}\nKHALA_URL=${DEFAULT_URL}/\n`);
 
         // Act + Assert
-        expect(headersFor({ KHALA_CREDENTIALS_FILE: file })).toEqual({ Authorization: `Bearer ${KEY}` });
+        expect(headersFor({ KHALA_CREDENTIALS_FILE: file })).toEqual({ Authorization: `Bearer ${KEY}`, "x-khala-client": CLIENT });
     });
 
     it("keeps the key of a login to another environment away from production", () => {
@@ -124,7 +126,7 @@ describe("mcp-headers — which credential becomes a header", () => {
             const code = main(out);
 
             // Assert
-            expect(headers).toEqual({ Authorization: `Bearer ${KEY}` });
+            expect(headers).toEqual({ Authorization: `Bearer ${KEY}`, "x-khala-client": CLIENT });
             expect([code, JSON.parse(out.text())]).toEqual([0, headers]);
         } finally {
             fs.rmSync(process.env.KHALA_CREDENTIALS_FILE, { force: true });
@@ -157,7 +159,7 @@ describe("mcp-headers — which credential becomes a header", () => {
         fs.writeFileSync(file, `KHALA_API_KEY=${KEY}\nKHALA_API_KEY=${newer}\n`);
 
         // Act + Assert
-        expect(headersFor({ KHALA_CREDENTIALS_FILE: file })).toEqual({ Authorization: `Bearer ${newer}` });
+        expect(headersFor({ KHALA_CREDENTIALS_FILE: file })).toEqual({ Authorization: `Bearer ${newer}`, "x-khala-client": CLIENT });
     });
 
     it("sends nothing when the file cannot be read", () => {
@@ -180,7 +182,7 @@ describe("mcp-headers — the process Claude Code runs", () => {
 
         // Assert
         expect(code).toBe(0);
-        expect(JSON.parse(out.text())).toEqual({ Authorization: `Bearer ${KEY}` });
+        expect(JSON.parse(out.text())).toEqual({ Authorization: `Bearer ${KEY}`, "x-khala-client": CLIENT });
     });
 
     it("prints an empty object, still exit 0, when reading the login throws unexpectedly", () => {
@@ -222,7 +224,7 @@ describe("mcp-headers — the process Claude Code runs", () => {
     });
 
     it.each([
-        ["with a login", true, { Authorization: `Bearer ${KEY}` }],
+        ["with a login", true, { Authorization: `Bearer ${KEY}`, "x-khala-client": CLIENT }],
         ["without a login", false, {}],
     ])("runs as a script, %s, with exit 0 and nothing on stderr", (_label, withLogin, expected) => {
         // Arrange
@@ -252,7 +254,7 @@ describe("mcp-headers — the process Claude Code runs", () => {
         });
 
         // Assert
-        expect(JSON.parse(run.stdout)).toEqual({ Authorization: `Bearer ${KEY}` });
+        expect(JSON.parse(run.stdout)).toEqual({ Authorization: `Bearer ${KEY}`, "x-khala-client": CLIENT });
     });
 });
 
