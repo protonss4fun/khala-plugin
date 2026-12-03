@@ -321,6 +321,9 @@ function candidateOf(event, opts = {}) {
 
 // The "already shown in this session" state lives in session-seen.js, shared by the hooks.
 const SEEN_KIND = "read-gate";
+// The size of each file the gate denied in the session, as `<bytes>:<path>`: what "the whole file"
+// meant at the denial, for the follow-up measurement (read-gate-followup.js).
+const SIZES_KIND = "read-gate-size";
 
 /** Where the files already shown in this session are kept (one per session, in the system tmp). */
 function seenPath(sessionId, dir) {
@@ -577,6 +580,10 @@ async function run(env = process.env, out = process.stdout, deps = {}) {
                 },
             })}\n`
         );
+        // After the denial is written: the denial itself is never held back by this write (the
+        // process may still take a moment longer to exit). Best effort: without this record the
+        // follow-up reports no read of the file as a whole read.
+        sessionSeen.markSeen(event.session_id, SIZES_KIND, `${info.size}:${rel}`, seenOpts);
         recordForBar(event.session_id, projectId, savedTokens(info.size, reason), deps);
         // After the denial is written, under its own short cap (REPORT_TIMEOUT_MS): the process
         // exits only after this, and Claude Code waits for the exit.
@@ -595,7 +602,7 @@ async function run(env = process.env, out = process.stdout, deps = {}) {
     }
 }
 
-module.exports = { REPORT_TIMEOUT_MS, AUDIT_MARGIN_MS, MIN_MAP_SYMBOLS, SEEN_KIND, STDOUT_REDIRECT, words, splitOutsideQuotes, mapOf, isEnabled, isFullFileRead, bashWholeFileReads, candidateOf, seenPath, memoryIsFresh, denyReason, fetchByFile, reportSaving, savedTokens, run, MIN_BYTES: DEFAULT_MIN_BYTES, minBytes, requestTimeoutMs, MAX_LOOKUP_MS };
+module.exports = { REPORT_TIMEOUT_MS, AUDIT_MARGIN_MS, MIN_MAP_SYMBOLS, SEEN_KIND, SIZES_KIND, STDOUT_REDIRECT, words, splitOutsideQuotes, mapOf, isEnabled, isFullFileRead, bashWholeFileReads, candidateOf, seenPath, memoryIsFresh, denyReason, fetchByFile, reportSaving, savedTokens, run, MIN_BYTES: DEFAULT_MIN_BYTES, minBytes, requestTimeoutMs, MAX_LOOKUP_MS };
 
 // Direct execution (Claude Code runs `node hooks/read-gate.js`).
 if (require.main === module) {

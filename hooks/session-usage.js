@@ -36,7 +36,7 @@ const { positiveIntEnv } = require("./env-int");
 const { usageBuckets, MAX_BUCKETS } = require("./usage-transcript");
 const { followupsOf, MAX_FOLLOWUPS } = require("./read-gate-followup");
 // The list the read gate keeps of the files it denied in a session.
-const { SEEN_KIND: READ_GATE_SEEN_KIND } = require("./read-gate");
+const { SEEN_KIND: READ_GATE_SEEN_KIND, SIZES_KIND: READ_GATE_SIZES_KIND } = require("./read-gate");
 const sessionSeen = require("./session-seen");
 const audit = require("./audit-log");
 
@@ -136,6 +136,19 @@ async function reportUsage(target, record, deps) {
     record({ hook: "usage", step: "report", session: sessionId, project: projectId, ...result });
 }
 
+/** The size each denied file had at its denial, as the gate recorded it (`<bytes>:<path>`). */
+function deniedSizes(sessionId) {
+    const sizes = Object.create(null);
+    for (const entry of sessionSeen.loadSeen(sessionId, READ_GATE_SIZES_KIND)) {
+        const at = entry.indexOf(":");
+        const bytes = Number(entry.slice(0, at));
+        const file = entry.slice(at + 1);
+        // The largest wins: a smaller entry for the same path must not shrink "the whole file".
+        if (at > 0 && Number.isInteger(bytes) && bytes > 0) sizes[file] = Math.max(bytes, sizes[file] || 0);
+    }
+    return sizes;
+}
+
 /**
  * What the agent read of the files the read gate denied in this session, after each denial (see
  * read-gate-followup.js). A session without a denial sends nothing and writes no line.
@@ -147,6 +160,7 @@ async function reportFollowups(target, event, env, record, deps) {
     const followups = await (deps.followupsOf || followupsOf)(target.transcriptPath, sessionId, {
         root: projectRoot(event, env),
         files,
+        sizes: (deps.deniedSizes || deniedSizes)(sessionId),
         subagents: env.KHALA_READ_GATE_SUBAGENTS === "1",
     });
     if (followups.length === 0) return;
@@ -159,7 +173,7 @@ async function reportFollowups(target, event, env, record, deps) {
  * is on its own: one failing does not stop the other.
  * @param {string} raw - the hook's raw event
  * @param {object} [env=process.env]
- * @param {object} [deps] - `usageBuckets`, `postUsage`, `deniedFiles`, `followupsOf`, `postFollowups`, `audit` (tests)
+ * @param {object} [deps] - `usageBuckets`, `postUsage`, `deniedFiles`, `deniedSizes`, `followupsOf`, `postFollowups`, `audit` (tests)
  */
 async function report(raw, env = process.env, deps = {}) {
     try {
@@ -297,7 +311,7 @@ function main(env = process.env, deps = {}) {
         .catch(() => undefined);
 }
 
-module.exports = { main, dispatch, report, postUsage, postFollowups, shouldReport, reportedRecently, markPath, isEventFile, readEventFile, isEnabled, DEFAULT_INTERVAL_MS };
+module.exports = { main, dispatch, report, postUsage, postFollowups, deniedSizes, shouldReport, reportedRecently, markPath, isEventFile, readEventFile, isEnabled, DEFAULT_INTERVAL_MS };
 
 // Direct execution (Claude Code runs `node hooks/session-usage.js`).
 if (require.main === module) main();

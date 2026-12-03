@@ -83,6 +83,33 @@ describe("read-gate — when it denies", () => {
         expect(deps.fetchByFile.mock.calls[0][0]).toMatchObject({ projectId: "khala", file: "hooks/big.js" });
     });
 
+    it("records the size the file had at the denial, for the follow-up measurement", async () => {
+        // Arrange
+        const { out, deps, store } = harness({ items: FRESH, size: 41234 });
+
+        // Act
+        await gate.run(ENV, out, { ...deps, input: event() });
+
+        // Assert
+        expect(JSON.parse(store["/tmp/state/khala-read-gate-s1.json"])).toEqual(["hooks/big.js"]);
+        expect(JSON.parse(store["/tmp/state/khala-read-gate-size-s1.json"])).toEqual(["41234:hooks/big.js"]);
+    });
+
+    it("still denies when the size cannot be recorded", async () => {
+        // Arrange
+        const { out, deps } = harness({ items: FRESH });
+        const writeFile = (p, text) => {
+            if (p.includes("read-gate-size")) throw new Error("EACCES");
+            deps.writeFile(p, text);
+        };
+
+        // Act
+        await gate.run(ENV, out, { ...deps, writeFile, input: event() });
+
+        // Assert
+        expect(JSON.parse(out.data).hookSpecificOutput.permissionDecision).toBe("deny");
+    });
+
     it("lets the SAME read through the second time in the session (escape hatch, e.g. before an Edit)", async () => {
         const { out, deps } = harness({ items: FRESH });
         await gate.run(ENV, out, { ...deps, input: event() });
