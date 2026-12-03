@@ -35,7 +35,7 @@ const { outline, formatOutline, hasOutline } = require("./file-outline");
 const barState = require("./bar-state");
 const { cleanLine } = require("./sanitize");
 const memorySettings = require("./memory-settings");
-const { armOf, ARMS, GATE_SEEN_KIND, WOULD_KIND } = require("./read-gate-arm");
+const { armOf, ARMS, GATE_SEEN_KIND, SIZES_KIND, WOULD_KIND } = require("./read-gate-arm");
 const audit = require("./audit-log");
 
 // The agent is idle waiting for the tool: a slow lookup is worse than none.
@@ -325,9 +325,6 @@ function candidateOf(event, opts = {}) {
 
 // The "already shown in this session" state lives in session-seen.js, shared by the hooks.
 const SEEN_KIND = GATE_SEEN_KIND;
-// The size of each file the gate denied in the session, as `<bytes>:<path>`: what "the whole file"
-// meant at the denial, for the follow-up measurement (read-gate-followup.js).
-const SIZES_KIND = "read-gate-size";
 
 /** Where the files already shown in this session are kept (one per session, in the system tmp). */
 function seenPath(sessionId, dir) {

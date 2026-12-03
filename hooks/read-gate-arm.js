@@ -37,6 +37,9 @@ const NO_PART = "none";
 const DECISIONS = new Set([ARMS.CONTROL, ARMS.TREATMENT, NO_PART]);
 const GATE_SEEN_KIND = "read-gate";
 const WOULD_KIND = "read-gate-would";
+// The size of each file the gate denied in the session, as `<bytes>:<path>`: what "the whole file"
+// meant at the denial, for the follow-up measurement (read-gate-followup.js).
+const SIZES_KIND = "read-gate-size";
 
 /**
  * The session's number in the draw: 0 to 99, the same for the same id, spread evenly over ids.
@@ -89,7 +92,7 @@ function armOf(sessionId, env = process.env, auth = null, opts = {}) {
 }
 
 /**
- * Renews what is kept for a session that is still running (its decision and the gate's lists), so
+ * Renews what is kept for a session that is still running (its decision, the gate's lists and the sizes at each denial), so
  * the cleanup of old state files (a week without a write) never drops them while the session
  * lives. Never throws. Known limit: a session left idle for more than a week loses them, and if it
  * is resumed then it decides again as a new one.
@@ -98,7 +101,7 @@ function armOf(sessionId, env = process.env, auth = null, opts = {}) {
  */
 function keepDecision(sessionId, opts = {}) {
     const now = new Date();
-    for (const kind of [DECISION_KIND, GATE_SEEN_KIND, WOULD_KIND]) {
+    for (const kind of [DECISION_KIND, GATE_SEEN_KIND, SIZES_KIND, WOULD_KIND]) {
         try {
             (opts.touch || fs.utimesSync)(sessionSeen.seenPath(sessionId, kind, opts.dir), now, now);
         } catch {
@@ -107,4 +110,4 @@ function keepDecision(sessionId, opts = {}) {
     }
 }
 
-module.exports = { armOf, drawOf, keepDecision, ARMS, CONTROL_SHARE_PERCENT, DECISION_KIND, GATE_SEEN_KIND, WOULD_KIND };
+module.exports = { armOf, drawOf, keepDecision, ARMS, CONTROL_SHARE_PERCENT, DECISION_KIND, GATE_SEEN_KIND, SIZES_KIND, WOULD_KIND };

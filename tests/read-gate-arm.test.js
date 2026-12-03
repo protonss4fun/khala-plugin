@@ -191,18 +191,21 @@ describe("read-gate-arm — what a session decided is kept", () => {
     it("renews the kept decision of a running session, and never throws when there is none", () => {
         // Arrange
         const touch = jest.fn();
+        const before = Date.now();
         const failing = jest.fn(() => { throw new Error("ENOENT"); });
 
         // Act
         arm.keepDecision("s1", { dir: "/tmp/state", touch });
 
-        // Assert: the decision and the gate's two lists, so none is dropped before the others
+        // Assert: the decision, the gate's two lists and the sizes at each denial, so none is dropped before the others
         expect(touch.mock.calls.map(([file]) => file)).toEqual(
-            [arm.DECISION_KIND, arm.GATE_SEEN_KIND, arm.WOULD_KIND].map((kind) => sessionSeen.seenPath("s1", kind, "/tmp/state")),
+            [arm.DECISION_KIND, arm.GATE_SEEN_KIND, arm.SIZES_KIND, arm.WOULD_KIND].map((kind) => sessionSeen.seenPath("s1", kind, "/tmp/state")),
         );
         expect(touch.mock.calls.every(([, accessed, modified]) => accessed instanceof Date && modified instanceof Date)).toBe(true);
+        expect(touch.mock.calls.every(([, accessed, modified]) => [accessed, modified].every((time) => time.getTime() >= before && time.getTime() <= Date.now()))).toBe(true);
+        expect(arm.SIZES_KIND).toBe(gate.SIZES_KIND);
         expect(() => arm.keepDecision("s1", { dir: "/tmp/state", touch: failing })).not.toThrow();
-        expect(failing).toHaveBeenCalledTimes(3);
+        expect(failing).toHaveBeenCalledTimes(4);
     });
 });
 
