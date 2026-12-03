@@ -94,7 +94,7 @@ um login feito numa sessão chega às outras: aos hooks no próximo evento, à b
 | --- | --- | --- |
 | `SessionStart` | início, retomada e compactação | Mostra a você um resumo da memória do projeto e entrega ao modelo até 8 fatos recentes. |
 | `UserPromptSubmit` | a cada pedido | Responde pela memória quando um fato cobre o pedido com alta confiança. A busca de trechos por pedido (`KHALA_CONTEXT_ON_PROMPT=1`) vem desligada. |
-| `PreToolUse` (`Read`, `Bash`) | antes de ler um arquivo | Antes de um arquivo grande ser lido inteiro, entrega o esboço dele e, quando a memória cobre o arquivo como ele está, o que ela sabe dele. |
+| `PreToolUse` (`Read`, `Bash`) | antes de ler um arquivo | **Prisma**: antes de um arquivo grande ser lido inteiro, entrega o esboço dele e, quando a memória cobre o arquivo como ele está, o que ela sabe dele. |
 | `SessionEnd` e `PreCompact` | fim da sessão e compactação | Destila a sessão em observações e as envia. |
 | `Stop`, `PreCompact` e `SessionEnd` | fim de um turno (no máximo a cada 10 minutos), compactação e fim da sessão | Informa o que a sessão gastou de verdade: contagem de tokens por dia e modelo, só números. |
 | `PostToolUseFailure` e `PostToolUse` (`Bash`) | uma ferramenta falha, ou um teste ou build com pipe imprime uma falha | Busca como o time corrigiu aquele erro antes. Desligado por padrão (`KHALA_ERROR_RECALL=1`). |

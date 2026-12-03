@@ -323,7 +323,7 @@ sempre e não nega.
 | sessão parada por mais de uma semana perde o que guardou, e decide de novo se for retomada | limite conhecido: os arquivos de estado de uma sessão são limpos depois de uma semana sem escrita; uma sessão em andamento os renova a cada relato de uso |
 | na sessão de controle o Prisma faz tudo menos negar: consulta o arquivo, monta o mapa e anota o arquivo | o console compara as sessões em que o Prisma age num arquivo; sem a anotação, as sessões que nunca leem arquivo grande esconderiam o efeito |
 | o relato de uso da sessão leva o grupo e o número de arquivos em que o Prisma agiu (negados, ou anotados) | o console compara o custo real dos dois grupos; com o grupo de controle desligado o relato não leva nenhum dos dois. O número só é comparável entre os grupos como "nenhum ou algum": depois da primeira negação o agente se comporta de outro jeito |
-| sessão de tratamento cujo Prisma é desligado depois continua contando como tratamento | limite conhecido: só pode deixar o efeito medido menor |
+| sessão de tratamento em que o Prisma é desligado depois continua contando como tratamento | limite conhecido: só pode deixar o efeito medido menor |
 | se o servidor recusa a forma do relato (400), o uso vai de novo sem esses dois, e a linha de auditoria diz isso | um servidor que não conhece o experimento não pode perder o uso |
 
 ### O que o agente leu depois de uma negação — `read-gate-followup.js`
