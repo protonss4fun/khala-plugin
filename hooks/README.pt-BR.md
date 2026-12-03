@@ -301,6 +301,36 @@ estimativas. O hook soma o `usage` que o modelo informou em cada requisição do
 com `recorded`, `rejected` e o status HTTP, ou `failed` e a classe do erro). Qualquer falha é
 silenciosa.
 
+### O que o agente leu depois de uma negação — `read-gate-followup.js`
+
+O mesmo processo destacado mede o que as negações do portão de leitura pouparam de verdade. Uma
+negação poupa o arquivo menos o que o portão entregou no lugar (a economia bruta); o que o agente
+lê do mesmo arquivo em seguida só se sabe depois. Para cada arquivo que o portão negou na sessão, o
+processo lê o transcript e envia para `POST /metrics/read-gate/followups` os caracteres lidos depois
+da negação, o número de leituras e se houve leitura do arquivo inteiro. O console desconta isso e
+mostra a economia líquida, separada pelo que a negação entregou (mapa ou memória).
+
+| Regra | Por quê |
+| --- | --- |
+| só arquivos da lista do próprio portão para esta sessão, e só quando a negação está no transcript | arquivo sem linha de negação não foi medido, o que é diferente de "não leu nada" |
+| a negação é o resultado com erro de uma chamada que mirava o arquivo e traz o texto do portão | o erro de outro comando pode citar esse texto |
+| a leitura conta quando o resultado veio depois da negação | o que foi lido antes da negação não foi causado por ela |
+| `Read` e `Grep` contam quando miram o arquivo e não falharam | leitura que falhou não entregou nada |
+| `Bash` conta quando um comando que imprime conteúdo de arquivo (`cat`, `sed`, `head`, `tail`, `grep`, `rg`, `awk`…) tem o arquivo como argumento, resolvido contra o diretório do comando (um `cd` anterior é seguido), e a saída não vai para um arquivo | `git add arquivo`, `eslint arquivo` ou `sed -i` citam o arquivo sem colocá-lo no contexto |
+| um comando Bash que falhou conta, mas nunca como leitura inteira, e não quando ele nem rodou (bloqueado por hook, recusado no pedido de permissão, interrompido) | um comando que falhou ainda entregou a saída; um que não rodou não entregou nada |
+| o primeiro argumento de `grep`, `rg`, `sed` e `awk` é o padrão ou o script, não um arquivo (a não ser que `-e`/`-f` o forneça) | `grep -rn a.js docs/` procura pelo nome: não lê o arquivo |
+| leituras de subagente só contam com `KHALA_READ_GATE_SUBAGENTS=1` | um subagente em que o portão não atua lê o arquivo com ou sem negação |
+| não visto: arquivo alcançado por variável, glob, `xargs`, script ou `git diff`/`git show`; comando atrás de palavra-chave do shell (`if … then cat f`, `! grep x f`) ou de prefixo com flags (`sudo -u x cat f`); e `Grep` sobre um diretório | a economia líquida pode sair um pouco alta |
+| contado sem ter sido causado pela negação, ou por inteiro: uma leitura parcial enviada no mesmo turno da leitura negada, e toda a saída de uma linha de comando que lê o arquivo e também faz outra coisa (`sed -n 1,5p a.js && npm test`) | a economia líquida pode sair um pouco baixa |
+| o que conta é o tamanho do resultado da ferramenta | é o que entrou no contexto do modelo (o resultado do `Read` traz números de linha) |
+| um resultado de Bash que cita vários arquivos negados é dividido igualmente entre eles | o resultado não diz de qual arquivo veio cada linha |
+| o relato leva os totais até agora, e o servidor só os sobe | a sessão relata a cada 10 minutos e de novo no fim |
+
+Sessão sem negação não envia nada. Cada relato grava uma linha na trilha de auditoria
+(`read-gate followup`, com `n=` os arquivos enviados em relatos que o servidor aceitou). Ele roda junto com o relato de
+uso da sessão, então `KHALA_SESSION_USAGE=0` também o desliga: o console passa a mostrar essas
+negações como não medidas.
+
 ## Barra da sessão — `session-bar.tsx`
 
 Um **módulo** do Claude Code (`"modules"` no `hooks.json`), não um hook de comando: ele desenha

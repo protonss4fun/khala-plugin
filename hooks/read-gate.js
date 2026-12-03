@@ -595,7 +595,7 @@ async function run(env = process.env, out = process.stdout, deps = {}) {
     }
 }
 
-module.exports = { REPORT_TIMEOUT_MS, AUDIT_MARGIN_MS, MIN_MAP_SYMBOLS, mapOf, isEnabled, isFullFileRead, bashWholeFileReads, candidateOf, seenPath, memoryIsFresh, denyReason, fetchByFile, reportSaving, savedTokens, run, MIN_BYTES: DEFAULT_MIN_BYTES, minBytes, requestTimeoutMs, MAX_LOOKUP_MS };
+module.exports = { REPORT_TIMEOUT_MS, AUDIT_MARGIN_MS, MIN_MAP_SYMBOLS, SEEN_KIND, STDOUT_REDIRECT, words, splitOutsideQuotes, mapOf, isEnabled, isFullFileRead, bashWholeFileReads, candidateOf, seenPath, memoryIsFresh, denyReason, fetchByFile, reportSaving, savedTokens, run, MIN_BYTES: DEFAULT_MIN_BYTES, minBytes, requestTimeoutMs, MAX_LOOKUP_MS };
 
 // Direct execution (Claude Code runs `node hooks/read-gate.js`).
 if (require.main === module) {

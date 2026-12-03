@@ -36,6 +36,11 @@ the step ended and why. Talk to the user in the language they use.
      `rejected` with the HTTP status, `failed` with the error class, or `empty` when the transcript
      had no request of this session to count; `skipped` when the session has no Khala project; `n=` is the number of (day, model)
      rows the server took.
+   - `read-gate followup` lines are what the session read of the files the read gate denied, after
+     each denial, sent so the console can show the net saving: `recorded`, `rejected` with the HTTP
+     status or `failed` with the error class; `n=` is the number of files sent in reports the server
+     accepted (a file whose denial the server never recorded changes nothing there). A session
+     without a denial writes no such line.
    - `read-gate report` lines are savings the read gate sent: `recorded` with `n=` the tokens the
      console counted; `not recorded` when the server did not count it, with the reason only when the
      server sends one (`notCovered`: no memory of the org covers the file; `dailyLimit`: the
