@@ -144,9 +144,14 @@ describe("session-capture hook — resolveProjectId", () => {
 });
 
 describe("session-capture hook — buildAuthHeaders", () => {
-    it("marks the hook as the source (headless auth is the api-key plus the source)", () => {
+    it("marks the hook as the source and names the plugin build (headless auth is the api-key)", () => {
         // Act / Assert
-        expect(hook.buildAuthHeaders({ apiKey: "p4f_live_x" })).toEqual({ "x-api-key": "p4f_live_x", "x-khala-source": "hook" });
+        const version = require("../.claude-plugin/plugin.json").version;
+        expect(hook.buildAuthHeaders({ apiKey: "p4f_live_x" })).toEqual({
+            "x-api-key": "p4f_live_x",
+            "x-khala-source": "hook",
+            "x-khala-client": `khala-plugin/${version}`,
+        });
     });
 });
 

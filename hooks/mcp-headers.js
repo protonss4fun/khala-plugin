@@ -24,6 +24,7 @@ const fs = require("fs");
 const { parseEnvContent } = require("./env-fallback");
 const { credentialsPathFor } = require("./machine-credentials");
 const { DEFAULT_URL } = require("./default-url");
+const { clientHeader } = require("./client-version");
 
 // What the API accepts as a bearer api-key: the plaintext prefix, then one ASCII token (a header
 // value outside ASCII would break the connection).
@@ -44,7 +45,7 @@ function isProduction(url) {
 /**
  * The headers for the MCP server, from the machine credential.
  * @param {Object<string, string>} [env] - the helper's environment, `process.env` by default (`KHALA_CREDENTIALS_FILE` moves the file)
- * @returns {{ Authorization?: string }}
+ * @returns {{ Authorization?: string, "x-khala-client"?: string }}
  */
 function headersFor(env = process.env) {
     let raw;
@@ -56,7 +57,7 @@ function headersFor(env = process.env) {
     const { KHALA_API_KEY: apiKey, KHALA_URL: url } = parseEnvContent(raw);
     if (!apiKey || !API_KEY.test(apiKey)) return {};
     if (url && !isProduction(url)) return {};
-    return { Authorization: `Bearer ${apiKey}` };
+    return { Authorization: `Bearer ${apiKey}`, ...clientHeader() };
 }
 
 /**
