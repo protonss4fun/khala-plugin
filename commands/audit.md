@@ -32,6 +32,10 @@ the step ended and why. Talk to the user in the language they use.
    - `infer` lines are the server fallback: `n=0` means the server stored nothing.
    - `skip`: the session was not sent, with the reason (no project, no credential, nothing worth
      keeping).
+   - `usage report` lines are the session's real token totals sent to the console: `recorded`,
+     `rejected` with the HTTP status, `failed` with the error class, or `empty` when the transcript
+     had no request of this session to count; `skipped` when the session has no Khala project; `n=` is the number of (day, model)
+     rows the server took.
    - `read-gate report` lines are savings the read gate sent: `recorded` with `n=` the tokens the
      console counted; `not recorded` when the server did not count it, with the reason only when the
      server sends one (`notCovered`: no memory of the org covers the file; `dailyLimit`: the

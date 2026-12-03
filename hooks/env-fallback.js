@@ -33,6 +33,7 @@ const FILE_SETTABLE = new Set([
     "KHALA_CONTEXT_ON_PROMPT",
     "KHALA_ERROR_RECALL",
     "KHALA_READ_GATE",
+    "KHALA_SESSION_USAGE",
     // documented tuning knobs: harmless to take from a file (they change what is shown, not where
     // anything is sent)
     "KHALA_LANG",
@@ -48,6 +49,7 @@ const FILE_SETTABLE = new Set([
     "KHALA_READ_GATE_SUBAGENTS",
     "KHALA_READ_GATE_MIN_BYTES",
     "KHALA_READ_GATE_TIMEOUT_MS",
+    "KHALA_SESSION_USAGE_INTERVAL_MS",
     "KHALA_DISTILL_MODEL",
     "KHALA_DISTILL_TIMEOUT_MS",
     // only turns the local audit trail off; its path (`KHALA_AUDIT_FILE`) never comes from a file
@@ -110,8 +112,10 @@ function machineCredentialsFor(env) {
 
 // Local preferences, not part of the credential: a file may set them even when the key comes
 // from the environment (the bar reads them the same way). `KHALA_AUDIT` only turns the local
-// audit trail off; it never changes where anything is sent.
-const DISPLAY_ONLY = Object.freeze(["KHALA_LANG", "KHALA_AUDIT"]);
+// audit trail off; it never changes where anything is sent. `KHALA_SESSION_USAGE` is here so that
+// `=0` in a file always stops the usage report: a switch that turns an upload OFF must not be
+// ignored because the key happens to be in the environment (any other value is the default, on).
+const DISPLAY_ONLY = Object.freeze(["KHALA_LANG", "KHALA_AUDIT", "KHALA_SESSION_USAGE"]);
 
 /** Fills the display preferences the environment lacks from the first file that has them. */
 function fillDisplayOnly(env, files) {

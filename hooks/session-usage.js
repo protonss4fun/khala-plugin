@@ -1,0 +1,243 @@
+#!/usr/bin/env node
+"use strict";
+
+// SESSION USAGE hook (Stop / PreCompact / SessionEnd) — tells Khala what the session really spent.
+//
+// The console's other numbers are estimates of what Khala delivered. This one is what the model
+// reported: the hook adds up the `usage` of every request in the session's transcript (see
+// usage-transcript.js) and sends the totals per UTC day and model to `POST /metrics/session-usage`.
+// NUMBERS ONLY: the model ids, the days, the token counts and the session id. No prompt, no code.
+//
+// The report carries the session's totals so far, and the server only ever raises them, so sending
+// again is harmless. The hook therefore reports at the end of a turn (`Stop`), at most once every
+// KHALA_SESSION_USAGE_INTERVAL_MS (10 minutes) per session, and always on compaction and at the end.
+//
+// THE HOOK ONLY DISPATCHES (as session-distill.js does): reading a long transcript and one HTTP call
+// do not fit SessionEnd's 1.5 s, so a detached process does the work and the hook returns at once.
+//
+// On by default; KHALA_SESSION_USAGE=0 turns it off. Any failure is silent: usage is a metric, and
+// a turn, a compaction or the end of a session can never break because of it.
+//
+// Native modules only (hooks/ has no node_modules).
+
+const fs = require("fs");
+const path = require("path");
+const { spawn } = require("child_process");
+
+const capture = require("./session-capture");
+const { projectRoot } = require("./session-files");
+const { privateTmpDir, ensurePrivateTmpDir } = require("./private-tmp");
+const { positiveIntEnv } = require("./env-int");
+const { usageBuckets, MAX_BUCKETS } = require("./usage-transcript");
+const audit = require("./audit-log");
+
+const EVENT_PREFIX = "khala-usage-";
+const MARK_PREFIX = "khala-usage-last-";
+const DEFAULT_INTERVAL_MS = 10 * 60 * 1000;
+const REPORT_TIMEOUT_MS = 10000;
+// Events that always report; `Stop` reports only when the interval has passed.
+const ALWAYS = new Set(["SessionEnd", "PreCompact"]);
+
+const isEnabled = (env) => env.KHALA_SESSION_USAGE !== "0";
+const intervalMs = () => positiveIntEnv("KHALA_SESSION_USAGE_INTERVAL_MS", DEFAULT_INTERVAL_MS);
+
+/** Only letters, digits, `_` and `-` go in a file name: the id comes from outside. */
+const safe = (value) => String(value || "").replace(/[^A-Za-z0-9_-]/g, "_") || "nosession";
+
+/** The file whose modification time says when this session was last reported. */
+function markPath(sessionId, dir = privateTmpDir()) {
+    return path.join(dir, `${MARK_PREFIX}${safe(sessionId)}`);
+}
+
+/** Was this session reported less than the interval ago? An unreadable mark counts as no. */
+function reportedRecently(sessionId, { dir, now = Date.now(), stat = fs.statSync } = {}) {
+    try {
+        return now - stat(markPath(sessionId, dir)).mtimeMs < intervalMs();
+    } catch {
+        return false;
+    }
+}
+
+/** Marks the session as reported now. A failure only means the next turn reports again. */
+function markReported(sessionId, { dir, writeFile } = {}) {
+    try {
+        const write = writeFile || ((p) => fs.writeFileSync(p, "", { mode: 0o600 }));
+        write(markPath(sessionId, dir || ensurePrivateTmpDir()));
+    } catch {
+        // no mark: at worst one extra report, which the server absorbs
+    }
+}
+
+/** Should this event start a report? */
+function shouldReport(event, opts = {}) {
+    if (!event || typeof event.session_id !== "string" || typeof event.transcript_path !== "string") return false;
+    if (!event.session_id || !event.transcript_path) return false;
+    if (ALWAYS.has(event.hook_event_name)) return true;
+    return !reportedRecently(event.session_id, opts);
+}
+
+/**
+ * Sends the totals. Never throws: the answer says how it ended, for the audit trail.
+ * @returns {Promise<{ outcome: "recorded"|"rejected"|"failed", status?: number, reason?: string, ms: number }>}
+ */
+async function postUsage({ url, apiKey, projectId, sessionId, buckets }) {
+    const started = Date.now();
+    try {
+        const response = await fetch(`${url.replace(/\/+$/, "")}/metrics/session-usage`, {
+            method: "POST",
+            headers: { "content-type": "application/json", accept: "application/json", ...capture.buildAuthHeaders({ apiKey }) },
+            body: JSON.stringify({ projectId, sessionId, buckets }),
+            signal: AbortSignal.timeout(REPORT_TIMEOUT_MS),
+        });
+        return { outcome: response.ok ? "recorded" : "rejected", status: response.status, ms: Date.now() - started };
+    } catch (error) {
+        return { outcome: "failed", reason: audit.errorLabel(error), ms: Date.now() - started };
+    }
+}
+
+/**
+ * The work, in the detached process: read the transcript, add up, send, write one audit line.
+ * @param {string} raw - the hook's raw event
+ * @param {object} [env=process.env]
+ * @param {object} [deps] - `usageBuckets`, `postUsage`, `audit` (tests)
+ */
+async function report(raw, env = process.env, deps = {}) {
+    try {
+        const event = JSON.parse(raw);
+        const record = deps.audit || ((entry) => audit.record(entry, env));
+        const target = targetOf(event, env);
+        if (!target) {
+            // In practice: no project (the hook already checked the credential and the session). Said
+            // in the trail, since the session is already marked as reported for the next 10 minutes.
+            record({ hook: "usage", step: "report", session: event && event.session_id, outcome: "skipped", reason: "no project" });
+            return;
+        }
+        const { auth, projectId, sessionId } = target;
+        const buckets = await (deps.usageBuckets || usageBuckets)(target.transcriptPath, sessionId);
+        if (buckets.length === 0) {
+            // Said in the trail: a session that never reports would otherwise leave no clue.
+            record({ hook: "usage", step: "report", session: sessionId, project: projectId, outcome: "empty", count: 0 });
+            return;
+        }
+        const result = await sendInBatches({ auth, projectId, sessionId, buckets }, deps.postUsage || postUsage);
+        record({ hook: "usage", step: "report", session: sessionId, project: projectId, ...result });
+    } catch {
+        // Silence: a metric never breaks anything.
+    }
+}
+
+/**
+ * Sends the rows in reports of at most MAX_BUCKETS (what the server takes in one), oldest first,
+ * and stops at the first that does not go through: the next report sends everything again.
+ * @returns {Promise<object>} the outcome of the last report sent, with `count` = the rows the server took
+ */
+async function sendInBatches({ auth, projectId, sessionId, buckets }, send) {
+    let result = { outcome: "failed", reason: "nothing sent", ms: 0 };
+    let count = 0;
+    for (let from = 0; from < buckets.length; from += MAX_BUCKETS) {
+        const batch = buckets.slice(from, from + MAX_BUCKETS);
+        result = await send({ ...auth, projectId, sessionId, buckets: batch });
+        if (result.outcome !== "recorded") break;
+        count += batch.length;
+    }
+    return { ...result, count };
+}
+
+/** Where a report goes and what it is about; null without a credential, a session or a project. */
+function targetOf(event, env) {
+    const auth = capture.resolveAuth(env);
+    if (!auth || !event || !event.transcript_path || !event.session_id) return null;
+    const projectId = capture.resolveProjectId(projectRoot(event, env), env);
+    return projectId ? { auth, projectId, sessionId: event.session_id, transcriptPath: event.transcript_path } : null;
+}
+
+/** True when `file` is an event file this hook could have written (see session-distill.js). */
+function isEventFile(file, dir = privateTmpDir()) {
+    if (typeof file !== "string" || !file) return false;
+    const resolved = path.resolve(file);
+    const name = path.basename(resolved);
+    return path.dirname(resolved) === path.resolve(dir) && name.startsWith(EVENT_PREFIX) && !name.startsWith(MARK_PREFIX);
+}
+
+/** The detached process reads the event from the file, and deletes it. */
+function readEventFile(file, deps = {}) {
+    if (!isEventFile(file, deps.tmpDir)) return "";
+    try {
+        return (deps.readFile || ((p) => fs.readFileSync(p, "utf8")))(file);
+    } finally {
+        try {
+            (deps.remove || ((p) => fs.rmSync(p, { force: true })))(file);
+        } catch {
+            // already gone
+        }
+    }
+}
+
+/** Writes the event where only this user reads it, and returns the file. */
+function writeEvent(raw, dir, deps) {
+    // `wx`: never follow or overwrite a file someone else planted under the same name.
+    const writeFile = deps.writeFile || ((p, text) => fs.writeFileSync(p, text, { encoding: "utf8", mode: 0o600, flag: "wx" }));
+    const file = path.join(dir, `${EVENT_PREFIX}${process.pid}-${Date.now()}.json`);
+    writeFile(file, raw);
+    return file;
+}
+
+/** Starts the detached process that reads the transcript and sends the report. */
+function startWorker(file, env, deps) {
+    const child = (deps.spawn || spawn)(process.execPath, [__filename], {
+        detached: true,
+        stdio: "ignore",
+        env: { ...env, KHALA_USAGE_WORKER: "1", KHALA_USAGE_EVENT_FILE: file },
+    });
+    if (child && typeof child.unref === "function") child.unref();
+}
+
+/**
+ * The hook: decides whether to report and hands the event to a detached process.
+ * @param {string} raw - the hook's raw event
+ * @param {object} [env=process.env]
+ * @param {object} [deps] - `spawn`, `writeFile`, `tmpDir`, `stat`, `now` (tests)
+ * @returns {(string|null)} the event file, or null when nothing was dispatched
+ */
+function dispatch(raw, env = process.env, deps = {}) {
+    try {
+        if (!raw || !isEnabled(env) || capture.isInsideDistill(env) || !capture.resolveAuth(env)) return null;
+        const event = JSON.parse(raw);
+        const dir = deps.tmpDir || ensurePrivateTmpDir();
+        if (!shouldReport(event, { dir, now: deps.now, stat: deps.stat })) return null;
+        const file = writeEvent(raw, dir, deps);
+        markReported(event.session_id, { dir, writeFile: deps.markFile });
+        startWorker(file, env, deps);
+        return file;
+    } catch {
+        return null; // Silence: the turn goes on.
+    }
+}
+
+/**
+ * Direct execution: the detached worker does the work; the hook only dispatches and returns.
+ * @param {object} [env=process.env]
+ * @param {object} [deps] - `readEvent`, `report`, `loadEnv`, `readStdin`, `dispatch` (tests)
+ * @returns {Promise<unknown>}
+ */
+function main(env = process.env, deps = {}) {
+    if (env.KHALA_USAGE_WORKER === "1") {
+        // It inherits the credential the hook already resolved.
+        let input = "";
+        try {
+            input = (deps.readEvent || readEventFile)(env.KHALA_USAGE_EVENT_FILE);
+        } catch {
+            input = "";
+        }
+        return input ? (deps.report || report)(input, env) : Promise.resolve(undefined);
+    }
+    (deps.loadEnv || capture.loadEnvFallback)(env);
+    return (deps.readStdin || (() => capture.readStdin(process.stdin)))()
+        .then((raw) => (deps.dispatch || dispatch)(raw, env))
+        .catch(() => undefined);
+}
+
+module.exports = { main, dispatch, report, postUsage, shouldReport, reportedRecently, markPath, isEventFile, readEventFile, isEnabled, DEFAULT_INTERVAL_MS };
+
+// Direct execution (Claude Code runs `node hooks/session-usage.js`).
+if (require.main === module) main();

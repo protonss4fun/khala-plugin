@@ -281,6 +281,26 @@ sequenceDiagram
 - **Trava de recursão.** A sessão-filha carrega `KHALA_DISTILLING=1`, e todo hook do Khala fica
   quieto dentro dela.
 
+## Uso da sessão — `session-usage.js` (`Stop`, `PreCompact` e `SessionEnd`)
+
+Conta ao Khala o que a sessão gastou de verdade, para o console mostrar custo medido ao lado das
+estimativas. O hook soma o `usage` que o modelo informou em cada requisição do transcript da sessão
+(inclusive dos subagentes) e envia os totais por dia UTC e modelo para
+`POST /metrics/session-usage`. Ele lê só números: nenhum prompt, resposta ou caminho de arquivo.
+
+| Regra | Por quê |
+| --- | --- |
+| uma requisição = um id de mensagem, com o maior valor visto em cada contador | a mensagem é gravada em várias linhas, e a linha escrita durante o streaming traz uma contagem de saída menor |
+| o relato leva os totais da sessão até agora | o servidor sobe os totais e nunca os desce, então um relato repetido ou atrasado não muda nada |
+| `Stop` relata no máximo uma vez a cada `KHALA_SESSION_USAGE_INTERVAL_MS` (10 minutos) por sessão; `PreCompact` e `SessionEnd` relatam sempre | uma sessão pode ficar aberta por dias, e o console não deve esperar o fim dela |
+| o hook só despacha; um processo destacado lê o transcript e envia | um transcript longo não cabe no 1,5 s do `SessionEnd` |
+| só contam linhas cujo id de sessão é o desta sessão | uma sessão retomada ou bifurcada começa com cópia das linhas da anterior; contá-las de novo inflava os totais em cerca de 20% (medido) |
+| acima de 200 linhas (dia, modelo), as linhas vão em vários relatos | o servidor aceita 200 por relato |
+
+`KHALA_SESSION_USAGE=0` desliga. Cada relato grava uma linha na trilha de auditoria (`usage report`,
+com `recorded`, `rejected` e o status HTTP, ou `failed` e a classe do erro). Qualquer falha é
+silenciosa.
+
 ## Barra da sessão — `session-bar.tsx`
 
 Um **módulo** do Claude Code (`"modules"` no `hooks.json`), não um hook de comando: ele desenha
