@@ -128,9 +128,9 @@ const unquote = (token) =>
  */
 function stageOf(stage) {
     const tokens = stage.trim().match(SHELL_TOKEN) || [];
-    const quoted = (token) => /^['"]/.test(token);
-    const toFile = tokens.some((token) => !quoted(token) && STDOUT_REDIRECT.test(token));
-    const plain = (token) => (quoted(token) && REDIRECT.test(unquote(token)) ? `./${unquote(token)}` : unquote(token));
+    const toFile = tokens.some((token) => STDOUT_REDIRECT.test(token));
+    // A redirect is one only as written: with a quote or a backslash in it, the same characters are a plain word.
+    const plain = (token) => (!REDIRECT.test(token) && REDIRECT.test(unquote(token)) ? `./${unquote(token)}` : unquote(token));
     return { words: tokens.map(plain), toFile };
 }
 
@@ -214,7 +214,8 @@ function isPlainWholeRead(command) {
     if (NOT_PLAIN.test(command)) return false;
     const [name, ...args] = command.trim().split(/ +/);
     // No flag at all: every flag either prints a part of the file or adds characters to it.
-    return PLAIN_PRINTERS.has(name) && args.length === 1 && !/^[-+]/.test(args[0]);
+    // And no `..` in the path: resolved here it may name another file than the one the system opens.
+    return PLAIN_PRINTERS.has(name) && args.length === 1 && !/^[-+]/.test(args[0]) && !args[0].includes("..");
 }
 
 // A read is whole only if what it delivered is about as large as the file: a client that cuts a
@@ -275,8 +276,10 @@ function pipelineReads(stages, dir) {
 function bashReads(command, cwd) {
     const found = new Set();
     if (typeof command !== "string" || !command || command.length > MAX_COMMAND_CHARS) return found;
+    // A backslash at the end of a line joins it to the next, as in the shell.
+    const joined = command.replace(/\\\r?\n/g, "");
     const walk = { dir: cwd, moves: 0, inCase: false, outer: [] }; // `outer`: where to return when each open group closes
-    for (const pipeline of splitOutsideQuotes(command, ["&&", "||", ";", "\n"])) {
+    for (const pipeline of splitOutsideQuotes(joined, ["&&", "||", ";", "\n"])) {
         const { closes } = enterGroups(walk, pipeline);
         const stages = splitOutsideQuotes(pipeline, ["|"]).map(stageOf);
         // Resolving a directory that keeps growing is quadratic: past MAX_CD_MOVES the rest is not read.

@@ -186,6 +186,28 @@ describe("read-gate-followup — what counts", () => {
         expect(files('cut -d\\" -f2 "api/a.js"')).toEqual(["/p/api/a.js"]);
         expect(files('grep -c \\" "api/a.js"')).toEqual(["/p/api/a.js"]);
         expect(files("grep -n \\' 'api/a.js'")).toEqual(["/p/api/a.js"]);
+        // An escaped space or quote is part of the word it sits in.
+        expect([...followup.bashReads("cat a\\ b.js", "/p")]).toEqual(["/p/a b.js"]);
+        expect([...followup.bashReads('cat "a\\"b.js"', "/p")]).toEqual(['/p/a"b.js']);
+    });
+
+    it("takes a redirect sign written with a backslash or a quote for a plain word, not a redirect", () => {
+        // Act / Assert: the pattern is `>`; a.js is read
+        expect(files("grep \\> a.js")).toEqual(["/p/a.js"]);
+        expect(files("grep -n \\>\\> a.js")).toEqual(["/p/a.js"]);
+        expect(files("grep 2\\> a.js")).toEqual(["/p/a.js"]);
+        expect(files('grep -c 2">" a.js')).toEqual(["/p/a.js"]);
+        expect(files("grep \\&\\> a.js")).toEqual(["/p/a.js"]);
+        expect(files("grep -c \\< <a.js")).toEqual(["/p/a.js"]);
+        // Written plainly it is a redirect: the output goes to a.js, nothing is read.
+        expect(files("grep foo > a.js")).toEqual([]);
+    });
+
+    it("joins a line that ends with a backslash to the next, as the shell does", () => {
+        // Act / Assert
+        expect(files("grep -n x \\\na.js")).toEqual(["/p/a.js"]);
+        expect(files("cd /p/api && \\\n  sed -n 1,5p a.js")).toEqual(["/p/api/a.js"]);
+        expect(files("npm test && \\\r\ngrep -n x a.js")).toEqual(["/p/a.js"]);
     });
 
     it("takes what follows -- for files even when it starts with a dash, and a glued redirect for one word", () => {
@@ -410,6 +432,10 @@ describe("read-gate-followup — what counts", () => {
         ["bat, whose config may colour or decorate the output", "bat api/a.js"],
         ["bat in plain style", "bat -p api/a.js"],
         ["a dash-named file after --", "cat -- api/a.js"],
+        ["a path that goes up a directory", "cat x/../api/a.js"],
+        ["an escaped character", "cat api/a.js\\ x"],
+        ["a comment sign", "cat api/a.js #x"],
+        ["a variable", "cat $HOME/api/a.js"],
         ["a flag that shows invisible characters", "cat -A api/a.js"],
         ["a command that numbers the lines", "nl api/a.js"],
         ["bat with numbers", "bat -n api/a.js"],
@@ -497,6 +523,9 @@ describe("read-gate-followup — what counts", () => {
         expect(files("(cd sub; echo esac); cat b.js")).toEqual(["/p/b.js"]);
         // A subshell that starts with the case: the pattern's `)` does not close it, the last one does.
         expect(files("(case $x in a) echo;; esac; cd web); sed -n 1,5p api/a.js")).toEqual(["/p/api/a.js"]);
+        // A case over several segments stays open until its esac, and `esac` inside a word does not end it.
+        expect(files("(cd sub; case x in a) echo 1;; b) echo 2;; esac; cat a.js)")).toEqual(["/p/sub/a.js"]);
+        expect(files("(cd sub; case x in a) ./esac.sh;; b) echo 2;; esac; cat a.js)")).toEqual(["/p/sub/a.js"]);
         // `case x in` as plain words of another command opens no case.
         expect(files("cd api; echo case x in y; (cd lib; ls); cat a.js")).toEqual(["/p/api/a.js"]);
         expect(files('(cd api; echo ")"; cat a.js); cat b.js')).toEqual(["/p/api/a.js", "/p/b.js"]);
