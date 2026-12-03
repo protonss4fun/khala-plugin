@@ -302,6 +302,28 @@ transcript (the subagents' too) and sends the totals per UTC day and model to
 report`, with `recorded`, `rejected` and the HTTP status, or `failed` and the error class). Any
 failure is silent.
 
+### The read gate's control group — `read-gate-arm.js`
+
+Tokens the gate keeps out of the context are not money saved: a denial costs extra turns, and each
+turn rereads the context. To know what the gate does to the real cost of a session, the console
+compares sessions with it and without it. When the org turns the control group on
+(**Organization → Memory in the session**; `KHALA_READ_GATE_CONTROL` on the machine wins), about
+one session in ten is drawn into the control group, where the gate looks at each file as usual and
+does not deny.
+
+| Rule | Why |
+| --- | --- |
+| off by default | the sessions of the control group give up the gate's savings on purpose: the org decides |
+| the group is drawn from the session id alone, and the server makes the same draw | every hook of a session is its own process and all must reach the same group; and the group is never this machine's word |
+| whether a session takes part is decided once, at its first whole read of a large file or its first usage report, and kept for the session (renewed while the session runs) | the org turning the experiment on or off never moves a running session into or out of a group |
+| a session the gate already denied a file in takes no part, whatever its draw; neither does one whose decision cannot be kept | a session that started before the experiment, or before this version, must never count as control |
+| a session whose gate is off anyway (the org's setting, or `KHALA_READ_GATE=0`) takes no part; nor does one on a machine that does not report usage (`KHALA_SESSION_USAGE=0`) | there is nothing to compare |
+| a session left idle for more than a week loses what it kept, and decides again if it is resumed | known limit: the state files of a session are cleaned up after a week without a write; a running session renews them at each usage report |
+| in a control session the gate does everything but deny: it looks the file up, builds the map and notes the file | the console compares the sessions where the gate acts on a file; without the note, sessions that never read a large file would hide the effect |
+| the session usage report carries the group and the number of files the gate acted on (denied, or noted) | the console compares the real cost of the two groups; with the control group off the report carries neither. The number is comparable between the groups only as "none or some": after a first denial the agent behaves differently |
+| a treatment session whose gate is turned off later goes on counting as treatment | known limit: it can only make the measured effect smaller |
+| if the server refuses the report's shape (400), the usage goes again without those two, and the audit line says so | a server that does not know the experiment must not lose the usage |
+
 ### What the agent read after a denial — `read-gate-followup.js`
 
 The same detached process measures what the read gate's denials really saved. A denial saves the

@@ -7,6 +7,8 @@
 // reported: the hook adds up the `usage` of every request in the session's transcript (see
 // usage-transcript.js) and sends the totals per UTC day and model to `POST /metrics/session-usage`.
 // NUMBERS ONLY: the model ids, the days, the token counts and the session id. No prompt, no code.
+// When the org runs the read gate's control group, the report also says that the session takes
+// part (its group) and how many files the gate acted on (read-gate-arm.js). Still no path.
 //
 // The same detached process also reports what the agent read of the files the read gate denied in
 // this session, after each denial (read-gate-followup.js → `POST /metrics/read-gate/followups`):
@@ -38,6 +40,7 @@ const { followupsOf, MAX_FOLLOWUPS } = require("./read-gate-followup");
 // The list the read gate keeps of the files it denied in a session.
 const { SEEN_KIND: READ_GATE_SEEN_KIND, SIZES_KIND: READ_GATE_SIZES_KIND } = require("./read-gate");
 const sessionSeen = require("./session-seen");
+const { armOf, keepDecision, ARMS, WOULD_KIND } = require("./read-gate-arm");
 const audit = require("./audit-log");
 
 const EVENT_PREFIX = "khala-usage-";
@@ -89,13 +92,13 @@ function shouldReport(event, opts = {}) {
  * Sends the totals. Never throws: the answer says how it ended, for the audit trail.
  * @returns {Promise<{ outcome: "recorded"|"rejected"|"failed", status?: number, reason?: string, ms: number }>}
  */
-async function postUsage({ url, apiKey, projectId, sessionId, buckets }) {
+async function postUsage({ url, apiKey, projectId, sessionId, arm, gateFiles, buckets }) {
     const started = Date.now();
     try {
         const response = await fetch(`${url.replace(/\/+$/, "")}/metrics/session-usage`, {
             method: "POST",
             headers: { "content-type": "application/json", accept: "application/json", ...capture.buildAuthHeaders({ apiKey }) },
-            body: JSON.stringify({ projectId, sessionId, buckets }),
+            body: JSON.stringify({ projectId, sessionId, ...(arm ? { arm, gateFiles } : {}), buckets }),
             signal: AbortSignal.timeout(REPORT_TIMEOUT_MS),
         });
         return { outcome: response.ok ? "recorded" : "rejected", status: response.status, ms: Date.now() - started };
@@ -123,8 +126,31 @@ async function postFollowups({ url, apiKey, projectId, sessionId, followups }) {
     }
 }
 
+/**
+ * What the usage report says about the read gate's experiment: the session's group and the files
+ * the gate acted on so far (denied, or would have denied in the control group). The count is
+ * comparable between the groups only as "none or some": after a first denial the agent behaves
+ * differently. Empty when the session takes no part, or when it cannot be worked out: the usage
+ * still goes.
+ */
+function experimentOf(sessionId, env, auth, deps) {
+    try {
+        const arm = (deps.armOf || armOf)(sessionId, env, auth);
+        // The session is alive: its kept decision must outlive the cleanup of old state files.
+        (deps.keepDecision || keepDecision)(sessionId);
+        if (!arm) return {};
+        const kind = arm === ARMS.CONTROL ? WOULD_KIND : READ_GATE_SEEN_KIND;
+        return { arm, gateFiles: (deps.gateFiles || ((id, list) => sessionSeen.loadSeen(id, list).length))(sessionId, kind) };
+    } catch {
+        return {};
+    }
+}
+
+/** Was the report refused for its shape (a server that does not know the experiment yet)? */
+const refusedShape = (result) => result.outcome === "rejected" && result.status === 400;
+
 /** The session's totals: read the transcript, add up, send, write one audit line. */
-async function reportUsage(target, record, deps) {
+async function reportUsage(target, env, record, deps) {
     const { auth, projectId, sessionId } = target;
     const buckets = await (deps.usageBuckets || usageBuckets)(target.transcriptPath, sessionId);
     if (buckets.length === 0) {
@@ -132,7 +158,16 @@ async function reportUsage(target, record, deps) {
         record({ hook: "usage", step: "report", session: sessionId, project: projectId, outcome: "empty", count: 0 });
         return;
     }
-    const result = await sendInBatches({ auth, projectId, sessionId, rows: buckets, size: MAX_BUCKETS, field: "buckets" }, deps.postUsage || postUsage);
+    // The session's part in the read gate's experiment, when the org runs one (read-gate-arm.js).
+    const extra = experimentOf(sessionId, env, auth, deps);
+    const send = (more) => sendInBatches({ auth, projectId, sessionId, rows: buckets, size: MAX_BUCKETS, field: "buckets", extra: more }, deps.postUsage || postUsage);
+    let result = await send(extra);
+    // A server that does not know these fields refuses the whole report: the usage goes without
+    // them, and the trail says so.
+    if (Object.keys(extra).length && refusedShape(result)) {
+        result = await send({});
+        if (result.outcome === "recorded") result = { ...result, reason: "sent without the experiment" };
+    }
     record({ hook: "usage", step: "report", session: sessionId, project: projectId, ...result });
 }
 
@@ -186,7 +221,7 @@ async function report(raw, env = process.env, deps = {}) {
             record({ hook: "usage", step: "report", session: event && event.session_id, outcome: "skipped", reason: "no project" });
             return;
         }
-        for (const step of [() => reportUsage(target, record, deps), () => reportFollowups(target, event, env, record, deps)]) {
+        for (const step of [() => reportUsage(target, env, record, deps), () => reportFollowups(target, event, env, record, deps)]) {
             try {
                 await step();
             } catch {
@@ -205,12 +240,12 @@ async function report(raw, env = process.env, deps = {}) {
  *   `field` is the name the rows go under in the body
  * @returns {Promise<object>} the outcome of the last report sent, with `count` = the rows sent in reports the server accepted
  */
-async function sendInBatches({ auth, projectId, sessionId, rows, size, field }, send) {
+async function sendInBatches({ auth, projectId, sessionId, rows, size, field, extra = {} }, send) {
     let result = { outcome: "failed", reason: "nothing sent", ms: 0 };
     let count = 0;
     for (let from = 0; from < rows.length; from += size) {
         const batch = rows.slice(from, from + size);
-        result = await send({ ...auth, projectId, sessionId, [field]: batch });
+        result = await send({ ...auth, projectId, sessionId, ...extra, [field]: batch });
         if (result.outcome !== "recorded") break;
         count += batch.length;
     }

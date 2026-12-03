@@ -61,6 +61,19 @@ describe("memory-settings — who decides", () => {
         expect(settings.isOn("errorRecall", env, auth)).toBe(false);
     });
 
+    it("keeps the read gate's control group off unless the org or the machine turns it on", () => {
+        // Act / Assert: off by default
+        expect(settings.isOn("readGateControl", env, auth)).toBe(false);
+
+        // Arrange: the org turns it on
+        settings.saveSettings({ readGate: true, readGateControl: true }, auth, env);
+
+        // Act / Assert: the org's copy is followed, and the machine's variable wins over it
+        expect(settings.isOn("readGateControl", env, auth)).toBe(true);
+        expect(settings.isOn("readGateControl", { ...env, KHALA_READ_GATE_CONTROL: "0" }, auth)).toBe(false);
+        expect(settings.cleanSettings({ readGateControl: "yes", readGate: true })).toEqual({ readGate: true });
+    });
+
     it("follows the org's copy saved for this account", () => {
         // Arrange
         settings.saveSettings({ readGate: false, contextOnPrompt: true }, auth, env);
