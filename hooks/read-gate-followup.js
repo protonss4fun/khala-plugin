@@ -25,7 +25,7 @@
 //     command never ran (blocked by a hook, refused, interrupted);
 //   · a read is WHOLE only when all of this holds: it asked for the whole file (a `Read` without
 //     a range, or a Bash command that is ONE plain call printing ONE file as it is: `cat f`,
-//     `less f` or `more f`, with no quote, no shell syntax and no flag), the
+//     `less f` or `more f`, with no quote, no shell syntax, no flag and no `..` in the path), the
 //     gate's own rule agrees, and the result is about as large as the file was at the denial or
 //     is now, whichever is larger (a client that cuts a long output delivered less; a `Read`
 //     result is compared without its line numbers and the client's notices; without the size
@@ -78,7 +78,8 @@ const MAX_CD_MOVES = 200;
 const MAX_DIR_CHARS = 4096;
 // `case WORD in` where a command starts: at the start of a segment, after the `(` of a subshell or
 // behind `do`/`then`/`else`. As an argument (`echo case x in y`) it is only words.
-const CASE_START = /^[\s(]*(?:(?:do|then|else)\s+)?case\s+\S+\s+in(?:\s|$)/;
+// The word may be gone by the time this runs (`case "$x" in` loses its quoted word).
+const CASE_START = /^[\s(]*(?:(?:do|then|else)\s+)?case\s+(?:\S+\s+)?in(?:\s|$)/;
 const CASE_END = /(?:^|[\s;])esac(?:$|[\s;)])/;
 // A guard against parsing a pathological line (see usage-transcript.js).
 const MAX_LINE_CHARS = 32 * 1024 * 1024;
@@ -127,7 +128,11 @@ const unquote = (token) =>
  * later step takes it for a redirect.
  */
 function stageOf(stage) {
-    const tokens = stage.trim().match(SHELL_TOKEN) || [];
+    // A backslash at the end of a line joins it to the next, as in the shell. Done here, after the
+    // command was split outside quotes, comments and heredocs, and never for an escaped backslash
+    // (`\\` + newline) nor inside single quotes.
+    const joined = stage.replace(/\\\n|(\\[\s\S]|'[^']*')/g, (_match, keep) => keep ?? "");
+    const tokens = joined.trim().match(SHELL_TOKEN) || [];
     const toFile = tokens.some((token) => STDOUT_REDIRECT.test(token));
     // A redirect is one only as written: with a quote or a backslash in it, the same characters are a plain word.
     const plain = (token) => (!REDIRECT.test(token) && REDIRECT.test(unquote(token)) ? `./${unquote(token)}` : unquote(token));
@@ -276,10 +281,8 @@ function pipelineReads(stages, dir) {
 function bashReads(command, cwd) {
     const found = new Set();
     if (typeof command !== "string" || !command || command.length > MAX_COMMAND_CHARS) return found;
-    // A backslash at the end of a line joins it to the next, as in the shell.
-    const joined = command.replace(/\\\r?\n/g, "");
     const walk = { dir: cwd, moves: 0, inCase: false, outer: [] }; // `outer`: where to return when each open group closes
-    for (const pipeline of splitOutsideQuotes(joined, ["&&", "||", ";", "\n"])) {
+    for (const pipeline of splitOutsideQuotes(command, ["&&", "||", ";", "\n"])) {
         const { closes } = enterGroups(walk, pipeline);
         const stages = splitOutsideQuotes(pipeline, ["|"]).map(stageOf);
         // Resolving a directory that keeps growing is quadratic: past MAX_CD_MOVES the rest is not read.

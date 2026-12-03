@@ -206,8 +206,21 @@ describe("read-gate-followup — what counts", () => {
     it("joins a line that ends with a backslash to the next, as the shell does", () => {
         // Act / Assert
         expect(files("grep -n x \\\na.js")).toEqual(["/p/a.js"]);
+        expect(files("sed -n 1,5p api/a\\\n.js")).toEqual(["/p/api/a.js"]);
         expect(files("cd /p/api && \\\n  sed -n 1,5p a.js")).toEqual(["/p/api/a.js"]);
+        // Joined with nothing in between: `5` and `a.js` become one word, which is not a.js.
+        expect(files("head -n 5\\\na.js")).toEqual(["/p/5a.js"]);
+        // A backslash before CR LF escapes the CR: the line break still ends the command.
         expect(files("npm test && \\\r\ngrep -n x a.js")).toEqual(["/p/a.js"]);
+    });
+
+    it("keeps the line break where the shell keeps it: after an escaped backslash, a comment or a heredoc line", () => {
+        // Act / Assert: in each, the command on the next line reads a.js
+        expect(files("echo a\\\\\ncat a.js")).toEqual(["/p/a.js"]);
+        expect(files('echo "a\\\\\n"; grep -n foo a.js')).toEqual(["/p/a.js"]);
+        expect(files("# note \\\ncat a.js")).toEqual(["/p/a.js"]);
+        expect(files("cat > x <<'EOF'\nRUN a \\\nEOF\ncat a.js")).toEqual(["/p/a.js"]);
+        expect(files("echo a \\\r\ncat a.js")).toEqual(["/p/a.js"]);
     });
 
     it("takes what follows -- for files even when it starts with a dash, and a glued redirect for one word", () => {
@@ -433,6 +446,7 @@ describe("read-gate-followup — what counts", () => {
         ["bat in plain style", "bat -p api/a.js"],
         ["a dash-named file after --", "cat -- api/a.js"],
         ["a path that goes up a directory", "cat x/../api/a.js"],
+        ["a path that starts by going up", "cat ../khala/api/a.js"],
         ["an escaped character", "cat api/a.js\\ x"],
         ["a comment sign", "cat api/a.js #x"],
         ["a variable", "cat $HOME/api/a.js"],
@@ -526,6 +540,9 @@ describe("read-gate-followup — what counts", () => {
         // A case over several segments stays open until its esac, and `esac` inside a word does not end it.
         expect(files("(cd sub; case x in a) echo 1;; b) echo 2;; esac; cat a.js)")).toEqual(["/p/sub/a.js"]);
         expect(files("(cd sub; case x in a) ./esac.sh;; b) echo 2;; esac; cat a.js)")).toEqual(["/p/sub/a.js"]);
+        // The usual spelling, with the word in quotes.
+        expect(files('(cd sub; case "$x" in a) echo;; esac; sed -n 1,5p ../a.js)')).toEqual(["/p/a.js"]);
+        expect(files('(cd sub; case "$x" in a) echo;; esac; sed -n 1,5p a.js); cat b.js')).toEqual(["/p/sub/a.js", "/p/b.js"]);
         // `case x in` as plain words of another command opens no case.
         expect(files("cd api; echo case x in y; (cd lib; ls); cat a.js")).toEqual(["/p/api/a.js"]);
         expect(files('(cd api; echo ")"; cat a.js); cat b.js')).toEqual(["/p/api/a.js", "/p/b.js"]);
