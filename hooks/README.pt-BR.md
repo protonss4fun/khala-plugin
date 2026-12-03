@@ -301,6 +301,38 @@ estimativas. O hook soma o `usage` que o modelo informou em cada requisição do
 com `recorded`, `rejected` e o status HTTP, ou `failed` e a classe do erro). Qualquer falha é
 silenciosa.
 
+### O que o agente leu depois de uma negação — `read-gate-followup.js`
+
+O mesmo processo destacado mede o que as negações do portão de leitura pouparam de verdade. Uma
+negação poupa o arquivo menos o que o portão entregou no lugar (a economia bruta); o que o agente
+lê do mesmo arquivo em seguida só se sabe depois. Para cada arquivo que o portão negou na sessão, o
+processo lê o transcript e envia para `POST /metrics/read-gate/followups` os caracteres lidos depois
+da negação, o número de leituras e se houve leitura do arquivo inteiro. O console desconta isso e
+mostra a economia líquida, separada pelo que a negação entregou (mapa ou memória).
+
+| Regra | Por quê |
+| --- | --- |
+| só arquivos da lista do próprio portão para esta sessão, e só quando a negação está no transcript | arquivo sem linha de negação não foi medido, o que é diferente de "não leu nada" |
+| a negação é o resultado com erro de uma chamada que mirava o arquivo e traz o texto do portão | o erro de outro comando pode citar esse texto |
+| a leitura conta quando o resultado veio depois da negação | o que foi lido antes da negação não foi causado por ela |
+| `Read` e `Grep` contam quando miram o arquivo e não falharam | leitura que falhou não entregou nada |
+| `Bash` conta quando um comando que imprime conteúdo de arquivo (`cat`, `sed`, `head`, `tail`, `grep`, `rg`, `awk`…) tem o arquivo como argumento, resolvido contra o diretório do comando (um `cd` anterior é seguido), e a saída não vai para um arquivo | `git add arquivo`, `eslint arquivo` ou `sed -i` citam o arquivo sem colocá-lo no contexto |
+| um comando Bash que falhou conta, mas nunca como leitura inteira, e não quando ele nem rodou (bloqueado por hook, recusado no pedido de permissão, interrompido) | um comando que falhou ainda entregou a saída; um que não rodou não entregou nada |
+| as flags não são interpretadas: todo argumento de um comando que imprime, que não seja flag nem alvo de redirecionamento, é tomado por arquivo | qual palavra é o padrão de um `grep` ou o valor de uma flag depende das regras de cada ferramenta, e adivinhar isso perdia leituras reais; na dúvida, o arquivo conta como lido |
+| leituras de subagente só contam com `KHALA_READ_GATE_SUBAGENTS=1` | um subagente em que o portão não atua lê o arquivo com ou sem negação |
+| a leitura só é inteira quando pediu o arquivo inteiro (`Read` sem faixa, ou comando Bash que é uma única chamada simples que imprime um arquivo como ele é: `cat f`, `less f` ou `more f`, sem aspas, sem sintaxe de shell, sem glob, sem flag e sem `..` no caminho) e o resultado é mais ou menos do tamanho que o arquivo tinha na negação ou tem agora, o que for maior (o portão grava o tamanho na negação, e sem esse registro nada é inteira; o resultado de um `Read` é comparado sem os números de linha e sem os avisos do cliente). Qualquer outra forma (`wc -l f && cat f`, `sudo cat f`, `cat "f"`, `cat -n f`, `nl f`, `bat f`, saída cortada pelo cliente) conta os caracteres, mas não como inteira | o servidor nunca desfaz essa marca, então a regra diz o que é permitido; a taxa de releitura pode sair um pouco baixa |
+| comando Bash enviado para segundo plano não conta | o resultado dele é um aviso, não o que ele imprimiu |
+| não visto: arquivo alcançado por variável, glob, `xargs`, script, substituição de comando (`echo $(cat f)`, crases) ou comando fora da lista (`git diff`, `tac`, `jq`, `diff`); saída enviada a um dispositivo (`cat f > /dev/stdout`); comando depois de um `&` simples (`sleep 1 & cat f`); palavra entre aspas `$'…'` com aspa escapada dentro; comando atrás de palavra-chave do shell ou entre chaves (`if … then cat f`, `! grep x f`, `{ cat f; }`) ou de prefixo com flags (`sudo -u x cat f`); busca sobre um diretório (`Grep`, `grep -r x dir/`); comando com mais de 64 KB, ou o que vem depois do 200º `cd` dele ou de um `cd` para um caminho com mais de 4096 caracteres; um `cd` dentro dos ramos de um `case`, ou um `case` que o plugin não reconhece | a economia líquida pode sair um pouco alta |
+| contado sem ser leitura do arquivo, ou sem ter sido causado pela negação: uma busca pelo nome do arquivo (`grep -rn a.js docs/`), o arquivo como valor de flag ou como arquivo de padrões (`grep -f a.js outro`), uma leitura parcial enviada no mesmo turno da leitura negada, e toda a saída de uma linha de comando que lê o arquivo e também faz outra coisa (`sed -n 1,5p a.js && npm test`) | a economia líquida pode sair um pouco baixa, que é o lado para o qual a medição erra |
+| o que conta é o tamanho do resultado da ferramenta | é o que entrou no contexto do modelo (o resultado do `Read` traz números de linha) |
+| um resultado de Bash que cita vários arquivos negados é dividido igualmente entre eles | o resultado não diz de qual arquivo veio cada linha |
+| o relato leva os totais até agora, e o servidor só os sobe | a sessão relata a cada 10 minutos e de novo no fim |
+
+Sessão sem negação não envia nada. Cada relato grava uma linha na trilha de auditoria
+(`read-gate followup`, com `n=` os arquivos enviados em relatos que o servidor aceitou). Ele roda junto com o relato de
+uso da sessão, então `KHALA_SESSION_USAGE=0` também o desliga: o console passa a mostrar essas
+negações como não medidas.
+
 ## Barra da sessão — `session-bar.tsx`
 
 Um **módulo** do Claude Code (`"modules"` no `hooks.json`), não um hook de comando: ele desenha

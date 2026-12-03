@@ -8,6 +8,11 @@
 // usage-transcript.js) and sends the totals per UTC day and model to `POST /metrics/session-usage`.
 // NUMBERS ONLY: the model ids, the days, the token counts and the session id. No prompt, no code.
 //
+// The same detached process also reports what the agent read of the files the read gate denied in
+// this session, after each denial (read-gate-followup.js → `POST /metrics/read-gate/followups`):
+// characters, number of reads and whether a whole read happened, per denied file. That is what
+// turns a denial's gross saving into the net one. A session without a denial sends nothing.
+//
 // The report carries the session's totals so far, and the server only ever raises them, so sending
 // again is harmless. The hook therefore reports at the end of a turn (`Stop`), at most once every
 // KHALA_SESSION_USAGE_INTERVAL_MS (10 minutes) per session, and always on compaction and at the end.
@@ -29,6 +34,10 @@ const { projectRoot } = require("./session-files");
 const { privateTmpDir, ensurePrivateTmpDir } = require("./private-tmp");
 const { positiveIntEnv } = require("./env-int");
 const { usageBuckets, MAX_BUCKETS } = require("./usage-transcript");
+const { followupsOf, MAX_FOLLOWUPS } = require("./read-gate-followup");
+// The list the read gate keeps of the files it denied in a session.
+const { SEEN_KIND: READ_GATE_SEEN_KIND, SIZES_KIND: READ_GATE_SIZES_KIND } = require("./read-gate");
+const sessionSeen = require("./session-seen");
 const audit = require("./audit-log");
 
 const EVENT_PREFIX = "khala-usage-";
@@ -96,10 +105,75 @@ async function postUsage({ url, apiKey, projectId, sessionId, buckets }) {
 }
 
 /**
- * The work, in the detached process: read the transcript, add up, send, write one audit line.
+ * Sends what the agent read after the read gate's denials. Never throws.
+ * @returns {Promise<{ outcome: "recorded"|"rejected"|"failed", status?: number, reason?: string, ms: number }>}
+ */
+async function postFollowups({ url, apiKey, projectId, sessionId, followups }) {
+    const started = Date.now();
+    try {
+        const response = await fetch(`${url.replace(/\/+$/, "")}/metrics/read-gate/followups`, {
+            method: "POST",
+            headers: { "content-type": "application/json", accept: "application/json", ...capture.buildAuthHeaders({ apiKey }) },
+            body: JSON.stringify({ projectId, sessionId, followups }),
+            signal: AbortSignal.timeout(REPORT_TIMEOUT_MS),
+        });
+        return { outcome: response.ok ? "recorded" : "rejected", status: response.status, ms: Date.now() - started };
+    } catch (error) {
+        return { outcome: "failed", reason: audit.errorLabel(error), ms: Date.now() - started };
+    }
+}
+
+/** The session's totals: read the transcript, add up, send, write one audit line. */
+async function reportUsage(target, record, deps) {
+    const { auth, projectId, sessionId } = target;
+    const buckets = await (deps.usageBuckets || usageBuckets)(target.transcriptPath, sessionId);
+    if (buckets.length === 0) {
+        // Said in the trail: a session that never reports would otherwise leave no clue.
+        record({ hook: "usage", step: "report", session: sessionId, project: projectId, outcome: "empty", count: 0 });
+        return;
+    }
+    const result = await sendInBatches({ auth, projectId, sessionId, rows: buckets, size: MAX_BUCKETS, field: "buckets" }, deps.postUsage || postUsage);
+    record({ hook: "usage", step: "report", session: sessionId, project: projectId, ...result });
+}
+
+/** The size each denied file had at its denial, as the gate recorded it (`<bytes>:<path>`). */
+function deniedSizes(sessionId) {
+    const sizes = Object.create(null);
+    for (const entry of sessionSeen.loadSeen(sessionId, READ_GATE_SIZES_KIND)) {
+        const at = entry.indexOf(":");
+        const bytes = Number(entry.slice(0, at));
+        const file = entry.slice(at + 1);
+        // The largest wins: a smaller entry for the same path must not shrink "the whole file".
+        if (at > 0 && Number.isInteger(bytes) && bytes > 0) sizes[file] = Math.max(bytes, sizes[file] || 0);
+    }
+    return sizes;
+}
+
+/**
+ * What the agent read of the files the read gate denied in this session, after each denial (see
+ * read-gate-followup.js). A session without a denial sends nothing and writes no line.
+ */
+async function reportFollowups(target, event, env, record, deps) {
+    const { auth, projectId, sessionId } = target;
+    const files = (deps.deniedFiles || ((id) => sessionSeen.loadSeen(id, READ_GATE_SEEN_KIND)))(sessionId);
+    if (files.length === 0) return;
+    const followups = await (deps.followupsOf || followupsOf)(target.transcriptPath, sessionId, {
+        root: projectRoot(event, env),
+        files,
+        sizes: (deps.deniedSizes || deniedSizes)(sessionId),
+        subagents: env.KHALA_READ_GATE_SUBAGENTS === "1",
+    });
+    if (followups.length === 0) return;
+    const result = await sendInBatches({ auth, projectId, sessionId, rows: followups, size: MAX_FOLLOWUPS, field: "followups" }, deps.postFollowups || postFollowups);
+    record({ hook: "read-gate", step: "followup", session: sessionId, project: projectId, ...result });
+}
+
+/**
+ * The work, in the detached process: the session's totals, then the read gate's follow-ups. Each
+ * is on its own: one failing does not stop the other.
  * @param {string} raw - the hook's raw event
  * @param {object} [env=process.env]
- * @param {object} [deps] - `usageBuckets`, `postUsage`, `audit` (tests)
+ * @param {object} [deps] - `usageBuckets`, `postUsage`, `deniedFiles`, `deniedSizes`, `followupsOf`, `postFollowups`, `audit` (tests)
  */
 async function report(raw, env = process.env, deps = {}) {
     try {
@@ -112,31 +186,31 @@ async function report(raw, env = process.env, deps = {}) {
             record({ hook: "usage", step: "report", session: event && event.session_id, outcome: "skipped", reason: "no project" });
             return;
         }
-        const { auth, projectId, sessionId } = target;
-        const buckets = await (deps.usageBuckets || usageBuckets)(target.transcriptPath, sessionId);
-        if (buckets.length === 0) {
-            // Said in the trail: a session that never reports would otherwise leave no clue.
-            record({ hook: "usage", step: "report", session: sessionId, project: projectId, outcome: "empty", count: 0 });
-            return;
+        for (const step of [() => reportUsage(target, record, deps), () => reportFollowups(target, event, env, record, deps)]) {
+            try {
+                await step();
+            } catch {
+                // Silence: a metric never breaks anything, nor the next one.
+            }
         }
-        const result = await sendInBatches({ auth, projectId, sessionId, buckets }, deps.postUsage || postUsage);
-        record({ hook: "usage", step: "report", session: sessionId, project: projectId, ...result });
     } catch {
         // Silence: a metric never breaks anything.
     }
 }
 
 /**
- * Sends the rows in reports of at most MAX_BUCKETS (what the server takes in one), oldest first,
- * and stops at the first that does not go through: the next report sends everything again.
- * @returns {Promise<object>} the outcome of the last report sent, with `count` = the rows the server took
+ * Sends the rows in reports of at most `size` (what the server takes in one), in order, and stops
+ * at the first that does not go through: the next report sends everything again.
+ * @param {{ auth: object, projectId: string, sessionId: string, rows: Array<object>, size: number, field: string }} params -
+ *   `field` is the name the rows go under in the body
+ * @returns {Promise<object>} the outcome of the last report sent, with `count` = the rows sent in reports the server accepted
  */
-async function sendInBatches({ auth, projectId, sessionId, buckets }, send) {
+async function sendInBatches({ auth, projectId, sessionId, rows, size, field }, send) {
     let result = { outcome: "failed", reason: "nothing sent", ms: 0 };
     let count = 0;
-    for (let from = 0; from < buckets.length; from += MAX_BUCKETS) {
-        const batch = buckets.slice(from, from + MAX_BUCKETS);
-        result = await send({ ...auth, projectId, sessionId, buckets: batch });
+    for (let from = 0; from < rows.length; from += size) {
+        const batch = rows.slice(from, from + size);
+        result = await send({ ...auth, projectId, sessionId, [field]: batch });
         if (result.outcome !== "recorded") break;
         count += batch.length;
     }
@@ -237,7 +311,7 @@ function main(env = process.env, deps = {}) {
         .catch(() => undefined);
 }
 
-module.exports = { main, dispatch, report, postUsage, shouldReport, reportedRecently, markPath, isEventFile, readEventFile, isEnabled, DEFAULT_INTERVAL_MS };
+module.exports = { main, dispatch, report, postUsage, postFollowups, deniedSizes, shouldReport, reportedRecently, markPath, isEventFile, readEventFile, isEnabled, DEFAULT_INTERVAL_MS };
 
 // Direct execution (Claude Code runs `node hooks/session-usage.js`).
 if (require.main === module) main();

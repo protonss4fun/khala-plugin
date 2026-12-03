@@ -302,6 +302,37 @@ transcript (the subagents' too) and sends the totals per UTC day and model to
 report`, with `recorded`, `rejected` and the HTTP status, or `failed` and the error class). Any
 failure is silent.
 
+### What the agent read after a denial — `read-gate-followup.js`
+
+The same detached process measures what the read gate's denials really saved. A denial saves the
+file minus what the gate handed over (the gross saving); what the agent then reads of the same
+file is only known later. For each file the gate denied in the session, the process reads the
+transcript and sends to `POST /metrics/read-gate/followups` the characters read after the denial,
+the number of reads and whether a whole read happened. The console subtracts that and shows the
+net saving, split by what the denial handed over (map or memory).
+
+| Rule | Why |
+| --- | --- |
+| only files in the gate's own list for this session, and only when the denial is in the transcript | a file without a denial line is unmeasured, which is not "read nothing" |
+| the denial is the errored result of a call that targeted the file and carries the gate's text | another command's error can quote that text |
+| a read counts when its result came after the denial | what was read before the denial was not caused by it |
+| `Read` and `Grep` count when they target the file and did not fail | a failed read delivered nothing |
+| `Bash` counts when a command that prints file content (`cat`, `sed`, `head`, `tail`, `grep`, `rg`, `awk`…) has the file as an argument, resolved against the command's directory (an earlier `cd` is followed), and the output does not go to a file | `git add file`, `eslint file` or `sed -i` name the file without putting it in the context |
+| a failed Bash command counts, but never as a whole read, and not when it never ran (blocked by a hook, refused at the permission prompt, interrupted) | a failed command still delivered its output; one that never ran delivered nothing |
+| flags are not interpreted: every argument of a printing command that is not a flag and not a redirect target is taken for a file | which word is the pattern of a `grep` or the value of a flag depends on each tool's rules, and guessing them lost real reads; in doubt, the file counts as read |
+| a subagent's reads count only with `KHALA_READ_GATE_SUBAGENTS=1` | a subagent the gate does not act on reads the file with or without a denial |
+| a read is whole only when it asked for the whole file (a `Read` without a range, or a Bash command that is one plain call printing one file as it is: `cat f`, `less f` or `more f`, with no quote, no shell syntax, no glob, no flag and no `..` in the path) and its result is about as large as the file was at the denial or is now, whichever is larger (the gate records the size at the denial, and without that record nothing is whole; a `Read` result is compared without its line numbers and the client's notices). Any other shape (`wc -l f && cat f`, `sudo cat f`, `cat "f"`, `cat -n f`, `nl f`, `bat f`, an output the client cut) counts its characters, but not as whole | the server never takes that mark back, so the rule says what is allowed; the re-read rate can come out a little low |
+| a Bash command sent to the background is not counted | its result is a notice, not what it printed |
+| not seen: a file reached through a variable, a glob, `xargs`, a script, a command substitution (`echo $(cat f)`, backticks) or a command outside the list (`git diff`, `tac`, `jq`, `diff`); output sent to a device (`cat f > /dev/stdout`); a command after a single `&` (`sleep 1 & cat f`); a word in `$'…'` quotes with an escaped quote in it; a command behind a shell keyword or in braces (`if … then cat f`, `! grep x f`, `{ cat f; }`) or a prefix with flags (`sudo -u x cat f`); a search over a directory (`Grep`, `grep -r x dir/`); a command longer than 64 KB, or what comes after its 200th `cd` or after a `cd` to a path longer than 4096 characters; a `cd` inside the branches of a `case`, or a `case` the plugin does not recognise as one | the net saving can come out a little high |
+| counted though not a read of the file, or not caused by the denial: a search for the file's name (`grep -rn a.js docs/`), the file as a flag's value or as a pattern file (`grep -f a.js other`), a partial read sent in the same turn as the denied one, and the whole output of a command line that reads the file and also does something else (`sed -n 1,5p a.js && npm test`) | the net saving can come out a little low, which is the side the measurement errs on |
+| what counts is the size of the tool result | it is what entered the model's context (a `Read` result carries line numbers) |
+| one Bash result that names several denied files is split equally between them | the result does not say which file each line came from |
+| the report carries the totals so far, and the server only raises them | the session reports every 10 minutes and again at the end |
+
+A session without a denial sends nothing. Each report writes one line to the audit trail
+(`read-gate followup`, with `n=` the files sent in reports the server accepted). It runs with the session usage report,
+so `KHALA_SESSION_USAGE=0` turns it off too: the console then shows those denials as not measured.
+
 ## Session bar — `session-bar.tsx`
 
 A Claude Code **module** (`"modules"` in `hooks.json`), not a command hook: it draws above the
