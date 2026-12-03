@@ -94,13 +94,13 @@ um login feito numa sessão chega às outras: aos hooks no próximo evento, à b
 | --- | --- | --- |
 | `SessionStart` | início, retomada e compactação | Mostra a você um resumo da memória do projeto e entrega ao modelo até 8 fatos recentes. |
 | `UserPromptSubmit` | a cada pedido | Responde pela memória quando um fato cobre o pedido com alta confiança. A busca de trechos por pedido (`KHALA_CONTEXT_ON_PROMPT=1`) vem desligada. |
-| `PreToolUse` (`Read`, `Bash`) | antes de ler um arquivo | Antes de um arquivo grande ser lido inteiro, entrega o esboço dele e, quando a memória cobre o arquivo como ele está, o que ela sabe dele. |
+| `PreToolUse` (`Read`, `Bash`) | antes de ler um arquivo | **Prisma**: antes de um arquivo grande ser lido inteiro, entrega o esboço dele e, quando a memória cobre o arquivo como ele está, o que ela sabe dele. |
 | `SessionEnd` e `PreCompact` | fim da sessão e compactação | Destila a sessão em observações e as envia. |
 | `Stop`, `PreCompact` e `SessionEnd` | fim de um turno (no máximo a cada 10 minutos), compactação e fim da sessão | Informa o que a sessão gastou de verdade: contagem de tokens por dia e modelo, só números. |
 | `PostToolUseFailure` e `PostToolUse` (`Bash`) | uma ferramenta falha, ou um teste ou build com pipe imprime uma falha | Busca como o time corrigiu aquele erro antes. Desligado por padrão (`KHALA_ERROR_RECALL=1`). |
 | Barra da sessão | sempre | Quem está logado, o projeto, o cache, o custo da próxima mensagem e os tokens poupados, num de 11 estilos. Botões: **resumir** (`/compact`), **recomeçar** (chat limpo com um resumo) e **bifurcar** (sessão nova com um resumo). Sem login, **conectar** faz o login. |
 | Servidor MCP `khala` | sob demanda | Seis ferramentas servidas pela API do Khala; veja [Ferramentas MCP](#ferramentas-mcp). |
-| `/khala:login`, `/khala:share`, `/khala:audit`, `/khala debug` | quando você chama | Login, a chave de compartilhamento da sua memória, os últimos passos da captura e do read-gate e um diagnóstico de uma linha da barra e da credencial. |
+| `/khala:login`, `/khala:share`, `/khala:audit`, `/khala debug` | quando você chama | Login, a chave de compartilhamento da sua memória, os últimos passos da captura e do Prisma e um diagnóstico de uma linha da barra e da credencial. |
 
 Sem credencial, todos os hooks ficam em silêncio: nada quebra a sessão nem bloqueia a compactação.
 Cada hook está detalhado em [`hooks/README.pt-BR.md`](hooks/README.pt-BR.md).
@@ -193,9 +193,9 @@ Como o Khala trata esses dados: [Política de Privacidade](https://console.khala
 | --- | --- | --- | --- |
 | Pedido | O texto de cada pedido com 12 caracteres ou mais, como você digitou | A cada pedido, para a memória responder | Ligado (`KHALA_MEMORY_ANSWER=0` desliga) |
 | Caminho de arquivo | O caminho relativo ao projeto de cada arquivo de 32 KB ou mais que o Claude vai ler inteiro | Antes da leitura (`Read`, ou `cat`, `bat`, `less`, `more`, `nl` no `Bash`) | Ligado (configuração da sua org; `KHALA_READ_GATE=0` desliga) |
-| Economia do portão de leitura | O mesmo caminho, o tamanho do arquivo, o tamanho do resumo entregue no lugar e o id da sessão | Depois que o portão trocou uma leitura, para o console contar os tokens poupados | Ligado junto com o portão |
-| Pós-negação do portão de leitura | Para cada arquivo que o portão negou na sessão: o mesmo caminho, quantos caracteres o Claude leu desse arquivo depois da negação, em quantas leituras, e se acabou lendo o arquivo inteiro. Só números e o caminho, medidos no transcript da sessão: nenhum conteúdo de arquivo | Junto com o relato de uso da sessão, só em sessão com negação | Ligado junto com o portão e com o relato de uso da sessão (`KHALA_SESSION_USAGE=0` também desliga) |
-| Uso da sessão | As contagens de tokens que o modelo informou para a sessão, por dia e modelo (entrada, gravação de cache, leitura de cache, saída, número de requisições), e o id da sessão; com o grupo de controle do portão de leitura ligado (configuração da sua org, ou `KHALA_READ_GATE_CONTROL=1`), também o grupo em que a sessão foi sorteada e o número de arquivos em que o portão agiu. Só números: nenhum prompt, código ou caminho de arquivo | Fim de um turno (no máximo uma vez a cada 10 minutos por sessão), compactação e fim da sessão | Ligado (`KHALA_SESSION_USAGE=0` desliga, no ambiente ou num `.env` que o plugin lê; o `.env` do projeto só é lido com `KHALA_PROJECT_ENV=1`) |
+| Economia do Prisma | O mesmo caminho, o tamanho do arquivo, o tamanho do resumo entregue no lugar e o id da sessão | Depois que o Prisma trocou uma leitura, para o console contar os tokens poupados | Ligado junto com o Prisma |
+| Pós-negação do Prisma | Para cada arquivo que o Prisma negou na sessão: o mesmo caminho, quantos caracteres o Claude leu desse arquivo depois da negação, em quantas leituras, e se acabou lendo o arquivo inteiro. Só números e o caminho, medidos no transcript da sessão: nenhum conteúdo de arquivo | Junto com o relato de uso da sessão, só em sessão com negação | Ligado junto com o Prisma e com o relato de uso da sessão (`KHALA_SESSION_USAGE=0` também desliga) |
+| Uso da sessão | As contagens de tokens que o modelo informou para a sessão, por dia e modelo (entrada, gravação de cache, leitura de cache, saída, número de requisições), e o id da sessão; com o grupo de controle do Prisma ligado (configuração da sua org, ou `KHALA_READ_GATE_CONTROL=1`), também o grupo em que a sessão foi sorteada e o número de arquivos em que o Prisma agiu. Só números: nenhum prompt, código ou caminho de arquivo | Fim de um turno (no máximo uma vez a cada 10 minutos por sessão), compactação e fim da sessão | Ligado (`KHALA_SESSION_USAGE=0` desliga, no ambiente ou num `.env` que o plugin lê; o `.env` do projeto só é lido com `KHALA_PROJECT_ENV=1`) |
 | Observações destiladas | Título, subtítulo, texto, fatos, narrativa, tipo, um resumo de uma linha do pedido, os caminhos dos arquivos lidos e alterados e o id da sessão | Fim da sessão e compactação | Ligado |
 | Transcrição da sessão | As suas mensagens e as do assistente (até 48.000 caracteres) | Só quando a destilação local não roda ou falha (sem o CLI `claude`, sem assinatura, tempo esgotado, saída ilegível) ou quando a API recusa as observações destiladas. O servidor destila e guarda as observações | Ligado |
 | Erro | A mensagem do erro, com segredos e dados pessoais comuns mascarados | Uma falha de ferramenta, na 1ª ocorrência na sessão | Desligado (configuração da sua org; `KHALA_ERROR_RECALL=1` liga) |
@@ -232,7 +232,7 @@ O plugin guarda o seu estado em `~/.khala/` (diretório `0700`, arquivos `0600`)
 | `projects/<projeto>/digest.json` | O último resumo de início de sessão de cada projeto, mostrado por até 7 dias quando a API está fora do ar. |
 | `projects/<projeto>/queue.json` | Até 200 envios que não chegaram à API, reenviados na próxima destilação pela mesma conta. Nunca guarda a chave nem a URL. |
 | `bar/<sessão>.json` | O estado da barra da sessão (projeto, acertos da memória, tokens poupados). Sem segredo e sem texto seu; apagado depois de 7 dias. |
-| `audit.log` | Uma linha por passo da captura (destilação local, envio, fallback no servidor) e por envio do read-gate, com como terminou e por quê: sem transcrição, observação, chave ou URL. Grava também antes do login, para a falta dele aparecer. Roda para `audit.log.1` em 256 KB. Leia com `/khala:audit`. |
+| `audit.log` | Uma linha por passo da captura (destilação local, envio, fallback no servidor) e por envio do Prisma, com como terminou e por quê: sem transcrição, observação, chave ou URL. Grava também antes do login, para a falta dele aparecer. Roda para `audit.log.1` em 256 KB. Leia com `/khala:audit`. |
 | `memory-settings.json` | As configurações de memória da sua org (quais hooks agem na sessão), buscadas no início da sessão e guardadas para a conta que as buscou. Sem segredo: uma impressão digital da conta, nunca a chave. |
 | `tmp/` | Espaço de rascunho privado para o estado por sessão e a saída do login em segundo plano. Arquivos com mais de uma semana são apagados quando uma sessão começa. |
 
@@ -243,7 +243,7 @@ simbólico.
 ## Configurar
 
 > [!tip] A sua org decide quais hooks agem
-> Um admin da org liga ou desliga o portão de leitura, a memória a cada pedido e o recall de erros
+> Um admin da org liga ou desliga o Prisma, a memória a cada pedido e o recall de erros
 > para todo o time no console do Khala (**Organização → Memória na sessão**). O plugin lê isso a
 > cada início de sessão. `KHALA_READ_GATE`, `KHALA_CONTEXT_ON_PROMPT` e `KHALA_ERROR_RECALL`
 > definidas na sua máquina ainda vencem, para um teste local.
@@ -269,10 +269,10 @@ com `KHALA_PROJECT_ENV=1` no ambiente), do `~/.khala/credentials` ou de um `.env
 | `KHALA_CONTEXT_MAX_SNIPPETS` | `4` | Máximo de trechos por pedido. | sim |
 | `KHALA_CONTEXT_TIMEOUT_MS` | `3500` | Tempo máximo da busca de trechos. | sim |
 | `KHALA_READ_GATE` | configuração da sua org (ligado) | `0` desliga o resumo no lugar da leitura de arquivo grande e `1` liga, seja qual for a configuração da org. | sim |
-| `KHALA_READ_GATE_MIN_BYTES` | `32768` | Menor arquivo em que o portão de leitura age, em bytes. | sim |
-| `KHALA_READ_GATE_SUBAGENTS` | desligado | `1` aplica o portão de leitura também aos subagentes (não medido). | sim |
-| `KHALA_READ_GATE_TIMEOUT_MS` | `2000` | Tempo máximo da consulta do portão de leitura, no máximo `3000`: o hook tem 5 s ao todo, contando o envio da economia. | sim |
-| `KHALA_READ_GATE_CONTROL` | configuração da sua org (desligado) | `1` liga o grupo de controle do portão de leitura: em cerca de uma sessão a cada dez o portão não nega, para medir o que ele economiza no custo real. `0` desliga, seja qual for a configuração da org. A sessão mantém o que decidiu na primeira leitura de arquivo grande ou no primeiro relato de uso. | sim |
+| `KHALA_READ_GATE_MIN_BYTES` | `32768` | Menor arquivo em que o Prisma age, em bytes. | sim |
+| `KHALA_READ_GATE_SUBAGENTS` | desligado | `1` aplica o Prisma também aos subagentes (não medido). | sim |
+| `KHALA_READ_GATE_TIMEOUT_MS` | `2000` | Tempo máximo da consulta do Prisma, no máximo `3000`: o hook tem 5 s ao todo, contando o envio da economia. | sim |
+| `KHALA_READ_GATE_CONTROL` | configuração da sua org (desligado) | `1` liga o grupo de controle do Prisma: em cerca de uma sessão a cada dez o Prisma não nega, para medir o que ele economiza no custo real. `0` desliga, seja qual for a configuração da org. A sessão mantém o que decidiu na primeira leitura de arquivo grande ou no primeiro relato de uso. | sim |
 | `KHALA_ERROR_RECALL` | configuração da sua org (desligado) | `1` liga o recall de correções para erros repetidos e `0` desliga, seja qual for a configuração da org. | sim |
 | `KHALA_ERROR_RECALL_SHARP` | `0.78` | Nota a partir da qual a correção é injetada. `KHALA_ERROR_RECALL_MIN_SCORE` é o nome antigo. | sim |
 | `KHALA_ERROR_RECALL_SPLIT` | `0.71` | Nota a partir da qual, abaixo do sharp, só um aviso para consultar o MCP é injetado. | sim |
