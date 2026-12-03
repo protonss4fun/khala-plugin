@@ -20,6 +20,9 @@
 // On by default; KHALA_READ_GATE=0 turns it off. Network failure, timeout, malformed response →
 // let the read through. A Read can never fail because of memory.
 //
+// When the org runs the control group (read-gate-arm.js), a session drawn into it goes through
+// the same steps and is not denied: the file is only noted, to compare the two groups.
+//
 // Native modules only (the hooks/ directory has no node_modules).
 
 const fs = require("fs");
@@ -32,6 +35,7 @@ const { outline, formatOutline, hasOutline } = require("./file-outline");
 const barState = require("./bar-state");
 const { cleanLine } = require("./sanitize");
 const memorySettings = require("./memory-settings");
+const { armOf, ARMS, GATE_SEEN_KIND, WOULD_KIND } = require("./read-gate-arm");
 const audit = require("./audit-log");
 
 // The agent is idle waiting for the tool: a slow lookup is worse than none.
@@ -320,7 +324,7 @@ function candidateOf(event, opts = {}) {
 }
 
 // The "already shown in this session" state lives in session-seen.js, shared by the hooks.
-const SEEN_KIND = "read-gate";
+const SEEN_KIND = GATE_SEEN_KIND;
 // The size of each file the gate denied in the session, as `<bytes>:<path>`: what "the whole file"
 // meant at the denial, for the follow-up measurement (read-gate-followup.js).
 const SIZES_KIND = "read-gate-size";
@@ -557,8 +561,14 @@ async function run(env = process.env, out = process.stdout, deps = {}) {
         const info = stat(path.resolve(root, rel));
         if (!info.isFile() || info.size < minBytes()) return;
 
-        // already shown in this session → the repeat passes
-        if (sessionSeen.hasSeen(event.session_id, SEEN_KIND, rel, seenOpts)) return;
+        // A session of the control group goes through all of this and is not denied: its files are
+        // noted in a list of their own, so the two groups can be compared on the files the gate
+        // acts on. Asked only for a large file, and decided once per session (read-gate-arm.js).
+        const control = armOf(event.session_id, env, auth, seenOpts) === ARMS.CONTROL;
+        const seenKind = control ? WOULD_KIND : SEEN_KIND;
+
+        // already shown (or noted) in this session → the repeat passes
+        if (sessionSeen.hasSeen(event.session_id, seenKind, rel, seenOpts)) return;
 
         const projectId = capture.resolveProjectId(root, env);
         if (!projectId) return;
@@ -568,6 +578,11 @@ async function run(env = process.env, out = process.stdout, deps = {}) {
         const given = handOver(found, symbols, info);
         if (!given) return; // nothing to hand over: let the read through
         const { items } = given;
+        // Control: the gate would have denied here. Note it and let the read through.
+        if (control) {
+            sessionSeen.markSeen(event.session_id, WOULD_KIND, rel, seenOpts);
+            return;
+        }
         // Without recording it, the repeat would be denied too and the file would be unreadable: let it through.
         if (!sessionSeen.markSeen(event.session_id, SEEN_KIND, rel, seenOpts)) return;
         const reason = denyReason(rel, items, symbols, candidate.via);

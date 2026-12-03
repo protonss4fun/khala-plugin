@@ -301,6 +301,28 @@ estimativas. O hook soma o `usage` que o modelo informou em cada requisição do
 com `recorded`, `rejected` e o status HTTP, ou `failed` e a classe do erro). Qualquer falha é
 silenciosa.
 
+### O grupo de controle do portão de leitura — `read-gate-arm.js`
+
+Token que o portão deixa fora do contexto não é dinheiro poupado: uma negação custa turnos a mais,
+e cada turno relê o contexto. Para saber o que o portão faz com o custo real de uma sessão, o
+console compara sessões com e sem ele. Quando a org liga o grupo de controle
+(**Organização → Memória na sessão**; `KHALA_READ_GATE_CONTROL` na máquina vence), cerca de uma
+sessão a cada dez é sorteada para o grupo de controle, em que o portão olha cada arquivo como
+sempre e não nega.
+
+| Regra | Por quê |
+| --- | --- |
+| desligado por padrão | as sessões do grupo de controle abrem mão da economia do portão de propósito: quem decide é a org |
+| o grupo é sorteado só a partir do id da sessão, e o servidor refaz o mesmo sorteio | cada hook de uma sessão é um processo próprio e todos precisam chegar ao mesmo grupo; e o grupo nunca é a palavra desta máquina |
+| se a sessão participa é decidido uma vez, na primeira leitura inteira de um arquivo grande ou no primeiro relato de uso, e vale até o fim dela (renovado enquanto a sessão roda) | a org ligar ou desligar o experimento nunca põe nem tira uma sessão em andamento de um grupo |
+| sessão em que o portão já negou um arquivo não participa, seja qual for o sorteio; nem aquela cuja decisão não pôde ser guardada | uma sessão que começou antes do experimento, ou antes desta versão, nunca pode contar como controle |
+| sessão com o portão já desligado (configuração da org, ou `KHALA_READ_GATE=0`) não participa; nem a de uma máquina que não relata uso (`KHALA_SESSION_USAGE=0`) | não há o que comparar |
+| sessão parada por mais de uma semana perde o que guardou, e decide de novo se for retomada | limite conhecido: os arquivos de estado de uma sessão são limpos depois de uma semana sem escrita; uma sessão em andamento os renova a cada relato de uso |
+| na sessão de controle o portão faz tudo menos negar: consulta o arquivo, monta o mapa e anota o arquivo | o console compara as sessões em que o portão age num arquivo; sem a anotação, as sessões que nunca leem arquivo grande esconderiam o efeito |
+| o relato de uso da sessão leva o grupo e o número de arquivos em que o portão agiu (negados, ou anotados) | o console compara o custo real dos dois grupos; com o grupo de controle desligado o relato não leva nenhum dos dois. O número só é comparável entre os grupos como "nenhum ou algum": depois da primeira negação o agente se comporta de outro jeito |
+| sessão de tratamento cujo portão é desligado depois continua contando como tratamento | limite conhecido: só pode deixar o efeito medido menor |
+| se o servidor recusa a forma do relato (400), o uso vai de novo sem esses dois, e a linha de auditoria diz isso | um servidor que não conhece o experimento não pode perder o uso |
+
 ### O que o agente leu depois de uma negação — `read-gate-followup.js`
 
 O mesmo processo destacado mede o que as negações do portão de leitura pouparam de verdade. Uma

@@ -10,11 +10,12 @@
 //
 // Who decides, in order:
 //   1. the machine's own variable (`KHALA_READ_GATE`, `KHALA_CONTEXT_ON_PROMPT`,
-//      `KHALA_ERROR_RECALL`): a local test never needs the whole org to change;
+//      `KHALA_ERROR_RECALL`, `KHALA_READ_GATE_CONTROL`): a local test never needs the whole org
+//      to change;
 //   2. the org's setting, from the copy saved for THIS account, up to MAX_AGE_MS old: a copy saved
 //      under another key or server is never used, and a copy no refresh has renewed for a week is
 //      dropped rather than trusted forever;
-//   3. the plugin's default (read-gate on, the other two off).
+//   3. the plugin's default (read-gate on, the others off).
 //
 // Native modules only (the hooks/ directory has no node_modules).
 
@@ -36,6 +37,8 @@ const SETTINGS = Object.freeze({
     readGate: Object.freeze({ variable: "KHALA_READ_GATE", defaultOn: true }),
     contextOnPrompt: Object.freeze({ variable: "KHALA_CONTEXT_ON_PROMPT", defaultOn: false }),
     errorRecall: Object.freeze({ variable: "KHALA_ERROR_RECALL", defaultOn: false }),
+    // The read gate's control group (read-gate-arm.js): some sessions run without the gate on purpose.
+    readGateControl: Object.freeze({ variable: "KHALA_READ_GATE_CONTROL", defaultOn: false }),
 });
 
 /**
@@ -117,7 +120,7 @@ function readSettings(auth, env = process.env, fsImpl = fs) {
 /**
  * Is this hook on? The machine's variable wins (`1` on, `0` off, for every setting); then the
  * org's setting saved for this account; then the default.
- * @param {("readGate"|"contextOnPrompt"|"errorRecall")} key
+ * @param {("readGate"|"contextOnPrompt"|"errorRecall"|"readGateControl")} key
  * @param {object} [env=process.env]
  * @param {({ url: string, apiKey: string }|null)} [auth] - without it, the org's setting is not read
  * @param {object} [deps] - `fsImpl` (tests)
