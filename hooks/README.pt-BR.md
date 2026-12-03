@@ -137,12 +137,15 @@ pelo menos `KHALA_CONTEXT_MIN_SCORE` (padrão `0.85`).
 
 Ele vem desligado porque todo trecho injetado fica no histórico e é relido em cada pedido seguinte.
 
-## Portão de leitura — `read-gate.js` (`PreToolUse` em `Read` e `Bash`)
+## Prisma — `read-gate.js` (`PreToolUse` em `Read` e `Bash`)
+
+Prisma (Prism, em inglês) é o nome deste hook no produto. O código, as rotas, as linhas de
+auditoria e as variáveis de ambiente mantêm o nome `read-gate`.
 
 Quando o agente vai ler um arquivo grande inteiro, o hook nega a leitura e entrega ao modelo o
 esboço do arquivo (JS, TS e Python) e, quando a memória cobre o arquivo e ele não mudou desde a
 observação mais nova sobre ele, também essas observações. Até a 0.7.11 a memória era obrigatória,
-e o portão quase nunca agia: poucos arquivos grandes tinham observação, e qualquer edição, checkout
+e o Prisma quase nunca agia: poucos arquivos grandes tinham observação, e qualquer edição, checkout
 ou pull as deixa mais velhas que o arquivo. Observação velha nunca aparece. Medido contra o backend
 real, um arquivo de 17,6 KB (cerca de 4.400 tokens) virou 675 caracteres.
 
@@ -162,7 +165,7 @@ e passam. O corpo de um heredoc nunca conta como leitura.
 
 A barra soma os tokens que cada negação poupou (o arquivo inteiro menos o resumo, a 3,5 caracteres
 por token). A configuração da org no console decide se ele age; `KHALA_READ_GATE=0` na máquina
-desliga o portão de qualquer jeito. Depois de cada negação o hook informa o tamanho do arquivo, o
+desliga o Prisma de qualquer jeito. Depois de cada negação o hook informa o tamanho do arquivo, o
 do resumo e o que entregou (`delivered`: `memory` ou `map`) em `POST /metrics/read-gate`, para o
 console contar os tokens poupados (para `memory`, só se observações da org cobrem o arquivo; `map`
 não exige nenhuma), e grava como
@@ -276,7 +279,7 @@ sequenceDiagram
   classe do erro; o texto do próprio CLI nunca é copiado), cada envio com o status
   HTTP ou `queued`, cada envio da fila reenviado (`drain`, marcado com a sessão que o enfileirou), e o fallback no servidor com o status e quantas observações ele gravou. Só campos
   fixos e valores curtos; URL ou chave numa mensagem de erro sai trocada por `<redacted>`. O
-  read-gate grava ali os seus envios também (veja acima). O
+  Prisma grava ali os seus envios também (veja acima). O
   `/khala:audit` mostra; `KHALA_AUDIT=0` desliga.
 - **Trava de recursão.** A sessão-filha carrega `KHALA_DISTILLING=1`, e todo hook do Khala fica
   quieto dentro dela.
@@ -301,48 +304,48 @@ estimativas. O hook soma o `usage` que o modelo informou em cada requisição do
 com `recorded`, `rejected` e o status HTTP, ou `failed` e a classe do erro). Qualquer falha é
 silenciosa.
 
-### O grupo de controle do portão de leitura — `read-gate-arm.js`
+### O grupo de controle do Prisma — `read-gate-arm.js`
 
-Token que o portão deixa fora do contexto não é dinheiro poupado: uma negação custa turnos a mais,
-e cada turno relê o contexto. Para saber o que o portão faz com o custo real de uma sessão, o
+Token que o Prisma deixa fora do contexto não é dinheiro poupado: uma negação custa turnos a mais,
+e cada turno relê o contexto. Para saber o que o Prisma faz com o custo real de uma sessão, o
 console compara sessões com e sem ele. Quando a org liga o grupo de controle
 (**Organização → Memória na sessão**; `KHALA_READ_GATE_CONTROL` na máquina vence), cerca de uma
-sessão a cada dez é sorteada para o grupo de controle, em que o portão olha cada arquivo como
+sessão a cada dez é sorteada para o grupo de controle, em que o Prisma olha cada arquivo como
 sempre e não nega.
 
 | Regra | Por quê |
 | --- | --- |
-| desligado por padrão | as sessões do grupo de controle abrem mão da economia do portão de propósito: quem decide é a org |
+| desligado por padrão | as sessões do grupo de controle abrem mão da economia do Prisma de propósito: quem decide é a org |
 | o grupo é sorteado só a partir do id da sessão, e o servidor refaz o mesmo sorteio | cada hook de uma sessão é um processo próprio e todos precisam chegar ao mesmo grupo; e o grupo nunca é a palavra desta máquina |
 | se a sessão participa é decidido uma vez, na primeira leitura inteira de um arquivo grande ou no primeiro relato de uso, e vale até o fim dela (renovado enquanto a sessão roda) | a org ligar ou desligar o experimento nunca põe nem tira uma sessão em andamento de um grupo |
-| sessão em que o portão já negou um arquivo não participa, seja qual for o sorteio; nem aquela cuja decisão não pôde ser guardada | uma sessão que começou antes do experimento, ou antes desta versão, nunca pode contar como controle |
-| sessão com o portão já desligado (configuração da org, ou `KHALA_READ_GATE=0`) não participa; nem a de uma máquina que não relata uso (`KHALA_SESSION_USAGE=0`) | não há o que comparar |
+| sessão em que o Prisma já negou um arquivo não participa, seja qual for o sorteio; nem aquela cuja decisão não pôde ser guardada | uma sessão que começou antes do experimento, ou antes desta versão, nunca pode contar como controle |
+| sessão com o Prisma já desligado (configuração da org, ou `KHALA_READ_GATE=0`) não participa; nem a de uma máquina que não relata uso (`KHALA_SESSION_USAGE=0`) | não há o que comparar |
 | sessão parada por mais de uma semana perde o que guardou, e decide de novo se for retomada | limite conhecido: os arquivos de estado de uma sessão são limpos depois de uma semana sem escrita; uma sessão em andamento os renova a cada relato de uso |
-| na sessão de controle o portão faz tudo menos negar: consulta o arquivo, monta o mapa e anota o arquivo | o console compara as sessões em que o portão age num arquivo; sem a anotação, as sessões que nunca leem arquivo grande esconderiam o efeito |
-| o relato de uso da sessão leva o grupo e o número de arquivos em que o portão agiu (negados, ou anotados) | o console compara o custo real dos dois grupos; com o grupo de controle desligado o relato não leva nenhum dos dois. O número só é comparável entre os grupos como "nenhum ou algum": depois da primeira negação o agente se comporta de outro jeito |
-| sessão de tratamento cujo portão é desligado depois continua contando como tratamento | limite conhecido: só pode deixar o efeito medido menor |
+| na sessão de controle o Prisma faz tudo menos negar: consulta o arquivo, monta o mapa e anota o arquivo | o console compara as sessões em que o Prisma age num arquivo; sem a anotação, as sessões que nunca leem arquivo grande esconderiam o efeito |
+| o relato de uso da sessão leva o grupo e o número de arquivos em que o Prisma agiu (negados, ou anotados) | o console compara o custo real dos dois grupos; com o grupo de controle desligado o relato não leva nenhum dos dois. O número só é comparável entre os grupos como "nenhum ou algum": depois da primeira negação o agente se comporta de outro jeito |
+| sessão de tratamento cujo Prisma é desligado depois continua contando como tratamento | limite conhecido: só pode deixar o efeito medido menor |
 | se o servidor recusa a forma do relato (400), o uso vai de novo sem esses dois, e a linha de auditoria diz isso | um servidor que não conhece o experimento não pode perder o uso |
 
 ### O que o agente leu depois de uma negação — `read-gate-followup.js`
 
-O mesmo processo destacado mede o que as negações do portão de leitura pouparam de verdade. Uma
-negação poupa o arquivo menos o que o portão entregou no lugar (a economia bruta); o que o agente
-lê do mesmo arquivo em seguida só se sabe depois. Para cada arquivo que o portão negou na sessão, o
+O mesmo processo destacado mede o que as negações do Prisma pouparam de verdade. Uma
+negação poupa o arquivo menos o que o Prisma entregou no lugar (a economia bruta); o que o agente
+lê do mesmo arquivo em seguida só se sabe depois. Para cada arquivo que o Prisma negou na sessão, o
 processo lê o transcript e envia para `POST /metrics/read-gate/followups` os caracteres lidos depois
 da negação, o número de leituras e se houve leitura do arquivo inteiro. O console desconta isso e
 mostra a economia líquida, separada pelo que a negação entregou (mapa ou memória).
 
 | Regra | Por quê |
 | --- | --- |
-| só arquivos da lista do próprio portão para esta sessão, e só quando a negação está no transcript | arquivo sem linha de negação não foi medido, o que é diferente de "não leu nada" |
-| a negação é o resultado com erro de uma chamada que mirava o arquivo e traz o texto do portão | o erro de outro comando pode citar esse texto |
+| só arquivos da lista do próprio Prisma para esta sessão, e só quando a negação está no transcript | arquivo sem linha de negação não foi medido, o que é diferente de "não leu nada" |
+| a negação é o resultado com erro de uma chamada que mirava o arquivo e traz o texto do Prisma | o erro de outro comando pode citar esse texto |
 | a leitura conta quando o resultado veio depois da negação | o que foi lido antes da negação não foi causado por ela |
 | `Read` e `Grep` contam quando miram o arquivo e não falharam | leitura que falhou não entregou nada |
 | `Bash` conta quando um comando que imprime conteúdo de arquivo (`cat`, `sed`, `head`, `tail`, `grep`, `rg`, `awk`…) tem o arquivo como argumento, resolvido contra o diretório do comando (um `cd` anterior é seguido), e a saída não vai para um arquivo | `git add arquivo`, `eslint arquivo` ou `sed -i` citam o arquivo sem colocá-lo no contexto |
 | um comando Bash que falhou conta, mas nunca como leitura inteira, e não quando ele nem rodou (bloqueado por hook, recusado no pedido de permissão, interrompido) | um comando que falhou ainda entregou a saída; um que não rodou não entregou nada |
 | as flags não são interpretadas: todo argumento de um comando que imprime, que não seja flag nem alvo de redirecionamento, é tomado por arquivo | qual palavra é o padrão de um `grep` ou o valor de uma flag depende das regras de cada ferramenta, e adivinhar isso perdia leituras reais; na dúvida, o arquivo conta como lido |
-| leituras de subagente só contam com `KHALA_READ_GATE_SUBAGENTS=1` | um subagente em que o portão não atua lê o arquivo com ou sem negação |
-| a leitura só é inteira quando pediu o arquivo inteiro (`Read` sem faixa, ou comando Bash que é uma única chamada simples que imprime um arquivo como ele é: `cat f`, `less f` ou `more f`, sem aspas, sem sintaxe de shell, sem glob, sem flag e sem `..` no caminho) e o resultado é mais ou menos do tamanho que o arquivo tinha na negação ou tem agora, o que for maior (o portão grava o tamanho na negação, e sem esse registro nada é inteira; o resultado de um `Read` é comparado sem os números de linha e sem os avisos do cliente). Qualquer outra forma (`wc -l f && cat f`, `sudo cat f`, `cat "f"`, `cat -n f`, `nl f`, `bat f`, saída cortada pelo cliente) conta os caracteres, mas não como inteira | o servidor nunca desfaz essa marca, então a regra diz o que é permitido; a taxa de releitura pode sair um pouco baixa |
+| leituras de subagente só contam com `KHALA_READ_GATE_SUBAGENTS=1` | um subagente em que o Prisma não atua lê o arquivo com ou sem negação |
+| a leitura só é inteira quando pediu o arquivo inteiro (`Read` sem faixa, ou comando Bash que é uma única chamada simples que imprime um arquivo como ele é: `cat f`, `less f` ou `more f`, sem aspas, sem sintaxe de shell, sem glob, sem flag e sem `..` no caminho) e o resultado é mais ou menos do tamanho que o arquivo tinha na negação ou tem agora, o que for maior (o Prisma grava o tamanho na negação, e sem esse registro nada é inteira; o resultado de um `Read` é comparado sem os números de linha e sem os avisos do cliente). Qualquer outra forma (`wc -l f && cat f`, `sudo cat f`, `cat "f"`, `cat -n f`, `nl f`, `bat f`, saída cortada pelo cliente) conta os caracteres, mas não como inteira | o servidor nunca desfaz essa marca, então a regra diz o que é permitido; a taxa de releitura pode sair um pouco baixa |
 | comando Bash enviado para segundo plano não conta | o resultado dele é um aviso, não o que ele imprimiu |
 | não visto: arquivo alcançado por variável, glob, `xargs`, script, substituição de comando (`echo $(cat f)`, crases) ou comando fora da lista (`git diff`, `tac`, `jq`, `diff`); saída enviada a um dispositivo (`cat f > /dev/stdout`); comando depois de um `&` simples (`sleep 1 & cat f`); palavra entre aspas `$'…'` com aspa escapada dentro; comando atrás de palavra-chave do shell ou entre chaves (`if … then cat f`, `! grep x f`, `{ cat f; }`) ou de prefixo com flags (`sudo -u x cat f`); busca sobre um diretório (`Grep`, `grep -r x dir/`); comando com mais de 64 KB, ou o que vem depois do 200º `cd` dele ou de um `cd` para um caminho com mais de 4096 caracteres; um `cd` dentro dos ramos de um `case`, ou um `case` que o plugin não reconhece | a economia líquida pode sair um pouco alta |
 | contado sem ser leitura do arquivo, ou sem ter sido causado pela negação: uma busca pelo nome do arquivo (`grep -rn a.js docs/`), o arquivo como valor de flag ou como arquivo de padrões (`grep -f a.js outro`), uma leitura parcial enviada no mesmo turno da leitura negada, e toda a saída de uma linha de comando que lê o arquivo e também faz outra coisa (`sed -n 1,5p a.js && npm test`) | a economia líquida pode sair um pouco baixa, que é o lado para o qual a medição erra |
@@ -368,7 +371,7 @@ acima do prompt e reage a cliques. A ideia e a mecânica vêm do
 | projeto | O projeto da sessão, e se o Khala responde ao `/health/ready` (checado a cada 60 s, só com credencial). |
 | cache | O tempo que resta no cache do prompt, contado da última resposta do chat principal; o TTL (5 min ou 1 h) vem da própria resposta. |
 | custo da próxima mensagem | O piso do que a próxima mensagem paga para reenviar o contexto, pelo preço do modelo; some para modelo desconhecido. |
-| poupado | A soma da sessão do que o portão de leitura poupou (estimativa); aparece desde 0, então a economia nunca some. |
+| poupado | A soma da sessão do que o Prisma poupou (estimativa); aparece desde 0, então a economia nunca some. |
 | compartilhamento | Se você compartilha com o time ou está isolado (`sharedConsciousness` do `GET /me`). |
 | ranking | A sua posição no ranking de economia da semana (`GET /ranking?limit=1`); some quando você não está nele. |
 | **resumir** | Roda o `/compact` no lugar; o `PreCompact` do Khala destila a sessão antes. |

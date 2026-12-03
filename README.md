@@ -100,7 +100,7 @@ done in one session reaches the others: the hooks on their next event, the sessi
 | `PostToolUseFailure` and `PostToolUse` (`Bash`) | a tool fails, or a piped test or build run prints a failure | Looks up how the team fixed that error before. Off by default (`KHALA_ERROR_RECALL=1`). |
 | Session bar | always | Who is signed in, the project, cache, next-message cost and tokens saved, in one of 11 styles. Buttons: **summarize** (`/compact`), **restart** (clean chat with a summary) and **fork** (a new session with a summary). Without a login, **connect** signs you in. |
 | MCP server `khala` | on demand | Six tools served by the Khala API; see [MCP tools](#mcp-tools). |
-| `/khala:login`, `/khala:share`, `/khala:audit`, `/khala debug` | when you run them | Sign-in, your shared-memory switch, the last steps of the capture and of the read gate, and a one-line diagnosis of the bar and the credential. |
+| `/khala:login`, `/khala:share`, `/khala:audit`, `/khala debug` | when you run them | Sign-in, your shared-memory switch, the last steps of the capture and of Prism, and a one-line diagnosis of the bar and the credential. |
 
 Without a credential every hook stays silent: nothing breaks the session or blocks compaction.
 Each hook is described in detail in [`hooks/README.md`](hooks/README.md).
@@ -194,9 +194,9 @@ How Khala handles this data: [Privacy Policy](https://console.khala.p4f.app/priv
 | --- | --- | --- | --- |
 | Prompt | The text of each prompt of 12 characters or more, as you typed it | Every prompt, so memory can answer | On (`KHALA_MEMORY_ANSWER=0` turns it off) |
 | File path | The project-relative path of each file of 32 KB or more that Claude is about to read whole | Before the read (`Read`, or `cat`, `bat`, `less`, `more`, `nl` in `Bash`) | On (your org's setting; `KHALA_READ_GATE=0` turns it off) |
-| Read-gate savings | The same path, the file size and the size of the summary handed over instead, and the session id | After the read-gate replaced a read, so the console counts the tokens saved | On with the read-gate |
-| Read-gate follow-up | For each file the read-gate denied in the session: the same path, how many characters Claude read of that file after the denial, in how many reads, and whether it read the whole file after all. Numbers and the path only, measured from the session's transcript: no file content | With the session usage report, only for a session with a denial | On with the read-gate and the session usage report (`KHALA_SESSION_USAGE=0` turns it off too) |
-| Session usage | The token counts the model reported for the session, per day and model (input, cache writes, cache reads, output, number of requests), and the session id; when the read gate's control group is on (your org's setting, or `KHALA_READ_GATE_CONTROL=1`), also the group the session was drawn into and the number of files the gate acted on. Numbers only: no prompt, no code, no file path | End of a turn (at most once every 10 minutes per session), compaction and end of session | On (`KHALA_SESSION_USAGE=0` turns it off, in the environment or in a `.env` the plugin reads; a project `.env` is read only with `KHALA_PROJECT_ENV=1`) |
+| Prism savings | The same path, the file size and the size of the summary handed over instead, and the session id | After Prism replaced a read, so the console counts the tokens saved | On with Prism |
+| Prism follow-up | For each file Prism denied in the session: the same path, how many characters Claude read of that file after the denial, in how many reads, and whether it read the whole file after all. Numbers and the path only, measured from the session's transcript: no file content | With the session usage report, only for a session with a denial | On with Prism and the session usage report (`KHALA_SESSION_USAGE=0` turns it off too) |
+| Session usage | The token counts the model reported for the session, per day and model (input, cache writes, cache reads, output, number of requests), and the session id; when Prism's control group is on (your org's setting, or `KHALA_READ_GATE_CONTROL=1`), also the group the session was drawn into and the number of files Prism acted on. Numbers only: no prompt, no code, no file path | End of a turn (at most once every 10 minutes per session), compaction and end of session | On (`KHALA_SESSION_USAGE=0` turns it off, in the environment or in a `.env` the plugin reads; a project `.env` is read only with `KHALA_PROJECT_ENV=1`) |
 | Distilled observations | Title, subtitle, text, facts, narrative, type, a one-line summary of the request, the paths of files read and changed, and the session id | End of session and compaction | On |
 | Session transcript | Your messages and the assistant's (up to 48,000 characters) | Only when local distillation does not run or fails (no `claude` CLI, no subscription, timeout, unreadable output) or when the API refuses the distilled observations. The server distills and stores the observations | On |
 | Error | The error message, with common secrets and personal data masked | A tool failure, at its first occurrence in the session | Off (your org's setting; `KHALA_ERROR_RECALL=1` turns it on) |
@@ -232,7 +232,7 @@ The plugin keeps its state under `~/.khala/` (directory `0700`, files `0600`):
 | `projects/<project>/digest.json` | The last session-start summary of each project, shown for up to 7 days when the API is down. |
 | `projects/<project>/queue.json` | Up to 200 uploads that did not reach the API, sent again at the next distillation by the same account. Never holds the key or the URL. |
 | `bar/<session>.json` | Session bar state (project, memory hits, tokens saved). No secret and no text you wrote; removed after 7 days. |
-| `audit.log` | One line per step of the capture (local distillation, upload, server fallback) and per read-gate report, with how it ended and why: no transcript, observation, key or URL. Written before you sign in too, so a missing login shows up. Rotates to `audit.log.1` at 256 KB. Read it with `/khala:audit`. |
+| `audit.log` | One line per step of the capture (local distillation, upload, server fallback) and per Prism report, with how it ended and why: no transcript, observation, key or URL. Written before you sign in too, so a missing login shows up. Rotates to `audit.log.1` at 256 KB. Read it with `/khala:audit`. |
 | `memory-settings.json` | Your org's memory settings (which hooks act in a session), fetched at session start and kept for the account that fetched them. No secret: a fingerprint of the account, never the key. |
 | `tmp/` | Private scratch space for per-session state and the background login's output. Files older than a week are removed when a session starts. |
 
@@ -243,7 +243,7 @@ symlink.
 ## Configure
 
 > [!tip] Your org decides which hooks act
-> An org admin turns the read-gate, the per-prompt memory and the error recall on or off for
+> An org admin turns Prism, the per-prompt memory and the error recall on or off for
 > everyone in the Khala console (**Organization → Memory in the session**). The plugin reads that
 > at each session start. `KHALA_READ_GATE`, `KHALA_CONTEXT_ON_PROMPT` and `KHALA_ERROR_RECALL` set
 > on your machine still win, for a local test.
@@ -270,10 +270,10 @@ at the plugin root.
 | `KHALA_CONTEXT_MAX_SNIPPETS` | `4` | Maximum snippets per prompt. | yes |
 | `KHALA_CONTEXT_TIMEOUT_MS` | `3500` | Time limit of the snippet search. | yes |
 | `KHALA_READ_GATE` | your org's setting (on) | `0` turns off the summary in place of large file reads, `1` turns it on, whatever the org set. | yes |
-| `KHALA_READ_GATE_MIN_BYTES` | `32768` | Smallest file the read gate acts on, in bytes. | yes |
-| `KHALA_READ_GATE_SUBAGENTS` | off | `1` applies the read gate to subagents too (not measured). | yes |
-| `KHALA_READ_GATE_TIMEOUT_MS` | `2000` | Time limit of the read-gate lookup, at most `3000`: the hook has 5 s in all, including the savings report. | yes |
-| `KHALA_READ_GATE_CONTROL` | your org's setting (off) | `1` turns on the read gate's control group: in about one session in ten the gate does not deny, to measure what it saves in real cost. `0` turns it off, whatever the org set. A session keeps what it decided at its first large-file read or usage report. | yes |
+| `KHALA_READ_GATE_MIN_BYTES` | `32768` | Smallest file Prism acts on, in bytes. | yes |
+| `KHALA_READ_GATE_SUBAGENTS` | off | `1` applies Prism to subagents too (not measured). | yes |
+| `KHALA_READ_GATE_TIMEOUT_MS` | `2000` | Time limit of Prism's lookup, at most `3000`: the hook has 5 s in all, including the savings report. | yes |
+| `KHALA_READ_GATE_CONTROL` | your org's setting (off) | `1` turns on Prism's control group: in about one session in ten Prism does not deny, to measure what it saves in real cost. `0` turns it off, whatever the org set. A session keeps what it decided at its first large-file read or usage report. | yes |
 | `KHALA_ERROR_RECALL` | your org's setting (off) | `1` turns on the recall of fixes for repeated errors, `0` turns it off, whatever the org set. | yes |
 | `KHALA_ERROR_RECALL_SHARP` | `0.78` | Score from which the fix is injected. `KHALA_ERROR_RECALL_MIN_SCORE` is the old name. | yes |
 | `KHALA_ERROR_RECALL_SPLIT` | `0.71` | Score from which, below sharp, only a hint to consult the MCP is injected. | yes |

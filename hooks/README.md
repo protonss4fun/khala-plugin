@@ -138,12 +138,15 @@ scoring at least `KHALA_CONTEXT_MIN_SCORE` (default `0.85`).
 It ships off because every injected snippet stays in the history and is read again on every later
 prompt.
 
-## Read gate — `read-gate.js` (`PreToolUse` on `Read` and `Bash`)
+## Prism — `read-gate.js` (`PreToolUse` on `Read` and `Bash`)
+
+Prism (Prisma, in Portuguese) is the product name of this hook. The code, the routes, the audit
+lines and the environment variables keep the name `read-gate`.
 
 When the agent is about to read a whole large file, the hook denies the read and hands the model
 the file's outline (JS, TS and Python) and, when memory covers the file and the file has not
 changed since the newest observation about it, those observations too. Up to 0.7.11 memory was
-required, and the gate almost never acted: few large files had observations, and any edit, checkout
+required, and Prism almost never acted: few large files had observations, and any edit, checkout
 or pull makes them older than the file. Stale observations are never shown. Measured against the
 real backend, a 17.6 KB file (about 4,400 tokens) became 675 characters.
 
@@ -163,7 +166,7 @@ pass. The body of a heredoc never counts as a read.
 
 The bar adds up the tokens each denial saved (the whole file minus the summary, at 3.5 characters
 per token). The org's setting in the console decides whether it acts; `KHALA_READ_GATE=0` on the
-machine turns the gate off anyway. After each denial the hook reports the file size, the summary
+machine turns Prism off anyway. After each denial the hook reports the file size, the summary
 size and what it handed over (`delivered`: `memory` or `map`) to `POST /metrics/read-gate`, so the
 console counts the tokens saved (for `memory` only when observations of the org cover the file;
 `map` needs none), and writes how
@@ -276,7 +279,7 @@ sequenceDiagram
   found, timeout, or the exit code with a fixed label such as `usage limit reached` or the error
   class; the CLI's own text is never copied), each upload with its HTTP status or
   `queued`, each queued upload resent (`drain`, tagged with the session that queued it), and the server fallback with its status and how many observations it stored. Only fixed
-  fields and short values; a URL or a key in an error message is redacted. The read gate writes its
+  fields and short values; a URL or a key in an error message is redacted. Prism writes its
   reports there too (see above). `/khala:audit` prints it;
   `KHALA_AUDIT=0` turns it off.
 - **Recursion guard.** The child session carries `KHALA_DISTILLING=1`, and every Khala hook stays
@@ -302,48 +305,48 @@ transcript (the subagents' too) and sends the totals per UTC day and model to
 report`, with `recorded`, `rejected` and the HTTP status, or `failed` and the error class). Any
 failure is silent.
 
-### The read gate's control group — `read-gate-arm.js`
+### Prism's control group — `read-gate-arm.js`
 
-Tokens the gate keeps out of the context are not money saved: a denial costs extra turns, and each
-turn rereads the context. To know what the gate does to the real cost of a session, the console
+Tokens Prism keeps out of the context are not money saved: a denial costs extra turns, and each
+turn rereads the context. To know what Prism does to the real cost of a session, the console
 compares sessions with it and without it. When the org turns the control group on
 (**Organization → Memory in the session**; `KHALA_READ_GATE_CONTROL` on the machine wins), about
-one session in ten is drawn into the control group, where the gate looks at each file as usual and
+one session in ten is drawn into the control group, where Prism looks at each file as usual and
 does not deny.
 
 | Rule | Why |
 | --- | --- |
-| off by default | the sessions of the control group give up the gate's savings on purpose: the org decides |
+| off by default | the sessions of the control group give up Prism's savings on purpose: the org decides |
 | the group is drawn from the session id alone, and the server makes the same draw | every hook of a session is its own process and all must reach the same group; and the group is never this machine's word |
 | whether a session takes part is decided once, at its first whole read of a large file or its first usage report, and kept for the session (renewed while the session runs) | the org turning the experiment on or off never moves a running session into or out of a group |
-| a session the gate already denied a file in takes no part, whatever its draw; neither does one whose decision cannot be kept | a session that started before the experiment, or before this version, must never count as control |
+| a session Prism already denied a file in takes no part, whatever its draw; neither does one whose decision cannot be kept | a session that started before the experiment, or before this version, must never count as control |
 | a session whose gate is off anyway (the org's setting, or `KHALA_READ_GATE=0`) takes no part; nor does one on a machine that does not report usage (`KHALA_SESSION_USAGE=0`) | there is nothing to compare |
 | a session left idle for more than a week loses what it kept, and decides again if it is resumed | known limit: the state files of a session are cleaned up after a week without a write; a running session renews them at each usage report |
-| in a control session the gate does everything but deny: it looks the file up, builds the map and notes the file | the console compares the sessions where the gate acts on a file; without the note, sessions that never read a large file would hide the effect |
-| the session usage report carries the group and the number of files the gate acted on (denied, or noted) | the console compares the real cost of the two groups; with the control group off the report carries neither. The number is comparable between the groups only as "none or some": after a first denial the agent behaves differently |
-| a treatment session whose gate is turned off later goes on counting as treatment | known limit: it can only make the measured effect smaller |
+| in a control session Prism does everything but deny: it looks the file up, builds the map and notes the file | the console compares the sessions where Prism acts on a file; without the note, sessions that never read a large file would hide the effect |
+| the session usage report carries the group and the number of files Prism acted on (denied, or noted) | the console compares the real cost of the two groups; with the control group off the report carries neither. The number is comparable between the groups only as "none or some": after a first denial the agent behaves differently |
+| a treatment session whose Prism is turned off later goes on counting as treatment | known limit: it can only make the measured effect smaller |
 | if the server refuses the report's shape (400), the usage goes again without those two, and the audit line says so | a server that does not know the experiment must not lose the usage |
 
 ### What the agent read after a denial — `read-gate-followup.js`
 
-The same detached process measures what the read gate's denials really saved. A denial saves the
-file minus what the gate handed over (the gross saving); what the agent then reads of the same
-file is only known later. For each file the gate denied in the session, the process reads the
+The same detached process measures what Prism's denials really saved. A denial saves the
+file minus what Prism handed over (the gross saving); what the agent then reads of the same
+file is only known later. For each file Prism denied in the session, the process reads the
 transcript and sends to `POST /metrics/read-gate/followups` the characters read after the denial,
 the number of reads and whether a whole read happened. The console subtracts that and shows the
 net saving, split by what the denial handed over (map or memory).
 
 | Rule | Why |
 | --- | --- |
-| only files in the gate's own list for this session, and only when the denial is in the transcript | a file without a denial line is unmeasured, which is not "read nothing" |
-| the denial is the errored result of a call that targeted the file and carries the gate's text | another command's error can quote that text |
+| only files in Prism's own list for this session, and only when the denial is in the transcript | a file without a denial line is unmeasured, which is not "read nothing" |
+| the denial is the errored result of a call that targeted the file and carries Prism's text | another command's error can quote that text |
 | a read counts when its result came after the denial | what was read before the denial was not caused by it |
 | `Read` and `Grep` count when they target the file and did not fail | a failed read delivered nothing |
 | `Bash` counts when a command that prints file content (`cat`, `sed`, `head`, `tail`, `grep`, `rg`, `awk`…) has the file as an argument, resolved against the command's directory (an earlier `cd` is followed), and the output does not go to a file | `git add file`, `eslint file` or `sed -i` name the file without putting it in the context |
 | a failed Bash command counts, but never as a whole read, and not when it never ran (blocked by a hook, refused at the permission prompt, interrupted) | a failed command still delivered its output; one that never ran delivered nothing |
 | flags are not interpreted: every argument of a printing command that is not a flag and not a redirect target is taken for a file | which word is the pattern of a `grep` or the value of a flag depends on each tool's rules, and guessing them lost real reads; in doubt, the file counts as read |
-| a subagent's reads count only with `KHALA_READ_GATE_SUBAGENTS=1` | a subagent the gate does not act on reads the file with or without a denial |
-| a read is whole only when it asked for the whole file (a `Read` without a range, or a Bash command that is one plain call printing one file as it is: `cat f`, `less f` or `more f`, with no quote, no shell syntax, no glob, no flag and no `..` in the path) and its result is about as large as the file was at the denial or is now, whichever is larger (the gate records the size at the denial, and without that record nothing is whole; a `Read` result is compared without its line numbers and the client's notices). Any other shape (`wc -l f && cat f`, `sudo cat f`, `cat "f"`, `cat -n f`, `nl f`, `bat f`, an output the client cut) counts its characters, but not as whole | the server never takes that mark back, so the rule says what is allowed; the re-read rate can come out a little low |
+| a subagent's reads count only with `KHALA_READ_GATE_SUBAGENTS=1` | a subagent Prism does not act on reads the file with or without a denial |
+| a read is whole only when it asked for the whole file (a `Read` without a range, or a Bash command that is one plain call printing one file as it is: `cat f`, `less f` or `more f`, with no quote, no shell syntax, no glob, no flag and no `..` in the path) and its result is about as large as the file was at the denial or is now, whichever is larger (Prism records the size at the denial, and without that record nothing is whole; a `Read` result is compared without its line numbers and the client's notices). Any other shape (`wc -l f && cat f`, `sudo cat f`, `cat "f"`, `cat -n f`, `nl f`, `bat f`, an output the client cut) counts its characters, but not as whole | the server never takes that mark back, so the rule says what is allowed; the re-read rate can come out a little low |
 | a Bash command sent to the background is not counted | its result is a notice, not what it printed |
 | not seen: a file reached through a variable, a glob, `xargs`, a script, a command substitution (`echo $(cat f)`, backticks) or a command outside the list (`git diff`, `tac`, `jq`, `diff`); output sent to a device (`cat f > /dev/stdout`); a command after a single `&` (`sleep 1 & cat f`); a word in `$'…'` quotes with an escaped quote in it; a command behind a shell keyword or in braces (`if … then cat f`, `! grep x f`, `{ cat f; }`) or a prefix with flags (`sudo -u x cat f`); a search over a directory (`Grep`, `grep -r x dir/`); a command longer than 64 KB, or what comes after its 200th `cd` or after a `cd` to a path longer than 4096 characters; a `cd` inside the branches of a `case`, or a `case` the plugin does not recognise as one | the net saving can come out a little high |
 | counted though not a read of the file, or not caused by the denial: a search for the file's name (`grep -rn a.js docs/`), the file as a flag's value or as a pattern file (`grep -f a.js other`), a partial read sent in the same turn as the denied one, and the whole output of a command line that reads the file and also does something else (`sed -n 1,5p a.js && npm test`) | the net saving can come out a little low, which is the side the measurement errs on |
@@ -368,7 +371,7 @@ prompt and reacts to clicks. The idea and the mechanics come from
 | project | The session's project, and whether Khala answers `/health/ready` (checked every 60 s, only with a credential). |
 | cache | Time left on the prompt cache, counted from the last main-chat response; the TTL (5 min or 1 h) comes from the response itself. |
 | next message cost | The floor of what the next message pays to resend the context, per model price; hidden for unknown models. |
-| saved | The session's sum of what the read gate saved (an estimate); it shows from 0, so the savings never hide. |
+| saved | The session's sum of what Prism saved (an estimate); it shows from 0, so the savings never hide. |
 | sharing | Whether you share with the team or are isolated (`sharedConsciousness` from `GET /me`). |
 | ranking | Your position in the week's savings ranking (`GET /ranking?limit=1`); hidden when you are not in it. |
 | **summarize** | Runs `/compact` in place; Khala's `PreCompact` distills the session first. |
