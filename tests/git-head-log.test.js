@@ -229,7 +229,7 @@ describe("git-head-log", () => {
             // Assert
             expect(made).toEqual([["feat/orphan", root]]);
             expect(unborn).toEqual([]);
-            expect(left.map(([branch]) => branch).filter((branch) => branch === "feat/never")).toEqual([]);
+            expect(left).toEqual([]);
         });
 
         it.each([["-r"], ["--rebase"]])("does not count a commit made before a pull that rebases (%s)", (flag) => {
@@ -253,17 +253,16 @@ describe("git-head-log", () => {
             expect(made).toEqual([["main", after]]);
         });
 
-        it("does not guess the branch of a commit made before HEAD was moved without a word", () => {
-            // Arrange / Act: `symbolic-ref` writes a line with no message
-            let after;
-            const made = during(() => {
-                commit(repo, "on main");
-                git(repo, "symbolic-ref", "HEAD", "refs/heads/other");
-                after = commit(repo, "on other");
-            });
+        it("does not guess the branch of a commit made before a line that tells nothing", () => {
+            // Arrange: a line without a message, between two commits
+            const offset = headLog.logSizeOf(gitDir);
+            commit(repo, "before");
+            const sha = git(repo, "rev-parse", "HEAD").trim();
+            fs.appendFileSync(path.join(gitDir, "logs", "HEAD"), `${sha} ${sha} Ada <ada@example.test> 1764770000 +0000\n`);
+            const after = commit(repo, "after");
 
-            // Assert
-            expect(made).toEqual([["other", after]]);
+            // Act / Assert
+            expect(headLog.commitsSince(gitDir, offset)).toEqual([{ branch: "main", sha: after }]);
         });
 
         it("reads the branch of a ref that is only packed", () => {

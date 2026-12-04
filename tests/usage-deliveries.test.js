@@ -270,6 +270,13 @@ describe("usage-deliveries", () => {
             ["one piped to something that is not a filter", "gh pr create --fill | xargs open", `${PR}\n`],
             ["one piped to a grep that reads the folder", "gh pr create --fill | grep -rh pull", `${PR}\n`],
             ["one that follows another call to the forge", "gh pr view 12 --json url -q .url && gh pr create --fill 2>&1 | tail -1", `${PR}\n`],
+            ["one that follows the forge called by its path", "/opt/homebrew/bin/gh pr view 9; gh pr create --fill | tail -1", `${PR}\n`],
+            ["one that follows the forge called through another command", "time gh pr view 9; gh pr create --fill | tail -1", `${PR}\n`],
+            ["one that follows the forge called inside a substitution", "echo $(gh pr view --json url -q .url); gh pr create --fill | tail -1", `${PR}\n`],
+            ["one piped to a filter that cuts a line short", "gh pr create --fill | head -c 54", `${PR}\n`],
+            ["one piped to a grep that prints only the match", "gh pr create --fill | grep -o https:..github.com.acme.khala.pull.1", `${PR}\n`],
+            ["one piped to a grep whose pattern is a flag", "gh pr create --fill | grep -rhepull", `${PR}\n`],
+            ["one that runs only when the step before it failed", "cat .pr-url || gh pr create --fill", `${PR}\n`],
             ["a branch the shell still expands", "gh pr create --head $BRANCH", `${PR}\n`],
             ["a branch that is a command", "gh pr create --head $(git branch --show-current)", `${PR}\n`],
             ["another repository named with a glued short flag", "gh pr create -fR acme/khala", `${PR}\n`],
@@ -295,6 +302,12 @@ describe("usage-deliveries", () => {
 
             // Act / Assert
             expect(opened("gh pr create --fill 2>&1 | grep -v Warning | tail -3")).toEqual({ "feat/cost": { commits: 0, prUrl: PR } });
+            expect(opened("gh pr create --fill | head -n 2 | tail -1")).toEqual({ "feat/cost": { commits: 0, prUrl: PR } });
+        });
+
+        it("reads no flag from a comment, and takes a command that ends in a separator", () => {
+            expect(opened("gh pr create --fill # --head feat/old")).toEqual({ "feat/cost": { commits: 0, prUrl: PR } });
+            expect(opened("gh pr create --fill;\n")).toEqual({ "feat/cost": { commits: 0, prUrl: PR } });
         });
 
         it("counts a fork's branch when it is the branch the folder is on", () => {

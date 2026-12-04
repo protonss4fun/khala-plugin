@@ -21,8 +21,9 @@
 //   · a commit in another folder than the one the command started in (a `cd` to a worktree or to
 //     another repository): its log was not marked;
 //   · a pull request of another repository, opened in the browser (`--web`), as a dry run, with
-//     `--repo`, by a command with two openers or with another step after the opener (a filter on
-//     its output aside), or whose output shows more than one address or says it already exists;
+//     `--repo`, by a command with two openers, with another call to `gh`/`glab` before the opener
+//     or with another step after it (a filter its output is piped through aside), or whose output
+//     shows more than one address or says it already exists;
 //     one that names no branch when the command moves to another folder; one that names a fork's
 //     branch that is not the branch the folder is on.
 // A commit someone made by hand in the same folder while such a command of the session was running
@@ -58,7 +59,8 @@ const NOT_OPENED_HERE = /\s(?:--repo|--web|--dry-run)(?=[\s=]|$)|\s-[A-Za-z]*[Rw
 const CONTINUED = /\\\r?\n/g;
 // The one here-document that is read: `"$(cat <<'EOF' … EOF)"`, a whole quoted value, the text handed to a commit message
 // or a pull request's body. Its delimiter is quoted, so the shell runs nothing of what it holds.
-// Any other `<<`, `$(` or backtick left in the command makes it unreadable.
+// Any other text that still runs a command is left in the step as `$()`: a branch flag whose
+// value is one is not a name.
 // It ends at the first line that is the delimiter, as it does for the shell.
 const TEXT_HEREDOC = /"\$\(cat[ \t]+<<[ \t]*(['"])([A-Za-z_][\w-]*)\1[ \t]*\n(?:(?!\2(?:\n|$))[^\n]*\n)*\2\n[ \t]*\)"/g;
 // In double quotes the shell still runs these.
@@ -68,6 +70,8 @@ const PLAIN_QUOTED = /^(['"])[^\s;&|'"\\$`()<>]*\1$/;
 // `&` alone separates too, but not inside a redirection (`2>&1`, `&>file`).
 const SEPARATORS = /&&|\|\||[;\n|]|(?<!>)&(?!>)/;
 const SPLIT = new RegExp(`(${SEPARATORS.source})`);
+// A comment: from a `#` that starts a word to the end of the line.
+const COMMENT = /(^|\s)#[^\n]*/g;
 // What is inside quotes is text (a commit message, a title), never a command to count.
 // (A quote left open is taken to the end of the command, in one go, and read as unreadable.)
 const QUOTED = /"(?:[^"\\]|\\.)*(?:"|$)|'[^']*(?:'|$)/g;
@@ -121,10 +125,11 @@ const MAY_DELIVER = /\bcommit\b|\b(?:pr|mr)\s+create\b/;
 const ENV_PREFIX = /^(?:[A-Za-z_]\w*=\S*\s+)+/;
 // A step that moves to another folder, or points git or the forge at one.
 const MOVES = /^[({\s]*(?:cd|pushd|popd)(?=\s|$)|\s-C(?=\s)|--git-dir|--work-tree|\bGIT_(?:DIR|WORK_TREE)=|\bGH_REPO=/;
-// What only shows a part of the output piped to it: it reads no file and runs nothing.
-const FILTER = /^(?:(?:tail|head)(?:\s+-\w+|\s+\d+)*|grep(?:\s+-[ivnEFowx]+)*\s+[\w.:=-]+|cat)$/;
-// The forge's own command line.
-const FORGE = /^[({\s]*(?:gh|glab)(?=\s|$)/;
+// What only shows whole lines of the output piped to it: it reads no file, runs nothing and cuts
+// no line short (`head -c` could turn one address into another).
+const FILTER = /^(?:(?:tail|head)(?:\s+-n\s*\d+|\s+-\d+)?|grep(?:\s+-[ivnEFwx]+)*\s+[\w.:=][\w.:=-]*|cat)$/;
+// The forge's own command line, wherever it is in a step (`time gh …`, `/usr/bin/gh …`, `$(gh …)`).
+const FORGE = /(?:^|[\s(/!;&|`])(?:gh|glab)(?=\s|$)/;
 // In a value, what the shell still expands.
 const EXPANDS = /[$`()]/;
 // The repository of a pull request address: what comes between the host and `/pull/N`.
@@ -139,9 +144,9 @@ const commandOf = (event) => (event.tool_name === BASH && isObject(event.tool_in
 /**
  * The steps of a command, with quoted prose emptied and a plain quoted value read without its
  * quotes (`--head "feat/x"`). Continued lines are joined first; text that still runs a command
- * inside quotes is left as something unreadable.
+ * inside quotes is left as `$()`, which no flag takes for a value.
  * @param {string} command
- * @returns {{ steps: string[], piped: boolean[] }} the steps, and whether each reads the one before it through a pipe
+ * @returns {{ steps: string[], piped: boolean[], fallback: boolean[] }} the steps, whether each reads the one before it through a pipe, and whether it runs only when that one failed
  */
 function stepsOf(command) {
     const emptied = (quoted) => {
@@ -151,11 +156,14 @@ function stepsOf(command) {
     const plain = (quoted) => (PLAIN_QUOTED.test(quoted) ? quoted.slice(1, -1) : emptied(quoted));
     // One pass, left to right: whichever opens first, a quoted text or that here-document, is taken whole.
     // Split with the separators kept: every other part is one.
-    const parts = command.replace(CONTINUED, "").replace(TEXT, plain).split(SPLIT);
+    // A comment is dropped once the quoted text is out of the way: it is not part of any step.
+    const parts = command.replace(CONTINUED, "").replace(TEXT, plain).replace(COMMENT, "$1").split(SPLIT);
     const steps = parts.filter((_part, at) => at % 2 === 0).map((step) => step.trim());
     // Does the step read the output of the one before it (`a | b`)?
     const piped = steps.map((_step, at) => at > 0 && parts[2 * at - 1] === "|");
-    return { steps, piped };
+    // Does the step run only when the one before it failed (`a || b`)?
+    const fallback = steps.map((_step, at) => at > 0 && parts[2 * at - 1] === "||");
+    return { steps, piped, fallback };
 }
 
 /**
@@ -163,12 +171,14 @@ function stepsOf(command) {
  * elsewhere, or one that is not the last thing the command does. What runs after it may change
  * branch or print an address of its own; only a filter its output is piped through is fine.
  */
-function openingStepOf({ steps, piped }) {
+function openingStepOf({ steps, piped, fallback }) {
     const opening = steps.flatMap((step, at) => OPENERS.filter(({ starts }) => starts.test(step.replace(ENV_PREFIX, ""))).map((opener) => ({ opener, step, at })));
     // Two that open one: the output would not tell which address is whose.
     if (opening.length !== 1) return null;
     const [{ opener, step, at }] = opening;
-    const last = steps.every((later, index) => index <= at || (piped[index] && FILTER.test(later)));
+    // An opener that runs only when the step before it failed may not have run at all.
+    if (fallback[at]) return null;
+    const last = steps.every((later, index) => index <= at || !later || (piped[index] && FILTER.test(later)));
     // An earlier call to the forge may print the address of another pull request.
     const alone = steps.slice(0, at).every((earlier) => !FORGE.test(earlier.replace(ENV_PREFIX, "")));
     return !last || !alone || NOT_OPENED_HERE.test(step) || (opener.refuses && opener.refuses.test(step)) ? null : { opener, step };

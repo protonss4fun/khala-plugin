@@ -186,8 +186,8 @@ function commitsSince(gitDir, offset) {
     for (let at = lines.length - 1; at >= 0; at -= 1) {
         const line = LINE.exec(lines[at]);
         if (line) stepBack(walk, { from: line[1], sha: line[2], what: line[3] });
-        // A line that says nothing of what moved HEAD (`git symbolic-ref`, `update-ref`): the
-        // branch before it is not told.
+        // A line that is not one of git's, or that says nothing of what moved HEAD: the branch
+        // before it is not told.
         else if (lines[at]) closeStretch(walk, true, "");
     }
     return [...walk.commits, ...walk.stretch].reverse();
