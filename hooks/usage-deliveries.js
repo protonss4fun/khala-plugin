@@ -62,12 +62,12 @@ const BASH = "Bash";
 // (A `cd` is checked apart: it must stay inside the session's folder.)
 const STAYS = /^(?:git\s+(?:add|commit|push|status|diff|log|fetch|show|restore|rm|mv|tag)|cd)(?=\s|$)/;
 // Steps that print text of the repository's (a commit's body, a file): an address may be in it.
-const PRINTS = /^git\s+(?:log|show|diff)(?=\s|$)|^git\s.*\s--(?:format|pretty)(?=[\s=]|$)/;
+const PRINTS = /^git\s+(?:log|show|diff)(?=\s|$)|^git\s.*\s--(?:form[a-z]*|pret[a-z]*)(?=[\s=]|$)/;
 // Left in a step once its quoted text is emptied: an escape, a comment or a quote without its pair
 // may hide where the step really ends.
 const STRAY = /['"\\#]/;
 // A filter the output is piped to: it reads no file of its own (`tail -3`, `head -n 5`).
-const FILTER = /^(?:tail|head)(?:\s+-\S+|\s+\d+)*$/;
+const FILTER = /^(?:tail|head)(?:\s+-\w+|\s+\d+)*$/;
 // The only steps a command may have for anything in it to count: plain git, a `cd`, the command
 // that opens a pull request, a filter. Anything else (a script, a loop, `eval`, another tool) may
 // move the shell or print a confirmation or an address of its own.
@@ -84,20 +84,20 @@ const NOT_OPENED_HERE = /\s(?:--repo|--web|--dry-run)(?=[\s=]|$)|\s-[A-Za-z]*[Rw
 // What a step cannot hold and still be read: a variable, a command inside a command, a subshell,
 // a group, a here-document left open.
 const UNREADABLE = /[$`(){}]|<</;
-// A line continued on the next one is one line.
+// A line continued on the next one is one line: the shell drops the backslash and the line break.
 const CONTINUED = /\\\r?\n/g;
 // The one here-document that is read: `"$(cat <<'EOF' … EOF)"`, a whole quoted value, the text handed to a commit message
 // or a pull request's body. Its delimiter is quoted, so the shell runs nothing of what it holds.
 // Any other `<<`, `$(` or backtick left in the command makes it unreadable.
 // It ends at the first line that is the delimiter, as it does for the shell.
-const TEXT_HEREDOC = /"\$\(cat[ \t]+<<[ \t]*(['"])([A-Za-z_][\w-]*)\1[ \t]*\n(?:(?!\2[ \t]*(?:\n|$))[^\n]*\n)*\2[ \t]*\n?[ \t]*\)"/g;
+const TEXT_HEREDOC = /"\$\(cat[ \t]+<<[ \t]*(['"])([A-Za-z_][\w-]*)\1[ \t]*\n(?:(?!\2(?:\n|$))[^\n]*\n)*\2\n[ \t]*\)"/g;
 // In double quotes the shell still runs these.
 const RUNS_IN_QUOTES = /\$\(|`/;
 // These print git's commit confirmation too, for what is no new commit of the command's.
 // (Git takes a long option cut short: `--am`, `--cont`.)
 const ALSO_CONFIRMS = /^git\s(?:.*\s)?(?:cherry-pick|revert|--am[a-z]*|--cont[a-z]*)(?=\s|$)/;
 // These print text of the repository's that may look like a confirmation.
-const PRINTS_FREELY = /^git\s+(?:show|diff)(?=\s|$)|^git\s.*\s--(?:format|pretty)(?=[\s=]|$)/;
+const PRINTS_FREELY = /^git\s+(?:show|diff)(?=\s|$)|^git\s.*\s--(?:form[a-z]*|pret[a-z]*)(?=[\s=]|$)/;
 // The only `git log` that prints no more than one line per commit, in git's own words.
 const SHORT_LOG = /^git\s+log(?:\s+(?:--oneline|--decorate|--graph|-\d+|-n\s*\d+|(?!-)[\w./~^@-]+))*$/;
 const LOG = /^git\s+log(?=\s|$)/;
@@ -106,7 +106,11 @@ const PLAIN_QUOTED = /^(['"])[^\s;&|'"\\$`()<>]*\1$/;
 // `&` alone separates too, but not inside a redirection (`2>&1`, `&>file`).
 const SEPARATORS = /&&|\|\||[;\n|]|(?<!>)&(?!>)/;
 // What is inside quotes is text (a commit message, a title), never a command to count.
-const QUOTED = /"(?:[^"\\]|\\.)*"|'[^']*'/g;
+// (A quote left open is taken to the end of the command, in one go, and read as unreadable.)
+const QUOTED = /"(?:[^"\\]|\\.)*(?:"|$)|'[^']*(?:'|$)/g;
+const CLOSED = /^(?:"(?:[^"\\]|\\.)*"|'[^']*')$/;
+const WHOLE_TEXT_HEREDOC = new RegExp(`^${TEXT_HEREDOC.source}$`);
+const TEXT = new RegExp(`${TEXT_HEREDOC.source}|${QUOTED.source}`, "g");
 const COMMIT = /^git\s+commit(?=\s|$)/;
 const NOT_A_COMMIT = /\s(?:--am[a-z]*|--dr[a-z-]*|--he[a-z]*|-h)(?=\s|$)/;
 // The command that opens a pull request, and the flag that names the branch it is opened from.
@@ -176,8 +180,10 @@ function hasOwnRepository(folder, home) {
 
 /** Is `folder` in the session's folder and in its repository? */
 function isOurs(folder, home) {
+    // By its name first: the disk is never asked about a folder that is plainly somewhere else.
+    if (!isInside(folder, home)) return false;
     const [real, realHome] = [realOf(folder), realOf(home)];
-    return isInside(folder, home) && isInside(real, realHome) && !hasOwnRepository(real, realHome);
+    return isInside(real, realHome) && !hasOwnRepository(real, realHome);
 }
 
 /** The folder the shell is in after a step; "" when it leaves the session's, or cannot be followed. */
@@ -257,13 +263,18 @@ function pullRequestBranchOf(steps, branch) {
  * @returns {{ steps: string[], told: string[] }}
  */
 function stepsOf(command) {
-    const written = command.replace(CONTINUED, " ").replace(TEXT_HEREDOC, '""');
+    const written = command.replace(CONTINUED, "");
     const split = (text) => text.split(SEPARATORS).map((step) => step.trim());
-    // Text in double quotes that still runs a command is left as something unreadable.
-    const emptied = (quoted) => (quoted.startsWith('"') && RUNS_IN_QUOTES.test(quoted) ? "$()" : '""');
+    // Quoted text is emptied; in double quotes, text that still runs a command is left as something
+    // unreadable, unless all of it is the here-document that is read.
+    const emptied = (quoted) => {
+        if (WHOLE_TEXT_HEREDOC.test(quoted)) return '""';
+        return !CLOSED.test(quoted) || (quoted.startsWith('"') && RUNS_IN_QUOTES.test(quoted)) ? "$()" : '""';
+    };
     // A plain quoted value is read as the shell reads it, without its quotes (`'--amend'`).
     const plain = (quoted) => (PLAIN_QUOTED.test(quoted) ? quoted.slice(1, -1) : emptied(quoted));
-    return { steps: split(written.replace(QUOTED, emptied)), told: split(written.replace(QUOTED, plain)) };
+    // One pass, left to right: whichever opens first, a quoted text or that here-document, is taken whole.
+    return { steps: split(written.replace(TEXT, emptied)), told: split(written.replace(TEXT, plain)) };
 }
 
 /**

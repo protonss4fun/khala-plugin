@@ -184,6 +184,13 @@ describe("usage-deliveries — what a command may do that counts", () => {
         ["a commit followed by a short log", 'git commit -m "x" && git log --oneline -1', 1, ""],
         ["a commit followed by a short log of a branch", 'git commit -m "x" && git log -n 3 --oneline origin/main..HEAD', 1, ""],
         ["a commit whose subcommand is quoted", "git 'commit' -m x", 1, ""],
+        [
+            "a pull request whose here-document goes on past an end with a space after it, as it does for the shell",
+            'gh pr create --title x --body "$(cat <<\'EOF\'\ntext\nEOF \n)" --head other --body "$(cat <<\'EOF\'\nEOF\n)"',
+            0,
+            "feat/cost",
+        ],
+        ["a pull request whose branch is cut by a continued line", "gh pr create --fill --head feat/ot\\\nher", 0, "feat/other"],
         ["a commit that takes its message from another", "git commit -C HEAD~1", 1, ""],
         ["a pull request that names its branch, after creating it", "git checkout -b feat/new && git push -u origin feat/new && gh pr create --head feat/new --fill", 0, "feat/new"],
         ["a signed-off commit and a pull request (-s is not gh's)", 'git commit -s -m "x" && gh pr create --fill', 1, "feat/cost"],
@@ -276,6 +283,14 @@ describe("usage-deliveries — what a command may do that counts", () => {
         ["a commit beside a tag list with a format of its own", "git commit -m x; git tag -l --format='[other 1a2b3c4] y'"],
         ["a pull request after a tag list with a format of its own", "git tag -l --format='https://github.com/o/r/pull/9' v1 ; gh pr create --fill"],
         ["an amend whose flag is quoted", "git commit '--amend' --no-edit"],
+        ["an amend whose flag is cut by a continued line", "git commit --\\\namend --no-edit"],
+        ["a quote left open", 'git commit -m "x'],
+        ["a single quote left open", "git commit -m 'x"],
+        ["a here-document closed on the line of its end", 'git commit -m "$(cat <<\'EOF\'\nmsg\nEOF)"'],
+        ["a here-document opened inside single quotes, hiding steps", "git commit -m 'm \"$(cat <<'EOF'\n' ; cd /tmp ; git commit -m 'x\nEOF\n)\"'"],
+        ["a commit beside a filter fed from a file", "git commit -m x ; tail -1<spoof.txt"],
+        ["a commit beside a tag list with a format, by its short name", "git tag -l --form='[main 9f8e7d6] x' ; git commit -m x"],
+        ["a commit beside a log with a pretty format, by its short name", "git commit -m x; git log -1 --pret=oneline"],
         ["a pull request whose repository flag is quoted", 'gh pr create "--repo" acme/other --fill'],
         ["a merge request from another repository, flag glued to its value", "glab mr create -Hfork/repo"],
         ["a pull request whose here-document ends before a hidden step", 'gh pr create --fill --body "$(cat <<\'EOF\'\nbody\nEOF\ngit checkout other\nEOF\n)"'],
@@ -593,6 +608,32 @@ describe("usage-deliveries — what the session delivered", () => {
         expect(deliveries.planOf("cd vendor/lib/src && gh pr create --fill", "feat/cost", AT_HOME)).toEqual({ commits: 0, prBranch: "" });
         expect(deliveries.planOf('git commit -m "x"', "feat/cost", { cwd: "/repo/vendor/lib", home: "/repo" })).toEqual({ commits: 0, prBranch: "" });
         expect(deliveries.planOf('cd vendor && git commit -m "x"', "feat/cost", AT_HOME)).toEqual({ commits: 1, prBranch: "" });
+    });
+
+    it("never asks the disk about a folder that is plainly outside the session's", () => {
+        // Arrange
+        const real = jest.spyOn(fs, "realpathSync");
+        try {
+            // Act
+            deliveries.planOf('cd /net/host/x && git commit -m "x"', "feat/cost", AT_HOME);
+            deliveries.planOf('git commit -m "x"', "feat/cost", { cwd: "/Volumes/Share/x", home: "/repo" });
+
+            // Assert
+            const asked = [...real.mock.calls, ...exists.mock.calls].map(([file]) => String(file));
+            expect(asked.filter((file) => !file.startsWith("/repo"))).toEqual([]);
+        } finally {
+            real.mockRestore();
+        }
+    });
+
+    it("reads a long command with a quote left open in little time", () => {
+        // Arrange: 16 KB of escaped quotes after a quote that never closes
+        const hostile = `git commit -m "${'a\\"'.repeat(5400)}`.slice(0, deliveries.MAX_COMMAND_CHARS);
+        const started = Date.now();
+
+        // Act / Assert
+        expect(deliveries.planOf(hostile, "feat/cost", AT_HOME)).toEqual({ commits: 0, prBranch: "" });
+        expect(Date.now() - started).toBeLessThan(250);
     });
 
     it("counts nothing in a folder that is gone (it cannot be asked whose repository it was)", () => {
