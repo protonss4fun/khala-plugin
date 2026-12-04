@@ -334,7 +334,7 @@ describe("session-usage — the session's part in the experiment goes with its u
     const buckets = [{ date: "2026-12-03", model: "claude-opus-5-5", inputTokens: 2, cacheWrite5mTokens: 0, cacheWrite1hTokens: 0, cacheReadTokens: 9, outputTokens: 4, requests: 1 }];
     const event = (sessionId) => JSON.stringify({ hook_event_name: "SessionEnd", session_id: sessionId, transcript_path: "/t/x.jsonl", cwd: CWD });
     const base = () => ({
-        usageBuckets: jest.fn(async () => buckets),
+        readUsage: jest.fn(async () => ({ buckets: buckets, branches: null })),
         postUsage: jest.fn(async () => ({ outcome: "recorded", status: 200, ms: 1 })),
         deniedFiles: jest.fn(() => []),
         audit: jest.fn(),
@@ -402,7 +402,7 @@ describe("session-usage — the session's part in the experiment goes with its u
     it("sends the experiment in every report when the rows go in several", async () => {
         // Arrange
         const many = Array.from({ length: 250 }, (_, i) => ({ ...buckets[0], model: `m-${i}` }));
-        const deps = { ...base(), usageBuckets: jest.fn(async () => many) };
+        const deps = { ...base(), readUsage: jest.fn(async () => ({ buckets: many, branches: null })) };
 
         // Act
         await usage.report(event(sessionIn("control")), ON, deps);

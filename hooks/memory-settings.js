@@ -41,6 +41,10 @@ const SETTINGS = Object.freeze({
     errorRecall: Object.freeze({ variable: "KHALA_ERROR_RECALL", defaultOn: false }),
     // The read gate's control group (read-gate-arm.js): some sessions run without the gate on purpose.
     readGateControl: Object.freeze({ variable: "KHALA_READ_GATE_CONTROL", defaultOn: false }),
+    // The usage report also carries the usage split by git branch, with the commits the session
+    // made and the pull request it opened (usage-deliveries.js). Branch names and pull request
+    // addresses leave the machine, so the org opts in.
+    costByBranch: Object.freeze({ variable: "KHALA_COST_BY_BRANCH", defaultOn: false }),
 });
 
 /**
@@ -122,7 +126,7 @@ function readSettings(auth, env = process.env, fsImpl = fs) {
 /**
  * Is this hook on? The machine's variable wins (`1` on, `0` off, for every setting); then the
  * org's setting saved for this account; then the default.
- * @param {("readGate"|"contextOnPrompt"|"errorRecall"|"readGateControl")} key
+ * @param {("readGate"|"contextOnPrompt"|"errorRecall"|"readGateControl"|"costByBranch")} key
  * @param {object} [env=process.env]
  * @param {({ url: string, apiKey: string }|null)} [auth] - without it, the org's setting is not read
  * @param {object} [deps] - `fsImpl` (tests)

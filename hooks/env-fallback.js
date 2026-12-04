@@ -34,6 +34,7 @@ const FILE_SETTABLE = new Set([
     "KHALA_ERROR_RECALL",
     "KHALA_READ_GATE",
     "KHALA_READ_GATE_CONTROL",
+    "KHALA_COST_BY_BRANCH",
     "KHALA_SESSION_USAGE",
     // documented tuning knobs: harmless to take from a file (they change what is shown, not where
     // anything is sent)

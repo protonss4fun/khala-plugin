@@ -324,7 +324,50 @@ sempre e não nega.
 | na sessão de controle o Prisma faz tudo menos negar: consulta o arquivo, monta o mapa e anota o arquivo | o console compara as sessões em que o Prisma age num arquivo; sem a anotação, as sessões que nunca leem arquivo grande esconderiam o efeito |
 | o relato de uso da sessão leva o grupo e o número de arquivos em que o Prisma agiu (negados, ou anotados) | o console compara o custo real dos dois grupos; com o grupo de controle desligado o relato não leva nenhum dos dois. O número só é comparável entre os grupos como "nenhum ou algum": depois da primeira negação o agente se comporta de outro jeito |
 | sessão de tratamento em que o Prisma é desligado depois continua contando como tratamento | limite conhecido: só pode deixar o efeito medido menor |
-| se o servidor recusa a forma do relato (400), o uso vai de novo sem esses dois, e a linha de auditoria diz isso | um servidor que não conhece o experimento não pode perder o uso |
+| se o servidor recusa a forma do relato (400), o uso vai de novo sem os extras, um de cada vez (primeiro a separação por branch, depois esses dois), e a linha de auditoria diz qual ficou de fora | um servidor que não conhece o experimento não pode perder o uso |
+
+### Custo por branch — `usage-deliveries.js`
+
+O total da sessão diz quanto a IA custou, não o que foi entregue por esse custo. Quando a org liga
+o custo por branch (`costByBranch`, desligado por padrão; `KHALA_COST_BY_BRANCH` na máquina vence),
+o relato de uso leva também `branches`: as mesmas requisições somadas por branch do git, os commits
+que a sessão fez em cada branch e o pull request que abriu ali. O console passa a mostrar quanto
+cada branch, e cada pull request, custou.
+
+| O quê | Como é lido |
+| --- | --- |
+| a branch de uma requisição | a que a linha do transcript registra (`gitBranch`): como o Claude Code a gravou: em geral a branch da pasta em que a sessão foi aberta (inclusive um worktree); ela não acompanha de forma confiável o terminal quando ele vai para outra pasta. Sem branch ali (`HEAD` solto, ou não é um repositório), vai para o escopo `none` |
+| um commit | a linha que o próprio git imprime depois de um `git commit` que a sessão rodou: `[feat/x 1a2b3c4] mensagem`. Ela traz a branch em que o commit entrou de verdade, então o commit conta ali |
+| o pull request | o endereço que `gh pr create` ou `glab mr create` imprimiu, numa chamada que não falhou, sozinho na linha, quando é um pull request do `github.com` ou um merge request do `gitlab.com`; o último da branch. A branch é a que o comando nomeia (`--head`, `--source-branch`, lidos só no passo que abre o pull request) ou, quando não nomeia, a que a linha registra. Nos dois casos, só como a tabela abaixo permite |
+
+Na dúvida, não conta:
+
+| Não conta | Por quê |
+| --- | --- |
+| commit ou pull request feito fora da pasta em que a sessão foi aberta: o terminal está lá (um `cd ../outro` neste comando ou num anterior), ou o git ou a forja está apontado para lá (`git -C`, `--git-dir`, `--work-tree`, `GIT_DIR=`, `GIT_WORK_TREE=`, `GH_REPO=`). Um `cd` para uma pasta da própria sessão não atrapalha, a não ser que ela tenha um repositório próprio (submódulo, clone, worktree), seja um link para outro lugar, ou não exista mais na hora do relato | pode ser outro repositório, onde uma branch de mesmo nome não é deste projeto. Um worktree em pasta irmã fica de fora pelo mesmo motivo |
+| qualquer coisa num comando que tenha um passo que não seja git simples (`add`, `commit`, `push`, `status`, `diff`, `log`, `fetch`, `show`, `checkout`, `switch`, `branch`, `restore`, `rm`, `mv`, `tag`, `pull`), um `cd`, o comando que abre o pull request, ou `tail`/`head` na saída deles. Então `npm test && git commit …`, um laço, um script, `pushd`, `eval`, uma variável, `$(…)`, um subshell, um comentário ou uma aspa escapada fazem o comando inteiro não contar | esse passo pode mudar o terminal de lugar, ou imprimir uma confirmação ou um endereço próprios |
+| qualquer coisa numa chamada que vem, na mesma mensagem, depois de uma chamada que não seja só `git add`, `commit`, `push`, `status`, `diff`, `log`, `fetch`, `show`, `restore`, `rm`, `mv`, `tag` ou `tail`/`head` | as chamadas de uma mensagem registram todas a pasta e a branch com que a mensagem começou: depois de um `cd`, um checkout, um script ou outra ferramenta, não se sabe onde as seguintes rodam |
+| commit que o git não confirmou: silencioso (`-q`), "nothing to commit", hook que recusou | não há prova de que aconteceu |
+| commit feito por comando que também faz amend, continua um rebase ou um merge, faz cherry-pick ou revert, ou roda `git show`, `git diff`, qualquer comando git com `--format`/`--pretty`, ou um `git log` com mais do que `--oneline`, `--decorate`, `--graph`, uma quantidade e revisões; mais confirmações do que passos `git commit`, em mais de uma branch | eles imprimem a mesma confirmação, ou texto que pode parecer uma: não dá para saber qual é de quem |
+| pull request aberto sem nomear a branch depois de um passo que pode trocar de branch (`git checkout`, `switch`, `branch`, `pull`); o que nomeia a branch de um fork (`dono:branch`) diferente da registrada; o que tem a flag da branch ilegível (`-Hfeat/x`, valor com espaço) | pode não estar na branch em que contaria |
+| pull request aberto em outro repositório (`--repo`, `-R`; no `glab`, `--head`), para uma issue ou com branch própria no `glab` (`--related-issue`, `--create-source-branch`), no navegador (`--web`) ou em ensaio (`--dry-run`) | não é deste projeto, ou o comando não abriu nenhum |
+| pull request seguido, no mesmo comando, de qualquer outro passo, inclusive `tail`/`head` na própria saída (o filtro esconde que ele falhou, ou que o pull request já existia), ou precedido de `git log`, `show`, `diff` ou de um comando git com `--format` (imprimem texto do repositório, que pode trazer um endereço); comando que abre dois | a saída não diz qual endereço é de quem |
+| chamada cuja saída mostra mais de um endereço de pull request, um endereço no meio de uma frase, "already exists", ou um commit confirmado em branch diferente da do pull request | não diz qual pull request esta chamada abriu, nem se abriu |
+| o que está entre aspas, ou num `"$(cat <<'EOF' … EOF)"` inteiro entre aspas (mensagem de commit ou corpo que cita um comando; qualquer outro here-document, `$(…)` ou crase faz o comando não contar), comando com mais de 16 KB, e o que vem depois dos primeiros 64 KB da saída de um comando | é texto, ou um arquivo sendo escrito, não comando |
+| commit ou pull request em branch na qual a sessão não gastou nenhuma requisição | a separação é pelas branches das requisições da sessão |
+| commit ou pull request feito à mão, fora da sessão | não está no transcript |
+| pull request em forja própria | o endereço não é enviado; o uso da branch é |
+
+Limites conhecidos: a branch que a linha registra é, em geral, a da pasta da sessão. Por isso o uso
+de uma sessão que trabalha em outra pasta (outro repositório, um worktree em pasta irmã) aparece
+neste projeto, na branch em que a pasta da própria sessão estava; commits e pull requests feitos lá
+não aparecem. Um `cd` por nome simples é seguido como pasta da atual: com `CDPATH` definido, o terminal pode ir
+para outro lugar. Um commit que junta anteriores (`git reset --soft` e depois `git commit`) conta como
+mais um. Uma sessão envia no máximo 100 branches e 400 linhas, as mais pesadas
+primeiro; os totais da sessão nunca dependem dessa separação.
+
+Só o nome das branches, as contagens e aquele endereço saem da máquina: nenhuma mensagem de commit,
+nenhum diff, nenhum caminho de arquivo.
 
 ### O que o agente leu depois de uma negação — `read-gate-followup.js`
 
