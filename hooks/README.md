@@ -325,7 +325,49 @@ does not deny.
 | in a control session Prism does everything but deny: it looks the file up, builds the map and notes the file | the console compares the sessions where Prism acts on a file; without the note, sessions that never read a large file would hide the effect |
 | the session usage report carries the group and the number of files Prism acted on (denied, or noted) | the console compares the real cost of the two groups; with the control group off the report carries neither. The number is comparable between the groups only as "none or some": after a first denial the agent behaves differently |
 | a treatment session in which Prism is turned off later goes on counting as treatment | known limit: it can only make the measured effect smaller |
-| if the server refuses the report's shape (400), the usage goes again without those two, and the audit line says so | a server that does not know the experiment must not lose the usage |
+| if the server refuses the report's shape (400), the usage goes again without the extras, one at a time (the split by branch first, then those two), and the audit line says which was left out | a server that does not know the experiment must not lose the usage |
+
+### Cost by branch — `usage-deliveries.js`
+
+The session's total says what the AI cost, not what was delivered for it. When the org turns the
+cost by branch on (`costByBranch`, off by default; `KHALA_COST_BY_BRANCH` on the machine wins), the
+usage report also carries `branches`: the same requests added up per git branch, the commits the
+session made on each branch and the pull request it opened there. The console then shows what each
+branch, and each pull request, cost.
+
+| What | How it is read |
+| --- | --- |
+| the branch of a request | the one its transcript line records (`gitBranch`): as Claude Code wrote it: usually the branch of the folder the session was opened in (a worktree included); it does not reliably follow the shell into another folder. No branch there (detached `HEAD`, not a repository) goes under the scope `none` |
+| a commit | the line git itself prints after a `git commit` the session ran: `[feat/x 1a2b3c4] message`. It names the branch the commit really went to, so the commit counts there |
+| the pull request | the address `gh pr create` or `glab mr create` printed, in a call that did not fail, alone on its line, when it is a `github.com` pull request or a `gitlab.com` merge request; the last one for the branch. Its branch is the one the command names (`--head`, `--source-branch`, read only in the step that opens it) or, when it names none, the branch the line records. Either way, only as the table below allows |
+
+In doubt, it does not count:
+
+| It does not count | Why |
+| --- | --- |
+| a commit or pull request made outside the folder the session was opened in: the shell is there (a `cd ../other` in this command or an earlier one), or git or the forge is pointed there (`git -C`, `--git-dir`, `--work-tree`, `GIT_DIR=`, `GIT_WORK_TREE=`, `GH_REPO=`). A `cd` into a folder of the session's own is fine, unless that folder holds a repository of its own (a submodule, a clone, a worktree), is a link to somewhere else, or is gone by the time of the report | it may be another repository, where a branch of the same name is not this project's. A worktree in a sibling folder is left out for the same reason |
+| anything in a command with a step that is not plain git (`add`, `commit`, `push`, `status`, `diff`, `log`, `fetch`, `show`, `checkout`, `switch`, `branch`, `restore`, `rm`, `mv`, `tag`, `pull`), a `cd`, the command that opens the pull request, or `tail`/`head` on their output. So `npm test && git commit …`, a loop, a script, `pushd`, `eval`, a variable, `$(…)`, a subshell, a comment or an escaped quote make the whole command not count | that step may move the shell, or print a confirmation or an address of its own |
+| anything in a call that follows, in the same message, a call that is not just `git add`, `commit`, `push`, `status`, `diff`, `log`, `fetch`, `show`, `restore`, `rm`, `mv`, `tag` or `tail`/`head` | the calls of one message all record the folder and the branch the message started with: after a `cd`, a checkout, a script or another tool, where the next ones run is not known |
+| a commit git did not confirm: a quiet one (`-q`), "nothing to commit", a hook that refused | there is no proof it happened |
+| a commit made by a command that also amends, continues a rebase or a merge, cherry-picks or reverts, or runs `git show`, `git diff`, any git command with `--format`/`--pretty`, or a `git log` with more than `--oneline`, `--decorate`, `--graph`, a count and revisions; more confirmations than `git commit` steps on more than one branch | those print the same confirmation, or text that may look like one: which is whose cannot be told |
+| a pull request opened without naming its branch after a step that may change branch (`git checkout`, `switch`, `branch`, `pull`); one that names a fork's branch (`owner:branch`) other than the recorded one; one whose branch flag cannot be read (`-Hfeat/x`, a value with a space) | it may not be on the branch it would count on |
+| a pull request opened in another repository (`--repo`, `-R`; for `glab`, `--head`), for an issue or with a branch of its own with `glab` (`--related-issue`, `--create-source-branch`), in the browser (`--web`) or as a dry run | it is not this project's, or the command opened none |
+| a pull request followed, in the same command, by any other step, `tail`/`head` on its own output included (a filter hides that it failed, or that the pull request was already there), or preceded by `git log`, `show`, `diff` or a git command with `--format` (they print the repository's text, which may hold an address); a command that opens two | the output does not tell which address is whose |
+| a call whose output shows more than one pull request address, an address inside a sentence, "already exists", or a commit confirmed on another branch than the pull request's | it does not tell which pull request this call opened, if any |
+| what is inside quotes, or in a whole quoted `"$(cat <<'EOF' … EOF)"` (a commit message or a body that names a command; any other here-document, `$(…)` or backtick makes the command not count), a command longer than 16 KB, and what comes after the first 64 KB of a command's output | it is text, or a file being written, not a command |
+| a commit or pull request on a branch the session spent no request on | the split is by the branches of the session's requests |
+| a commit or pull request made by hand, outside the session | it is not in the transcript |
+| a pull request on a self-hosted forge | the address is not sent; the usage of its branch still is |
+
+Known limits: the branch a line records is usually the session folder's, so the usage of a session that
+works in another folder (another repository, a sibling worktree) shows under this project, on the
+branch the session's own folder was on; commits and pull requests made there do not show. A `cd` by a bare name is followed as a folder of the current one: with `CDPATH` set, the shell may go elsewhere.
+A commit that squashes earlier ones (`git reset --soft` then
+`git commit`) counts as one more. A session sends at most 100 branches and 400 rows, the heaviest first; the session's
+totals never depend on the split.
+
+Only branch names, counts and that one address leave the machine: no commit message, no diff, no
+file path.
 
 ### What the agent read after a denial — `read-gate-followup.js`
 

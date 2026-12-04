@@ -9,6 +9,9 @@
 // NUMBERS ONLY: the model ids, the days, the token counts and the session id. No prompt, no code.
 // When the org runs the read gate's control group, the report also says that the session takes
 // part (its group) and how many files the gate acted on (read-gate-arm.js). Still no path.
+// When the org asks for the cost by branch (`costByBranch`, off by default), the report also carries
+// the same usage split by git branch, the commits the session made on each branch and the pull
+// request it opened there (usage-deliveries.js): branch names and that address, nothing else.
 //
 // The same detached process also reports what the agent read of the files the read gate denied in
 // this session, after each denial (read-gate-followup.js → `POST /metrics/read-gate/followups`):
@@ -35,7 +38,9 @@ const capture = require("./session-capture");
 const { projectRoot } = require("./session-files");
 const { privateTmpDir, ensurePrivateTmpDir } = require("./private-tmp");
 const { positiveIntEnv } = require("./env-int");
-const { usageBuckets, MAX_BUCKETS } = require("./usage-transcript");
+const { createCollector, feed, MAX_BUCKETS } = require("./usage-transcript");
+const { createDeliveryCollector } = require("./usage-deliveries");
+const memorySettings = require("./memory-settings");
 const { followupsOf, MAX_FOLLOWUPS } = require("./read-gate-followup");
 // The list the read gate keeps of the files it denied in a session.
 const { SEEN_KIND: READ_GATE_SEEN_KIND, SIZES_KIND: READ_GATE_SIZES_KIND } = require("./read-gate");
@@ -92,13 +97,13 @@ function shouldReport(event, opts = {}) {
  * Sends the totals. Never throws: the answer says how it ended, for the audit trail.
  * @returns {Promise<{ outcome: "recorded"|"rejected"|"failed", status?: number, reason?: string, ms: number }>}
  */
-async function postUsage({ url, apiKey, projectId, sessionId, arm, gateFiles, buckets }) {
+async function postUsage({ url, apiKey, projectId, sessionId, arm, gateFiles, branches, buckets }) {
     const started = Date.now();
     try {
         const response = await fetch(`${url.replace(/\/+$/, "")}/metrics/session-usage`, {
             method: "POST",
             headers: { "content-type": "application/json", accept: "application/json", ...capture.buildAuthHeaders({ apiKey }) },
-            body: JSON.stringify({ projectId, sessionId, ...(arm ? { arm, gateFiles } : {}), buckets }),
+            body: JSON.stringify({ projectId, sessionId, ...(arm ? { arm, gateFiles } : {}), buckets, ...(branches ? { branches } : {}) }),
             signal: AbortSignal.timeout(REPORT_TIMEOUT_MS),
         });
         return { outcome: response.ok ? "recorded" : "rejected", status: response.status, ms: Date.now() - started };
@@ -146,13 +151,69 @@ function experimentOf(sessionId, env, auth, deps) {
     }
 }
 
+/**
+ * What the session spent, read from its transcript in one pass: the totals per day and model and,
+ * when the org asks for the cost by branch, the same usage per git branch with what the session
+ * delivered on each (commits, pull request).
+ * @param {string} transcriptPath - the main agent's `.jsonl`
+ * @param {string} sessionId - only lines of this session count
+ * @param {{ byBranch?: boolean, now?: number, fs?: object }} [opts] - `now` and `fs` for tests
+ * @returns {Promise<{ buckets: Array<object>, branches: (Array<object>|null) }>}
+ */
+async function readUsage(transcriptPath, sessionId, { byBranch = false, now, fs: fsImpl } = {}) {
+    const usage = createCollector(sessionId, { now });
+    const deliveries = byBranch ? createDeliveryCollector(sessionId) : null;
+    await feed(transcriptPath, deliveries ? [usage, deliveries] : [usage], fsImpl);
+    if (!deliveries) return { buckets: usage.buckets(), branches: null };
+    const delivered = deliveries.deliveries();
+    const branches = usage.branches().map((entry) => {
+        const made = entry.scope === "branch" ? delivered.get(entry.branch) : null;
+        return { ...entry, ...(made && made.commits > 0 ? { commits: made.commits } : {}), ...(made && made.prUrl ? { prUrl: made.prUrl } : {}) };
+    });
+    return { buckets: usage.buckets(), branches: branches.length ? branches : null };
+}
+
+/** Does the org (or this machine) ask for the cost by branch? In doubt, no: nothing extra is sent. */
+function wantsBranches(env, auth, deps) {
+    try {
+        return (deps.isOn || memorySettings.isOn)("costByBranch", env, auth);
+    } catch {
+        return false;
+    }
+}
+
 /** Was the report refused for its shape (a server that does not know the experiment yet)? */
 const refusedShape = (result) => result.outcome === "rejected" && result.status === 400;
+
+/**
+ * Sends the report and, to a server that does not know a field (it refuses the whole report), sends
+ * the usage again without it, one extra at a time (the newest first); the outcome says which was
+ * left out. Only a refusal of the first report tells that: later ones carry no branches, and by
+ * then the first was already taken.
+ * @param {(extra: object, branches: Array<object>|null) => Promise<object>} send
+ * @param {object} extra - the experiment's fields ({} when the session takes no part)
+ * @param {Array<object>|null} branches
+ * @returns {Promise<object>} the outcome of the last attempt
+ */
+async function sendDroppingRefused(send, extra, branches) {
+    const refusedAtOnce = (result) => refusedShape(result) && result.count === 0;
+    let result = await send(extra, branches);
+    const dropped = [];
+    if (branches && refusedAtOnce(result)) {
+        dropped.push("the branches");
+        result = await send(extra, null);
+    }
+    if (Object.keys(extra).length && refusedAtOnce(result)) {
+        dropped.push("the experiment");
+        result = await send({}, null);
+    }
+    return dropped.length && result.outcome === "recorded" ? { ...result, reason: `sent without ${dropped.join(" and ")}` } : result;
+}
 
 /** The session's totals: read the transcript, add up, send, write one audit line. */
 async function reportUsage(target, env, record, deps) {
     const { auth, projectId, sessionId } = target;
-    const buckets = await (deps.usageBuckets || usageBuckets)(target.transcriptPath, sessionId);
+    const { buckets, branches } = await (deps.readUsage || readUsage)(target.transcriptPath, sessionId, { byBranch: wantsBranches(env, auth, deps) });
     if (buckets.length === 0) {
         // Said in the trail: a session that never reports would otherwise leave no clue.
         record({ hook: "usage", step: "report", session: sessionId, project: projectId, outcome: "empty", count: 0 });
@@ -160,14 +221,10 @@ async function reportUsage(target, env, record, deps) {
     }
     // The session's part in the read gate's experiment, when the org runs one (read-gate-arm.js).
     const extra = experimentOf(sessionId, env, auth, deps);
-    const send = (more) => sendInBatches({ auth, projectId, sessionId, rows: buckets, size: MAX_BUCKETS, field: "buckets", extra: more }, deps.postUsage || postUsage);
-    let result = await send(extra);
-    // A server that does not know these fields refuses the whole report: the usage goes without
-    // them, and the trail says so.
-    if (Object.keys(extra).length && refusedShape(result)) {
-        result = await send({});
-        if (result.outcome === "recorded") result = { ...result, reason: "sent without the experiment" };
-    }
+    // The split by branch goes once, with the first report of the batch.
+    const send = (more, split) =>
+        sendInBatches({ auth, projectId, sessionId, rows: buckets, size: MAX_BUCKETS, field: "buckets", extra: more, first: split ? { branches: split } : {} }, deps.postUsage || postUsage);
+    const result = await sendDroppingRefused(send, extra, branches);
     record({ hook: "usage", step: "report", session: sessionId, project: projectId, ...result });
 }
 
@@ -208,7 +265,7 @@ async function reportFollowups(target, event, env, record, deps) {
  * is on its own: one failing does not stop the other.
  * @param {string} raw - the hook's raw event
  * @param {object} [env=process.env]
- * @param {object} [deps] - `usageBuckets`, `postUsage`, `deniedFiles`, `deniedSizes`, `followupsOf`, `postFollowups`, `audit` (tests)
+ * @param {object} [deps] - `readUsage`, `isOn`, `postUsage`, `deniedFiles`, `deniedSizes`, `followupsOf`, `postFollowups`, `audit` (tests)
  */
 async function report(raw, env = process.env, deps = {}) {
     try {
@@ -236,16 +293,16 @@ async function report(raw, env = process.env, deps = {}) {
 /**
  * Sends the rows in reports of at most `size` (what the server takes in one), in order, and stops
  * at the first that does not go through: the next report sends everything again.
- * @param {{ auth: object, projectId: string, sessionId: string, rows: Array<object>, size: number, field: string }} params -
- *   `field` is the name the rows go under in the body
+ * @param {{ auth: object, projectId: string, sessionId: string, rows: Array<object>, size: number, field: string, extra?: object, first?: object }} params -
+ *   `field` is the name the rows go under in the body; `extra` goes in every report, `first` only in the first
  * @returns {Promise<object>} the outcome of the last report sent, with `count` = the rows sent in reports the server accepted
  */
-async function sendInBatches({ auth, projectId, sessionId, rows, size, field, extra = {} }, send) {
+async function sendInBatches({ auth, projectId, sessionId, rows, size, field, extra = {}, first = {} }, send) {
     let result = { outcome: "failed", reason: "nothing sent", ms: 0 };
     let count = 0;
     for (let from = 0; from < rows.length; from += size) {
         const batch = rows.slice(from, from + size);
-        result = await send({ ...auth, projectId, sessionId, ...extra, [field]: batch });
+        result = await send({ ...auth, projectId, sessionId, ...extra, ...(from === 0 ? first : {}), [field]: batch });
         if (result.outcome !== "recorded") break;
         count += batch.length;
     }
@@ -346,7 +403,7 @@ function main(env = process.env, deps = {}) {
         .catch(() => undefined);
 }
 
-module.exports = { main, dispatch, report, postUsage, postFollowups, deniedSizes, shouldReport, reportedRecently, markPath, isEventFile, readEventFile, isEnabled, DEFAULT_INTERVAL_MS };
+module.exports = { main, dispatch, report, readUsage, postUsage, postFollowups, deniedSizes, shouldReport, reportedRecently, markPath, isEventFile, readEventFile, isEnabled, DEFAULT_INTERVAL_MS };
 
 // Direct execution (Claude Code runs `node hooks/session-usage.js`).
 if (require.main === module) main();

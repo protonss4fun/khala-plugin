@@ -55,6 +55,8 @@ describe("usage-transcript — what one line reports", () => {
             id: "msg_1",
             date: "2026-12-02",
             model: "claude-opus-5-5",
+            // The line records no branch.
+            branch: "",
             meters: { inputTokens: 3, cacheWrite5mTokens: 50, cacheWrite1hTokens: 100, cacheReadTokens: 4000, outputTokens: 70 },
         });
     });
@@ -200,7 +202,7 @@ describe("usage-transcript — reading the session's files", () => {
         fs.writeFileSync(path.join(dir, "sess", "subagents", "notes.txt"), line({ id: "z" }));
 
         // Act
-        const buckets = await transcript.usageBuckets(main, "s1", { now: NOW });
+        const { buckets } = await usage.readUsage(main, "s1", { now: NOW });
 
         // Assert
         expect(buckets.map((b) => [b.model, b.requests])).toEqual([
@@ -211,7 +213,7 @@ describe("usage-transcript — reading the session's files", () => {
 
     it("answers no rows for a transcript that does not exist", async () => {
         // Act / Assert
-        await expect(transcript.usageBuckets(path.join(dir, "missing.jsonl"), "s1")).resolves.toEqual([]);
+        await expect(usage.readUsage(path.join(dir, "missing.jsonl"), "s1")).resolves.toEqual({ buckets: [], branches: null });
     });
 });
 
@@ -368,7 +370,7 @@ describe("session-usage — the report", () => {
     it("sends the totals of the session and writes one audit line", async () => {
         // Arrange
         const deps = {
-            usageBuckets: jest.fn(async () => buckets),
+            readUsage: jest.fn(async () => ({ buckets: buckets, branches: null })),
             postUsage: jest.fn(async () => ({ outcome: "recorded", status: 200, ms: 12 })),
             audit: jest.fn(),
         };
@@ -377,7 +379,7 @@ describe("session-usage — the report", () => {
         await usage.report(raw, ENV, deps);
 
         // Assert
-        expect(deps.usageBuckets).toHaveBeenCalledWith("/t/s1.jsonl", "s1");
+        expect(deps.readUsage).toHaveBeenCalledWith("/t/s1.jsonl", "s1", { byBranch: false });
         expect(deps.postUsage).toHaveBeenCalledWith({ url: "http://localhost:5001", apiKey: "p4f_live_x", projectId: "khala", sessionId: "s1", buckets });
         expect(deps.audit).toHaveBeenCalledWith({ hook: "usage", step: "report", session: "s1", project: "khala", outcome: "recorded", status: 200, ms: 12, count: 1 });
     });
@@ -386,7 +388,7 @@ describe("session-usage — the report", () => {
         // Arrange
         const many = Array.from({ length: 450 }, (_, i) => ({ ...buckets[0], model: `m-${String(i).padStart(3, "0")}` }));
         const deps = {
-            usageBuckets: jest.fn(async () => many),
+            readUsage: jest.fn(async () => ({ buckets: many, branches: null })),
             postUsage: jest.fn(async () => ({ outcome: "recorded", status: 200, ms: 5 })),
             audit: jest.fn(),
         };
@@ -405,7 +407,7 @@ describe("session-usage — the report", () => {
         // Arrange
         const many = Array.from({ length: 450 }, (_, i) => ({ ...buckets[0], model: `m-${i}` }));
         const deps = {
-            usageBuckets: jest.fn(async () => many),
+            readUsage: jest.fn(async () => ({ buckets: many, branches: null })),
             postUsage: jest.fn().mockResolvedValueOnce({ outcome: "recorded", status: 200, ms: 5 }).mockResolvedValueOnce({ outcome: "rejected", status: 429, ms: 5 }),
             audit: jest.fn(),
         };
@@ -421,7 +423,7 @@ describe("session-usage — the report", () => {
 
     it("sends nothing when the transcript has no request yet", async () => {
         // Arrange
-        const deps = { usageBuckets: jest.fn(async () => []), postUsage: jest.fn(), audit: jest.fn() };
+        const deps = { readUsage: jest.fn(async () => ({ buckets: [], branches: null })), postUsage: jest.fn(), audit: jest.fn() };
 
         // Act
         await usage.report(raw, ENV, deps);
@@ -433,19 +435,19 @@ describe("session-usage — the report", () => {
 
     it("says skipped in the trail when there is no credential", async () => {
         // Arrange
-        const deps = { usageBuckets: jest.fn(), postUsage: jest.fn(), audit: jest.fn() };
+        const deps = { readUsage: jest.fn(), postUsage: jest.fn(), audit: jest.fn() };
 
         // Act
         await usage.report(raw, {}, deps);
 
         // Assert
-        expect(deps.usageBuckets).not.toHaveBeenCalled();
+        expect(deps.readUsage).not.toHaveBeenCalled();
         expect(deps.audit).toHaveBeenCalledWith({ hook: "usage", step: "report", session: "s1", outcome: "skipped", reason: "no project" });
     });
 
     it.each([["broken JSON", "{"], ["no credential", raw, {}]])("never throws on %s", async (_label, input, env = ENV) => {
         // Arrange
-        const deps = { usageBuckets: jest.fn(async () => buckets), postUsage: jest.fn(), audit: jest.fn() };
+        const deps = { readUsage: jest.fn(async () => ({ buckets: buckets, branches: null })), postUsage: jest.fn(), audit: jest.fn() };
 
         // Act / Assert
         await expect(usage.report(input, env, deps)).resolves.toBeUndefined();
@@ -454,7 +456,7 @@ describe("session-usage — the report", () => {
 
     it("never throws when reading the transcript fails", async () => {
         // Arrange
-        const deps = { usageBuckets: jest.fn(async () => { throw new Error("EIO"); }), postUsage: jest.fn(), audit: jest.fn() };
+        const deps = { readUsage: jest.fn(async () => { throw new Error("EIO"); }), postUsage: jest.fn(), audit: jest.fn() };
 
         // Act / Assert
         await expect(usage.report(raw, ENV, deps)).resolves.toBeUndefined();

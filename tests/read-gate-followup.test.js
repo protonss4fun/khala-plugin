@@ -893,7 +893,7 @@ describe("session-usage — the read gate's follow-up report", () => {
     const buckets = [{ date: "2026-12-03", model: "claude-opus-5-5", inputTokens: 2, cacheWrite5mTokens: 0, cacheWrite1hTokens: 0, cacheReadTokens: 9, outputTokens: 4, requests: 1 }];
     const rows = [{ path: "api/a.js", chars: 1500, reads: 2, wholeRead: false }];
     const base = () => ({
-        usageBuckets: jest.fn(async () => buckets),
+        readUsage: jest.fn(async () => ({ buckets: buckets, branches: null })),
         postUsage: jest.fn(async () => ({ outcome: "recorded", status: 200, ms: 1 })),
         deniedFiles: jest.fn(() => ["api/a.js"]),
         deniedSizes: jest.fn(() => ({ "api/a.js": 40000 })),
@@ -981,8 +981,8 @@ describe("session-usage — the read gate's follow-up report", () => {
 
     it("still reports the follow-ups when the session has no usage yet, or the usage report throws", async () => {
         // Arrange
-        const empty = { ...base(), usageBuckets: jest.fn(async () => []) };
-        const broken = { ...base(), usageBuckets: jest.fn(async () => { throw new Error("unreadable"); }) };
+        const empty = { ...base(), readUsage: jest.fn(async () => ({ buckets: [], branches: null })) };
+        const broken = { ...base(), readUsage: jest.fn(async () => { throw new Error("unreadable"); }) };
 
         // Act
         await usage.report(raw, ENV, empty);
