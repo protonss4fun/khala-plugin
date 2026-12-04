@@ -31,6 +31,7 @@
 const path = require("path");
 const { positiveIntEnv } = require("./env-int");
 const capture = require("./session-capture");
+const { runNoting } = require("./usage-deliveries");
 const files = require("./session-files");
 const sessionSeen = require("./session-seen");
 const { describeFailure, describeOutputFailure, ERROR_STATE_KIND } = require("./error-signature");
@@ -218,5 +219,6 @@ module.exports = { isEnabled, searchFixes, formatRecall, pickFix, run, STATE_KIN
 
 if (require.main === module) {
     capture.loadEnvFallback(process.env);
-    run();
+    // The same event also tells the usage report what a Bash call delivered (usage-deliveries.js).
+    runNoting(run);
 }

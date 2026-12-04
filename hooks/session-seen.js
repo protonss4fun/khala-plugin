@@ -76,11 +76,22 @@ function hasSeen(sessionId, kind, key, opts = {}) {
  * @returns {boolean} whether it wrote
  */
 function markSeen(sessionId, kind, key, opts = {}) {
+    return markAllSeen(sessionId, kind, [key], opts);
+}
+
+/**
+ * Records several keys in one write, under one lock. Idempotent; never throws.
+ * @param {string} sessionId
+ * @param {string} kind
+ * @param {Array<string>} keys
+ * @param {{ dir?: string, readFile?: Function, writeFile?: Function }} [opts]
+ * @returns {boolean} whether they are recorded
+ */
+function markAllSeen(sessionId, kind, keys, opts = {}) {
     const apply = () => {
         const seen = loadSeen(sessionId, kind, opts);
-        const k = String(key);
-        if (seen.includes(k)) return true;
-        (opts.writeFile || defaultWriteFile)(seenPath(sessionId, kind, opts.dir), JSON.stringify([...seen, k]));
+        const added = [...new Set(keys.map(String))].filter((key) => !seen.includes(key));
+        if (added.length > 0) (opts.writeFile || defaultWriteFile)(seenPath(sessionId, kind, opts.dir), JSON.stringify([...seen, ...added]));
         return true;
     };
     try {
@@ -144,4 +155,4 @@ function bumpCount(sessionId, kind, key, data = {}, opts = {}) {
     }
 }
 
-module.exports = { seenPath, loadSeen, hasSeen, markSeen, loadCounts, bumpCount };
+module.exports = { seenPath, loadSeen, hasSeen, markSeen, markAllSeen, loadCounts, bumpCount };

@@ -29,6 +29,7 @@ const fs = require("fs");
 const path = require("path");
 const { positiveIntEnv } = require("./env-int");
 const capture = require("./session-capture");
+const { runNoting } = require("./usage-deliveries");
 const sessionSeen = require("./session-seen");
 const { toRelative, projectRoot } = require("./session-files");
 const { outline, formatOutline, hasOutline } = require("./file-outline");
@@ -619,5 +620,6 @@ module.exports = { REPORT_TIMEOUT_MS, AUDIT_MARGIN_MS, MIN_MAP_SYMBOLS, SEEN_KIN
 // Direct execution (Claude Code runs `node hooks/read-gate.js`).
 if (require.main === module) {
     capture.loadEnvFallback(process.env);
-    run();
+    // The same event also tells the usage report what a Bash call delivered (usage-deliveries.js).
+    runNoting(run);
 }
