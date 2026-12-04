@@ -19,6 +19,27 @@ afterEach(() => {
 });
 
 describe("session-seen — mark and query", () => {
+    it("records several keys in one write, once each, and says no when it cannot write", () => {
+        // Arrange
+        seen.markSeen("s1", "k", "a", { dir });
+        const writes = [];
+        const writeFile = (file, text) => writes.push(text);
+        const failing = () => {
+            throw new Error("disk full");
+        };
+
+        // Act
+        const wrote = seen.markAllSeen("s1", "k", ["b", "a", "b", 3], { dir, writeFile });
+        const nothingNew = seen.markAllSeen("s1", "k", ["a"], { dir, writeFile });
+        const failed = seen.markAllSeen("s1", "k", ["z"], { dir, writeFile: failing });
+
+        // Assert
+        expect(wrote).toBe(true);
+        expect(nothingNew).toBe(true);
+        expect(writes).toEqual([JSON.stringify(["a", "b", "3"])]);
+        expect(failed).toBe(false);
+    });
+
     it("remembers a key after markSeen, in the same session and kind", () => {
         // Arrange
         const opts = { dir };

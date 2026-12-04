@@ -13,6 +13,7 @@ const transcript = require("../hooks/usage-transcript");
 const deliveries = require("../hooks/usage-deliveries");
 const usage = require("../hooks/session-usage");
 const settings = require("../hooks/memory-settings");
+const { git, createRepository, commit } = require("./git-kit");
 
 const NOW = Date.parse("2026-12-03T15:00:00Z");
 const PR = "https://github.com/acme/khala/pull/168";
@@ -31,29 +32,10 @@ function request({ branch, id, model = "claude-opus-5-5", ts = "2026-12-03T10:00
     });
 }
 
-/** An assistant line that runs a Bash command, and the user line with its result. */
-// The folder the session was opened in, and where a command runs unless a test says otherwise.
-const AT_HOME = Object.freeze({ cwd: "/repo", home: "/repo" });
-
-function bash(command, { branch = "feat/cost", output = "", failed = false, sessionId = "s1", cwd = "/repo" } = {}) {
-    seq += 1;
-    const toolId = `toolu_${seq}`;
-    return [
-        JSON.stringify({ type: "assistant", sessionId, cwd, gitBranch: branch, message: { id: `run_${seq}`, content: [{ type: "tool_use", id: toolId, name: "Bash", input: { command } }] } }),
-        JSON.stringify({ type: "user", sessionId, cwd, gitBranch: branch, message: { content: [{ type: "tool_result", tool_use_id: toolId, is_error: failed, content: output }] } }),
-    ];
-}
-
 function branchesOf(lines, sessionId = "s1") {
     const collector = transcript.createCollector(sessionId, { now: NOW });
     lines.forEach((line) => collector.add(line));
     return collector.branches();
-}
-
-function deliveredBy(lines, sessionId = "s1") {
-    const collector = deliveries.createDeliveryCollector(sessionId);
-    lines.flat().forEach((line) => collector.add(line));
-    return Object.fromEntries(collector.deliveries());
 }
 
 describe("usage-transcript — the branch of a request", () => {
@@ -151,618 +133,10 @@ describe("usage-transcript — the branch of a request", () => {
     });
 });
 
-describe("usage-deliveries — what a command may do that counts", () => {
-    // The folders of these tests are not on disk: every one "exists", and none holds a `.git`.
-    let exists;
-    beforeEach(() => {
-        exists = jest.spyOn(fs, "existsSync").mockImplementation((file) => !String(file).endsWith(".git"));
-    });
-    afterEach(() => exists.mockRestore());
-
-    it.each([
-        ["a commit", 'git commit -m "x"', 1, ""],
-        ["a commit after staging", 'git add -A && git commit -q -m "x"', 1, ""],
-        ["two commits in one command", 'git commit -m a; git commit -m "b"', 2, ""],
-        ["a commit on a second line", 'git add -A\ngit commit -m "x"', 1, ""],
-        ["a commit before a pipe", 'git commit -m "x" 2>&1 | tail -3', 1, ""],
-        ["a message that mentions another command", 'git commit -m "fix; git commit later"', 1, ""],
-        ["a commit between a checkout and a push", 'git checkout -b feat/x && git add -A && git commit -m "x" && git push -u origin feat/x', 1, ""],
-        ["a commit after staging everything here", 'git add . && git commit -m "x"', 1, ""],
-        ["a commit after restoring a file here", 'git restore . ; git commit -m "x"', 1, ""],
-        ["a pull request after moving a file", 'git mv a b && git commit -m "x" && git push && gh pr create --fill', 1, "feat/cost"],
-        ["a commit whose output goes through a filter", 'git commit -m "x" 2>&1 | tail -n 3', 1, ""],
-        ["a commit after going into a folder of the session's", 'cd api && git commit -m "x"', 1, ""],
-        ["a commit after going to the session's folder by its full name", 'cd "/repo" && git add -A && git commit -m "x"', 1, ""],
-        ["a pull request after going into a folder of the session's and back", "cd web && cd .. && gh pr create --fill", 0, "feat/cost"],
-        ["a commit after changing branch", 'git checkout -b feat/x && git commit -m "x"', 1, ""],
-        ["opening a pull request", 'gh pr create --title "x" --body "y"', 0, "feat/cost"],
-        ["a push and a pull request", "git push -u origin feat/cost && gh pr create --fill", 0, "feat/cost"],
-        ["a pull request from the branch named", "gh pr create --head other --base main", 0, "other"],
-        ["a pull request with the head in quotes", 'gh pr create --head="feat/quoted"', 0, "feat/quoted"],
-        ["a pull request from a fork's branch of the recorded name", "gh pr create -H me:feat/cost", 0, "feat/cost"],
-        ["a pull request that sends its errors along", "gh pr create --fill 2>&1", 0, "feat/cost"],
-        ["a commit followed by a short log", 'git commit -m "x" && git log --oneline -1', 1, ""],
-        ["a commit followed by a short log of a branch", 'git commit -m "x" && git log -n 3 --oneline origin/main..HEAD', 1, ""],
-        ["a commit whose subcommand is quoted", "git 'commit' -m x", 1, ""],
-        [
-            "a pull request whose here-document goes on past an end with a space after it, as it does for the shell",
-            'gh pr create --title x --body "$(cat <<\'EOF\'\ntext\nEOF \n)" --head other --body "$(cat <<\'EOF\'\nEOF\n)"',
-            0,
-            "feat/cost",
-        ],
-        ["a pull request whose branch is cut by a continued line", "gh pr create --fill --head feat/ot\\\nher", 0, "feat/other"],
-        ["a commit that takes its message from another", "git commit -C HEAD~1", 1, ""],
-        ["a pull request that names its branch, after creating it", "git checkout -b feat/new && git push -u origin feat/new && gh pr create --head feat/new --fill", 0, "feat/new"],
-        ["a signed-off commit and a pull request (-s is not gh's)", 'git commit -s -m "x" && gh pr create --fill', 1, "feat/cost"],
-        ["a pull request after a piped push", "git push -u origin feat/cost 2>&1 | tail -3 && gh pr create --fill", 0, "feat/cost"],
-        ["a pull request whose body mentions a head flag", 'gh pr create --title t --body "merge with --head main please"', 0, "feat/cost"],
-        ["a pull request whose body mentions a header flag", 'gh pr create --body "curl -H X-Api-Key x"', 0, "feat/cost"],
-        ["a pull request whose body mentions moving", 'gh pr create --fill --body "cd api && npx jest"', 0, "feat/cost"],
-        ["a merge request whose description mentions the short flag", 'glab mr create --description "use -s main to squash"', 0, "feat/cost"],
-        ["a pull request whose command goes on in the next line", "gh pr create \\\n  --head feat/other --fill", 0, "feat/other"],
-        ["a pull request whose body is a here-document with quotes in it", 'gh pr create --title "t" --body "$(cat <<\'EOF\'\nThe "flag --head main is read" here; cd x && git commit\nEOF\n)"', 0, "feat/cost"],
-        [
-            "a commit and a pull request, both with a here-document",
-            'git commit -m "$(cat <<\'EOF\'\nmsg "q"\nEOF\n)" && git push -u origin feat/cost && gh pr create --title "t" --body "$(cat <<\'EOF\'\nbody\nEOF\n)"',
-            1,
-            "feat/cost",
-        ],
-        ["a pull request after a push that sends its errors along", "git push 2>&1 && gh pr create --fill", 0, "feat/cost"],
-        ["a merge request", "glab mr create --fill", 0, "feat/cost"],
-        ["a merge request from the branch named", "glab mr create --source-branch feat/mr", 0, "feat/mr"],
-        ["a merge request with the short flag", "glab mr create -s feat/mr", 0, "feat/mr"],
-    ])("plans %s", (_name, command, commits, prBranch) => {
-        // Act / Assert
-        expect(deliveries.planOf(command, "feat/cost", AT_HOME)).toEqual({ commits, prBranch });
-    });
-
-    it.each([
-        ["an amend", "git commit --amend --no-edit"],
-        ["a dry run", "git commit --dry-run"],
-        ["the help", "git commit --help"],
-        ["a pull request opened after moving, without naming its branch", "cd /tmp/wt && gh pr create --fill"],
-        ["a commit made after leaving the session's folder", 'cd ../wt && git commit -m "x"'],
-        ["a commit made after leaving and coming back by a way that cannot be followed", 'cd ../wt && cd - && git commit -m "x"'],
-        ["a commit made after going home", 'cd && git commit -m "x"'],
-        ["a commit made after going to a folder named by a variable", 'cd "$ROOT" && git commit -m "x"'],
-        ["a commit made after going to two folders at once", 'cd a b && git commit -m "x"'],
-        ["a commit made in a subshell that moved", '(cd ../wt && git commit -m "x")'],
-        ["a commit made with pushd", 'pushd ../wt; git commit -m "x"; popd'],
-        ["a commit made after popd alone", 'popd && git commit -m "x"'],
-        ["a commit made with git pointed elsewhere", 'git -C ../other commit -m "x"'],
-        ["a commit made with another work tree", 'git --work-tree=/o commit -m "x"'],
-        ["a commit made with another work tree by variable", 'GIT_WORK_TREE=/o git commit -m "x"'],
-        ["a commit made with another git folder by variable", 'export GIT_DIR=/o/.git; git commit -m "x"'],
-        ["a pull request that names its branch, for another repository set before", "export GH_REPO=a/b; gh pr create --head feat/cost"],
-        ["a pull request in another repository, by a short flag glued to its value", "gh pr create -Racme/other --fill"],
-        ["a pull request whose branch is no branch name at all", "gh pr create --head a~b"],
-        ["a cherry-pick with git pointed elsewhere beside a commit", 'git commit -m "x"; git -c k=v cherry-pick abc'],
-        ["a pull request opened after creating a branch", "git checkout -b feat/x && git push -u origin feat/x && gh pr create --fill"],
-        ["a pull request opened after switching", "git switch other; gh pr create --fill"],
-        ["a pull request opened with git pointed elsewhere", "GIT_DIR=/o/.git gh pr create --fill"],
-        ["a pull request that names its branch, after leaving the folder", "cd ../other-repo && gh pr create --head feat/cost --fill"],
-        ["a pull request that names its branch, after leaving in a subshell", "(cd ../other-repo && gh pr create --head feat/cost)"],
-        ["a pull request that names its branch, after a push from another folder", "git -C ../o push && gh pr create --head feat/cost"],
-        ["a pull request that names its branch, with git pointed elsewhere", "git --git-dir=/o/.git push; gh pr create --head feat/cost"],
-        ["a pull request that names its branch, for another repository by variable", "GH_REPO=acme/other gh pr create --head feat/cost"],
-        ["a pull request opened after a push with git pointed elsewhere", "git --git-dir=/o/.git push && gh pr create --fill"],
-        ["a pull request opened after a checkout with a config flag", "git -c k=v checkout other && gh pr create"],
-        ["a pull request opened after renaming the branch", "git branch -m other && gh pr create --fill"],
-        ["a pull request opened after checking another one out", "gh pr checkout 5 && gh pr create"],
-        ["a pull request opened after a stash branch", "git stash branch other && gh pr create"],
-        ["a pull request opened from another folder by env", "env -C ../wt gh pr create"],
-        ["a pull request opened after a push from another folder", "git -C ../other push && gh pr create"],
-        ["a pull request opened in another repository", "gh pr create -R acme/other --fill"],
-        ["a pull request opened in another repository, even naming its branch", "gh pr create --repo=acme/other --head feat/x"],
-        ["a pull request that is a dry run", "gh pr create --dry-run --fill"],
-        ["a pull request whose output goes through a filter (it hides a failure)", "gh pr create --fill 2>&1 | tail -1"],
-        ["a pull request followed by another git step", "gh pr create --fill ; git log -1"],
-        ["a pull request that names its branch twice", "gh pr create --head feat/a --head feat/b"],
-        ["a commit with a command between backticks", "git commit -m x `cd ../other`"],
-        ["an amend by its short name", "git commit --am -m x"],
-        ["a commit beside a rebase going on, by its short name", "git commit -m x; git rebase --cont"],
-        ["a commit beside a file printed by git", "git commit -m a ; git show HEAD:CHANGELOG.md"],
-        ["a commit beside a log with a format of its own", 'git commit -m a ; git log -1 --format="[%D %h] %s"'],
-        ["a here-document mark inside a message, with commands after it", 'git commit -m "a <<EOF"\ncd ../other\ngit commit -m x\nEOF'],
-        ["a message that runs a command", 'git commit -m "$(cd ../other && git commit -m x >&2)"'],
-        ["a message between backticks in double quotes", 'git commit -m "`cd ../other`"'],
-        ["a here-document whose delimiter is not quoted (the shell runs what it holds)", 'git commit -m "$(cat <<EOF\n$(cd ../other)\nEOF\n)"'],
-        ["a here-document whose end is indented", 'git commit -m "$(cat <<\'EOF\'\nmsg\n  EOF\n)"'],
-        ["a script read into the shell on a second line", 'git status\n. ./env.sh\ngit commit -m "x"'],
-        ["a step with an escaped quote that hides where it ends", "git commit -m don\\'t; cd ../other; echo 'x'; gh pr create"],
-        ["a step with a comment whose quotes hide a move", "git status # it's\ncd ../other # isn't\ngit commit -m x"],
-        ["a pull request after a step that prints the repository's text", "git log -3; gh pr create --fill | tail -1"],
-        ["a pull request that names its branch, after such a step", "git show HEAD && gh pr create --head feat/cost"],
-        ["a merge request made for an issue", "glab mr create -i 12 --fill"],
-        ["a merge request made for an issue, flags glued", "glab mr create -fi 12"],
-        ["a merge request that makes its own branch", "glab mr create --create-source-branch --title 'Foo bar' --yes"],
-        ["a here-document that hands git its options", "git $(cat <<'EOF'\n-C /other/repo\nEOF\n) commit -m x"],
-        ["a here-document after other text in the same quotes", 'git commit -m "fix: $(cat <<\'EOF\'\nbody\nEOF\n)"'],
-        ["a commit beside a log that prints patches", "git commit -m x; git log -1 -u --word-diff"],
-        ["a commit beside a log with a flag that is not known", "git commit -m x; git log --all --source"],
-        ["a commit beside a tag list with a format of its own", "git commit -m x; git tag -l --format='[other 1a2b3c4] y'"],
-        ["a pull request after a tag list with a format of its own", "git tag -l --format='https://github.com/o/r/pull/9' v1 ; gh pr create --fill"],
-        ["an amend whose flag is quoted", "git commit '--amend' --no-edit"],
-        ["an amend whose flag is cut by a continued line", "git commit --\\\namend --no-edit"],
-        ["a quote left open", 'git commit -m "x'],
-        ["a single quote left open", "git commit -m 'x"],
-        ["a here-document closed on the line of its end", 'git commit -m "$(cat <<\'EOF\'\nmsg\nEOF)"'],
-        ["a here-document opened inside single quotes, hiding steps", "git commit -m 'm \"$(cat <<'EOF'\n' ; cd /tmp ; git commit -m 'x\nEOF\n)\"'"],
-        ["a commit beside a filter fed from a file", "git commit -m x ; tail -1<spoof.txt"],
-        ["a commit beside a tag list with a format, by its short name", "git tag -l --form='[main 9f8e7d6] x' ; git commit -m x"],
-        ["a commit beside a log with a pretty format, by its short name", "git commit -m x; git log -1 --pret=oneline"],
-        ["a pull request whose repository flag is quoted", 'gh pr create "--repo" acme/other --fill'],
-        ["a merge request from another repository, flag glued to its value", "glab mr create -Hfork/repo"],
-        ["a pull request whose here-document ends before a hidden step", 'gh pr create --fill --body "$(cat <<\'EOF\'\nbody\nEOF\ngit checkout other\nEOF\n)"'],
-        ["a commit beside a branch list with a format of its own", "git commit -m x; git branch --list main --format='[%(refname:short) %(objectname:short)] %(subject)'"],
-        ["a commit beside a filter that reads a file", 'git commit -m "x"; tail -3 notes.txt'],
-        ["a commit beside a filter that reads a file after its flags", 'git commit -m "x"; head -n 3 notes.txt'],
-        ["a commit beside an amend (it prints the same confirmation)", "git commit -m a && git commit --amend --no-edit"],
-        ["a commit beside a rebase going on", 'git commit -m "x"; git rebase --continue'],
-        ["a commit in a group that moved", '{ cd ../other && git commit -m "x"; }'],
-        ["a commit after a move behind a builtin", 'builtin cd ../other && git commit -m "x"'],
-        ["a commit after a move behind command", 'command cd ../other && git commit -m "x"'],
-        ["a commit after a move in a condition", 'if true; then cd ../other; fi; git commit -m "x"'],
-        ["a commit in a loop over folders", 'for r in ../a ../b; do git commit -am bump; done'],
-        ["a commit after text run as commands", "eval 'cd ../other'; git commit -m x"],
-        ["a commit after a script read into the shell", '. ./env.sh && git commit -m "x"'],
-        ["a commit beside a script (it may print a confirmation of its own)", 'git commit -m "x"; ./scripts/release.sh'],
-        ["a commit beside another tool", 'npm test && git commit -m "x"'],
-        ["a commit beside a file printed", 'git commit -m "x"; cat notes.txt'],
-        ["a commit after going to a folder by its home name", 'cd ~/other && git commit -m "x"'],
-        ["a commit after going to a folder with quotes inside its name", 'cd ".."/.. && git commit -m "x"'],
-        ["a pull request opened by another user", "sudo gh pr create --fill"],
-        ["a pull request mentioned in a git step", "git log gh pr create --head main"],
-        ["a pull request followed by a file printed", "gh pr create --fill; cat last-pr.txt"],
-        ["a pull request followed by a filter that reads a file", "gh pr create --fill; tail last-pr.txt"],
-        ["a pull request preceded by a look at another one", "gh pr view 12 --json url -q .url ; gh pr create --head feat/x --fill | tail -1"],
-        ["a pull request followed by a command inside a command", "gh pr create --fill || echo $(gh pr view 7 --json url -q .url)"],
-        ["a pull request from a fork's branch of another name", "gh pr create --head someone:main"],
-        ["a pull request whose head flag is glued to its value", "gh pr create -Hfeat/x"],
-        ["a pull request whose head flag is glued to another", "gh pr create -dH feat/x"],
-        ["a merge request whose source flag is glued to its value", "glab mr create -sfeat/x"],
-        ["a pull request after a pull (it may change the branch)", "git pull && gh pr create --fill"],
-        ["a here-document handed to a shell", "cat <<EOF | sh\ngit commit -m x\nEOF"],
-        ["a here-document whose delimiter has a dash, with a commit inside", "git commit --amend -F - <<'END-X'\ngit commit -m x\nEND-X"],
-        ["a pull request in another repository, on a continued line", "gh pr create \\\n  --repo other/repo --fill"],
-        ["a pull request in another repository, by glued short flags", "gh pr create -fR other/repo"],
-        ["a merge request from another repository", "glab mr create --fill -H fork/repo"],
-        ["an amend on a continued line", "git commit \\\n  --amend --no-edit"],
-        ["two pull requests in one command", "gh pr create --head feat/a --fill; gh pr create --head feat/b --fill"],
-        ["a merge request and a pull request in one command", "glab mr create --fill; gh pr create --fill"],
-        ["a pull request followed by a look at another one", "gh pr create --fill || gh pr view --json url -q .url"],
-        ["a pull request after a checkout run in the background", "git status & git checkout other && gh pr create --fill"],
-        ["a pull request after a command inside a command", "git log $(git checkout other) && gh pr create"],
-        ["a pull request whose branch is a variable", "gh pr create --head $BRANCH"],
-        ["a pull request whose branch is a command", "gh pr create --head $(git branch --show-current)"],
-        ["a pull request with a here-document left open", "gh pr create --body-file - <<EOF\n--head main"],
-        ["a commit beside a cherry-pick (it prints the same confirmation)", 'git cherry-pick abc && git commit -m "x"'],
-        ["a commit beside a revert", 'git revert abc --no-edit; git commit -m "x"'],
-        ["a pull request opened in the browser", "gh pr create --web"],
-        ["a merge request opened in the browser", "glab mr create -w --fill"],
-        ["a pull request whose branch is no branch name", 'gh pr create --head "a b"'],
-        ["a command that only reads", "git log --oneline && gh pr view 3 && gh pr list"],
-        ["a commit named in text only", 'echo "then run git commit && gh pr create"'],
-        ["the commit-tree plumbing command", "git commit-tree abc"],
-        ["no command", ""],
-        ["a command that is not text", { command: "git commit" }],
-        ["a command too long to be one (a file being written)", `cat > x <<EOF\n${"git commit -m x\n".repeat(2000)}EOF`],
-    ])("plans nothing for %s", (_name, command) => {
-        // Act / Assert
-        expect(deliveries.planOf(command, "feat/cost", AT_HOME)).toEqual({ commits: 0, prBranch: "" });
-    });
-
-    it("plans no pull request where the line records no branch and the command names none", () => {
-        // Act / Assert
-        expect(deliveries.planOf("gh pr create --fill", "", AT_HOME)).toEqual({ commits: 0, prBranch: "" });
-        expect(deliveries.planOf("gh pr create --head feat/x", "", AT_HOME)).toEqual({ commits: 0, prBranch: "feat/x" });
-    });
-
-    it.each([
-        ["the shell is in another folder", { cwd: "/other", home: "/repo" }],
-        ["the shell is in a folder whose name only starts the same", { cwd: "/repo-plugin", home: "/repo" }],
-        ["the line records no folder", { home: "/repo" }],
-        ["the session's folder is not known", { cwd: "/repo" }],
-        ["nothing is known about where", undefined],
-    ])("plans nothing when %s", (_name, where) => {
-        // Act / Assert
-        expect(deliveries.planOf('git commit -m "x" && gh pr create --head feat/x', "feat/cost", where)).toEqual({ commits: 0, prBranch: "" });
-    });
-
-    it("plans from a folder inside the session's", () => {
-        // Act / Assert
-        expect(deliveries.planOf('git commit -m "x" && gh pr create --fill', "feat/cost", { cwd: "/repo/api", home: "/repo" })).toEqual({ commits: 1, prBranch: "feat/cost" });
-    });
-
-    it("reads the branch of each commit from git's own confirmation", () => {
-        // Act / Assert
-        expect(deliveries.confirmedCommitsIn("[feat/cost 1a2b3c4] add the thing\n 2 files changed")).toEqual(["feat/cost"]);
-        expect(deliveries.confirmedCommitsIn("[main (root-commit) 0123456789abcdef0123456789abcdef01234567] first")).toEqual(["main"]);
-        expect(deliveries.confirmedCommitsIn("[a 1111111] one\n[b 2222222] two\n")).toEqual(["a", "b"]);
-        for (const text of [
-            "nothing to commit, working tree clean",
-            "[detached HEAD 1a2b3c4] on no branch",
-            "  [feat/cost 1a2b3c4] indented: not git's line",
-            "[feat/cost 1a2b] too short to be a commit",
-            "[feat/cost zzzzzzz] not hex",
-            "see [main 1a2b3c4]",
-            "",
-            null,
-        ]) {
-            expect(deliveries.confirmedCommitsIn(text)).toEqual([]);
-        }
-    });
-
-    it("finds the pull request address a command printed, alone on its line, and only a real one", () => {
-        // Act / Assert
-        expect(deliveries.prAddressIn(`Creating pull request for feat/cost into main\n${PR}\n`)).toBe(PR);
-        expect(deliveries.prAddressIn(`Warning: 2 uncommitted changes\n\n  ${PR}  \n${PR}\n`)).toBe(PR);
-        expect(deliveries.prAddressIn("https://gitlab.com/pay2b/core/-/merge_requests/357")).toBe("https://gitlab.com/pay2b/core/-/merge_requests/357");
-        for (const text of [
-            // Two addresses: which one this call opened cannot be told.
-            `${PR}\nhttps://github.com/acme/khala/pull/171`,
-            // Mentioned in a sentence, not printed as the result.
-            `Recovers ${PR} from the merged branch`,
-            "https://github.com/acme/.github/pull/2.",
-            // It was there before this call.
-            `a pull request for branch "feat/cost" into branch "main" already exists:\n${PR}`,
-            "https://github.com/acme/khala/pull/12/files",
-            "http://github.com/acme/khala/pull/1",
-            "https://ghe.acme.com/acme/khala/pull/5",
-            "https://login.evil.io/x/y/-/merge_requests/1",
-            "https://github.com/../../pull/1",
-            "https://github.com/acme/khala/pull/0",
-            "https://github.com/acme/khala/issues/3",
-            // Longer than the server stores: it would cost the session its whole split.
-            `https://github.com/${"a".repeat(600)}/khala/pull/1`,
-            "",
-            null,
-        ]) {
-            expect(deliveries.prAddressIn(text)).toBe("");
-        }
-    });
-
-    it("reads the text of a tool result as a string or as a list of parts", () => {
-        // Act / Assert
-        expect(deliveries.textOf("plain")).toBe("plain");
-        expect(deliveries.textOf([{ type: "text", text: "a" }, { type: "image" }, { type: "text", text: "b" }])).toBe("a\n\nb");
-        expect(deliveries.textOf({ text: "x" })).toBe("");
-    });
-});
-
-describe("usage-deliveries — what the session delivered", () => {
-    // The folders of these tests are not on disk: every one "exists", and none holds a `.git`.
-    let exists;
-    beforeEach(() => {
-        exists = jest.spyOn(fs, "existsSync").mockImplementation((file) => !String(file).endsWith(".git"));
-    });
-    afterEach(() => exists.mockRestore());
-
-    const confirmed = (branch, n = 1) => Array.from({ length: n }, (_, i) => `[${branch} 1a2b3c${i}] SECRET COMMIT MESSAGE\n 1 file changed`).join("\n");
-
-    it("counts the commits git confirmed, on the branch git names", () => {
-        // Act
-        const delivered = deliveredBy([
-            bash('git add -A && git commit -m "one"', { output: confirmed("feat/cost") }),
-            bash('git commit -m "two"; git commit -m "three"', { output: confirmed("feat/cost", 2) }),
-            // In another folder (a worktree, another repository): a branch of that name may not be ours.
-            bash('cd ../wt && git commit -m "in the worktree"', { branch: "main", output: confirmed("feat/wt") }),
-            // The shell was left in another folder by an earlier command; the line still records `main`.
-            bash('git commit -m "elsewhere"', { branch: "main", cwd: "/other-repo", output: confirmed("main") }),
-            bash("gh pr create --fill", { branch: "main", cwd: "/other-repo", output: PR }),
-            bash('git checkout -b feat/new && git commit -m "x"', { branch: "main", output: `Switched to a new branch 'feat/new'\n${confirmed("feat/new")}` }),
-            // The command went on to fail after the commit: the commit still happened.
-            bash('git commit -m "x" && git push', { output: `${confirmed("feat/cost")}\nfatal: no upstream`, failed: true }),
-        ]);
-
-        // Assert
-        expect(delivered).toEqual({
-            "feat/cost": { commits: 4, prUrl: "" },
-            "feat/new": { commits: 1, prUrl: "" },
-        });
-    });
-
-    it("counts no commit git did not confirm", () => {
-        // Act
-        const delivered = deliveredBy([
-            bash('git commit -q -m "quiet"'),
-            bash('git commit -m "x" | tail -3', { output: "nothing to commit, working tree clean" }),
-            bash('git commit -m "x" || true', { output: "pre-commit hook failed" }),
-            bash('git commit -m "x"; git status', { output: "On branch feat/cost" }),
-            bash('git commit -m "x"', { output: "[detached HEAD 1a2b3c4] no branch" }),
-            // Git status prints no confirmation, but another tool's output could look like one.
-            bash("git log --format='[%D %h] %s'", { output: confirmed("feat/cost") }),
-        ]);
-
-        // Assert
-        expect(delivered).toEqual({});
-    });
-
-    it("never counts more commits than the command tried to make", () => {
-        // Act: a hook may print a confirmation too; an amend alone is no commit
-        const delivered = deliveredBy([
-            bash('git commit -m a', { output: confirmed("feat/cost", 2) }),
-            bash("git commit --amend --no-edit", { output: confirmed("feat/cost") }),
-            bash("git commit -m a && git commit --amend --no-edit", { output: confirmed("feat/cost", 2) }),
-        ]);
-
-        // Assert
-        expect(delivered).toEqual({ "feat/cost": { commits: 1, prUrl: "" } });
-    });
-
-    it("counts a call once, however many times its lines show up", () => {
-        // Arrange: a resumed transcript repeats the earlier lines
-        const pair = bash('git commit -m "x"', { output: confirmed("feat/cost") });
-
-        // Act / Assert
-        expect(deliveredBy([pair, pair, pair[0], pair[1]])).toEqual({ "feat/cost": { commits: 1, prUrl: "" } });
-    });
-
-    it("takes the pull request a command opened, the last one for the branch", () => {
-        // Act
-        const delivered = deliveredBy([
-            bash("gh pr create --fill", { output: `${PR}\n` }),
-            bash("gh pr create --fill", { output: [{ type: "text", text: "https://github.com/acme/khala/pull/171" }] }),
-            bash("gh pr create --fill", { output: `error: a pull request already exists\nhttps://github.com/acme/khala/pull/999`, failed: true }),
-            bash("gh pr view", { output: "https://github.com/acme/khala/pull/998" }),
-            bash("gh pr create --head feat/other --fill", { output: "https://github.com/acme/khala/pull/200" }),
-        ]);
-
-        // Assert
-        expect(delivered).toEqual({
-            "feat/cost": { commits: 0, prUrl: "https://github.com/acme/khala/pull/171" },
-            "feat/other": { commits: 0, prUrl: "https://github.com/acme/khala/pull/200" },
-        });
-    });
-
-    it("takes the session's folder from its first line, whatever that line is", () => {
-        // Arrange: the session opens in /repo; a later command runs with the shell left in /elsewhere
-        const first = request({ branch: "feat/cost", id: "m1" });
-        const away = bash('git commit -m "x" && gh pr create --head feat/cost', { cwd: "/elsewhere", output: `${confirmed("feat/cost")}\n${PR}` });
-        const back = bash('git commit -m "y"', { cwd: "/repo/api", output: confirmed("feat/cost") });
-
-        // Act / Assert
-        expect(deliveredBy([first, away, back])).toEqual({ "feat/cost": { commits: 1, prUrl: "" } });
-    });
-
-    it("counts each commit on its own branch when git confirmed as many as the command made", () => {
-        // Act / Assert
-        expect(
-            deliveredBy([bash('git commit -m a && git checkout -b feat/b && git commit -m b', { output: `${confirmed("feat/cost")}\n${confirmed("feat/b")}` })])
-        ).toEqual({ "feat/cost": { commits: 1, prUrl: "" }, "feat/b": { commits: 1, prUrl: "" } });
-    });
-
-    it("takes no address the cut of a long output fell on", () => {
-        // Arrange: the address crosses the 64 KB that are searched, so only its start is seen
-        const long = `${`${"x".repeat(99)}\n`.repeat(655)}${PR}\n`;
-
-        // Act / Assert
-        expect(long.slice(0, 64 * 1024).endsWith("/pull/1")).toBe(true);
-        expect(deliveries.textOf(long).endsWith("x\n")).toBe(true);
-        expect(deliveries.prAddressIn(deliveries.textOf(long))).toBe("");
-        expect(deliveredBy([bash("gh pr create --fill", { output: long })])).toEqual({});
-        expect(deliveries.textOf("short")).toBe("short");
-    });
-
-    it("searches the same 64 KB of a result given as a list of parts", () => {
-        // Arrange
-        const parts = [{ type: "text", text: `${"x".repeat(99)}\n`.repeat(655) }, { type: "text", text: PR }, { type: "image" }];
-
-        // Act / Assert
-        expect(deliveries.textOf(parts).length).toBeLessThanOrEqual(64 * 1024);
-        expect(deliveries.prAddressIn(deliveries.textOf(parts))).toBe("");
-        expect(deliveries.textOf([{ type: "text", text: "a" }, { type: "text", text: "b" }])).toBe("a\nb");
-        expect(deliveries.textOf({ text: "a" })).toBe("");
-    });
-
-    it("looks at no command longer than a command is", () => {
-        // Arrange: a real commit, padded past the limit with a long quoted message
-        const long = `git commit -m "${"m".repeat(deliveries.MAX_COMMAND_CHARS)}"`;
-        const short = `git commit -m "${"m".repeat(deliveries.MAX_COMMAND_CHARS - 20)}"`;
-
-        // Act / Assert
-        expect(deliveries.planOf(long, "feat/cost", AT_HOME)).toEqual({ commits: 0, prBranch: "" });
-        expect(deliveries.planOf(short, "feat/cost", AT_HOME)).toEqual({ commits: 1, prBranch: "" });
-    });
-
-    it("drops the oldest calls still waiting when a session leaves too many without a result", () => {
-        // Arrange: 501 commits asked for, none answered; then the first and the last are answered
-        const calls = Array.from({ length: 501 }, () => bash('git commit -m "x"', { output: confirmed("feat/cost") }));
-
-        // Act
-        const delivered = deliveredBy([...calls.map(([call]) => call), calls[0][1], calls[500][1]]);
-
-        // Assert
-        expect(delivered).toEqual({ "feat/cost": { commits: 1, prUrl: "" } });
-    });
-
-    it("takes no pull request from a call that failed, however clean its output", () => {
-        // Act / Assert
-        expect(deliveredBy([bash("gh pr create --fill", { output: `${PR}\n`, failed: true })])).toEqual({});
-    });
-
-    it("counts no commit when git confirmed more than the command made, on more than one branch", () => {
-        // Arrange: one commit asked for, two confirmed (a hook printed one for another branch)
-        const mixed = bash('git commit -m "y"', { output: `${confirmed("release")}\n${confirmed("feat/cost")}` });
-
-        // Act / Assert
-        expect(deliveredBy([mixed])).toEqual({});
-    });
-
-    it("takes no pull request when git, in the same call, confirmed a commit on another branch", () => {
-        // Arrange: the line records feat/cost, git says the commit went to feat/z
-        const elsewhere = bash('git commit -m "x" && git push && gh pr create --fill', { output: `${confirmed("feat/z")}\n${PR}` });
-        const here = bash('git commit -m "x" && git push && gh pr create --fill', { output: `${confirmed("feat/cost")}\n${PR}` });
-
-        // Act / Assert
-        expect(deliveredBy([elsewhere])).toEqual({ "feat/z": { commits: 1, prUrl: "" } });
-        expect(deliveredBy([here])).toEqual({ "feat/cost": { commits: 1, prUrl: PR } });
-    });
-
-    it("counts nothing in a repository nested in the session's folder", () => {
-        // Arrange: /repo/vendor/lib has a `.git` of its own (a submodule, a clone, a worktree)
-        exists.mockImplementation((file) => !String(file).endsWith(".git") || String(file) === "/repo/vendor/lib/.git");
-
-        // Act / Assert
-        expect(deliveries.planOf('cd vendor/lib && git commit -m "x"', "feat/cost", AT_HOME)).toEqual({ commits: 0, prBranch: "" });
-        expect(deliveries.planOf("cd vendor/lib/src && gh pr create --fill", "feat/cost", AT_HOME)).toEqual({ commits: 0, prBranch: "" });
-        expect(deliveries.planOf('git commit -m "x"', "feat/cost", { cwd: "/repo/vendor/lib", home: "/repo" })).toEqual({ commits: 0, prBranch: "" });
-        expect(deliveries.planOf('cd vendor && git commit -m "x"', "feat/cost", AT_HOME)).toEqual({ commits: 1, prBranch: "" });
-    });
-
-    it("never asks the disk about a folder that is plainly outside the session's", () => {
-        // Arrange
-        const real = jest.spyOn(fs, "realpathSync");
-        try {
-            // Act
-            deliveries.planOf('cd /net/host/x && git commit -m "x"', "feat/cost", AT_HOME);
-            deliveries.planOf('git commit -m "x"', "feat/cost", { cwd: "/Volumes/Share/x", home: "/repo" });
-
-            // Assert
-            const asked = [...real.mock.calls, ...exists.mock.calls].map(([file]) => String(file));
-            expect(asked.filter((file) => !file.startsWith("/repo"))).toEqual([]);
-        } finally {
-            real.mockRestore();
-        }
-    });
-
-    it("reads a long command with a quote left open in little time", () => {
-        // Arrange: 16 KB of escaped quotes after a quote that never closes
-        const hostile = `git commit -m "${'a\\"'.repeat(5400)}`.slice(0, deliveries.MAX_COMMAND_CHARS);
-        const started = Date.now();
-
-        // Act / Assert
-        expect(deliveries.planOf(hostile, "feat/cost", AT_HOME)).toEqual({ commits: 0, prBranch: "" });
-        expect(Date.now() - started).toBeLessThan(250);
-    });
-
-    it("counts nothing in a folder that is gone (it cannot be asked whose repository it was)", () => {
-        // Arrange: a clone made inside the session's folder, and removed since
-        exists.mockImplementation((file) => !String(file).startsWith("/repo/tmp-clone"));
-
-        // Act / Assert
-        expect(deliveries.planOf("gh pr create --fill", "feat/cost", { cwd: "/repo/tmp-clone", home: "/repo" })).toEqual({ commits: 0, prBranch: "" });
-        expect(deliveries.planOf('cd tmp-clone && git commit -m "x"', "feat/cost", AT_HOME)).toEqual({ commits: 0, prBranch: "" });
-        expect(deliveries.planOf('git commit -m "x"', "feat/cost", AT_HOME)).toEqual({ commits: 1, prBranch: "" });
-    });
-
-    it("counts nothing in a folder of the session's that is a link to somewhere else", () => {
-        // Arrange: /repo/link points outside the session's folder
-        const real = jest.spyOn(fs, "realpathSync").mockImplementation((file) => String(file).replace(/^\/repo\/link/, "/elsewhere/repo"));
-        try {
-            // Act / Assert
-            expect(deliveries.planOf('cd link/sub && git commit -m "x"', "feat/cost", AT_HOME)).toEqual({ commits: 0, prBranch: "" });
-            expect(deliveries.planOf('cd api && git commit -m "x"', "feat/cost", AT_HOME)).toEqual({ commits: 1, prBranch: "" });
-        } finally {
-            real.mockRestore();
-        }
-    });
-
-    it("counts nothing of the calls that follow, in one message, a call that may change branch or run anything", () => {
-        // Arrange: the calls of one message all record `main`, whatever the first did
-        const call = (id, command, message = "msg_2") =>
-            JSON.stringify({ type: "assistant", sessionId: "s1", cwd: "/repo", gitBranch: "main", message: { id: message, content: [{ type: "tool_use", id, name: "Bash", input: { command } }] } });
-        const result = (id, output) => JSON.stringify({ type: "user", sessionId: "s1", cwd: "/repo", message: { content: [{ type: "tool_result", tool_use_id: id, content: output }] } });
-        const after = (first) => [call("c1", first), call("c2", 'git commit -m "x"'), call("c3", "gh pr create --head main --fill"), result("c2", confirmed("main")), result("c3", PR)];
-
-        // Act / Assert
-        for (const first of ["git checkout -b feat/new", "./scripts/release.sh", "npm run release", "chdir vendor/lib", "\\cd vendor/lib", "'cd' vendor/lib", "git status $(x)"]) {
-            expect(deliveredBy(after(first))).toEqual({});
-        }
-        // After calls that leave everything as it is, they count.
-        expect(deliveredBy(after("git status | head -5"))).toEqual({ main: { commits: 1, prUrl: PR } });
-        // The first call counts for itself; seen twice (a resumed transcript), with another message between, it still stirs its own.
-        const both = call("c1", 'git checkout -b feat/new && git commit -m "x"');
-        expect(deliveredBy([both, call("c9", "git checkout main", "msg_9"), both, call("c3", "gh pr create --fill"), result("c1", confirmed("feat/new")), result("c3", PR)])).toEqual({
-            "feat/new": { commits: 1, prUrl: "" },
-        });
-    });
-
-    it("counts nothing after a call, in the same message, that is just a move", () => {
-        // Arrange
-        const call = (id, command) =>
-            JSON.stringify({ type: "assistant", sessionId: "s1", cwd: "/repo", gitBranch: "main", message: { id: "msg_3", content: [{ type: "tool_use", id, name: "Bash", input: { command } }] } });
-        const result = (id, output) => JSON.stringify({ type: "user", sessionId: "s1", cwd: "/repo", message: { content: [{ type: "tool_result", tool_use_id: id, content: output }] } });
-
-        // Act / Assert
-        for (const move of ["cd", "cd\t../other", "popd", "eval 'cd ../other'", "source ./env.sh", ". ./env.sh", "true; . ./env.sh"]) {
-            expect(deliveredBy([call("m1", move), call("m2", 'git commit -m "x"'), result("m2", confirmed("main"))])).toEqual({});
-        }
-        // Staging everything here is no move.
-        expect(deliveredBy([call("m3", "git add ."), call("m4", 'git commit -m "x"'), result("m4", confirmed("main"))])).toEqual({ main: { commits: 1, prUrl: "" } });
-    });
-
-    it("counts nothing of the calls that follow, in one message, a call that may move the shell", () => {
-        // Arrange: two calls of one message record the same folder, though the first moved
-        const call = (id, command) =>
-            JSON.stringify({ type: "assistant", sessionId: "s1", cwd: "/repo", gitBranch: "main", message: { id: "msg_1", content: [{ type: "tool_use", id, name: "Bash", input: { command } }] } });
-        const result = (id, output) => JSON.stringify({ type: "user", sessionId: "s1", cwd: "/repo", message: { content: [{ type: "tool_result", tool_use_id: id, content: output }] } });
-
-        // Act / Assert
-        expect(deliveredBy([call("t1", "cd /other"), call("t2", 'git commit -m "x"'), result("t1", ""), result("t2", confirmed("main"))])).toEqual({});
-    });
-
-    it("takes no pull request from a command that moved without naming its branch, nor an address it does not know", () => {
-        // Act / Assert
-        expect(
-            deliveredBy([
-                bash("git checkout -b feat/x && git push -u origin feat/x && gh pr create --fill", { branch: "main", output: PR }),
-                bash("cd ../wt && gh pr create --fill", { output: PR }),
-                bash("gh pr create --fill", { output: "https://ghe.acme.com/acme/khala/pull/5" }),
-                // The create failed and a later step printed another pull request.
-                bash("gh pr create --fill; gh pr view 7 --json url", { output: `pull request create failed\n${PR}\nhttps://github.com/acme/khala/pull/7` }),
-                // The pull request was already there, and the pipe hid the failure.
-                bash("gh pr create --fill 2>&1 | tail -5", { output: `a pull request for branch "feat/cost" into branch "main" already exists:\n${PR}` }),
-                bash('gh pr create --dry-run --body "Recovers the work"', { output: PR }),
-                // A commit's output that happens to carry an address opens nothing.
-                bash('git commit -q -m "x"', { output: PR }),
-            ])
-        ).toEqual({});
-    });
-
-    it("lets only the count, the branch and the address out", () => {
-        // Act
-        const delivered = deliveredBy([
-            bash('git commit -m "SECRET COMMIT MESSAGE"', { output: confirmed("feat/cost") }),
-            bash('gh pr create --title "SECRET TITLE" --body "SECRET BODY"', { output: `SECRET OUTPUT\n${PR}` }),
-        ]);
-
-        // Assert
-        expect(delivered).toEqual({ "feat/cost": { commits: 1, prUrl: PR } });
-        expect(JSON.stringify(delivered)).not.toContain("SECRET");
-    });
-
-    it("ignores another session's lines, a result nobody waits for, and a line that does not parse", () => {
-        // Arrange
-        const collector = deliveries.createDeliveryCollector("s1");
-        const lines = [
-            ...bash('git commit -m "theirs"', { sessionId: "other", output: confirmed("feat/cost") }),
-            JSON.stringify({ type: "user", sessionId: "s1", message: { content: [{ type: "tool_result", tool_use_id: "toolu_unknown", content: confirmed("feat/cost") }] } }),
-            '{"type":"assistant","message":{"content":[{"type":"tool_use","name":"Bash","input":{"command":"git commit',
-            "",
-        ];
-
-        // Act
-        lines.forEach((line) => collector.add(line));
-
-        // Assert
-        expect(collector.deliveries().size).toBe(0);
-    });
-
-    it("counts nothing for a command run by another tool", () => {
-        // Arrange
-        const write = JSON.stringify({ type: "assistant", sessionId: "s1", gitBranch: "feat/cost", message: { content: [{ type: "tool_use", id: "t9", name: "Write", input: { command: "git commit -m x" } }] } });
-        const result = JSON.stringify({ type: "user", sessionId: "s1", message: { content: [{ type: "tool_result", tool_use_id: "t9", content: confirmed("feat/cost") }] } });
-
-        // Act / Assert
-        expect(deliveredBy([[write, result]])).toEqual({});
-    });
-});
-
 describe("session-usage — the report with the cost by branch", () => {
     let dir;
     beforeEach(() => {
-        dir = fs.mkdtempSync(path.join(os.tmpdir(), "khala-branches-"));
+        dir = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "khala-branches-")));
     });
     afterEach(() => {
         fs.rmSync(dir, { recursive: true, force: true });
@@ -775,23 +149,38 @@ describe("session-usage — the report with the cost by branch", () => {
         return file;
     };
 
+    /** A repository the session was opened in, and a Bash call of it that makes `work` and prints `output`. */
+    const opened = () => {
+        const repo = createRepository(dir);
+        git(repo, "remote", "add", "origin", "git@github.com:acme/khala.git");
+        git(repo, "checkout", "-q", "-b", "feat/cost");
+        const state = path.join(dir, "state");
+        fs.mkdirSync(state);
+        let calls = 0;
+        const call = (command, work, { output = "", sessionId = "s1" } = {}) => {
+            calls += 1;
+            const shared = { tool_name: "Bash", session_id: sessionId, cwd: repo, tool_use_id: `toolu_${calls}`, tool_input: { command } };
+            deliveries.mark({ ...shared, hook_event_name: "PreToolUse" }, { dir: state });
+            work();
+            deliveries.settle({ ...shared, hook_event_name: "PostToolUse", tool_response: { stdout: output, stderr: "" } }, { dir: state });
+        };
+        return { repo, state, call };
+    };
+
     it("reads the totals and the split in one pass, with what was delivered on each branch", async () => {
         // Arrange
-        const file = write([
-            request({ branch: "feat/cost", output: 100, ts: today }),
-            bash('git commit -m "one"', { output: "[feat/cost 1a2b3c4] one\n 1 file changed" }),
-            bash("gh pr create --fill", { output: PR }),
-            request({ branch: "main", output: 10, ts: today }),
-            request({ output: 5, ts: today }),
-        ]);
+        const { repo, state, call } = opened();
+        call('git commit -q -m "one"', () => commit(repo, "one"));
+        call("gh pr create --fill", () => {}, { output: `${PR}\n` });
+        const file = write([request({ branch: "feat/cost", output: 100, ts: today, cwd: repo }), request({ branch: "main", output: 10, ts: today, cwd: repo }), request({ output: 5, ts: today, cwd: repo })]);
 
         // Act
-        const { buckets, branches } = await usage.readUsage(file, "s1", { byBranch: true });
+        const { buckets, branches } = await usage.readUsage(file, "s1", { byBranch: true, stateDir: state });
 
         // Assert
         expect(buckets.map((b) => [b.outputTokens, b.requests])).toEqual([[115, 3]]);
-        // Nothing of the session's text, of a commit message or of a command leaves with it.
-        expect(JSON.stringify({ buckets, branches })).not.toMatch(/SECRET|git commit|gh pr|1 file changed/);
+        // Nothing of the session's text, of a commit message, of a command or of a folder leaves with it.
+        expect(JSON.stringify({ buckets, branches })).not.toMatch(/SECRET|git commit|gh pr|khala-branches|[0-9a-f]{40}/);
         expect(branches.map(({ buckets: rows, ...entry }) => [entry, rows[0].outputTokens])).toEqual([
             [{ scope: "branch", branch: "feat/cost", commits: 1, prUrl: PR }, 100],
             [{ scope: "branch", branch: "main" }, 10],
@@ -799,28 +188,47 @@ describe("session-usage — the report with the cost by branch", () => {
         ]);
     });
 
-    it("counts no commit copied from the session this one was resumed from", async () => {
-        // Arrange: a resumed transcript starts with the earlier session's lines
-        const file = write([
-            bash('git commit -m "before"', { sessionId: "s0", output: "[feat/cost 0a0b0c0] before" }),
-            request({ branch: "feat/cost", output: 100, ts: today }),
-            bash('git commit -m "now"', { output: "[feat/cost 1a2b3c4] now" }),
-        ]);
+    it("counts no commit of another session, of another repository, or on a branch the session spent nothing on", async () => {
+        // Arrange
+        const { repo, state, call } = opened();
+        const other = createRepository(dir, "other");
+        git(other, "checkout", "-q", "-b", "feat/cost");
+        call('git commit -q -m "theirs"', () => commit(repo, "theirs"), { sessionId: "s0" });
+        call('git commit -q -m "now"', () => commit(repo, "now"));
+        call('git commit -q -m "elsewhere"', () => {
+            git(repo, "checkout", "-q", "-b", "feat/unspent");
+            commit(repo, "unspent");
+        });
 
-        // Act
-        const { branches } = await usage.readUsage(file, "s1", { byBranch: true });
+        // Act: the same session, read as opened in this repository and then in the other one
+        const here = await usage.readUsage(write([request({ branch: "feat/cost", output: 100, ts: today, cwd: repo })]), "s1", { byBranch: true, stateDir: state });
+        const there = await usage.readUsage(write([request({ branch: "feat/cost", output: 100, ts: today, cwd: other })]), "s1", { byBranch: true, stateDir: state });
 
         // Assert
-        expect(branches.map(({ branch, commits }) => [branch, commits])).toEqual([["feat/cost", 1]]);
+        expect(here.branches.map(({ branch, commits }) => [branch, commits])).toEqual([["feat/cost", 1]]);
+        expect(there.branches.map(({ branch, commits }) => [branch, commits])).toEqual([["feat/cost", undefined]]);
     });
 
-    it("reads no split, and looks at no command, unless it is asked for", async () => {
+    it("reads no split, and no note, unless it is asked for", async () => {
         // Arrange
-        const file = write([request({ branch: "feat/cost", ts: today }), bash('git commit -m "one"')]);
+        const { repo, state, call } = opened();
+        call('git commit -q -m "one"', () => commit(repo, "one"));
+        const file = write([request({ branch: "feat/cost", ts: today, cwd: repo })]);
 
         // Act / Assert
-        expect((await usage.readUsage(file, "s1")).branches).toBeNull();
-        expect((await usage.readUsage(file, "s1", { byBranch: false })).branches).toBeNull();
+        expect((await usage.readUsage(file, "s1", { stateDir: state })).branches).toBeNull();
+        expect((await usage.readUsage(file, "s1", { byBranch: false, stateDir: state })).branches).toBeNull();
+    });
+
+    it("gives the split without deliveries for a session opened outside a repository", async () => {
+        // Arrange
+        const file = write([request({ branch: "feat/cost", ts: today, cwd: dir })]);
+
+        // Act
+        const { branches } = await usage.readUsage(file, "s1", { byBranch: true, stateDir: dir });
+
+        // Assert
+        expect(branches.map(({ buckets: _rows, ...entry }) => entry)).toEqual([{ scope: "branch", branch: "feat/cost" }]);
     });
 
     it("gives no split for a session without a request in the window", async () => {

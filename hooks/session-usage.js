@@ -39,7 +39,7 @@ const { projectRoot } = require("./session-files");
 const { privateTmpDir, ensurePrivateTmpDir } = require("./private-tmp");
 const { positiveIntEnv } = require("./env-int");
 const { createCollector, feed, MAX_BUCKETS } = require("./usage-transcript");
-const { createDeliveryCollector } = require("./usage-deliveries");
+const { createHomeFinder, deliveriesOf } = require("./usage-deliveries");
 const memorySettings = require("./memory-settings");
 const { followupsOf, MAX_FOLLOWUPS } = require("./read-gate-followup");
 // The list the read gate keeps of the files it denied in a session.
@@ -157,15 +157,16 @@ function experimentOf(sessionId, env, auth, deps) {
  * delivered on each (commits, pull request).
  * @param {string} transcriptPath - the main agent's `.jsonl`
  * @param {string} sessionId - only lines of this session count
- * @param {{ byBranch?: boolean, now?: number, fs?: object }} [opts] - `now` and `fs` for tests
+ * @param {{ byBranch?: boolean, now?: number, fs?: object, stateDir?: string }} [opts] - `now`, `fs` and `stateDir` for tests
  * @returns {Promise<{ buckets: Array<object>, branches: (Array<object>|null) }>}
  */
-async function readUsage(transcriptPath, sessionId, { byBranch = false, now, fs: fsImpl } = {}) {
+async function readUsage(transcriptPath, sessionId, { byBranch = false, now, fs: fsImpl, stateDir } = {}) {
     const usage = createCollector(sessionId, { now });
-    const deliveries = byBranch ? createDeliveryCollector(sessionId) : null;
-    await feed(transcriptPath, deliveries ? [usage, deliveries] : [usage], fsImpl);
-    if (!deliveries) return { buckets: usage.buckets(), branches: null };
-    const delivered = deliveries.deliveries();
+    const home = byBranch ? createHomeFinder(sessionId) : null;
+    await feed(transcriptPath, home ? [usage, home] : [usage], fsImpl);
+    if (!home) return { buckets: usage.buckets(), branches: null };
+    // Noted by the hooks around each Bash call, in the repository the session was opened in.
+    const delivered = deliveriesOf(sessionId, home.home(), { dir: stateDir });
     const branches = usage.branches().map((entry) => {
         const made = entry.scope === "branch" ? delivered.get(entry.branch) : null;
         return { ...entry, ...(made && made.commits > 0 ? { commits: made.commits } : {}), ...(made && made.prUrl ? { prUrl: made.prUrl } : {}) };

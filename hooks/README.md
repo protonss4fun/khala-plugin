@@ -31,9 +31,9 @@ the [main README](../README.md).
 | `SessionStart` | `startup`, `resume`, `compact` | `session-start.js` | 10 s | Shows the memory summary; gives the model recent facts. |
 | `UserPromptSubmit` | any prompt | `prompt-context.js` | 8 s | Injects matching snippets. Off by default. |
 | `UserPromptSubmit` | any prompt | `memory-answer.js` | 5 s | Injects one verified fact that answers the prompt. On by default. |
-| `PreToolUse` | `Read`, `Bash` | `read-gate.js` | 5 s | Replaces a whole-file read with memory's summary when memory is fresh. On by default. |
-| `PostToolUseFailure` | any tool | `error-recall.js` | 5 s | Recalls how the team fixed this error before. Off by default. |
-| `PostToolUse` | `Bash` | `error-recall.js` | 5 s | The same recall, for a piped test or build run that exited 0 but printed a failure. Off by default. |
+| `PreToolUse` | `Read`, `Bash` | `read-gate.js` | 5 s | Replaces a whole-file read with memory's summary when memory is fresh. On by default. With the cost by branch on, also marks a Bash call that may commit or open a pull request. |
+| `PostToolUseFailure` | any tool | `error-recall.js` | 5 s | Recalls how the team fixed this error before. Off by default. Also notes the commits of a marked Bash call that failed. |
+| `PostToolUse` | `Bash` | `error-recall.js` | 5 s | The same recall, for a piped test or build run that exited 0 but printed a failure. Off by default. Also notes the commits and the pull request of a marked Bash call. |
 | `SessionEnd` | any | `session-distill.js` | 60 s | Hands the session to a detached distillation worker. |
 | `PreCompact` | `manual`, `auto` | `session-distill.js` | 60 s | The same, before compaction. |
 | module | — | `session-bar.tsx` | — | The session bar above the prompt, and `/khala debug`. |
@@ -335,39 +335,44 @@ usage report also carries `branches`: the same requests added up per git branch,
 session made on each branch and the pull request it opened there. The console then shows what each
 branch, and each pull request, cost.
 
+Commits and pull requests are noted around each Bash call, by the two hooks that already run there
+(`read-gate.js` before, `error-recall.js` after): no new process, and nothing runs `git`.
+
 | What | How it is read |
 | --- | --- |
 | the branch of a request | the one its transcript line records (`gitBranch`): as Claude Code wrote it: usually the branch of the folder the session was opened in (a worktree included); it does not reliably follow the shell into another folder. No branch there (detached `HEAD`, not a repository) goes under the scope `none` |
-| a commit | the line git itself prints after a `git commit` the session ran: `[feat/x 1a2b3c4] message`. It names the branch the commit really went to, so the commit counts there |
-| the pull request | the address `gh pr create` or `glab mr create` printed, in a call that did not fail, alone on its line, when it is a `github.com` pull request or a `gitlab.com` merge request; the last one for the branch. Its branch is the one the command names (`--head`, `--source-branch`, read only in the step that opens it) or, when it names none, the branch the line records. Either way, only as the table below allows |
+| a commit | a line git itself appended to the HEAD log of the command's folder (`.git/logs/HEAD`) while a Bash call of the session ran: `… commit: message`. Before a command that says `commit` the size of the log is marked; after it, what was appended is read (`git-head-log.js`). The branch is the one HEAD was on when the commit was made, read back from the checkouts the log records. A quiet commit (`-q`), one made by a script or deep inside a long command counts |
+| the pull request | the address `gh pr create` or `glab mr create` printed, in a call that did not fail, alone on its line, when it is a `github.com` pull request or a `gitlab.com` merge request of one of the repository's remotes; the last one for the branch. Its branch is the one the command names (`--head`, `--source-branch`) or, when it names none, the branch the folder is on after the command |
 
 In doubt, it does not count:
 
 | It does not count | Why |
 | --- | --- |
-| a commit or pull request made outside the folder the session was opened in: the shell is there (a `cd ../other` in this command or an earlier one), or git or the forge is pointed there (`git -C`, `--git-dir`, `--work-tree`, `GIT_DIR=`, `GIT_WORK_TREE=`, `GH_REPO=`). A `cd` into a folder of the session's own is fine, unless that folder holds a repository of its own (a submodule, a clone, a worktree), is a link to somewhere else, or is gone by the time of the report | it may be another repository, where a branch of the same name is not this project's. A worktree in a sibling folder is left out for the same reason |
-| anything in a command with a step that is not plain git (`add`, `commit`, `push`, `status`, `diff`, `log`, `fetch`, `show`, `checkout`, `switch`, `branch`, `restore`, `rm`, `mv`, `tag`, `pull`), a `cd`, the command that opens the pull request, or `tail`/`head` on their output. So `npm test && git commit …`, a loop, a script, `pushd`, `eval`, a variable, `$(…)`, a subshell, a comment or an escaped quote make the whole command not count | that step may move the shell, or print a confirmation or an address of its own |
-| anything in a call that follows, in the same message, a call that is not just `git add`, `commit`, `push`, `status`, `diff`, `log`, `fetch`, `show`, `restore`, `rm`, `mv`, `tag` or `tail`/`head` | the calls of one message all record the folder and the branch the message started with: after a `cd`, a checkout, a script or another tool, where the next ones run is not known |
-| a commit git did not confirm: a quiet one (`-q`), "nothing to commit", a hook that refused | there is no proof it happened |
-| a commit made by a command that also amends, continues a rebase or a merge, cherry-picks or reverts, or runs `git show`, `git diff`, any git command with `--format`/`--pretty`, or a `git log` with more than `--oneline`, `--decorate`, `--graph`, a count and revisions; more confirmations than `git commit` steps on more than one branch | those print the same confirmation, or text that may look like one: which is whose cannot be told |
-| a pull request opened without naming its branch after a step that may change branch (`git checkout`, `switch`, `branch`, `pull`); one that names a fork's branch (`owner:branch`) other than the recorded one; one whose branch flag cannot be read (`-Hfeat/x`, a value with a space) | it may not be on the branch it would count on |
-| a pull request opened in another repository (`--repo`, `-R`; for `glab`, `--head`), for an issue or with a branch of its own with `glab` (`--related-issue`, `--create-source-branch`), in the browser (`--web`) or as a dry run (`--dry-run`) | it is not this project's, or the command opened none |
-| a pull request followed, in the same command, by any other step, `tail`/`head` on its own output included (a filter hides that it failed, or that the pull request was already there), or preceded by `git log`, `show`, `diff` or a git command with `--format` (they print the repository's text, which may hold an address); a command that opens two | the output does not tell which address is whose |
-| a call whose output shows more than one pull request address, an address inside a sentence, "already exists", or a commit confirmed on another branch than the pull request's | it does not tell which pull request this call opened, if any |
-| what is inside quotes, or in a whole quoted `"$(cat <<'EOF' … EOF)"` (a commit message or a body that names a command; any other here-document, `$(…)` or backtick makes the command not count), a command longer than 16 KB, and what comes after the first 64 KB of a command's output | it is text, or a file being written, not a command |
-| a commit or pull request on a branch the session spent no request on | the split is by the branches of the session's requests |
-| a commit or pull request made by hand, outside the session | it is not in the transcript |
+| an amend, a cherry-pick, a revert, a merge commit, a commit replayed by a rebase | git records them under another name: they change or copy work, they are not one more commit. One that stops on a conflict and is finished with `git commit` is recorded as a commit, and counts |
+| a commit made while HEAD was on no branch, before a rebase (a pull that rebases included) in the same command, or before the first commit of a branch created without history (`git checkout --orphan`) | its branch cannot be told |
+| a commit made in another folder than the one the command started in (`cd ../worktree && git commit`) | that folder's log was not marked. When the shell is already there, the commit counts if the folder is a worktree of the session's repository |
+| a commit of a command that does not say `commit` (a script that commits) | the command is not marked: every Bash call would pay for it |
+| a pull request of another repository (its address is of none of the remotes), opened with `--repo`/`-R`, in the browser (`--web`) or as a dry run; for `glab`, with `--head`, `--related-issue` or `--create-source-branch` | it is not this project's, or the command opened none |
+| a command with two openers, or with another `gh`/`glab` call before the opener; an output with more than one pull request address, an address inside a sentence, or "already exists" | it does not tell which pull request this call opened, if any |
+| a pull request that names no branch in a command that moves to another folder or points git or the forge at one (`cd`, `pushd`, `git -C`, `--git-dir`, `--work-tree`, `GIT_DIR=`, `GIT_WORK_TREE=`, `GH_REPO=`); one whose branch flag is given twice or cannot be read (a variable, a value with a space); one that names a fork's branch (`owner:branch`) other than the branch the folder is on | it may not be on the branch it would count on |
+| for a pull request: what is inside quotes, or in a whole quoted `"$(cat <<'EOF' … EOF)"` (a title or a body that names the opener), a command longer than 16 KB, what comes after the first 64 KB of the output, and an opener followed by any other step than a filter its output is piped through (`| tail -3`, `| head -n 5`, `| grep -v x`, `| cat`; not `head -c`) | it is text, not a command; and a later step may change branch or print an address of its own |
+| a commit or pull request on a branch the session spent no request on, or in another repository than the one the session was opened in | the split is by the branches of the session's requests, in the session's project |
+| a commit or pull request made outside the session's Bash calls | nothing marks it |
 | a pull request on a self-hosted forge | the address is not sent; the usage of its branch still is |
 
-Known limits: the branch a line records is usually the session folder's, so the usage of a session that
-works in another folder (another repository, a sibling worktree) shows under this project, on the
-branch the session's own folder was on; commits and pull requests made there do not show. A `cd` by a bare name is followed as a folder of the current one: with `CDPATH` set, the shell may go elsewhere.
-A commit that squashes earlier ones (`git reset --soft` then
-`git commit`) counts as one more. A session sends at most 100 branches and 400 rows, the heaviest first; the session's
-totals never depend on the split.
+Known limits: a step before the opener that prints a pull request address (`cat notes.md; gh pr create … | tail -1`) is taken for the opener's when the opener fails behind a filter; a `gh` call hidden in quotes (`sh -c 'gh pr view …'`) before the opener is not seen either. A move git records with no line in the log (`git symbolic-ref HEAD` with some versions of git) is not seen, so a commit made before it in the same command counts on the branch it moved to. A filter may cut the line that says a pull request already existed (`| tail -1`), and that pull request then counts as opened by the session, on its own branch. A commit someone makes by hand in the same folder while a marked command of the
+session is running is taken for the session's. Two sessions that run such commands in the same
+folder at the same moment both count the commit. The branch a line records is usually the session
+folder's, so the usage of a session that works in another folder (a sibling worktree) shows on the
+branch the session's own folder was on, while a commit made there shows on its own branch only if
+the session also spent a request on it. A commit that squashes earlier ones (`git reset --soft` then `git commit`) counts as one more. A repository that keeps its refs in the `reftable` format has no such log, and counts nothing. A command that adds more than 1 MB to the log, or a log
+rewritten while the command ran, counts nothing. The notes of a session live in `~/.khala/tmp`
+(0600: the repository's folder, the branch, the commit id, the address) and are pruned after a week
+without a change, so a session open longer than that may lose its first commits. A session sends at
+most 100 branches and 400 rows, the heaviest first; the session's totals never depend on the split.
 
-Only branch names, counts and that one address leave the machine: no commit message, no diff, no
-file path.
+Only branch names, counts and that one address leave the machine: no commit message, no commit id,
+no diff, no file path.
 
 ### What the agent read after a denial — `read-gate-followup.js`
 
