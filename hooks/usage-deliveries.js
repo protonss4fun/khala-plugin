@@ -22,10 +22,13 @@
 //     another repository): its log was not marked;
 //   · a pull request of another repository, opened in the browser (`--web`), as a dry run, with
 //     `--repo`, by a command with two openers, with another call to `gh`/`glab` before the opener
+//     (`gh auth status` and `glab auth status` aside: they print no address)
 //     or with another step after it (a filter its output is piped through aside), or whose output
 //     shows more than one address or says it already exists;
-//     one that names no branch when the command moves to another folder; one that names a fork's
-//     branch that is not the branch the folder is on.
+//     one that names no branch when the command moves out of the working tree it started in, or
+//     moves in a way that cannot be followed (anything but a plain `cd` to a path written in full
+//     or from where the shell is); one that names a fork's branch that is not the branch the
+//     folder is on.
 // A commit someone made by hand in the same folder while such a command of the session was running
 // is taken for the session's. Commits made outside the session's Bash calls never show.
 //
@@ -123,8 +126,16 @@ const AFTER = new Set([AFTER_SUCCESS, "PostToolUseFailure"]);
 const MAY_DELIVER = /\bcommit\b|\b(?:pr|mr)\s+create\b/;
 // Variables set for one command (`GH_TOKEN=… gh pr create`): the command is what follows them.
 const ENV_PREFIX = /^(?:[A-Za-z_]\w*=\S*\s+)+/;
-// A step that moves to another folder, or points git or the forge at one.
-const MOVES = /^[({\s]*(?:cd|pushd|popd)(?=\s|$)|\s-C(?=\s)|--git-dir|--work-tree|\bGIT_(?:DIR|WORK_TREE)=|\bGH_REPO=/;
+// A step that moves to another folder, or points git or the forge at one. `cd` counts wherever it
+// is a word of the step (`time cd …`, `then cd …`, `$(cd …`, `cd>/dev/null …`), not only at its
+// start. A move the text does not spell (a script, an alias, `eval "…"`) is not seen.
+const MOVES = /(?:^|[^\w./-])(?:cd|chdir|pushd|popd)(?![\w./-])|\s-C(?=\s)|--git-dir|--work-tree|\bGIT_(?:DIR|WORK_TREE)=|\bGH_REPO=/;
+// A move the command itself spells out: a plain `cd` to a folder written in full (`/…`) or from
+// where the shell is (`./…`, `../…`). A bare name is not one (the shell may look it up in
+// `CDPATH`), nor is `~/…`: which folder that is depends on the shell's `HOME` and on quotes.
+const PLAIN_MOVE = /^cd\s+(\.{0,2}\/[\w.@+/-]*|\.{1,2})$/;
+// A call to the forge that only says who is signed in: it prints no address.
+const SIGN_IN_CHECK = /^(?:gh|glab)\s+auth\s+status(?:\s+(?:-h|--hostname)\s+[\w.-]+)?(?:\s+(?:[12]?>\s*\/dev\/null|2>&1|&>\s*\/dev\/null))*$/;
 // What only shows whole lines of the output piped to it: it reads no file, runs nothing and cuts
 // no line short (`head -c` could turn one address into another).
 const FILTER = /^(?:(?:tail|head)(?:\s+-n\s*\d+|\s+-\d+)?|grep(?:\s+-[ivnEFwx]+)*\s+[\w.:=][\w.:=-]*|cat)$/;
@@ -180,15 +191,69 @@ function openingStepOf({ steps, piped, fallback }) {
     if (fallback[at]) return null;
     const last = steps.every((later, index) => index <= at || !later || (piped[index] && FILTER.test(later)));
     // An earlier call to the forge may print the address of another pull request.
-    const alone = steps.slice(0, at).every((earlier) => !FORGE.test(earlier.replace(ENV_PREFIX, "")));
+    const alone = steps
+        .slice(0, at)
+        .map((earlier) => earlier.replace(ENV_PREFIX, ""))
+        .every((earlier) => !FORGE.test(earlier) || SIGN_IN_CHECK.test(earlier));
     return !last || !alone || NOT_OPENED_HERE.test(step) || (opener.refuses && opener.refuses.test(step)) ? null : { opener, step };
+}
+
+/** The folder as the disk has it, links followed; as written when it cannot be resolved. */
+function resolved(folder) {
+    try {
+        return fs.realpathSync(folder);
+    } catch {
+        return folder;
+    }
+}
+
+/**
+ * Is the command still in the working tree it started in when it is done moving? True when it
+ * does not move; when it does, only by one plain `cd` to a folder of the same git directory (the
+ * same branch, then), which has to be there. One move either ran, and the shell is in that folder,
+ * or did not, and the shell is where it started: both are that working tree. With two, which of them ran cannot be
+ * told from the text. A move that cannot be followed is taken for one that leaves.
+ * @param {string[]} steps
+ * @param {string} [cwd] - the folder the command started in
+ * @param {string} gitDir - of that folder
+ */
+function staysInWorkingTree(steps, cwd, gitDir) {
+    const moves = steps.filter((step) => MOVES.test(step));
+    if (moves.length === 0) return true;
+    const plain = moves.length === 1 ? PLAIN_MOVE.exec(moves[0]) : null;
+    const target = plain ? plain[1] : "";
+    const from = typeof cwd === "string" && path.isAbsolute(cwd) ? cwd : "";
+    if (!target || (!path.isAbsolute(target) && !from)) return false;
+    return isOfWorkingTree(path.resolve(from, target), gitDir);
+}
+
+/** Is `inner` the folder `outer` or one inside it? */
+const isWithin = (inner, outer) => inner === outer || inner.startsWith(outer + path.sep);
+
+/**
+ * Is the folder one of the working tree whose git directory is `gitDir`? It has to be there, read
+ * with its links followed (a link may lead into another working tree, and the shell itself falls
+ * back to the linked path when the written one does not exist), and outside the git directory,
+ * where git reads the HEAD of whichever working tree the folder belongs to.
+ */
+function isOfWorkingTree(folder, gitDir) {
+    let at;
+    try {
+        at = fs.realpathSync(folder);
+    } catch {
+        return false;
+    }
+    const ended = headLog.gitDirOf(at);
+    const own = resolved(gitDir);
+    if (!ended || resolved(ended) !== own) return false;
+    return !isWithin(at, own) && !isWithin(at, resolved(headLog.commonDirOf(gitDir)));
 }
 
 /**
  * The branch a pull request was opened from: the one the opening step names or, when it names
  * none, the branch the folder is on, unless the command moved somewhere else. "" when it cannot be told.
  */
-function pullRequestBranchOf(steps, { opener, step }, gitDir) {
+function pullRequestBranchOf(steps, { opener, step }, gitDir, cwd) {
     const on = validBranch(headLog.branchAt(gitDir));
     // Named twice: which one the forge takes is its business.
     if (step.split(opener.flag).length > 2) return "";
@@ -203,7 +268,7 @@ function pullRequestBranchOf(steps, { opener, step }, gitDir) {
     }
     // It names a branch that cannot be read (a value with a space, a variable): not this one.
     if (opener.flag.test(step)) return "";
-    return steps.some((other) => MOVES.test(other)) ? "" : on;
+    return staysInWorkingTree(steps, cwd, gitDir) ? on : "";
 }
 
 /** A text cut to what is searched, without the line the cut fell on (half an address is another address). */
@@ -247,15 +312,16 @@ function isOfRepository(address, commonDir) {
  * @param {string} command
  * @param {string} output
  * @param {string} gitDir - of the folder the command started in
+ * @param {string} [cwd] - that folder; without it, a move from where the shell is cannot be followed
  * @returns {{ branch: string, url: string }|null}
  */
-function pullRequestOf(command, output, gitDir) {
+function pullRequestOf(command, output, gitDir, cwd) {
     if (!command || command.length > MAX_COMMAND_CHARS) return null;
     const read = stepsOf(command);
     const opening = openingStepOf(read);
     const url = opening ? prAddressIn(output) : "";
     if (!url || !isOfRepository(url, headLog.commonDirOf(gitDir))) return null;
-    const branch = pullRequestBranchOf(read.steps, opening, gitDir);
+    const branch = pullRequestBranchOf(read.steps, opening, gitDir, cwd);
     return branch ? { branch, url } : null;
 }
 
@@ -274,7 +340,7 @@ function mark(event, opts = {}) {
     const gitDir = headLog.gitDirOf(event.cwd);
     if (!gitDir) return false;
     if (!opts.dir) ensurePrivateTmpDir();
-    fs.writeFileSync(markPath(event.session_id, callId, opts.dir), JSON.stringify({ gitDir, offset: headLog.logSizeOf(gitDir) }), { encoding: "utf8", mode: 0o600 });
+    fs.writeFileSync(markPath(event.session_id, callId, opts.dir), JSON.stringify({ gitDir, cwd: event.cwd, offset: headLog.logSizeOf(gitDir) }), { encoding: "utf8", mode: 0o600 });
     return true;
 }
 
@@ -303,13 +369,13 @@ function takeMark(event, opts) {
 function settle(event, opts = {}) {
     const marked = takeMark(event, opts);
     if (!marked) return 0;
-    const { gitDir, offset } = marked;
+    const { gitDir, cwd, offset } = marked;
     const repository = headLog.commonDirOf(gitDir);
     const notes = headLog
         .commitsSince(gitDir, offset)
         .filter(({ branch }) => validBranch(branch))
         .map(({ branch, sha }) => [COMMIT_NOTE, repository, branch, sha]);
-    const opened = event.hook_event_name === AFTER_SUCCESS ? pullRequestOf(commandOf(event), outputOf(event), gitDir) : null;
+    const opened = event.hook_event_name === AFTER_SUCCESS ? pullRequestOf(commandOf(event), outputOf(event), gitDir, cwd) : null;
     if (opened) notes.push([PR_NOTE, repository, opened.branch, opened.url]);
     if (notes.length === 0) return 0;
     // One write for the whole call: the hook has a few seconds, and every write waits for a lock.

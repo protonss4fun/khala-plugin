@@ -310,6 +310,113 @@ describe("usage-deliveries", () => {
             expect(opened("gh pr create --fill;\n")).toEqual({ "feat/cost": { commits: 0, prUrl: PR } });
         });
 
+        it("counts one opened after a plain move to a folder of the same working tree", () => {
+            // Arrange
+            fs.mkdirSync(path.join(repo, "api"));
+
+            // Act / Assert
+            expect(opened(`cd ${repo} && git push -q -u origin HEAD && gh pr create --fill`)).toEqual({ "feat/cost": { commits: 0, prUrl: PR } });
+            expect(opened("cd ./api && gh pr create --fill | tail -1")).toEqual({ "feat/cost": { commits: 0, prUrl: PR } });
+            expect(opened('cd "./api" && gh pr create --fill')).toEqual({ "feat/cost": { commits: 0, prUrl: PR } });
+        });
+
+        it("reads the move from the folder the command started in, not the one the shell ended in", () => {
+            // Arrange — the command starts in `api` and moves up; afterwards the shell is in the repository
+            const api = path.join(repo, "api");
+            fs.mkdirSync(api);
+            const shared = { tool_use_id: "toolu_moved" };
+            const command = "cd .. && gh pr create --fill";
+
+            // Act: read from the folder after the call, `cd ..` would leave the repository
+            deliveries.mark(event("PreToolUse", command, { ...shared, cwd: api }), { dir: state });
+            deliveries.settle(event("PostToolUse", command, { ...shared, cwd: repo, tool_response: `${PR}\n` }), { dir: state });
+
+            // Assert
+            expect(delivered()).toEqual({ "feat/cost": { commits: 0, prUrl: PR } });
+            expect(deliveries.pullRequestOf(command, `${PR}\n`, path.join(repo, ".git"), repo)).toBeNull();
+        });
+
+        it("follows a move written in full, but not one from where the shell is, on a mark with no folder", () => {
+            // Arrange — a mark as the version before wrote it
+            const settleOld = (command, id) => {
+                const shared = { tool_use_id: id };
+                deliveries.mark(event("PreToolUse", command, shared), { dir: state });
+                const file = path.join(state, fs.readdirSync(state).find((name) => name.includes(id)));
+                const { cwd: _cwd, ...old } = JSON.parse(fs.readFileSync(file, "utf8"));
+                fs.writeFileSync(file, JSON.stringify(old));
+                return deliveries.settle(event("PostToolUse", command, { ...shared, tool_response: `${PR}\n` }), { dir: state });
+            };
+
+            // Act / Assert
+            expect(settleOld("cd ./. && gh pr create --fill", "toolu_old1")).toBe(0);
+            expect(settleOld(`cd ${repo} && gh pr create --fill`, "toolu_old2")).toBe(1);
+        });
+
+        it("counts one that follows a check of who is signed in to the forge", () => {
+            expect(opened("gh auth status && gh pr create --fill")).toEqual({ "feat/cost": { commits: 0, prUrl: PR } });
+            expect(opened("GH_PAGER= gh auth status -h github.com >/dev/null 2>&1 && gh pr create --fill | tail -1")).toEqual({ "feat/cost": { commits: 0, prUrl: PR } });
+            git(repo, "remote", "add", "lab", "https://gitlab.com/group/sub/repo.git");
+            expect(opened("glab auth status && glab mr create --fill", `${MR}\n`)["feat/cost"].prUrl).toBe(MR);
+        });
+
+        it.each([
+            ["a move to a folder the shell still expands", "cd $REPO && gh pr create --fill"],
+            ["a move back to the folder before", "cd - && gh pr create --fill"],
+            ["a move by a bare name, which the shell may look up elsewhere", "cd api && gh pr create --fill"],
+            ["a move out of the repository", "cd ../.. && gh pr create --fill"],
+            ["a move with something else on its line", "cd ./api 2>/dev/null && gh pr create --fill"],
+            ["a move the shell keeps a stack of", "pushd ./api && gh pr create --fill"],
+            ["a move with a variable set for it", "FOO=1 cd ./api && gh pr create --fill"],
+            ["a move with its output sent away, glued to it", "cd>/dev/null ../tree && gh pr create --fill"],
+            ["a move with its input taken from a file, glued to it", "cd</dev/null ../tree && gh pr create --fill"],
+            ["a move with all its output sent away, glued to it", "cd&>/dev/null ../tree && gh pr create --fill"],
+            ["a move by the name zsh also gives it", "chdir ../tree && gh pr create --fill"],
+            ["a move called as a builtin", "builtin cd ../tree && gh pr create --fill"],
+            ["a move called through command", "command -p cd ../tree && gh pr create --fill"],
+            ["a move that is timed", "time cd ../tree && gh pr create --fill"],
+            ["a move that is negated", "! cd ../tree; gh pr create --fill"],
+            ["a move inside a condition", "if true; then cd ../tree; fi; gh pr create --fill"],
+            ["a move off the shell's stack", "popd && gh pr create --fill"],
+            ["a second move that stays where the first went", "cd ../tree && cd . && gh pr create --fill"],
+            ["a move through a link into a folder of another working tree", "cd ./deep && gh pr create --fill"],
+            ["two moves, of which the first may have failed", "cd ./gone; cd .. && gh pr create --fill"],
+            ["a second move that runs only when the first failed", "cd ./api || cd ..; gh pr create --fill"],
+            ["a move through a link into another working tree", "cd ./link && gh pr create --fill"],
+            ["a move to a sibling working tree of the repository", "cd ../tree && gh pr create --fill"],
+            ["a move to a folder that is not there", "cd ./gone; gh pr create --fill"],
+            ["a move the shell would follow through a link when the written path is not there", "cd ./link/../tree && gh pr create --fill"],
+            ["a move into the git directory, where another working tree's HEAD is read", "cd ./.git/worktrees/tree && gh pr create --fill"],
+            ["a move with a backslash before it", "\\cd ../tree && gh pr create --fill"],
+            ["a sign-in check that prints the token", "gh auth status --show-token && gh pr create --fill"],
+            ["another question to the forge about who is signed in", "gh auth token && gh pr create --fill"],
+            ["a sign-in check followed by another call to the forge", "gh auth status; gh pr view 9; gh pr create --fill | tail -1"],
+        ])("does not count one after %s", (_name, command) => {
+            // Arrange
+            fs.mkdirSync(path.join(repo, "api"));
+            const tree = path.join(dir, "tree");
+            git(repo, "worktree", "add", "-q", "-b", "feat/tree", tree);
+            fs.symlinkSync(tree, path.join(repo, "link"));
+            // A link to a folder inside the other tree: only its real path tells whose it is.
+            fs.mkdirSync(path.join(tree, "sub"));
+            fs.symlinkSync(path.join(tree, "sub"), path.join(repo, "deep"));
+
+            // Act / Assert
+            expect(opened(command)).toEqual({});
+        });
+
+        it("does not follow a move from the home folder, even when a folder is named like it", () => {
+            // Arrange — read as a path from where the shell is, `~/x` would be a folder of the working tree
+            fs.mkdirSync(path.join(repo, "~", "x"), { recursive: true });
+
+            // Act / Assert
+            expect(opened("cd ~/x && gh pr create --fill")).toEqual({});
+        });
+
+        it("does not read a move without the folder the command started in", () => {
+            expect(deliveries.pullRequestOf("cd ./api && gh pr create --fill", `${PR}\n`, path.join(repo, ".git"))).toBeNull();
+            expect(deliveries.pullRequestOf(`cd ${repo} && gh pr create --fill`, `${PR}\n`, path.join(repo, ".git"))).toEqual({ branch: "feat/cost", url: PR });
+        });
+
         it("counts a fork's branch when it is the branch the folder is on", () => {
             expect(opened("gh pr create --head fork:feat/cost")).toEqual({ "feat/cost": { commits: 0, prUrl: PR } });
         });
