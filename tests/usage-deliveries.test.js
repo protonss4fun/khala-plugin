@@ -4,7 +4,6 @@
 // ran, and the pull request it opened. Real repositories (tests/git-kit.js), a temp state folder.
 
 const fs = require("fs");
-const os = require("os");
 const path = require("path");
 const { spawnSync } = require("child_process");
 
@@ -321,22 +320,6 @@ describe("usage-deliveries", () => {
             expect(opened('cd "./api" && gh pr create --fill')).toEqual({ "feat/cost": { commits: 0, prUrl: PR } });
         });
 
-        it("counts one opened from a folder under the home folder, written with a tilde", () => {
-            // Arrange
-            const home = jest.spyOn(os, "homedir").mockReturnValue(dir);
-
-            // Act
-            let got;
-            try {
-                got = opened(`cd ~/${path.basename(repo)} && gh pr create --fill`);
-            } finally {
-                home.mockRestore();
-            }
-
-            // Assert
-            expect(got).toEqual({ "feat/cost": { commits: 0, prUrl: PR } });
-        });
-
         it("reads the move from the folder the command started in, not the one the shell ended in", () => {
             // Arrange — the command starts in `api` and moves up; afterwards the shell is in the repository
             const api = path.join(repo, "api");
@@ -385,6 +368,14 @@ describe("usage-deliveries", () => {
             ["a move the shell keeps a stack of", "pushd ./api && gh pr create --fill"],
             ["a move with a variable set for it", "HOME=/tmp cd ~/x && gh pr create --fill"],
             ["a move called as a builtin", "builtin cd ../tree && gh pr create --fill"],
+            ["a move called through command", "command -p cd ../tree && gh pr create --fill"],
+            ["a move that is timed", "time cd ../tree && gh pr create --fill"],
+            ["a move that is negated", "! cd ../tree; gh pr create --fill"],
+            ["a move inside a condition", "if true; then cd ../tree; fi; gh pr create --fill"],
+            ["a move off the shell's stack", "popd && gh pr create --fill"],
+            ["a move from the home folder", "cd ~/x && gh pr create --fill"],
+            ["a second move that stays where the first went", "cd ../tree && cd . && gh pr create --fill"],
+            ["a move through a link into a folder of another working tree", "cd ./deep && gh pr create --fill"],
             ["two moves, of which the first may have failed", "cd ./gone; cd .. && gh pr create --fill"],
             ["a second move that runs only when the first failed", "cd ./api || cd ..; gh pr create --fill"],
             ["a move through a link into another working tree", "cd ./link && gh pr create --fill"],
@@ -402,30 +393,12 @@ describe("usage-deliveries", () => {
             const tree = path.join(dir, "tree");
             git(repo, "worktree", "add", "-q", "-b", "feat/tree", tree);
             fs.symlinkSync(tree, path.join(repo, "link"));
+            // A link to a folder inside the other tree: only its real path tells whose it is.
+            fs.mkdirSync(path.join(tree, "sub"));
+            fs.symlinkSync(path.join(tree, "sub"), path.join(repo, "deep"));
 
             // Act / Assert
             expect(opened(command)).toEqual({});
-        });
-
-        it.each([["set"], ["appended to"]])("does not count a move from a home folder the command %s", (how) => {
-            // Arrange — `~` would be the repository's parent, were HOME not changed by the command
-            const home = jest.spyOn(os, "homedir").mockReturnValue(dir);
-            const change = how === "set" ? "export HOME=/tmp" : "HOME+=/x";
-            const move = `cd ~/${path.basename(repo)} && gh pr create --fill`;
-
-            // Act
-            let got;
-            let unchanged;
-            try {
-                got = opened(`${change}; ${move}`);
-                unchanged = opened(move);
-            } finally {
-                home.mockRestore();
-            }
-
-            // Assert
-            expect(got).toEqual({});
-            expect(unchanged).toEqual({ "feat/cost": { commits: 0, prUrl: PR } });
         });
 
         it("does not read a move without the folder the command started in", () => {

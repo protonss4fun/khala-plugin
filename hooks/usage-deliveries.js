@@ -39,7 +39,6 @@
 // Native modules only (hooks/ has no node_modules).
 
 const fs = require("fs");
-const os = require("os");
 const path = require("path");
 
 const { branchOf } = require("./usage-transcript");
@@ -127,13 +126,13 @@ const AFTER = new Set([AFTER_SUCCESS, "PostToolUseFailure"]);
 const MAY_DELIVER = /\bcommit\b|\b(?:pr|mr)\s+create\b/;
 // Variables set for one command (`GH_TOKEN=… gh pr create`): the command is what follows them.
 const ENV_PREFIX = /^(?:[A-Za-z_]\w*=\S*\s+)+/;
-// A step that moves to another folder, or points git or the forge at one.
-const MOVES = /^[({\s]*(?:(?:builtin|command)\s+)?\\?(?:cd|pushd|popd)(?=\s|$)|\s-C(?=\s)|--git-dir|--work-tree|\bGIT_(?:DIR|WORK_TREE)=|\bGH_REPO=/;
-// A move the command itself spells out: a plain `cd` to a folder written in full (`/…`, `~/…`) or
-// from where the shell is (`./…`, `../…`). A bare name is not one: the shell may look it up in `CDPATH`.
-const PLAIN_MOVE = /^cd\s+(~\/[\w.@+/-]*|\.{0,2}\/[\w.@+/-]*|\.{1,2})$/;
-// A step that gives the shell another home folder.
-const SETS_HOME = /(?:^|\s)HOME\+?=/;
+// A step that moves to another folder, or points git or the forge at one. `cd` counts wherever it
+// is a word of the step (`time cd …`, `then cd …`, `$(cd …`), not only at its start.
+const MOVES = /(?:^|[^\w./-])(?:cd|pushd|popd)(?=\s|$)|\s-C(?=\s)|--git-dir|--work-tree|\bGIT_(?:DIR|WORK_TREE)=|\bGH_REPO=/;
+// A move the command itself spells out: a plain `cd` to a folder written in full (`/…`) or from
+// where the shell is (`./…`, `../…`). A bare name is not one (the shell may look it up in
+// `CDPATH`), nor is `~/…`: which folder that is depends on the shell's `HOME` and on quotes.
+const PLAIN_MOVE = /^cd\s+(\.{0,2}\/[\w.@+/-]*|\.{1,2})$/;
 // A call to the forge that only says who is signed in: it prints no address.
 const SIGN_IN_CHECK = /^(?:gh|glab)\s+auth\s+status(?:\s+(?:-h|--hostname)\s+[\w.-]+)?(?:\s+(?:[12]?>\s*\/dev\/null|2>&1|&>\s*\/dev\/null))*$/;
 // What only shows whole lines of the output piped to it: it reads no file, runs nothing and cuts
@@ -207,15 +206,6 @@ function resolved(folder) {
     }
 }
 
-/** The folder one plain `cd` names, as the shell would read it, or "" when it cannot be followed. */
-function moveTargetOf(move, steps) {
-    const to = PLAIN_MOVE.exec(move);
-    if (!to) return "";
-    if (!to[1].startsWith("~/")) return to[1];
-    // `~` is the home folder of the shell, which a command that sets `HOME` has changed.
-    return steps.some((step) => SETS_HOME.test(step)) ? "" : path.join(os.homedir(), to[1].slice(2));
-}
-
 /**
  * Is the command still in the working tree it started in when it is done moving? True when it
  * does not move; when it does, only by one plain `cd` to a folder of the same git directory (the
@@ -227,10 +217,10 @@ function moveTargetOf(move, steps) {
  * @param {string} gitDir - of that folder
  */
 function staysInWorkingTree(steps, cwd, gitDir) {
-    // With variables set for it too (`HOME=/tmp cd ~/x`): that is no plain move, so it is refused.
-    const moves = steps.filter((step) => MOVES.test(step) || MOVES.test(step.replace(ENV_PREFIX, "")));
+    const moves = steps.filter((step) => MOVES.test(step));
     if (moves.length === 0) return true;
-    const target = moves.length === 1 ? moveTargetOf(moves[0], steps) : "";
+    const plain = moves.length === 1 ? PLAIN_MOVE.exec(moves[0]) : null;
+    const target = plain ? plain[1] : "";
     const from = typeof cwd === "string" && path.isAbsolute(cwd) ? cwd : "";
     if (!target || (!path.isAbsolute(target) && !from)) return false;
     return isOfWorkingTree(path.resolve(from, target), gitDir);
