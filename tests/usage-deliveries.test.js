@@ -366,14 +366,17 @@ describe("usage-deliveries", () => {
             ["a move out of the repository", "cd ../.. && gh pr create --fill"],
             ["a move with something else on its line", "cd ./api 2>/dev/null && gh pr create --fill"],
             ["a move the shell keeps a stack of", "pushd ./api && gh pr create --fill"],
-            ["a move with a variable set for it", "HOME=/tmp cd ~/x && gh pr create --fill"],
+            ["a move with a variable set for it", "FOO=1 cd ./api && gh pr create --fill"],
+            ["a move with its output sent away, glued to it", "cd>/dev/null ../tree && gh pr create --fill"],
+            ["a move with its input taken from a file, glued to it", "cd</dev/null ../tree && gh pr create --fill"],
+            ["a move with all its output sent away, glued to it", "cd&>/dev/null ../tree && gh pr create --fill"],
+            ["a move by the name zsh also gives it", "chdir ../tree && gh pr create --fill"],
             ["a move called as a builtin", "builtin cd ../tree && gh pr create --fill"],
             ["a move called through command", "command -p cd ../tree && gh pr create --fill"],
             ["a move that is timed", "time cd ../tree && gh pr create --fill"],
             ["a move that is negated", "! cd ../tree; gh pr create --fill"],
             ["a move inside a condition", "if true; then cd ../tree; fi; gh pr create --fill"],
             ["a move off the shell's stack", "popd && gh pr create --fill"],
-            ["a move from the home folder", "cd ~/x && gh pr create --fill"],
             ["a second move that stays where the first went", "cd ../tree && cd . && gh pr create --fill"],
             ["a move through a link into a folder of another working tree", "cd ./deep && gh pr create --fill"],
             ["two moves, of which the first may have failed", "cd ./gone; cd .. && gh pr create --fill"],
@@ -399,6 +402,14 @@ describe("usage-deliveries", () => {
 
             // Act / Assert
             expect(opened(command)).toEqual({});
+        });
+
+        it("does not follow a move from the home folder, even when a folder is named like it", () => {
+            // Arrange — read as a path from where the shell is, `~/x` would be a folder of the working tree
+            fs.mkdirSync(path.join(repo, "~", "x"), { recursive: true });
+
+            // Act / Assert
+            expect(opened("cd ~/x && gh pr create --fill")).toEqual({});
         });
 
         it("does not read a move without the folder the command started in", () => {

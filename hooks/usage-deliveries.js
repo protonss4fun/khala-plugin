@@ -22,7 +22,7 @@
 //     another repository): its log was not marked;
 //   · a pull request of another repository, opened in the browser (`--web`), as a dry run, with
 //     `--repo`, by a command with two openers, with another call to `gh`/`glab` before the opener
-//     (`gh auth status` aside: it prints no address)
+//     (`gh auth status` and `glab auth status` aside: they print no address)
 //     or with another step after it (a filter its output is piped through aside), or whose output
 //     shows more than one address or says it already exists;
 //     one that names no branch when the command moves out of the working tree it started in, or
@@ -127,8 +127,9 @@ const MAY_DELIVER = /\bcommit\b|\b(?:pr|mr)\s+create\b/;
 // Variables set for one command (`GH_TOKEN=… gh pr create`): the command is what follows them.
 const ENV_PREFIX = /^(?:[A-Za-z_]\w*=\S*\s+)+/;
 // A step that moves to another folder, or points git or the forge at one. `cd` counts wherever it
-// is a word of the step (`time cd …`, `then cd …`, `$(cd …`), not only at its start.
-const MOVES = /(?:^|[^\w./-])(?:cd|pushd|popd)(?=\s|$)|\s-C(?=\s)|--git-dir|--work-tree|\bGIT_(?:DIR|WORK_TREE)=|\bGH_REPO=/;
+// is a word of the step (`time cd …`, `then cd …`, `$(cd …`, `cd>/dev/null …`), not only at its
+// start. A move the text does not spell (a script, an alias, `eval "…"`) is not seen.
+const MOVES = /(?:^|[^\w./-])(?:cd|chdir|pushd|popd)(?![\w./-])|\s-C(?=\s)|--git-dir|--work-tree|\bGIT_(?:DIR|WORK_TREE)=|\bGH_REPO=/;
 // A move the command itself spells out: a plain `cd` to a folder written in full (`/…`) or from
 // where the shell is (`./…`, `../…`). A bare name is not one (the shell may look it up in
 // `CDPATH`), nor is `~/…`: which folder that is depends on the shell's `HOME` and on quotes.
