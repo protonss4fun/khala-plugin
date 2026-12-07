@@ -56,6 +56,9 @@ const FILE_SETTABLE = new Set([
     "KHALA_READ_GATE_TIMEOUT_MS",
     "KHALA_SESSION_USAGE_INTERVAL_MS",
     "KHALA_DISTILL_MODEL",
+    "KHALA_CAPTURE_PARTS",
+    "KHALA_CAPTURE_PART_CHARS",
+    "KHALA_CAPTURE_PART_MINUTES",
     "KHALA_DISTILL_TIMEOUT_MS",
     // only turns the local audit trail off; its path (`KHALA_AUDIT_FILE`) never comes from a file
     "KHALA_AUDIT",

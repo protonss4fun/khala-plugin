@@ -55,6 +55,13 @@ const PROMPT = [
     `"type" ∈ ${JSON.stringify(OBSERVATION_TYPES)}. "title" short and specific.`,
     "Record ONLY what the session VERIFIED: read in the code, seen in a test or command, or decided",
     "by the user. The answer to a question is NOT a fact; neither is a conclusion the session did not check.",
+    // Measured on 07/12/2026 (12 local runs each): without this line, a "não sei" answer became a
+    // "decision not found" observation in 12 of 12 runs.
+    "Never record a lack of information, in any language (\"I don't know\", \"not found\", \"decision not located\"):",
+    'return "observations": [] then.',
+    // Capture in parts (capture-parts.js) hands over one stretch of a session still running.
+    "The transcript may be one part of a session still in progress: record what was decided or done in this part,",
+    "without waiting for the session to end.",
     'At most 5 observations. If there is nothing of lasting value, return "observations": [].',
 ].join("\n");
 

@@ -86,19 +86,22 @@ function errorSamplesFromTranscript(jsonl) {
  * @param {string} [jsonl] - the session transcript
  * @returns {Array<{ signature: string, tool: string, count: number, sample: string }>}
  */
-function sessionErrors(sessionId, deps = {}, jsonl = "") {
+function sessionErrors(sessionId, deps = {}, jsonl = "", { stretchOnly = false } = {}) {
     let counts;
     try {
         counts = (deps.loadErrorCounts || ((id) => sessionSeen.loadCounts(id, ERROR_STATE_KIND)))(sessionId) || {};
     } catch {
         return [];
     }
+    const samples = errorSamplesFromTranscript(jsonl);
+    // `stretchOnly` (a part of the session): only the errors that show up in this stretch, chosen
+    // before the cap, or five older errors would push out the one this stretch is about.
     const seen = Object.entries(counts)
         .filter(([signature, entry]) => SIGNATURE_PATTERN.test(signature) && entry && entry.count >= 1)
+        .filter(([signature]) => !stretchOnly || samples.has(signature))
         .sort(([, a], [, b]) => b.count - a.count)
         .slice(0, MAX_SESSION_ERRORS);
     if (seen.length === 0) return [];
-    const samples = errorSamplesFromTranscript(jsonl);
     return seen.map(([signature, entry]) => ({
         signature,
         tool: String(entry.tool || "tool"),
