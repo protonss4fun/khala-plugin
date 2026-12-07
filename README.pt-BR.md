@@ -92,7 +92,8 @@ um login feito numa sessão chega às outras: aos hooks no próximo evento, à b
 
 | Peça | Quando age | O que faz |
 | --- | --- | --- |
-| `SessionStart` | início, retomada e compactação | Mostra a você um resumo da memória do projeto e entrega ao modelo até 8 fatos recentes. |
+| `SessionStart` | início, retomada, `/clear` e compactação | Mostra a você um resumo da memória do projeto e entrega ao modelo até 8 fatos recentes. |
+| `SubagentStart` | um subagente começa | Entrega ao subagente os mesmos fatos que o modelo recebeu no início da sessão (sem pedido à API). |
 | `UserPromptSubmit` | a cada pedido | Responde pela memória quando um fato cobre o pedido com alta confiança. A busca de trechos por pedido (`KHALA_CONTEXT_ON_PROMPT=1`) vem desligada. |
 | `PreToolUse` (`Read`, `Bash`) | antes de ler um arquivo | **Prisma**: antes de um arquivo grande ser lido inteiro, entrega o esboço dele e, quando a memória cobre o arquivo como ele está, o que ela sabe dele. |
 | `SessionEnd` e `PreCompact` | fim da sessão e compactação | Destila a sessão em observações e as envia. |
@@ -260,6 +261,7 @@ com `KHALA_PROJECT_ENV=1` no ambiente), do `~/.khala/credentials` ou de um `.env
 | `KHALA_PROJECT` | o nome do repositório | Força o projeto para onde vão as observações e de onde os hooks leem a memória (as ferramentas MCP buscam no projeto que o modelo indicar, senão em todo projeto a que você tem acesso). Por padrão: o nome do repositório do remote `origin`, senão o nome da pasta raiz do git, senão o nome da pasta atual. | sim |
 | `KHALA_LANG` | o locale do sistema | Idioma de tudo que o plugin mostra a você: `en` ou `pt-BR`. Veja [Idioma](#idioma). | sim |
 | `KHALA_SESSION_CONTEXT` | `compact` | O que o início de sessão entrega ao modelo: `compact` (até 8 fatos recentes, no máximo 1.200 caracteres), `none` ou `full`. | sim |
+| `KHALA_SUBAGENT_CONTEXT` | ligado | `0` para de entregar aos subagentes os fatos que a sessão recebeu (cada subagente paga por eles uma vez; com `KHALA_SESSION_CONTEXT=full`, a timeline inteira). | sim |
 | `KHALA_MEMORY_ANSWER` | ligado | `0` desliga a resposta pela memória a cada pedido. | sim |
 | `KHALA_MEMORY_ANSWER_SHARP` | `0.78` | Nota a partir da qual o próprio fato é injetado. | sim |
 | `KHALA_MEMORY_ANSWER_SPLIT` | igual ao sharp (faixa fechada) | Nota a partir da qual, abaixo do sharp, só um aviso para consultar o `search_memory` é injetado. | sim |

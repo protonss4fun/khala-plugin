@@ -28,7 +28,8 @@ the [main README](../README.md).
 
 | Event | Matcher | Script | Timeout | What it does |
 | --- | --- | --- | --- | --- |
-| `SessionStart` | `startup`, `resume`, `compact` | `session-start.js` | 10 s | Shows the memory summary; gives the model recent facts. |
+| `SessionStart` | `startup`, `resume`, `clear`, `compact` | `session-start.js` | 10 s | Shows the memory summary; gives the model recent facts. |
+| `SubagentStart` | any subagent | `subagent-start.js` | 5 s | Gives each subagent the facts the session got. On by default. |
 | `UserPromptSubmit` | any prompt | `prompt-context.js` | 8 s | Injects matching snippets. Off by default. |
 | `UserPromptSubmit` | any prompt | `memory-answer.js` | 5 s | Injects one verified fact that answers the prompt. On by default. |
 | `PreToolUse` | `Read`, `Bash` | `read-gate.js` | 5 s | Replaces a whole-file read with memory's summary when memory is fresh. On by default. With the cost by branch on, also marks a Bash call that may commit or open a pull request. |
@@ -112,6 +113,25 @@ the team's memory and lists the projects.
 `~/.khala/projects/<project>/digest.json`. When the API is unreachable (network, timeout, `5xx`), it
 shows that copy for up to 7 days and says when it was saved. A revoked key (`401`/`403`) deletes the
 copy of that account. The hook also prunes bar state and scratch files older than 7 days.
+
+**After `/clear`.** The hook also runs when `/clear` starts a new conversation, so the model gets
+the memory again. It does not run on a fork: the new session already carries the parent's context.
+
+## Subagent start — `subagent-start.js`
+
+The session start's `additionalContext` reaches only the main conversation, never a subagent. Without
+this hook an Explore or general-purpose agent starts blind and rereads files to learn what the team
+already recorded.
+
+Session start records the exact text it gave the model, per session, in
+`~/.khala/tmp/khala-context-<session>.txt` (0600, pruned after 7 days). When a subagent starts, this
+hook gives it that same text. It makes no request to the API, so starting a subagent never waits on
+the network, and a subagent never gets more than its session got: when session start gave the model
+nothing (`KHALA_SESSION_CONTEXT=none`, no fresh fact, a `4xx` from the API), the record is removed
+and subagents get nothing too. It shows you nothing.
+
+It also prints nothing without a key or with `KHALA_SUBAGENT_CONTEXT=0`. Each subagent pays for the
+text once: with `KHALA_SESSION_CONTEXT=full`, that is the whole timeline per subagent.
 
 ## Memory answer — `memory-answer.js`
 

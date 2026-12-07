@@ -92,7 +92,8 @@ done in one session reaches the others: the hooks on their next event, the sessi
 
 | Piece | When it runs | What it does |
 | --- | --- | --- |
-| `SessionStart` | start, resume and compaction | Shows you a summary of the project's memory and gives the model up to 8 recent facts. |
+| `SessionStart` | start, resume, `/clear` and compaction | Shows you a summary of the project's memory and gives the model up to 8 recent facts. |
+| `SubagentStart` | a subagent starts | Gives the subagent the same facts the model got at session start (no request). |
 | `UserPromptSubmit` | every prompt | Answers from memory when one fact covers the prompt with high confidence. The per-prompt snippet search (`KHALA_CONTEXT_ON_PROMPT=1`) is off by default. |
 | `PreToolUse` (`Read`, `Bash`) | before a file is read | **Prism**: before a large file is read whole, hands over its outline and, when memory covers the file as it is, what memory knows about it. |
 | `SessionEnd` and `PreCompact` | end of session and compaction | Distills the session into observations and uploads them. |
@@ -261,6 +262,7 @@ at the plugin root.
 | `KHALA_PROJECT` | the repository name | Forces the project observations go to and the hooks read memory from (the MCP tools search the project the model names, else every project you can access). By default: the `origin` remote's repository name, else the git root folder name, else the current folder name. | yes |
 | `KHALA_LANG` | your system locale | Language of everything the plugin shows you: `en` or `pt-BR`. See [Language](#language). | yes |
 | `KHALA_SESSION_CONTEXT` | `compact` | What session start gives the model: `compact` (up to 8 recent facts, at most 1,200 characters), `none` or `full`. | yes |
+| `KHALA_SUBAGENT_CONTEXT` | on | `0` stops giving subagents the facts the session got (each subagent pays for them once; with `KHALA_SESSION_CONTEXT=full`, the whole timeline). | yes |
 | `KHALA_MEMORY_ANSWER` | on | `0` turns off the answer from memory on each prompt. | yes |
 | `KHALA_MEMORY_ANSWER_SHARP` | `0.78` | Score from which the fact itself is injected. | yes |
 | `KHALA_MEMORY_ANSWER_SPLIT` | equal to sharp (band closed) | Score from which, below sharp, only a hint to consult `search_memory` is injected. | yes |
