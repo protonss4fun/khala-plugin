@@ -115,6 +115,19 @@ mostra essa cópia por até 7 dias e diz quando ela foi gravada. Uma chave revog
 apaga a cópia daquela conta. O hook também apaga estado da barra e arquivos de rascunho com mais de
 7 dias.
 
+**Mapa do projeto (desligado por padrão).** Com `KHALA_PROJECT_MAP=1`, o hook acrescenta, depois
+da memória, um mapa do que o repositório já exporta: uma linha por pasta, no máximo
+`KHALA_PROJECT_MAP_CHARS` caracteres (2.000). Ele lê os arquivos que o `git ls-files` lista na sua
+máquina (módulos ES, `module.exports`, o nível de topo público do Python, tipos públicos de Java e
+Kotlin, nomes exportados do Go), pula testes, código gerado e de terceiros, descarta nomes que 3 ou
+mais pastas exportam (uma convenção, como o `name` e o `method` de uma rota) e lista primeiro as
+pastas compartilhadas (`services`, `lib`, `utils`, …). Só identificadores (até 40 caracteres) e
+nomes de pasta simples (até 80) chegam ao prompt, e só de arquivos comuns dentro do repositório
+(sem links simbólicos). A leitura para depois de 1,5 s; o mapa então diz que está parcial. A mesma árvore
+gera o mesmo texto, então o cache do prompt continua valendo. Fora do git, ou com
+`KHALA_SESSION_CONTEXT=none`, não há mapa. Os subagentes também recebem o mapa, então cada um paga
+por ele uma vez. Fica desligado até o benchmark mostrar que economiza mais do que custa.
+
 **Depois do `/clear`.** O hook também roda quando o `/clear` começa uma conversa nova, para o modelo
 receber a memória de novo. Não roda num fork: a sessão nova já traz o contexto da sessão de origem.
 
