@@ -473,6 +473,80 @@ describe("session-start hook — the project for the session bar", () => {
     });
 });
 
+describe("session-start hook — after /clear", () => {
+    const OLD_ENV = process.env;
+
+    afterEach(() => {
+        process.env = OLD_ENV;
+        delete global.fetch;
+    });
+
+    it("hooks.json fires on /clear too, but not on a fork, which already carries the parent's context", () => {
+        // Arrange
+        const hooks = JSON.parse(require("fs").readFileSync(require("path").join(__dirname, "..", "hooks", "hooks.json"), "utf8")).hooks;
+
+        // Act
+        const sources = hooks.SessionStart.map((entry) => entry.matcher.split("|"));
+
+        // Assert
+        expect(sources).toEqual([["startup", "resume", "clear", "compact"]]);
+    });
+
+});
+
+describe("session-start hook — the record for this session's subagents", () => {
+    const OLD_ENV = process.env;
+    const observation = { id: "o1", type: "decision", title: "Fact for the subagents", files: ["a.js"], createdAt: "2026-12-01T10:00:00Z" };
+
+    beforeEach(() => {
+        process.env = { ...OLD_ENV, KHALA_API_KEY: "p4f_live_abc", KHALA_PROJECT: "khala" };
+    });
+
+    afterEach(() => {
+        process.env = OLD_ENV;
+        delete global.fetch;
+    });
+
+    /** Runs the hook with the API answering `observations` and returns what it recorded. */
+    async function recorded(observations, env = process.env) {
+        global.fetch = jest.fn().mockResolvedValue({ ok: true, status: 200, json: async () => ({ observations }) });
+        const contextStore = { saveSessionContext: jest.fn() };
+        const sink = { write: jest.fn() };
+        await hook.run(env, sink, { input: JSON.stringify({ session_id: "s10", cwd: "/repos/khala" }), stat: FRESH_STAT, contextStore });
+        return { calls: contextStore.saveSessionContext.mock.calls, printed: sink.write.mock.calls };
+    }
+
+    it("records exactly the text it gave the model, under the session id", async () => {
+        // Arrange / Act
+        const { calls, printed } = await recorded([observation]);
+
+        // Assert
+        const given = JSON.parse(printed[0][0]).hookSpecificOutput.additionalContext;
+        expect(given).toContain("Fact for the subagents");
+        expect(calls).toEqual([["s10", given]]);
+    });
+
+    it("records nothing to hand over when the model got nothing (mode none)", async () => {
+        // Arrange / Act
+        const { calls } = await recorded([observation], { ...process.env, KHALA_SESSION_CONTEXT: "none" });
+
+        // Assert
+        expect(calls).toEqual([["s10", ""]]);
+    });
+
+    it("drops the record when the API refuses and no copy answers (a 4xx never reaches subagents)", async () => {
+        // Arrange
+        global.fetch = jest.fn().mockResolvedValue({ ok: false, status: 404, json: async () => ({}) });
+        const contextStore = { saveSessionContext: jest.fn() };
+
+        // Act
+        await hook.run(process.env, { write: jest.fn() }, { input: JSON.stringify({ session_id: "s10" }), contextStore });
+
+        // Assert
+        expect(contextStore.saveSessionContext).toHaveBeenCalledWith("s10", "");
+    });
+});
+
 describe("session-start hook — org memory settings", () => {
     const OLD_ENV = process.env;
     const OLD_FETCH = global.fetch;

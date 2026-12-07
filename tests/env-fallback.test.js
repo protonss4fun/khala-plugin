@@ -350,6 +350,14 @@ describe("parseEnvContent", () => {
         expect(vars).toEqual({ KHALA_PROJECT: "acme", KHALA_READ_GATE: "0", KHALA_SESSION_CONTEXT: "none" });
     });
 
+    it("keeps the subagent context switch", () => {
+        // Act
+        const vars = parseEnvContent("KHALA_SUBAGENT_CONTEXT=0\n");
+
+        // Assert
+        expect(vars).toEqual({ KHALA_SUBAGENT_CONTEXT: "0" });
+    });
+
     it("keeps the documented tuning knobs", () => {
         // Act
         const vars = parseEnvContent("KHALA_READ_GATE_SUBAGENTS=1\nKHALA_CONTEXT_MIN_SCORE=0.95\nKHALA_LANG=pt-BR\n");

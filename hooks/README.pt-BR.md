@@ -28,7 +28,8 @@ O `hooks.json` registra estes hooks e um módulo:
 
 | Evento | Matcher | Script | Timeout | O que faz |
 | --- | --- | --- | --- | --- |
-| `SessionStart` | `startup`, `resume`, `compact` | `session-start.js` | 10 s | Mostra o resumo da memória; entrega ao modelo os fatos recentes. |
+| `SessionStart` | `startup`, `resume`, `clear`, `compact` | `session-start.js` | 10 s | Mostra o resumo da memória; entrega ao modelo os fatos recentes. |
+| `SubagentStart` | qualquer subagente | `subagent-start.js` | 5 s | Entrega a cada subagente os fatos que a sessão recebeu. Ligado por padrão. |
 | `UserPromptSubmit` | todo pedido | `prompt-context.js` | 8 s | Injeta trechos relacionados. Desligado por padrão. |
 | `UserPromptSubmit` | todo pedido | `memory-answer.js` | 5 s | Injeta um fato verificado que responde ao pedido. Ligado por padrão. |
 | `PreToolUse` | `Read`, `Bash` | `read-gate.js` | 5 s | Troca a leitura do arquivo inteiro pelo resumo da memória quando ela está fresca. Ligado por padrão. Com o custo por branch ligado, também marca a chamada Bash que pode fazer commit ou abrir pull request. |
@@ -113,6 +114,25 @@ lista os projetos.
 mostra essa cópia por até 7 dias e diz quando ela foi gravada. Uma chave revogada (`401`/`403`)
 apaga a cópia daquela conta. O hook também apaga estado da barra e arquivos de rascunho com mais de
 7 dias.
+
+**Depois do `/clear`.** O hook também roda quando o `/clear` começa uma conversa nova, para o modelo
+receber a memória de novo. Não roda num fork: a sessão nova já traz o contexto da sessão de origem.
+
+## Início de subagente — `subagent-start.js`
+
+O `additionalContext` do início da sessão chega só à conversa principal, nunca a um subagente. Sem
+este hook, um agente Explore ou general-purpose começa sem a memória e relê arquivos para descobrir o
+que o time já registrou.
+
+O início da sessão grava o texto exato que entregou ao modelo, por sessão, em
+`~/.khala/tmp/khala-context-<sessão>.txt` (0600, apagado depois de 7 dias). Quando um subagente
+começa, este hook entrega a ele esse mesmo texto. Não faz pedido à API, então iniciar um subagente
+nunca espera a rede, e um subagente nunca recebe mais do que a sessão recebeu: quando o início da
+sessão não entregou nada ao modelo (`KHALA_SESSION_CONTEXT=none`, nenhum fato fresco, um `4xx` da
+API), o registro é apagado e os subagentes também não recebem nada. Não mostra nada para você.
+
+Também não imprime nada sem chave ou com `KHALA_SUBAGENT_CONTEXT=0`. Cada subagente paga o texto uma
+vez: com `KHALA_SESSION_CONTEXT=full`, é a timeline inteira por subagente.
 
 ## Resposta pela memória — `memory-answer.js`
 

@@ -32,6 +32,7 @@ const memorySettings = require("./memory-settings");
 const { DEFAULT_URL } = require("./default-url");
 const { cleanLine, cleanList } = require("./sanitize");
 const privateTmp = require("./private-tmp");
+const sessionContext = require("./session-context");
 const { viewFor, markerFor } = require("./session-view");
 const { formatTimeline, formatSummary, formatAppSummary, isTerminal, mostRecent } = require("./session-summary");
 
@@ -384,7 +385,13 @@ async function run(env = process.env, out = process.stdout, deps = {}) {
                 .then(() => (deps.refreshSettings || memorySettings.refreshSettings)({ url, apiKey }, env))
                 .catch(() => null),
         ]);
-        if (!loaded) return; // down with no copy / not authorized / unexpected body
+        const contextStore = deps.contextStore || sessionContext;
+        if (!loaded) {
+            // down with no copy / not authorized / unexpected body: the model got nothing, and
+            // neither do this session's subagents (a resumed session drops what it recorded before)
+            contextStore.saveSessionContext(event.session_id, "");
+            return;
+        }
         // NO_COLOR (no-color.org): any non-empty value turns colors off.
         const options = {
             color: !env.NO_COLOR,
@@ -395,7 +402,11 @@ async function run(env = process.env, out = process.stdout, deps = {}) {
             offline: loaded.offline,
             env,
         };
-        out.write(`${JSON.stringify(hookOutput(loaded.digest, projectId, options))}\n`);
+        const output = hookOutput(loaded.digest, projectId, options);
+        // What the model got, for this session's subagents (`subagent-start.js`): the same text.
+        const given = output.hookSpecificOutput ? output.hookSpecificOutput.additionalContext : "";
+        contextStore.saveSessionContext(event.session_id, given);
+        out.write(`${JSON.stringify(output)}\n`);
     } catch {
         // Fail silently — NEVER break the session start.
     }
