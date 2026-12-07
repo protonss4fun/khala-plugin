@@ -261,6 +261,8 @@ com `KHALA_PROJECT_ENV=1` no ambiente), do `~/.khala/credentials` ou de um `.env
 | `KHALA_PROJECT` | o nome do repositório | Força o projeto para onde vão as observações e de onde os hooks leem a memória (as ferramentas MCP buscam no projeto que o modelo indicar, senão em todo projeto a que você tem acesso). Por padrão: o nome do repositório do remote `origin`, senão o nome da pasta raiz do git, senão o nome da pasta atual. | sim |
 | `KHALA_LANG` | o locale do sistema | Idioma de tudo que o plugin mostra a você: `en` ou `pt-BR`. Veja [Idioma](#idioma). | sim |
 | `KHALA_SESSION_CONTEXT` | `compact` | O que o início de sessão entrega ao modelo: `compact` (até 8 fatos recentes, no máximo 1.200 caracteres), `none` ou `full`. | sim |
+| `KHALA_PROJECT_MAP` | desligado | `1` acrescenta um mapa do projeto ao que o início da sessão entrega ao modelo: o que o repositório exporta, uma linha por pasta, lido dos arquivos rastreados na sua máquina. Experimental, até o benchmark medir. | sim |
+| `KHALA_PROJECT_MAP_CHARS` | `2000` | Tamanho do mapa do projeto, em caracteres (300 a 8.000). | sim |
 | `KHALA_SUBAGENT_CONTEXT` | ligado | `0` para de entregar aos subagentes os fatos que a sessão recebeu (cada subagente paga por eles uma vez; com `KHALA_SESSION_CONTEXT=full`, a timeline inteira). | sim |
 | `KHALA_MEMORY_ANSWER` | ligado | `0` desliga a resposta pela memória a cada pedido. | sim |
 | `KHALA_MEMORY_ANSWER_SHARP` | `0.78` | Nota a partir da qual o próprio fato é injetado. | sim |

@@ -33,6 +33,7 @@ const { DEFAULT_URL } = require("./default-url");
 const { cleanLine, cleanList } = require("./sanitize");
 const privateTmp = require("./private-tmp");
 const sessionContext = require("./session-context");
+const projectMap = require("./project-map");
 const { viewFor, markerFor } = require("./session-view");
 const { formatTimeline, formatSummary, formatAppSummary, isTerminal, mostRecent } = require("./session-summary");
 
@@ -230,7 +231,8 @@ function modelContext(observations, mode) {
  * them, the stale ones marked and the three counts on the "Loaded" line.
  * @param {{ observations: Array }} digest
  * @param {string} [projectId]
- * @param {{ color?: boolean, now?: Date, mode?: string, root?: string, stat?: Function, terminal?: boolean, env?: object }} [options]
+ * @param {{ color?: boolean, now?: Date, mode?: string, root?: string, stat?: Function, terminal?: boolean, env?: object, projectMap?: string }} [options]
+ *   `projectMap`: the project map (`hooks/project-map.js`, off by default), appended after the memory
  *   `terminal: false` swaps the person's summary for the two-line version (`formatAppSummary`);
  *   `env` is where the person's locale comes from (the model's text is always English)
  * @returns {object}
@@ -239,7 +241,10 @@ function hookOutput(digest, projectId, options = {}) {
     const observations = Array.isArray(digest.observations) ? digest.observations : [];
     const freshness = classifyFreshness(observations, { root: options.root, stat: options.stat });
     const fresh = observations.filter((obs) => freshness.statuses.get(obs) === FRESH);
-    const additionalContext = modelContext(fresh, resolveContextMode(options.mode));
+    const mode = resolveContextMode(options.mode);
+    // The project map (off by default) follows the memory; `none` keeps both out of the prompt.
+    const parts = [modelContext(fresh, mode), mode === "none" ? "" : options.projectMap];
+    const additionalContext = parts.filter(Boolean).join("\n\n");
     // `terminal: false` (app, phone): two plain lines; in the terminal, the full summary.
     const summarize = options.terminal === false ? formatAppSummary : formatSummary;
     const systemMessage = summarize(observations, additionalContext.length, projectId, { ...options, freshness });
@@ -344,6 +349,31 @@ function recordForBar(sessionId, projectId, deps) {
 }
 
 /**
+ * The options of `hookOutput` for this run: surface, colors, mode, freshness root and the project
+ * map (`hooks/project-map.js`, off unless `KHALA_PROJECT_MAP=1`).
+ * @param {object} env
+ * @param {{ stat?: Function, buildProjectMap?: Function }} deps
+ * @param {{ root: string, sessionRoot: string, offline: (object|null) }} session
+ * @returns {object}
+ */
+function outputOptions(env, deps, { root, sessionRoot, offline }) {
+    const buildMap = deps.buildProjectMap || projectMap.buildProjectMap;
+    // `none` keeps the map out of the prompt: do not read the repository for nothing.
+    const wantsMap = resolveContextMode(env.KHALA_SESSION_CONTEXT) !== "none";
+    return {
+        // NO_COLOR (no-color.org): any non-empty value turns colors off.
+        color: !env.NO_COLOR,
+        terminal: isTerminal(env),
+        mode: env.KHALA_SESSION_CONTEXT,
+        root,
+        stat: deps.stat,
+        offline,
+        env,
+        projectMap: wantsMap ? buildMap(sessionRoot, { env }) : "",
+    };
+}
+
+/**
  * Entry point: reads the config from the environment, calls the backend and prints the digest.
  * Headless auth: the per-tenant API KEY (`KHALA_API_KEY`), issued by the device flow
  * (`/khala:login`) and tied to the real user. Without an api-key → silence (hook disabled, not
@@ -392,16 +422,7 @@ async function run(env = process.env, out = process.stdout, deps = {}) {
             contextStore.saveSessionContext(event.session_id, "");
             return;
         }
-        // NO_COLOR (no-color.org): any non-empty value turns colors off.
-        const options = {
-            color: !env.NO_COLOR,
-            terminal: isTerminal(env),
-            mode: env.KHALA_SESSION_CONTEXT,
-            root,
-            stat: deps.stat,
-            offline: loaded.offline,
-            env,
-        };
+        const options = outputOptions(env, deps, { root, sessionRoot, offline: loaded.offline });
         const output = hookOutput(loaded.digest, projectId, options);
         // What the model got, for this session's subagents (`subagent-start.js`): the same text.
         const given = output.hookSpecificOutput ? output.hookSpecificOutput.additionalContext : "";

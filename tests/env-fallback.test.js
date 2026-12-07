@@ -358,6 +358,14 @@ describe("parseEnvContent", () => {
         expect(vars).toEqual({ KHALA_SUBAGENT_CONTEXT: "0" });
     });
 
+    it("keeps the project map switch and its budget", () => {
+        // Act
+        const vars = parseEnvContent("KHALA_PROJECT_MAP=1\nKHALA_PROJECT_MAP_CHARS=3000\n");
+
+        // Assert
+        expect(vars).toEqual({ KHALA_PROJECT_MAP: "1", KHALA_PROJECT_MAP_CHARS: "3000" });
+    });
+
     it("keeps the documented tuning knobs", () => {
         // Act
         const vars = parseEnvContent("KHALA_READ_GATE_SUBAGENTS=1\nKHALA_CONTEXT_MIN_SCORE=0.95\nKHALA_LANG=pt-BR\n");

@@ -547,6 +547,74 @@ describe("session-start hook — the record for this session's subagents", () =>
     });
 });
 
+describe("session-start hook — the project map (off by default)", () => {
+    const OLD_ENV = process.env;
+    const MAP = "Project map — what this repository already exports, per folder.\nlib/: charge";
+    const observation = { id: "o1", type: "decision", title: "Fact with a map", files: ["a.js"], createdAt: "2026-12-01T10:00:00Z" };
+
+    beforeEach(() => {
+        process.env = { ...OLD_ENV, KHALA_API_KEY: "p4f_live_abc", KHALA_PROJECT: "khala" };
+    });
+
+    afterEach(() => {
+        process.env = OLD_ENV;
+        delete global.fetch;
+    });
+
+    /** Runs the hook with the API answering `observations` and a map builder answering MAP. */
+    async function runWithMap(observations, env = process.env) {
+        global.fetch = jest.fn().mockResolvedValue({ ok: true, status: 200, json: async () => ({ observations }) });
+        const buildProjectMap = jest.fn(() => MAP);
+        const contextStore = { saveSessionContext: jest.fn() };
+        const sink = { write: jest.fn() };
+        const input = JSON.stringify({ session_id: "s11", cwd: "/repos/khala" });
+        await hook.run(env, sink, { input, stat: FRESH_STAT, buildProjectMap, contextStore });
+        return { output: JSON.parse(sink.write.mock.calls[0][0]), buildProjectMap, contextStore };
+    }
+
+    it("appends the map after the memory and records both for the subagents", async () => {
+        // Arrange / Act
+        const { output, buildProjectMap, contextStore } = await runWithMap([observation]);
+
+        // Assert
+        const given = output.hookSpecificOutput.additionalContext;
+        expect(given.indexOf("Fact with a map")).toBeLessThan(given.indexOf(MAP));
+        expect(given.endsWith(MAP)).toBe(true);
+        expect(buildProjectMap).toHaveBeenCalledWith("/repos/khala", { env: process.env });
+        expect(contextStore.saveSessionContext).toHaveBeenCalledWith("s11", given);
+    });
+
+    it("gives the map alone when memory has nothing fresh", async () => {
+        // Arrange / Act
+        const { output } = await runWithMap([]);
+
+        // Assert
+        expect(output.hookSpecificOutput.additionalContext).toBe(MAP);
+    });
+
+    it("keeps the map out of the prompt in mode none", async () => {
+        // Arrange / Act
+        const { output, buildProjectMap } = await runWithMap([observation], { ...process.env, KHALA_SESSION_CONTEXT: "none" });
+
+        // Assert — and the repository is not read for a map nobody gets
+        expect(output).not.toHaveProperty("hookSpecificOutput");
+        expect(buildProjectMap).not.toHaveBeenCalled();
+    });
+
+    it("hookOutput without a map gives exactly the memory text, as before", () => {
+        // Arrange
+        const digest = { observations: [observation] };
+
+        // Act
+        const plain = hook.hookOutput(digest, "khala", { root: "/repos/khala", stat: FRESH_STAT });
+        const blank = hook.hookOutput(digest, "khala", { root: "/repos/khala", stat: FRESH_STAT, projectMap: "" });
+
+        // Assert
+        expect(blank).toEqual(plain);
+        expect(plain.hookSpecificOutput.additionalContext).not.toContain("Project map");
+    });
+});
+
 describe("session-start hook — org memory settings", () => {
     const OLD_ENV = process.env;
     const OLD_FETCH = global.fetch;

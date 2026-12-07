@@ -114,6 +114,18 @@ the team's memory and lists the projects.
 shows that copy for up to 7 days and says when it was saved. A revoked key (`401`/`403`) deletes the
 copy of that account. The hook also prunes bar state and scratch files older than 7 days.
 
+**Project map (off by default).** With `KHALA_PROJECT_MAP=1`, the hook adds a map of what the
+repository already exports after the memory: one line per folder, at most `KHALA_PROJECT_MAP_CHARS`
+characters (2,000). It reads the files `git ls-files` lists on your machine (ES modules,
+`module.exports`, Python's public top level, Java and Kotlin public types, Go's exported names),
+skips tests, generated and vendored code, drops names that 3 or more folders export (a convention
+such as a route's `name` and `method`), and lists shared folders (`services`, `lib`, `utils`, …)
+first. Only identifiers (up to 40 characters) and plain folder names (up to 80) reach the prompt,
+and only from regular files inside the repository (no symlinks). Reading stops after 1.5 s; the map
+then says it is partial. The same tree gives the same text, so the prompt cache stays warm. Outside
+git, or with `KHALA_SESSION_CONTEXT=none`, there is no map. Subagents get it too, so each one pays
+for it once. It is off until the benchmark shows it saves more than it costs.
+
 **After `/clear`.** The hook also runs when `/clear` starts a new conversation, so the model gets
 the memory again. It does not run on a fork: the new session already carries the parent's context.
 
