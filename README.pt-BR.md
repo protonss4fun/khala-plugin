@@ -284,6 +284,9 @@ com `KHALA_PROJECT_ENV=1` no ambiente), do `~/.khala/credentials` ou de um `.env
 | `KHALA_ERROR_RECALL_TIMEOUT_MS` | `3000` | Tempo máximo da busca de correção. | sim |
 | `KHALA_DISTILL_MODEL` | `haiku` | Alias de modelo que a destilação local passa ao `claude -p --model`. | sim |
 | `KHALA_DISTILL_TIMEOUT_MS` | `45000` | Tempo máximo da destilação local; passado dele, a transcrição vai ao servidor. | sim |
+| `KHALA_CAPTURE_PARTS` | desligado | `1` destila a sessão em partes enquanto ela roda, no fim de cada turno, e não só na compactação e no fim. Cada destilação lê no máximo os últimos 48.000 caracteres que recebe, então um trecho longo entre duas delas perde o começo. Experimental. | sim |
+| `KHALA_CAPTURE_PART_CHARS` | `30000` | Texto de conversa que forma uma parte (4.000 a 40.000). | sim |
+| `KHALA_CAPTURE_PART_MINUTES` | `15` | Passados esses minutos, a parte vai com pelo menos 2.000 caracteres (1 a 120). | sim |
 | `KHALA_AUDIT` | ligado | `0` para de gravar o `~/.khala/audit.log`. | sim |
 | `CLAUDE_CODE_PATH` | `~/.claude/local/claude`, depois o `claude` do `PATH` | Caminho do binário `claude` que a destilação local roda. | não |
 | `NO_COLOR` | ausente | Qualquer valor não vazio desliga as cores do resumo no terminal ([no-color.org](https://no-color.org)). | não |

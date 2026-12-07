@@ -37,6 +37,7 @@ O `hooks.json` registra estes hooks e um módulo:
 | `PostToolUse` | `Bash` | `error-recall.js` | 5 s | O mesmo recall, para um teste ou build com pipe que saiu com 0 mas imprimiu uma falha. Desligado por padrão. Também anota os commits e o pull request de uma chamada Bash marcada. |
 | `SessionEnd` | todo | `session-distill.js` | 60 s | Entrega a sessão a um processo destacado que a destila. |
 | `PreCompact` | `manual`, `auto` | `session-distill.js` | 60 s | O mesmo, antes da compactação. |
+| `Stop` | todo | `capture-parts.js` | 5 s | O mesmo, para uma parte da sessão ainda em curso, quando uma está pronta. Desligado por padrão. |
 | módulo | — | `session-bar.tsx` | — | A barra da sessão acima do prompt, e o `/khala debug`. |
 
 > [!IMPORTANT]
@@ -316,6 +317,21 @@ sequenceDiagram
   `/khala:audit` mostra; `KHALA_AUDIT=0` desliga.
 - **Trava de recursão.** A sessão-filha carrega `KHALA_DISTILLING=1`, e todo hook do Khala fica
   quieto dentro dela.
+- **Partes (desligado por padrão).** Com `KHALA_CAPTURE_PARTS=1`, o `capture-parts.js` olha no fim de
+  cada turno (`Stop`) quanta conversa veio desde a última destilação e despacha o mesmo processo
+  quando ela chega a `KHALA_CAPTURE_PART_CHARS` (30.000), ou quando `KHALA_CAPTURE_PART_MINUTES` (15)
+  passou com pelo menos 2.000 caracteres. Por quê: uma destilação lê no máximo os últimos 48.000
+  caracteres que recebe. Em 237 sessões de uma máquina, 40% perdiam texto assim, mesmo com o
+  `PreCompact`. Um turno com poucos bytes novos é descartado sem ler o transcript. Uma parte sem
+  arquivo e sem nada registrado não é jogada fora: fica para a parte seguinte ou para o `SessionEnd`,
+  que a julgam com o que veio depois. Uma parte que não passou (destilação local e do servidor
+  falharam) só é tentada de novo depois do intervalo ou de mais uma parte de texto, nunca a cada
+  turno. Uma parte conta só os erros de ferramenta do próprio trecho.
+- **Um processo por sessão.** O processo segura uma trava por sessão enquanto destila. Uma parte
+  desiste quando outro processo a segura (o próximo turno tenta de novo); `PreCompact` e `SessionEnd`
+  esperam por ela e leem a partir de onde ela parou, então nenhum trecho é destilado duas vezes. Quem
+  segura a trava a renova entre as etapas; um processo que morreu a deixa vencida depois de
+  `KHALA_DISTILL_TIMEOUT_MS` mais 2 minutos, e o próximo a assume.
 
 ## Uso da sessão — `session-usage.js` (`Stop`, `PreCompact` e `SessionEnd`)
 

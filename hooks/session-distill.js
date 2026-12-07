@@ -34,13 +34,27 @@ const distillLocal = require("./distill-local");
 const distillTranscript = require("./distill-transcript");
 const distillErrors = require("./distill-errors");
 const audit = require("./audit-log");
+const sessionSeen = require("./session-seen");
+const { tryLock, unlock, touch } = require("./file-lock");
+const captureParts = require("./capture-parts");
 
-const { distillLocally } = distillLocal;
+const { distillLocally, distillTimeoutMs } = distillLocal;
 const { readTail, readTranscriptFrom, distilledOffset, recordDistilled, subagentTranscripts } = distillTranscript;
 const { sessionErrors, errorAloneWorthDistilling, errorsPromptBlock, keepKnownConcepts } = distillErrors;
 
 // Name prefix of the event file the hook hands to the detached worker.
 const DISTILL_EVENT_PREFIX = "khala-distill-";
+
+// ONE worker per session at a time. Capture in parts (`capture-parts.js`) dispatches a worker at
+// the end of a turn, and PreCompact or SessionEnd can start another while it still runs: both
+// would read from the same offset and ingest the same stretch twice. The lock is a directory per
+// session; a holder that died leaves it stale after the distillation timeout plus this margin
+// (the ingest sends and the server fallback run after the distillation). The holder touches the
+// lock between its steps, so a slow one that is alive keeps it.
+const LOCK_MARGIN_MS = 120 * 1000;
+const LOCK_POLL_MS = 500;
+// A waiter (PreCompact, SessionEnd) may find a part and then another waiter ahead of it.
+const LOCK_WAIT_HOLDERS = 3;
 
 // Outcome of a send to `/observations/ingest`:
 //   ACCEPTED → 2xx, stored;
@@ -331,7 +345,7 @@ function sessionWorthDistilling(groups, jsonl) {
  * path that cannot deliver ends in `handOff` (the server fallback).
  * @returns {Promise<void>}
  */
-async function distillSession({ env, deps, event, jsonl, transcript, auth, readFile, handOff, trail }) {
+async function distillSession({ env, deps, event, jsonl, transcript, auth, readFile, handOff, trail, part = {} }) {
     const cwd = files.projectRoot(event, env);
     const projectId = capture.resolveProjectId(cwd, env);
     if (!projectId || !auth) {
@@ -347,6 +361,8 @@ async function distillSession({ env, deps, event, jsonl, transcript, auth, readF
     const store = deps.store || localStore;
     // What the API did not take last time goes FIRST: the queue keeps the order of the sessions.
     await drainPending({ store, projectIds: groups.map((group) => group.projectId), auth, send, trail });
+    const keepAlive = part.keepAlive || (() => undefined);
+    keepAlive();
     // A session that read or edited no file (a question answered by grep) does not become memory:
     // measured on 16/10, each one produced 1–2 nearly identical observations, and an ambiguous
     // answer ("40") became a "fact" that fed the following answers.
@@ -355,22 +371,38 @@ async function distillSession({ env, deps, event, jsonl, transcript, auth, readF
     // Only the MAIN agent decides whether distilling is worth it: what a subagent read widens the
     // file list, but alone it does not pay for a `claude -p` (not measured).
     // A repeated error counts too: it is what the error recall needs to find later.
-    const errors = sessionErrors(event.session_id, deps, jsonl);
+    // The error counts are the session's; a part only takes the errors that show up in its own
+    // stretch (they have a sample there), or one early error would make every later part "worth it"
+    // and repeat the same block in each prompt.
+    const errors = sessionErrors(event.session_id, deps, jsonl, { stretchOnly: Boolean(part.active) });
     const mainGroups = repoGroups({ jsonl, cwd, projectId, env, deps });
-    if (!sessionWorthDistilling(mainGroups, jsonl) && !errorAloneWorthDistilling(errors)) {
-        trail("skip", { outcome: "not worth", project: projectId, reason: "no file touched, nothing recorded" });
+    if (!sessionWorthDistilling(mainGroups, jsonl) && !errorAloneWorthDistilling(errors)) return skipUnworthy({ part, trail, projectId });
+    return distillAndIngest({ env, deps, event, transcript, auth, groups, errors, send, store, handOff, trail, keepAlive });
+}
+
+/**
+ * A stretch not worth a `claude -p`. A part is judged with what comes after it (a design talk now,
+ * the files it leads to in the next turns): its stretch stays for the next part or for SessionEnd.
+ */
+function skipUnworthy({ part, trail, projectId }) {
+    const reason = "no file touched, nothing recorded";
+    if (!part.active) {
+        trail("skip", { outcome: "not worth", project: projectId, reason });
         return undefined;
     }
-    return distillAndIngest({ env, deps, event, transcript, auth, groups, errors, send, store, handOff, trail });
+    trail("skip", { outcome: "deferred", project: projectId, reason });
+    part.defer();
+    return undefined;
 }
 
 /** The single `claude -p` of the session, then one ingest per project. */
-async function distillAndIngest({ env, deps, event, transcript, auth, groups, errors, send, store, handOff, trail }) {
+async function distillAndIngest({ env, deps, event, transcript, auth, groups, errors, send, store, handOff, trail, keepAlive = () => undefined }) {
     // ONE distillation for the whole session, not one per repository: each `claude -p` costs.
     const filesBlock = files.filesPromptBlock(promptTouched(groups));
     const errorsBlock = errorsPromptBlock(errors);
     const report = (how) => trail("local", { project: groups[0].projectId, ...how });
     const distilled = (deps.distill || distillLocally)({ transcript, env, exec: deps.exec, filesBlock, errorsBlock, report });
+    keepAlive();
     // The distillation failed (no CLI, no subscription, timeout) → old path (the server's LLM).
     if (!Array.isArray(distilled)) return handOff();
     // It ran and found nothing durable: the transcript does not leave the machine.
@@ -386,6 +418,29 @@ async function distillAndIngest({ env, deps, event, transcript, auth, groups, er
     // resending the raw transcript to the cwd's project would duplicate what was already stored.
     if (kept === 0) return handOff();
     return undefined;
+}
+
+/** A part dispatched at the end of a turn (Stop), as opposed to PreCompact or SessionEnd. */
+function isPart(event) {
+    return event.hook_event_name === "Stop";
+}
+
+/**
+ * Takes this session's worker lock. A part gives up at once when another worker holds it (the
+ * next turn tries again); PreCompact and SessionEnd wait for it, up to LOCK_WAIT_HOLDERS times the
+ * stale age (a part, then another waiter); `tryLock` takes over a lock gone stale.
+ * @returns {Promise<({ release: Function, touch: Function }|null)>} the lock, or null when not taken
+ */
+async function acquireSessionLock(sessionId, { wait, env, deps }) {
+    if (!deps.tmpDir) ensurePrivateTmpDir();
+    const lockDir = `${sessionSeen.seenPath(sessionId, "distill-run", deps.tmpDir || privateTmpDir())}.lock`;
+    const staleMs = distillTimeoutMs(env) + LOCK_MARGIN_MS;
+    const deadline = Date.now() + (wait ? LOCK_WAIT_HOLDERS * staleMs + LOCK_POLL_MS : 0);
+    for (;;) {
+        if (tryLock(lockDir, staleMs)) return { release: () => unlock(lockDir), touch: () => touch(lockDir) };
+        if (Date.now() >= deadline) return null;
+        await new Promise((resolve) => setTimeout(resolve, deps.lockPollMs || LOCK_POLL_MS));
+    }
 }
 
 /** The raw hook event: injected by tests, read from stdin otherwise. */
@@ -421,6 +476,22 @@ async function distillEvent(env, deps, progress) {
     progress.sessionId = event.session_id;
     progress.trail = trailOf(env, deps, event.session_id);
     const { trail } = progress;
+    progress.lock = await acquireSessionLock(event.session_id, { wait: !isPart(event), env, deps });
+    if (!progress.lock) {
+        trail("skip", { outcome: "busy", reason: "another worker holds the session" });
+        return undefined;
+    }
+    // Under the lock, a part checks again: a worker that finished meanwhile moved the offset.
+    let check;
+    if (isPart(event)) {
+        check = captureParts.partDue(event, env, deps);
+        if (!check.due) {
+            trail("skip", { outcome: "not due", reason: check.reason });
+            return undefined;
+        }
+        // Recorded before the work: a part that fails is not tried again on every turn.
+        captureParts.recordAttempt(event.session_id, check, deps);
+    }
 
     const { text: jsonl, size } = readNewPart(event, deps, readFile);
     const transcript = capture.extractTranscript(jsonl);
@@ -440,7 +511,15 @@ async function distillEvent(env, deps, progress) {
         trail("handoff", { outcome: "server inference" });
         if ((await fallback(env, { input: raw, readFile: readNew })) !== true) progress.processed = undefined;
     };
-    return distillSession({ env, deps, event, jsonl, transcript, auth, readFile, handOff, trail });
+    const part = {
+        active: isPart(event),
+        keepAlive: progress.lock.touch,
+        defer: () => {
+            progress.processed = undefined;
+            captureParts.recordAttempt(event.session_id, { ...check, deferred: true }, deps);
+        },
+    };
+    return distillSession({ env, deps, event, jsonl, transcript, auth, readFile, handOff, trail, part });
 }
 
 /**
@@ -453,7 +532,7 @@ async function distillEvent(env, deps, progress) {
  */
 async function run(env = process.env, deps = {}) {
     if (capture.isInsideDistill(env)) return undefined;
-    const progress = { sessionId: undefined, processed: undefined, trail: trailOf(env, deps) };
+    const progress = { sessionId: undefined, processed: undefined, lock: null, trail: trailOf(env, deps) };
     try {
         await distillEvent(env, deps, progress);
     } catch (error) {
@@ -463,6 +542,8 @@ async function run(env = process.env, deps = {}) {
         progress.processed = undefined;
     } finally {
         if (progress.processed !== undefined) recordDistilled(progress.sessionId, progress.processed, deps);
+        // After the offset is recorded: the next worker must start from it.
+        if (progress.lock) progress.lock.release();
     }
     return undefined;
 }

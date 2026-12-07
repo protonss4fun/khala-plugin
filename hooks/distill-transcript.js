@@ -76,10 +76,17 @@ function distilledOffset(sessionId, deps = {}) {
     return offset && Number.isInteger(offset.bytes) ? offset.bytes : 0;
 }
 
-/** Records that this session's transcript was distilled up to `bytes`. Never throws. */
+/** When this session was last distilled (epoch ms), or undefined when never. */
+function distilledAt(sessionId, deps = {}) {
+    const offset = sessionSeen.loadCounts(sessionId, DISTILLED_KIND, deps.seenOpts || {}).transcript;
+    return offset && Number.isFinite(offset.at) ? offset.at : undefined;
+}
+
+/** Records that this session's transcript was distilled up to `bytes`, and when. Never throws. */
 function recordDistilled(sessionId, bytes, deps = {}) {
     if (!sessionId || !Number.isInteger(bytes)) return;
-    sessionSeen.bumpCount(sessionId, DISTILLED_KIND, "transcript", { bytes }, deps.seenOpts || {});
+    const now = deps.now || Date.now;
+    sessionSeen.bumpCount(sessionId, DISTILLED_KIND, "transcript", { bytes, at: now() }, deps.seenOpts || {});
 }
 
 /**
@@ -122,6 +129,7 @@ module.exports = {
     readTail,
     readTranscriptFrom,
     distilledOffset,
+    distilledAt,
     recordDistilled,
     subagentTranscripts,
 };

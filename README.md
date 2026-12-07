@@ -285,6 +285,9 @@ at the plugin root.
 | `KHALA_ERROR_RECALL_TIMEOUT_MS` | `3000` | Time limit of the error-fix lookup. | yes |
 | `KHALA_DISTILL_MODEL` | `haiku` | Model alias the local distillation passes to `claude -p --model`. | yes |
 | `KHALA_DISTILL_TIMEOUT_MS` | `45000` | Time limit of the local distillation; past it, the transcript goes to the server instead. | yes |
+| `KHALA_CAPTURE_PARTS` | off | `1` distills the session in parts while it runs, at the end of a turn, not only at compaction and at the end. Each distillation reads at most the last 48,000 characters it was handed, so a long stretch between them loses its beginning. Experimental. | yes |
+| `KHALA_CAPTURE_PART_CHARS` | `30000` | Conversation text that makes a part (4,000 to 40,000). | yes |
+| `KHALA_CAPTURE_PART_MINUTES` | `15` | After this many minutes, a part goes with at least 2,000 characters (1 to 120). | yes |
 | `KHALA_AUDIT` | on | `0` stops writing `~/.khala/audit.log`. | yes |
 | `CLAUDE_CODE_PATH` | `~/.claude/local/claude`, then `claude` on `PATH` | Path to the `claude` binary the local distillation runs. | no |
 | `NO_COLOR` | unset | Any non-empty value turns off colors in the terminal summary ([no-color.org](https://no-color.org)). | no |

@@ -37,6 +37,7 @@ the [main README](../README.md).
 | `PostToolUse` | `Bash` | `error-recall.js` | 5 s | The same recall, for a piped test or build run that exited 0 but printed a failure. Off by default. Also notes the commits and the pull request of a marked Bash call. |
 | `SessionEnd` | any | `session-distill.js` | 60 s | Hands the session to a detached distillation worker. |
 | `PreCompact` | `manual`, `auto` | `session-distill.js` | 60 s | The same, before compaction. |
+| `Stop` | any | `capture-parts.js` | 5 s | The same, for a part of the session still running, when one is due. Off by default. |
 | module | — | `session-bar.tsx` | — | The session bar above the prompt, and `/khala debug`. |
 
 > [!IMPORTANT]
@@ -316,6 +317,21 @@ sequenceDiagram
   `KHALA_AUDIT=0` turns it off.
 - **Recursion guard.** The child session carries `KHALA_DISTILLING=1`, and every Khala hook stays
   quiet inside it.
+- **Parts (off by default).** With `KHALA_CAPTURE_PARTS=1`, `capture-parts.js` checks at the end of
+  each turn (`Stop`) how much conversation came since the last distillation, and dispatches the same
+  worker when it reaches `KHALA_CAPTURE_PART_CHARS` (30,000), or when `KHALA_CAPTURE_PART_MINUTES`
+  (15) passed with at least 2,000 characters. Why: a distillation reads at most the last 48,000
+  characters it is handed. On 237 sessions of one machine, 40% lost text that way even with
+  `PreCompact`. A turn with few new bytes is ruled out without reading the transcript. A part with
+  no file and nothing recorded is not dropped: it stays for the next part or for `SessionEnd`, which
+  judge it with what came after. A part that did not go through (local and server distillation both
+  failed) is tried again only after the interval or another part's worth of text, never every turn.
+  A part counts only the tool errors of its own stretch.
+- **One worker per session.** A worker holds a lock per session while it distills. A part gives up
+  when another worker holds it (the next turn tries again); `PreCompact` and `SessionEnd` wait for
+  it, then read from where it stopped, so no stretch is distilled twice. The holder refreshes the
+  lock between its steps; a worker that died leaves it stale after `KHALA_DISTILL_TIMEOUT_MS` plus
+  2 minutes, and the next one takes it over.
 
 ## Session usage — `session-usage.js` (`Stop`, `PreCompact` and `SessionEnd`)
 
