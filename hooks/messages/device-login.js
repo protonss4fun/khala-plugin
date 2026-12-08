@@ -49,7 +49,7 @@ module.exports = {
         waiting: "Esperando la aprobación en el navegador...",
         authenticated: "Sesión iniciada: {email} (org {org})",
         tokenSaved:
-            "Token guardado en {file} ({token}). Vale para todos los proyectos de esta máquina, desde tu próximo mensaje (el resumen de apertura llega en la próxima sesión)",
+            "Token guardado en {file} ({token}). Vale para todos los proyectos de esta máquina, desde el próximo mensaje (el resumen de apertura llega en la próxima sesión)",
         projectEnvOverride:
             "{file} tiene su propia KHALA_API_KEY, que tiene prioridad sobre la credencial de la máquina en este proyecto. Borra esa línea para usar este inicio de sesión aquí.",
         codeRequestFailed: "No se pudo solicitar el código de acceso (HTTP {status}).",

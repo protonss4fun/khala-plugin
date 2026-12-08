@@ -99,6 +99,30 @@ describe("session-start — Spanish (KHALA_LANG=es)", () => {
     });
 });
 
+describe("session-start — Spanish plurals and the offline banner", () => {
+    const items = [{ id: "o1", type: "feature", title: "Nueva ruta", projectId: "core", createdAt: "2026-10-16T12:00:00Z" }];
+    const summary = (counts, offline) =>
+        sessionStart.formatSummary(items, 100, "mi-app", { color: false, now: new Date("2026-10-19T22:40:00Z"), env: ES, freshness: { counts, statuses: new Map() }, offline });
+
+    it("agrees in number: one vigente/desactualizada, two vigentes/desactualizadas", () => {
+        // Act
+        const one = summary({ fresh: 1, stale: 1, unverifiable: 1 });
+        const two = summary({ fresh: 2, stale: 2, unverifiable: 0 });
+
+        // Assert
+        expect(one).toContain("1 vigente · 1 desactualizada · 1 sin archivo");
+        expect(two).toContain("2 vigentes · 2 desactualizadas");
+    });
+
+    it("says Khala is offline in Spanish, with the date of the local copy", () => {
+        // Act
+        const text = summary({ fresh: 0, stale: 0, unverifiable: 0 }, { savedAt: "2026-11-02T15:00:00.000Z" });
+
+        // Assert
+        expect(text).toMatch(/Khala está fuera de línea · copia local del 2 de noviembre de 2026, \d{2}:00/);
+    });
+});
+
 describe("khala-share — Spanish (KHALA_LANG=es)", () => {
     it("describes both states and the missing key in Spanish", async () => {
         // Arrange
