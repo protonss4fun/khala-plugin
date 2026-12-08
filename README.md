@@ -263,7 +263,7 @@ at the plugin root.
 | `KHALA_PROJECT` | the repository name | Forces the project observations go to and the hooks read memory from (the MCP tools search the project the model names, else every project you can access). By default: the `origin` remote's repository name, else the git root folder name, else the current folder name. | yes |
 | `KHALA_LANG` | your system locale | Language of everything the plugin shows you: `en` or `pt-BR`. See [Language](#language). | yes |
 | `KHALA_SESSION_CONTEXT` | `compact` | What session start gives the model: `compact` (up to 8 recent facts, at most 1,200 characters), `none` or `full`. | yes |
-| `KHALA_PROJECT_MAP` | your org's setting (off) | `1` adds a project map to what session start gives the model: what the repository exports, one line per folder, read from the tracked files on your machine. `0` turns it off, whatever the org set. | yes |
+| `KHALA_PROJECT_MAP` | your org's setting (off) | `1` adds a project map to what session start gives the model: what the repository exports, one line per folder, read from the tracked files on your machine. `0` or `false` turns it off, whatever the org set; any other value leaves it to the org. | yes |
 | `KHALA_PROJECT_MAP_CHARS` | `2000` | Size of the project map, in characters (300 to 8,000). | yes |
 | `KHALA_SUBAGENT_CONTEXT` | on | `0` stops giving subagents the facts the session got (each subagent pays for them once; with `KHALA_SESSION_CONTEXT=full`, the whole timeline). | yes |
 | `KHALA_MEMORY_ANSWER` | on | `0` turns off the answer from memory on each prompt. | yes |
@@ -286,7 +286,7 @@ at the plugin root.
 | `KHALA_ERROR_RECALL_TIMEOUT_MS` | `3000` | Time limit of the error-fix lookup. | yes |
 | `KHALA_DISTILL_MODEL` | `haiku` | Model alias the local distillation passes to `claude -p --model`. | yes |
 | `KHALA_DISTILL_TIMEOUT_MS` | `45000` | Time limit of the local distillation; past it, the transcript goes to the server instead. | yes |
-| `KHALA_CAPTURE_PARTS` | your org's setting (off) | `1` distills the session in parts while it runs, at the end of a turn, not only at compaction and at the end. Each distillation reads at most the last 48,000 characters it was handed, so a long stretch between them loses its beginning. `0` turns it off, whatever the org set. | yes |
+| `KHALA_CAPTURE_PARTS` | your org's setting (off) | `1` distills the session in parts while it runs, at the end of a turn, not only at compaction and at the end. Each distillation reads at most the last 48,000 characters it was handed, so a long stretch between them loses its beginning. `0` or `false` turns it off, whatever the org set; any other value leaves it to the org. | yes |
 | `KHALA_CAPTURE_PART_CHARS` | `30000` | Conversation text that makes a part (4,000 to 40,000). | yes |
 | `KHALA_CAPTURE_PART_MINUTES` | `15` | After this many minutes, a part goes with at least 2,000 characters (1 to 120). | yes |
 | `KHALA_AUDIT` | on | `0` stops writing `~/.khala/audit.log`. | yes |

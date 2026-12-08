@@ -593,6 +593,26 @@ describe("session-start hook — the project map (off by default)", () => {
         expect(output.hookSpecificOutput.additionalContext).toBe(MAP);
     });
 
+    it("builds the map only after the org's settings were refreshed, so a switch turned on counts in this session", async () => {
+        // Arrange: the refresh answers late; the map builder notes whether it already ran
+        global.fetch = jest.fn().mockResolvedValue({ ok: true, status: 200, json: async () => ({ observations: [observation] }) });
+        let refreshed = false;
+        const refreshSettings = jest.fn(() => new Promise((resolve) => setTimeout(() => {
+            refreshed = true;
+            resolve({ projectMap: true });
+        }, 20)));
+        const buildProjectMap = jest.fn(() => (refreshed ? MAP : ""));
+        const sink = { write: jest.fn() };
+        const input = JSON.stringify({ session_id: "s12", cwd: "/repos/khala" });
+
+        // Act
+        await hook.run(process.env, sink, { input, stat: FRESH_STAT, buildProjectMap, refreshSettings, contextStore: { saveSessionContext: jest.fn() } });
+
+        // Assert
+        expect(refreshSettings).toHaveBeenCalledTimes(1);
+        expect(JSON.parse(sink.write.mock.calls[0][0]).hookSpecificOutput.additionalContext.endsWith(MAP)).toBe(true);
+    });
+
     it("keeps the map out of the prompt in mode none", async () => {
         // Arrange / Act
         const { output, buildProjectMap } = await runWithMap([observation], { ...process.env, KHALA_SESSION_CONTEXT: "none" });
