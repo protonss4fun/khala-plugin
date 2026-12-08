@@ -54,8 +54,14 @@ function isStale(item, { projectId, root, stat }) {
     return checkFreshness(item, { root, stat }) === STALE;
 }
 
-// Why facts are missing. It goes first in the rewritten answer: an agent that cuts a long tool
-// answer (Devin, at about 10,000 characters) keeps its beginning, so the model still reads it.
+/**
+ * The rewritten answer: `notice` first, since an agent that cuts a long tool answer (Devin, at about
+ * 10,000 characters) keeps its beginning; the hook's fields win over the server's of the same name.
+ */
+function withNoticeFirst(notice, result, fields) {
+    return { ...notice, ...result, ...fields, ...notice };
+}
+
 function notice(count) {
     return (
         `${count} memory fact(s) left out: files they cite changed on this machine after they were written. ` +
@@ -70,7 +76,7 @@ function filterSearch(result, options) {
     const omitted = result.data.length - kept.length;
     if (omitted === 0) return null;
     const pagination = result.pagination ? { ...result.pagination, count: kept.length } : result.pagination;
-    return { staleOmitted: omitted, freshnessNotice: notice(omitted), ...result, data: kept, pagination };
+    return withNoticeFirst({ staleOmitted: omitted, freshnessNotice: notice(omitted) }, result, { data: kept, pagination });
 }
 
 /**
@@ -88,15 +94,13 @@ function filterContext(result, options) {
         blocks.length === result.sources.length ? blocks.filter((_, i) => !stale[i]).join(BLOCK_SEPARATOR) : "";
     const sources = result.sources.filter((_, i) => !stale[i]);
     const blockDropped = context === "" && sources.length > 0;
-    return {
-        staleOmitted: omitted,
-        freshnessNotice: blockDropped ? `${notice(omitted)} Call search_memory for the other facts.` : notice(omitted),
-        ...result,
+    const freshnessNotice = blockDropped ? `${notice(omitted)} Call search_memory for the other facts.` : notice(omitted);
+    return withNoticeFirst({ staleOmitted: omitted, freshnessNotice }, result, {
         context,
         sources,
         count: sources.length,
         contextTokens: Math.ceil(context.length / CHARS_PER_TOKEN),
-    };
+    });
 }
 
 /**

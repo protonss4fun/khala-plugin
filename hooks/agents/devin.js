@@ -55,33 +55,49 @@ function toolInput(tool, input) {
 
 // The first line of a shell's output: `Output from command in shell d7a262:`, or, for a long one,
 // `Output from command in shell 22b35f. The full terminal output is being written live to …; … Preview:`.
-const SHELL_HEADER = /^Output from command in shell [^\n]*:\n/;
-// The last line of a shell's output: `Exit code: 1`.
-const EXIT_LINE = /\n*Exit code: (-?\d+)\s*$/;
+const SHELL_HEADER = /^Output from command in shell [^\n]*:\r?\n/;
+// The last line of a shell's output: `Exit code: 1` (also on a long output's preview). Anchored
+// on the line start, not on the blank lines before it: no backtracking over a long run of them.
+const EXIT_LINE = /(?:^|\n)Exit code: (-?\d+)\s*$/;
 
 /** The shell's output without Devin's first and last lines; null when it is not a shell's. */
 function shellText(output) {
     if (typeof output !== "string" || !SHELL_HEADER.test(output)) return null;
-    return output.replace(SHELL_HEADER, "").replace(EXIT_LINE, "");
+    return output.replace(SHELL_HEADER, "").replace(EXIT_LINE, "").trimEnd();
 }
 
 // The notice Devin appends to an answer it cut: the whole answer is in that file.
-const TRUNCATION_NOTICE = /\n<truncation_notice>\nFull output written to: (\/[^\n]*\/devin-overflows-\d+\/[A-Za-z0-9-]+\/content\.txt)\n<\/truncation_notice>\s*$/;
+const TRUNCATION_NOTICE = /\n<truncation_notice>\nFull output written to: (\/[^\n]*\/devin-overflows-(\d+)\/[A-Za-z0-9-]+\/content\.txt)\n<\/truncation_notice>\s*$/;
 // A whole answer larger than this is left cut: the hook reads no more than this.
 const MAX_OVERFLOW_BYTES = 1024 * 1024;
 
 /**
+ * Is this the overflow file Devin wrote for this user? A regular file (not a link), owned by the
+ * process's user, under `devin-overflows-<that uid>`, no `..` in the path, at most MAX_OVERFLOW_BYTES.
+ * The path comes from the tool's answer: data, so it is checked before it is read.
+ * @param {string} file
+ * @param {string} uid - the uid in the path
+ * @returns {boolean}
+ */
+function isOverflowFile(file, uid) {
+    if (file.split("/").includes("..")) return false;
+    const owner = typeof process.getuid === "function" ? process.getuid() : null;
+    if (owner !== null && String(owner) !== uid) return false;
+    const stat = fs.lstatSync(file);
+    return stat.isFile() && (owner === null || stat.uid === owner) && stat.size <= MAX_OVERFLOW_BYTES;
+}
+
+/**
  * The whole MCP answer when Devin cut it, read from the file its notice names; the answer as it
- * came when it was not cut or the file cannot be read. Only a `devin-overflows-<uid>/<id>/content.txt`
- * path is ever read.
+ * came when it was not cut or the file fails isOverflowFile or cannot be read.
  * @param {string} output
  * @returns {string}
  */
 function wholeOutput(output) {
     const notice = TRUNCATION_NOTICE.exec(output);
-    if (!notice || notice[1].split("/").includes("..")) return output;
+    if (!notice) return output;
     try {
-        return fs.statSync(notice[1]).size <= MAX_OVERFLOW_BYTES ? fs.readFileSync(notice[1], "utf8") : output;
+        return isOverflowFile(notice[1], notice[2]) ? fs.readFileSync(notice[1], "utf8") : output;
     } catch {
         return output;
     }
@@ -107,7 +123,7 @@ function toolResponse(tool, response) {
 
 /**
  * The error of a call that failed: `success: false` (its `error`, else its output), or a shell
- * command that exited non-zero (its output, without Devin's lines). agent-io.js then hands the
+ * command that exited non-zero and printed something (its output, without Devin's lines). agent-io.js then hands the
  * event to the hooks as PostToolUseFailure, as Claude Code does.
  * @param {unknown} response - PostToolUse's `tool_response`
  * @returns {(string|undefined)}
@@ -117,8 +133,9 @@ function toolError(response) {
     const text = shellText(response.output);
     if (response.success === false) return [response.error, text === null ? response.output : text].find((value) => typeof value === "string" && value.trim());
     const exit = text === null ? null : EXIT_LINE.exec(response.output);
-    if (!exit || exit[1] === "0") return undefined;
-    return text.trim() || `Exit code ${exit[1]}`;
+    // A command that failed silently (`grep -q`, `test -f`) has nothing to recall.
+    if (!exit || exit[1] === "0" || !text.trim()) return undefined;
+    return text.trim();
 }
 
 /** @type {import("../agent-io").AgentAdapter} */

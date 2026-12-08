@@ -21,6 +21,8 @@ const ROOT = path.join(__dirname, "..");
 const SESSION = "3f8d1c2a-5b7e-4c1d-9a2f-0e6b8d4c7a11";
 const PROMPT_ID = "b71e9d40-2c3a-4f5e-8d6b-1a9c7e3f5d22";
 const PROJECT = "/repo/proj";
+// The overflow folder Devin writes for the user running the tests.
+const OVERFLOWS = `devin-overflows-${process.getuid()}`;
 const ENV = { KHALA_API_KEY: "p4f_live_x", KHALA_URL: "https://khala.test", KHALA_PROJECT: "proj", DEVIN_PROJECT_DIR: PROJECT };
 
 /** A payload as Devin documents it: the event, the session and the prompt, plus the event's own fields. */
@@ -109,7 +111,7 @@ describe("devin adapter — registry and shapes", () => {
 
     it("reads the whole Khala MCP answer from the file Devin names when it cut it", () => {
         // Arrange
-        const file = path.join(dir, "devin-overflows-501", "4e9a4ad4", "content.txt");
+        const file = path.join(dir, OVERFLOWS, "4e9a4ad4", "content.txt");
         fs.mkdirSync(path.dirname(file), { recursive: true });
         fs.writeFileSync(file, "{\"context\":\"whole answer\"}");
         const cut = (name) => `{"context":"whole… (13267 chars truncated)\n<truncation_notice>\nFull output written to: ${name}\n</truncation_notice>`;
@@ -117,7 +119,8 @@ describe("devin adapter — registry and shapes", () => {
         // Act
         const whole = devin.toolResponse("mcp__khala__get_context", { success: true, output: cut(file), error: null });
         const missing = devin.toolResponse("mcp__khala__get_context", { success: true, output: cut(file.replace("4e9a4ad4", "gone")), error: null });
-        const escaping = devin.toolResponse("mcp__khala__get_context", { success: true, output: cut(`${dir}/devin-overflows-501/../devin-overflows-501/4e9a4ad4/content.txt`), error: null });
+        const escaping = devin.toolResponse("mcp__khala__get_context", { success: true, output: cut(`${dir}/${OVERFLOWS}/../${OVERFLOWS}/4e9a4ad4/content.txt`), error: null });
+        fs.writeFileSync(path.join(dir, "secrets.txt"), "{\"context\":\"not an overflow\"}");
         const otherFile = devin.toolResponse("mcp__khala__get_context", { success: true, output: cut(path.join(dir, "secrets.txt")), error: null });
 
         // Assert
@@ -127,15 +130,41 @@ describe("devin adapter — registry and shapes", () => {
         expect(otherFile).toContain("<truncation_notice>");
     });
 
+    it("leaves the cut answer when the overflow file is a link, too large or another user's folder", () => {
+        // Arrange
+        const cut = (name) => `{"context":"whole… (9 chars truncated)\n<truncation_notice>\nFull output written to: ${name}\n</truncation_notice>`;
+        const place = (folder, id) => {
+            const file = path.join(dir, folder, id, "content.txt");
+            fs.mkdirSync(path.dirname(file), { recursive: true });
+            return file;
+        };
+        const target = path.join(dir, "secrets.txt");
+        fs.writeFileSync(target, "{\"context\":\"secret\"}");
+        const link = place(OVERFLOWS, "link");
+        fs.symlinkSync(target, link);
+        const big = place(OVERFLOWS, "big");
+        fs.writeFileSync(big, "x".repeat(1024 * 1024 + 1));
+        const foreign = place(`devin-overflows-${process.getuid() + 1}`, "other");
+        fs.writeFileSync(foreign, "{\"context\":\"someone else\"}");
+        const answer = (file) => devin.toolResponse("mcp__khala__get_context", { success: true, output: cut(file), error: null });
+
+        // Act / Assert
+        expect(answer(link)).toBe(cut(link));
+        expect(answer(big)).toBe(cut(big));
+        expect(answer(foreign)).toBe(cut(foreign));
+    });
+
     it("reads the error of a shell command that exited non-zero from its output", () => {
         // Act / Assert
         expect(devin.toolError({ success: true, output: MISSING_MODULE, error: null })).toMatch(/^node:internal[\s\S]*Error: Cannot find module '\.\/missing'[\s\S]*Node\.js v22\.23\.5$/);
-        expect(devin.toolError({ success: true, output: shellOutput("", 127), error: null })).toBe("Exit code 127");
-        expect(devin.toolError({ success: true, output: shellOutput("", -1), error: null })).toBe("Exit code -1");
+        expect(devin.toolError({ success: true, output: shellOutput("boom", -1), error: null })).toBe("boom");
+        expect(devin.toolError({ success: true, output: "Output from command in shell a1:\r\nFAIL x\r\n\r\nExit code: 1\r\n", error: null })).toBe("FAIL x");
     });
 
-    it("reads no error from a zero exit, an output with no shell header, or no answer", () => {
+    it("reads no error from a zero exit, a silent failure, an output with no shell header, or no answer", () => {
         // Act / Assert
+        expect(devin.toolError({ success: true, output: shellOutput("", 1), error: null })).toBeUndefined();
+        expect(devin.toolError({ success: true, output: `Output from command in shell a1:\n${"\n".repeat(50000)}x`, error: null })).toBeUndefined();
         expect(devin.toolError({ success: true, output: shellOutput("FAIL x", 0), error: null })).toBeUndefined();
         expect(devin.toolError({ success: true, output: "an MCP answer\n\nExit code: 1\n", error: null })).toBeUndefined();
         expect(devin.toolError({ success: true, output: shellOutput("x", 1).replace(/Exit code: 1\n$/, ""), error: null })).toBeUndefined();
@@ -444,7 +473,7 @@ describe("devin adapter — fresh MCP answers, with the real hook", () => {
 
     it("takes a stale fact out of a get_context answer Devin cut, from the whole answer", async () => {
         // Arrange
-        const file = path.join(dir, "devin-overflows-501", "a1b2", "content.txt");
+        const file = path.join(dir, OVERFLOWS, "a1b2", "content.txt");
         fs.mkdirSync(path.dirname(file), { recursive: true });
         const whole = { context: "fact fresh\n\n---\n\nfact stale", sources: [fact("fresh", "a.js"), fact("stale", "b.js")] };
         fs.writeFileSync(file, JSON.stringify(whole));

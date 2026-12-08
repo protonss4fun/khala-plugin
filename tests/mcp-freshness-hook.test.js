@@ -188,6 +188,17 @@ describe("mcp-freshness — the shape of the answer", () => {
         expect(Object.keys(JSON.parse(ctx.hookSpecificOutput.updatedMCPToolOutput)).slice(0, 2)).toEqual(["staleOmitted", "freshnessNotice"]);
     });
 
+    it("keeps its own notice when the server sends fields of the same name", async () => {
+        // Act
+        const output = await runHook({ response: JSON.stringify({ ...result, staleOmitted: 0, freshnessNotice: "server" }), mtimes });
+
+        // Assert
+        const seen = JSON.parse(output.hookSpecificOutput.updatedMCPToolOutput);
+        expect(seen.staleOmitted).toBe(1);
+        expect(seen.freshnessNotice).toMatch(/^1 memory fact\(s\) left out/);
+        expect(Object.keys(seen).slice(0, 2)).toEqual(["staleOmitted", "freshnessNotice"]);
+    });
+
     it("keeps a string answer a string", async () => {
         // Act
         const output = await runHook({ response: JSON.stringify(result), mtimes });
