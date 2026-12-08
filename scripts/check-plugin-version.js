@@ -28,6 +28,8 @@ const PLUGIN_PATHS = Object.freeze([
     ".codex-plugin/",
     ".cursor-plugin/",
     ".grok-plugin/",
+    // OpenClaw's native plugin manifest (its code is in hooks/agents/).
+    "openclaw.plugin.json",
     "hooks/",
     "commands/",
     "types/",

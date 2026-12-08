@@ -40,7 +40,7 @@ describe("check-plugin-version — what counts as the plugin", () => {
 
     it("the other agents' plugin manifests and hooks count too", () => {
         // Arrange
-        const files = [".codex-plugin/hooks.json", ".cursor-plugin/plugin.json", ".grok-plugin/hooks.json"];
+        const files = [".codex-plugin/hooks.json", ".cursor-plugin/plugin.json", ".grok-plugin/hooks.json", "openclaw.plugin.json"];
 
         // Act / Assert
         expect(check.pluginChanges(files)).toEqual(files);

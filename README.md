@@ -13,7 +13,8 @@
 
 [Quick start](#quick-start) · [How it works](#how-it-works) · [Revoke access](#revoke-access) ·
 [Privacy](#what-leaves-your-machine) · [Configure](#configure) · [Codex](#use-it-in-codex) · [Devin](#use-it-in-devin) ·
-[GitHub Copilot](#use-it-in-github-copilot) · [Grok Build](#use-it-in-grok-build) · [Zed](#use-it-in-zed) ·
+[GitHub Copilot](#use-it-in-github-copilot) · [Grok Build](#use-it-in-grok-build) · [Antigravity](#use-it-in-antigravity) ·
+[OpenClaw](#use-it-in-openclaw) · [Zed](#use-it-in-zed) ·
 [Troubleshooting](#troubleshooting) ·
 [Português](README.pt-BR.md) · [Español](README.es.md)
 
@@ -292,7 +293,7 @@ at the plugin root.
 | `KHALA_DISTILL_MODEL` | `haiku` | Model alias the local distillation passes to `claude -p --model`. | yes |
 | `KHALA_DISTILL_TIMEOUT_MS` | `45000` | Time limit of the local distillation; past it, the transcript goes to the server instead. | yes |
 | `KHALA_CAPTURE_PARTS` | your org's setting (off) | `1` distills the session in parts while it runs, at the end of a turn, not only at compaction and at the end. Each distillation reads at most the last 48,000 characters it was handed, so a long stretch between them loses its beginning. `0` or `false` turns it off, whatever the org set; any other value leaves it to the org. | yes |
-| `KHALA_AGENT_CAPTURE` | on | Other agents only (Codex, Copilot, Grok Build): `0` or `false` stops sending their transcript to `POST /observations/infer`, where the server distills it. On by default, and not tied to the org's capture in parts: with no `claude -p` there, it is the only capture. | yes |
+| `KHALA_AGENT_CAPTURE` | on | Other agents only (Codex, Copilot, Grok Build, Antigravity, OpenClaw): `0` or `false` stops sending their transcript to `POST /observations/infer`, where the server distills it. On by default, and not tied to the org's capture in parts: with no `claude -p` there, it is the only capture. | yes |
 | `KHALA_CAPTURE_PART_CHARS` | `30000` | Conversation text that makes a part (4,000 to 40,000). | yes |
 | `KHALA_CAPTURE_PART_MINUTES` | `15` | After this many minutes, a part goes with at least 2,000 characters (1 to 120). | yes |
 | `KHALA_AUDIT` | on | `0` stops writing `~/.khala/audit.log`. | yes |
@@ -801,6 +802,184 @@ In the Agents Window the capture always goes through the server: the conversatio
 (up to 40,000 characters per part), as in the "Session transcript" row of
 [What leaves your machine](#what-leaves-your-machine). Cloud agents load only project, team and
 enterprise hooks, and skip `sessionStart` and `sessionEnd`. Without a credential every hook stays
+silent, as in Claude Code.
+
+## Use it in Antigravity
+
+The same memory works in Google [Antigravity](https://antigravity.google/docs/hooks): the `agy` CLI,
+and the App and the IDE, which run the same hooks. Antigravity runs the Khala hooks through
+`hooks/agent-hook.js --agent antigravity`, which translates Antigravity's events and tools
+(`run_command`, `read_file`) into the ones the hooks already understand. You need Node.js 20 or
+later on the machine. The setup below was tried with the Antigravity CLI 1.5.26, in `agy -p`.
+
+**1. Install the hooks.** Clone the plugin and add the `khala` group of
+`hooks/agents/antigravity.hooks.json` to your global hooks file, `~/.gemini/config/hooks.json`, so
+they run in every workspace and no file with your machine's path goes into a commit. The command
+keeps the other groups in the file and replaces only `khala`:
+
+```bash
+git clone https://github.com/protonss4fun/khala-plugin.git ~/khala-plugin
+node -e '
+const fs = require("fs"), path = require("path"), os = require("os");
+const root = path.join(os.homedir(), "khala-plugin");
+const file = path.join(os.homedir(), ".gemini", "config", "hooks.json");
+const { khala } = JSON.parse(fs.readFileSync(path.join(root, "hooks/agents/antigravity.hooks.json"), "utf8").split("${PLUGIN_ROOT}").join(root));
+const config = fs.existsSync(file) ? JSON.parse(fs.readFileSync(file, "utf8")) : {};
+fs.mkdirSync(path.dirname(file), { recursive: true });
+fs.writeFileSync(file, JSON.stringify({ ...config, khala }, null, 2) + "\n");'
+```
+
+On Windows, edit the file by hand and replace `${PLUGIN_ROOT}` with the clone's folder. Do not also
+put the group in a workspace's `.agents/hooks.json`: the hooks would run twice.
+
+Do not install this repository with `agy plugin install`. An Antigravity plugin keeps its hooks in a
+`hooks.json` at its root, and a file there would be picked up by Devin, the Copilot CLI and Grok
+Build's Agents Window as theirs; `agy plugin import claude` converts Claude Code's hooks, which do
+not fit Antigravity's events and tools.
+
+**2. Sign in.** Antigravity has no Khala commands, so run the device flow from a terminal. The key
+goes to the same `~/.khala/credentials`: if you already signed in through Claude Code or another
+agent, skip this step.
+
+```bash
+node ~/khala-plugin/scripts/device-login.js
+```
+
+**3. Add the MCP server.** Add it with no key and sign in from the CLI: in `agy`, run `/mcp`, pick
+`khala` and choose **Authenticate**. Antigravity registers itself with Khala's OAuth and keeps the
+token, so no key is written to any file. This sign-in was not completed in our tests yet.
+
+```bash
+agy mcp add --type http khala https://console.khala.p4f.app/api/mcp
+```
+
+The key works too, and was tried: Antigravity does not expand variables in a plain MCP config, so
+the key is written in `~/.gemini/config/mcp_config.json`. Keep it in that user file, never in a
+workspace's `.agents/mcp_config.json`, which goes into commits:
+
+```bash
+agy mcp add --type http -H "Authorization: Bearer $(sed -n 's/^KHALA_API_KEY=//p' ~/.khala/credentials)" \
+  khala https://console.khala.p4f.app/api/mcp
+```
+
+### What works in Antigravity
+
+| Piece | Antigravity event | In Antigravity |
+| --- | --- | --- |
+| Memory at session start | `SessionStart` | Yes. The model gets the same facts, as a system step injected into the conversation (`injectSteps`). |
+| Context for subagents | `SessionStart` of the subagent's conversation | Yes. A subagent (`invoke_subagent`) runs in a conversation of its own, under the main one's `rootConversationId`: it gets the subagent context, and the prompt, Prism, error and capture hooks leave it alone, as in Claude Code. |
+| Answer from memory, per-prompt snippets | `PreInvocation` | Yes. Antigravity has no prompt event: the hook runs before the model's request when the turn's `lastUserInput` is new, so once per prompt. |
+| Prism | `PreToolUse` (`run_command`, `read_file`) | Yes. The shell and a whole `read_file` are covered as in Claude Code; a `read_file` with `StartLine`/`EndLine` is a slice and goes through. The denial goes out as `decision: "deny"`, and the model reads the file's map. |
+| Error recall | `PostToolUse` (`run_command`) | Yes. Antigravity leaves `error` empty when a command exits non-zero, so the hook reads the exit code from the output it hands the hook (`Command exited with code <n>`). PostToolUse answers nothing, so the notice goes to the model before its next request. Off by default (`KHALA_ERROR_RECALL=1`). |
+| Fresh MCP answers | none | No. Antigravity's `PostToolUse` cannot change a tool's answer. |
+| Capture | `Stop` | Yes, on the server. The hook sends your messages and the model's answers, read from the conversation's `transcript.jsonl`, to the server's inference, in parts of 30,000 characters or after 15 minutes. Antigravity has no session end: the last part goes at a later `Stop`. |
+| Session usage | `Stop` | Yes. The hook reads each request's usage from the transcript and sends the session's totals by day and model. The transcript has no per-request thinking tokens, and a subagent's requests are left out. |
+| Prism follow-up, control group, cost by branch | none | No. They read Claude Code's transcript. |
+| Session bar, `/khala:*` commands | none | No. They are Claude Code features; sign in with the script above. |
+
+In Antigravity the capture always goes through the server: the conversation leaves the machine (up
+to 40,000 characters per part), as in the "Session transcript" row of
+[What leaves your machine](#what-leaves-your-machine). Without a credential every hook stays
+silent, as in Claude Code.
+
+## Use it in OpenClaw
+
+[OpenClaw](https://docs.openclaw.ai) runs only native plugins' hooks: a Claude Code plugin's
+`hooks/hooks.json` is detected but not executed. This repository is also an OpenClaw native plugin
+(`openclaw.plugin.json`, with its code in `hooks/agents/openclaw-plugin.js`), which runs the Khala
+hooks inside the Gateway through `hooks/agent-hook.js --agent openclaw`. You need Node.js 20 or
+later. Tried with OpenClaw 2026.12.5 and the `claude-cli` runtime, in `openclaw agent exec` and
+through the Gateway.
+
+**1. Install the plugin.** OpenClaw asks you to accept that the plugin reads the conversation
+(`conversationAccess`), which the capture needs. Restart the Gateway afterwards:
+
+```bash
+openclaw plugins install git:github.com/protonss4fun/khala-plugin
+openclaw gateway restart
+```
+
+`openclaw plugins list` should show `khala` as a native plugin. The plugin has no npm dependencies.
+
+**2. Sign in.** OpenClaw has no Khala commands, so run the device flow from a terminal, as the user
+the Gateway runs as. The key goes to `~/.khala/credentials`: if you already signed in through
+Claude Code or another agent, skip this step.
+
+```bash
+git clone https://github.com/protonss4fun/khala-plugin.git ~/khala-plugin
+node ~/khala-plugin/scripts/device-login.js
+```
+
+**3. Add the MCP server.** Khala's MCP server takes OAuth, which OpenClaw supports: add the server
+with no key to `~/.openclaw/openclaw.json` and sign in once. OpenClaw registers itself with Khala,
+opens the sign-in in your browser and keeps the token, which it renews by itself, so no key is
+written to any file. Tried: the sign-in, a tool call and the token's renewal.
+
+```json
+{
+  "mcp": {
+    "servers": {
+      "khala": {
+        "url": "https://console.khala.p4f.app/api/mcp",
+        "transport": "streamable-http",
+        "auth": "oauth"
+      }
+    }
+  }
+}
+```
+
+```bash
+openclaw mcp login khala
+```
+
+Sign in the same way every time, with the Gateway running or with it stopped: OpenClaw registers
+the return address of the one it used first, and Khala refuses the other (it says the agent's return
+address is not the one it registered). `openclaw mcp logout khala` clears the registration, and the
+next sign-in makes a new one.
+
+If you prefer the key, OpenClaw expands `${VAR}` in an MCP server's headers, so the config holds only
+the variable's name. Export the key where you start the Gateway:
+
+```json
+{
+  "mcp": {
+    "servers": {
+      "khala": {
+        "url": "https://console.khala.p4f.app/api/mcp",
+        "transport": "streamable-http",
+        "headers": { "Authorization": "Bearer ${KHALA_API_KEY}" }
+      }
+    }
+  }
+}
+```
+
+```bash
+export KHALA_API_KEY="$(sed -n 's/^KHALA_API_KEY=//p' ~/.khala/credentials)"
+```
+
+OpenClaw names the tools `khala__search_memory` and `khala__get_context`.
+
+### What works in OpenClaw
+
+| Piece | OpenClaw hook | In OpenClaw |
+| --- | --- | --- |
+| Memory at session start | `before_prompt_build` (the session's first turn) | Yes, added before the first prompt (`prependContext`). |
+| Context for subagents | `subagent_spawned`, then `before_prompt_build` | Yes, by OpenClaw's documentation: a spawned session's first turn gets the context its requester's session got at its start, and no prompt hooks; its hooks run under that session, and its conversation is not captured, as in Claude Code. Not tried with a real subagent yet. |
+| Answer from memory, per-prompt snippets | `before_prompt_build` | Yes. |
+| Prism | `before_tool_call` (`read`, `exec`) | Yes. The shell and a whole `read` are covered as in Claude Code; the call is blocked with the file's map as the reason, which the model reads. |
+| Error recall | `after_tool_call` | Yes, on the next turn: OpenClaw hooks cannot add to a tool's result, so the notice goes with your next prompt. Off by default (`KHALA_ERROR_RECALL=1`). |
+| Fresh MCP answers | none | No. With the `claude-cli` runtime no hook can change a tool's result. |
+| Capture | `agent_end`, `session_end`, `before_compaction` | Yes, on the server. The plugin writes your messages and the model's answers as OpenClaw stores them (`before_message_write`) to a transcript under `~/.khala/tmp`, removed after a week, and the hook sends it to the server's inference in parts of 30,000 characters or after 15 minutes, and what is left when the session ends (`/new`) or is compacted. |
+| Session usage | `llm_output` | Yes. Each request's usage, with 1-hour cache writes apart. |
+| Prism follow-up, control group, cost by branch | none | No. They read Claude Code's transcript. |
+| Session bar, `/khala:*` commands | none | No. They are Claude Code features; sign in with the script above. |
+
+With the `claude-cli` runtime OpenClaw leaves out your Claude Code plugins and hooks in its own
+turns, so Khala does not run twice. In OpenClaw the capture always goes through the server: the
+conversation leaves the machine (up to 40,000 characters per part), as in the "Session transcript"
+row of [What leaves your machine](#what-leaves-your-machine). Without a credential every hook stays
 silent, as in Claude Code.
 
 ## Use it in Zed

@@ -24,6 +24,8 @@ const messages = require("./messages/agent-io");
  * @typedef {object} AgentAdapter
  * @property {string} name - the `--agent` value
  * @property {Record<string, string>} [events] - the agent's event name → Claude Code's
+ * @property {(payload: object) => object} [flatten] - the payload with its nested fields laid out in
+ *   the names read here (Antigravity: `toolCall.name` → `tool_name`, `conversationId` → `session_id`)
  * @property {(name: string) => string} [toolName] - the agent's tool name → Claude Code's
  *   (`exec` → `Bash`, `MCP:search_memory` → `mcp__khala__search_memory`); unknown names pass as they are
  * @property {(tool: string, input: object) => object} [toolInput] - the tool's arguments in Claude
@@ -50,8 +52,8 @@ const messages = require("./messages/agent-io");
 
 /**
  * @typedef {object} AgentOutput
- * @property {"nested"|"flat"|"snake"} context - where `additionalContext` goes
- * @property {"nested"|"flat"|"decision"|"permission"|"toolOutput"} deny - how a denied tool call is said
+ * @property {"nested"|"flat"|"snake"|"inject"} context - where `additionalContext` goes
+ * @property {"nested"|"flat"|"decision"|"permission"|"toolOutput"|"deny"} deny - how a denied tool call is said
  * @property {"snake"|"modifiedResult"|"toolOutput"|null} [mcpOutput] - how a rewritten MCP answer is said;
  *   null/absent when the agent cannot rewrite it (the answer is then left as it came)
  * @property {boolean} [systemMessage] - does the agent show Claude Code's `systemMessage` to the person?
@@ -129,6 +131,12 @@ function compact(object) {
     return Object.fromEntries(Object.entries(object).filter(([, value]) => value !== undefined));
 }
 
+/** The payload as an object, laid flat first by the agents that nest its fields (Antigravity's `toolCall.name`). */
+function flatPayload(payload, adapter) {
+    const raw = payload && typeof payload === "object" ? payload : {};
+    return typeof adapter.flatten === "function" ? adapter.flatten(raw) : raw;
+}
+
 /**
  * The agent's hook payload as the Claude Code event the hooks read.
  * @param {object} payload - the JSON the agent wrote on stdin
@@ -138,7 +146,7 @@ function compact(object) {
  * @returns {object} the event, with only the fields the payload had
  */
 function normalizeEvent(payload, adapter, { event, env = process.env } = {}) {
-    const p = payload && typeof payload === "object" ? payload : {};
+    const p = flatPayload(payload, adapter);
     const error = errorOf(p);
     const eventName = eventNameOf(p, adapter, event);
     return compact({
@@ -169,6 +177,8 @@ const CONTEXT = {
     nested: (event, text) => ({ hookSpecificOutput: { hookEventName: event, additionalContext: text } }),
     flat: (event, text) => ({ additionalContext: text }),
     snake: (event, text) => ({ additional_context: text }),
+    // Antigravity: the text goes into the conversation as an injected system step.
+    inject: (event, text) => ({ injectSteps: [{ systemMessage: { systemMessage: text } }] }),
 };
 
 // A user-facing line for agents that show one beside the denial, in the person's language: the
@@ -184,6 +194,8 @@ const DENY = {
     flat: (event, reason) => ({ permissionDecision: "deny", permissionDecisionReason: reason }),
     decision: (event, reason) => ({ decision: "block", reason }),
     permission: (event, reason, t) => ({ permission: "deny", agent_message: reason, user_message: t("denyUserMessage") }),
+    // Antigravity: `decision: "deny"` (its `"block"` does not exist) with the reason for the model.
+    deny: (event, reason) => ({ decision: "deny", reason }),
 };
 
 /** The text of an MCP answer in Claude Code's shape: the string, or its single text block. */

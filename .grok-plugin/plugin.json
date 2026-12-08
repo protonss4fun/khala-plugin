@@ -1,6 +1,6 @@
 {
   "name": "khala",
-  "version": "0.8.3",
+  "version": "0.9.0",
   "description": "Khala, by P4F: team memory for the Grok Build Terminal UI. Brings the observations your team's sessions recorded back into each session, hands the map of a large file instead of its whole text, drops stale facts from the MCP answers, recalls how an error was fixed and sends the session to the server's distillation. Sign in once per machine with scripts/device-login.js (see the README).",
   "homepage": "https://github.com/protonss4fun/khala-plugin",
   "repository": "https://github.com/protonss4fun/khala-plugin",

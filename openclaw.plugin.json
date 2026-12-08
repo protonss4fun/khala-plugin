@@ -1,0 +1,8 @@
+{
+  "id": "khala",
+  "name": "Khala",
+  "description": "Khala team memory: session and prompt context, Prism read gate, error recall, capture and token usage.",
+  "activation": { "onStartup": true },
+  "contracts": { "conversationAccess": ["read"] },
+  "configSchema": { "type": "object", "additionalProperties": false }
+}
