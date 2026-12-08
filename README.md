@@ -13,7 +13,7 @@
 
 [Quick start](#quick-start) · [How it works](#how-it-works) · [Revoke access](#revoke-access) ·
 [Privacy](#what-leaves-your-machine) · [Configure](#configure) · [Codex](#use-it-in-codex) · [Devin](#use-it-in-devin) ·
-[GitHub Copilot](#use-it-in-github-copilot) ·
+[GitHub Copilot](#use-it-in-github-copilot) · [Grok Build](#use-it-in-grok-build) ·
 [Troubleshooting](#troubleshooting) ·
 [Português](README.pt-BR.md)
 
@@ -619,6 +619,155 @@ In Copilot the capture always goes through the server: the conversation leaves t
 40,000 characters per part), as in the "Session transcript" row of
 [What leaves your machine](#what-leaves-your-machine). Without a credential every Copilot hook stays
 silent, as in Claude Code.
+
+## Use it in Grok Build
+
+Cursor became [Grok Build](https://docs.grok.com/build) on 2026-11-30. It has two surfaces, and
+Khala reaches each one differently:
+
+- **Agents Window** (the former Cursor app, which still reads `.cursor/`): Grok runs the Khala hooks
+  through `hooks/agent-hook.js --agent grok`, which translates its events, tool names and answers
+  into the ones the hooks already understand.
+- **Terminal UI** (`grok`): no adapter. Grok says the TUI reads Claude Code plugins as they are, so
+  it would run the Claude Code plugin itself.
+
+You need Node.js 20 or later on the machine. The setup below follows Grok Build's documentation; it
+has not been tried in a real Grok Build session yet.
+
+### Agents Window
+
+**1. Install the hooks.** Pick one of the two ways, not both (the hooks would run twice).
+
+- **As a local plugin.** Clone the repository straight into the local plugins folder (a symlink
+  loads only when its target is inside that folder), then restart Grok Build or run
+  **Developer: Reload Window**, and check the hooks under **Customize**:
+
+  ```bash
+  git clone https://github.com/protonss4fun/khala-plugin.git ~/.cursor/plugins/local/khala
+  ```
+
+  The manifest, `.cursor-plugin/plugin.json`, points the hooks at `.cursor-plugin/hooks.json`, so
+  the Agents Window never loads Claude Code's `hooks/hooks.json`. On an Enterprise plan the admin
+  must turn on **Allow local plugin imports** first.
+
+- **As your own hooks.** Clone the plugin and write `~/.cursor/hooks.json` from
+  `.cursor-plugin/hooks.json`. User hooks run from `~/.cursor/`, so the command writes the clone's
+  absolute path in place of `${CURSOR_PLUGIN_ROOT}`. It replaces the file; if you already have one,
+  merge its `hooks` entries by hand instead.
+
+  ```bash
+  git clone https://github.com/protonss4fun/khala-plugin.git ~/khala-plugin
+  mkdir -p ~/.cursor
+  sed "s#\${CURSOR_PLUGIN_ROOT}#$HOME/khala-plugin#g" ~/khala-plugin/.cursor-plugin/hooks.json > ~/.cursor/hooks.json
+  ```
+
+  Do not put it in a project's `.cursor/hooks.json`: the file would carry your machine's path into
+  the commit, and the Terminal UI reads that file too.
+
+Do not copy Claude Code's Khala hooks into `.claude/settings.json`, `.claude/settings.local.json` or
+`~/.claude/settings.json` either. The Agents Window reads the hooks in those files and maps their
+answers only in part: Prism's map (`permissionDecisionReason`) becomes a message for you, not for
+the model. With those hooks and this plugin, every hook would also run twice.
+
+**2. Sign in.** The Agents Window has no Khala commands, so run the device flow from a terminal. The
+key goes to the same `~/.khala/credentials`: if you already signed in through Claude Code, Codex,
+Devin or Copilot, skip this step.
+
+```bash
+node ~/khala-plugin/scripts/device-login.js
+```
+
+(With the local plugin, the script is at `~/.cursor/plugins/local/khala/scripts/device-login.js`.)
+
+**3. Add the MCP server.** The Agents Window has no `headersHelper` and Khala offers no OAuth
+sign-in for MCP, so the key goes in the `Authorization` header, read from an environment variable.
+Export it in the terminal you start Grok Build from (the hooks read the same key from
+`~/.khala/credentials`):
+
+```bash
+export KHALA_API_KEY="$(sed -n 's/^KHALA_API_KEY=//p' ~/.khala/credentials)"
+```
+
+Then add the server to `~/.cursor/mcp.json` (merge it by hand if the file already has servers):
+
+```json
+{
+  "mcpServers": {
+    "khala": {
+      "url": "https://console.khala.p4f.app/api/mcp",
+      "headers": { "Authorization": "Bearer ${env:KHALA_API_KEY}" }
+    }
+  }
+}
+```
+
+Grok expands `${env:KHALA_API_KEY}` when it connects, so the file holds only the variable's name; the
+same block can go in a project's `.cursor/mcp.json`. Never write the key itself into either file.
+After you rotate or revoke the key, sign in again and export the new one.
+
+#### What works in the Agents Window
+
+| Piece | Agents Window event | In the Agents Window |
+| --- | --- | --- |
+| Memory at session start | `sessionStart` | Yes. The model gets the same facts in `additional_context`. Your summary is not shown: the event has no message for you. |
+| Context for subagents | none | No. `subagentStart` can only allow or deny a subagent; it takes no context. |
+| Answer from memory, per-prompt snippets | none | No. `beforeSubmitPrompt` can only block a prompt; it takes no context. |
+| Prism | `preToolUse` (`Shell`, `Read`) | Partly. The shell (`cat`, `sed`...) is covered as in Claude Code, and the denial goes out as `permission: "deny"`, with the map in `agent_message` for the model. Grok does not document the `Read` tool's arguments: the hook takes `file_path`, `path` or `target_file` with `offset`/`limit`, and lets through a `Read` with any other argument, so it never mistakes a slice for a whole read. |
+| Error recall | `postToolUseFailure`, `postToolUse` (`Shell`) | Yes. A failed call is recalled from its `error_message`; a shell that exited non-zero, from its output (Grok does not say which of the two events such a call fires, so both are covered); a failure printed by a piped build or test run (`npm test 2>&1 \| tail`), from its output. A call that was denied (`failure_type: "permission_denied"`, Prism's own denials among them) is never looked up. Off by default (`KHALA_ERROR_RECALL=1`). |
+| Fresh MCP answers | `postToolUse` (`MCP:search_memory`, `MCP:get_context`) | Yes, untested. The stale facts leave the answer through `updated_mcp_tool_output`. Grok does not document an MCP tool's `tool_output`: the hook reads it as MCP content or as the tool's text, and leaves anything else as it came. `MCP:<tool>` does not name the server, so a `search_memory` of another server goes through the same check, which only drops facts of this project. In cloud agents the output arrives redacted and is left alone. |
+| Capture | `stop`, `preCompact`, `sessionEnd` | Partly, on the server, unconfirmed. The hook sends your messages and the agent's answers, read from `transcript_path`, to the server's inference, in parts of 30,000 characters or after 15 minutes, and what is left at the end. Grok does not document the transcript's format: the parser takes JSONL lines with a `user` or `assistant` role and the text of their content, and a transcript in any other format sends nothing. With transcripts turned off, `transcript_path` is null and nothing is sent. |
+| Session usage | none | No. Hooks get no token counts. |
+| Prism follow-up, control group, cost by branch | none | No. They read Claude Code's transcript. |
+| Session bar, `/khala:*` commands | none | No. They are Claude Code features; sign in with the script above. |
+
+In the Agents Window the capture always goes through the server: the conversation leaves the machine
+(up to 40,000 characters per part), as in the "Session transcript" row of
+[What leaves your machine](#what-leaves-your-machine). Cloud agents load only project, team and
+enterprise hooks, and skip `sessionStart` and `sessionEnd`. Without a credential every hook stays
+silent, as in Claude Code.
+
+### Terminal UI
+
+Grok's docs say the TUI reads Claude Code marketplaces, plugins, MCP servers and hooks with no
+configuration. Install Khala as you would for Claude Code (see [Quick start](#quick-start)); the TUI
+should pick it up, and `/plugins` and `/hooks` show what it loaded. This repository adds nothing for
+the TUI: a second adapter would only duplicate the Claude Code plugin.
+
+What the docs leave open, so treat the TUI as untested:
+
+- The TUI's own hooks get camelCase fields (`hookEventName`, `sessionId`, `toolName`, `toolInput`)
+  and answer only `{ "decision": "deny", "reason": ... }`. The docs do not say whether the hooks of a
+  Claude Code plugin get Claude Code's fields, nor whether `${CLAUDE_PLUGIN_ROOT}` and
+  `hookSpecificOutput` work there. If they do not, the Khala hooks read no session or tool and stay
+  silent: they never break the session.
+- No TUI event is documented to pass context to the model, and passive events ignore what a hook
+  writes. Memory at session start, subagent context, error recall and fresh MCP answers may not
+  reach the model; Prism's denial, if the TUI honours it, does.
+- Hooks get no token counts and the transcript's format is not documented.
+
+**MCP server.** The Claude Code plugin sends the key through a `headersHelper`, which the TUI does
+not support. Sign in with `node ~/khala-plugin/scripts/device-login.js` if you have not yet, export
+`KHALA_API_KEY` as in the Agents Window, and add the server to `~/.grok/config.toml`, which wins over
+the MCP servers the TUI reads from Claude Code:
+
+```toml
+[mcp_servers.khala]
+url = "https://console.khala.p4f.app/api/mcp"
+headers = { Authorization = "Bearer ${KHALA_API_KEY}" }
+```
+
+`bearer_token_env_var = "KHALA_API_KEY"` in place of `headers` does the same. The file holds only
+the variable's name; never write the key into it.
+
+**Hooks running twice.** The TUI also reads Cursor's hook files (`.cursor/hooks.json`) and Claude
+Code's settings hooks. If a project's `.cursor/hooks.json` has the Agents Window's Khala hooks, they
+would run beside the Claude Code plugin, answering in a format the TUI does not document. Turn the
+Cursor hooks off in the TUI:
+
+```toml
+[compat.cursor]
+hooks = false
+```
 
 ## Develop
 

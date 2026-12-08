@@ -6,4 +6,5 @@ module.exports = {
     codex: require("./codex"),
     copilot: require("./copilot"),
     devin: require("./devin"),
+    grok: require("./grok"),
 };

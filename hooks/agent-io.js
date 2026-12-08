@@ -101,6 +101,12 @@ function failureOf(payload, adapter, eventName) {
     return typeof error === "string" && error ? { hook_event_name: "PostToolUseFailure", error } : {};
 }
 
+/** The failure's error text. A call the person or a hook denied (Prism's own denial among them,
+ * Grok's `failure_type: "permission_denied"`) is not an error to recall. */
+function errorOf(payload) {
+    return payload.failure_type === "permission_denied" ? undefined : first(payload.error, payload.error_message);
+}
+
 /** Only the keys whose value is set: the hooks test for absence, not for `undefined`. */
 function compact(object) {
     return Object.fromEntries(Object.entries(object).filter(([, value]) => value !== undefined));
@@ -116,7 +122,7 @@ function compact(object) {
  */
 function normalizeEvent(payload, adapter, { event, env = process.env } = {}) {
     const p = payload && typeof payload === "object" ? payload : {};
-    const error = first(p.error, p.error_message);
+    const error = errorOf(p);
     const eventName = eventNameOf(p, adapter, event);
     return compact({
         hook_event_name: eventName,
