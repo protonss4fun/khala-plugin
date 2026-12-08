@@ -1,5 +1,5 @@
 {
-    "context": "## [code] client-ip\napi/utils/client-ip.js:1-20 (score 0.92)\n\nconta o hop da direita",
+    "context": "## [code] client-ip\napi/utils/client-ip.js:1-20 (score 0.92)\n\nconta o hop da direita\n\n---\n\n## [observation] IP do cliente\nobservation (score 0.88)\n\no proxy do Cloud Run soma um hop",
     "sources": [
         {
             "id": "c1",
@@ -10,9 +10,23 @@
             "endLine": 20,
             "title": "client-ip",
             "score": 0.92
+        },
+        {
+            "id": "o1",
+            "kind": "observation",
+            "projectId": "khala",
+            "title": "IP do cliente",
+            "score": 0.88,
+            "filesRead": [
+                "api/utils/client-ip.js"
+            ],
+            "filesModified": [
+                "api/server.js"
+            ],
+            "createdAt": "2026-11-30T12:00:00.000Z"
         }
     ],
-    "count": 1,
-    "contextTokens": 21,
-    "baselineTokens": 6
+    "count": 2,
+    "contextTokens": 45,
+    "baselineTokens": 14
 }
