@@ -910,9 +910,35 @@ git clone https://github.com/protonss4fun/khala-plugin.git ~/khala-plugin
 node ~/khala-plugin/scripts/device-login.js
 ```
 
-**3. Adicione o servidor MCP.** O OpenClaw expande `${VAR}` nos headers de um servidor MCP, então o
-config guarda só o nome da variável. Acrescente o servidor em `~/.openclaw/openclaw.json` e exporte
-a chave onde você inicia o Gateway:
+**3. Adicione o servidor MCP.** O servidor MCP do Khala aceita OAuth, que o OpenClaw suporta:
+acrescente o servidor sem chave em `~/.openclaw/openclaw.json` e entre uma vez. O OpenClaw se
+registra no Khala, abre a entrada no navegador e guarda o token, que ele mesmo renova, então nenhuma
+chave vai para arquivo. Testado: a entrada, uma chamada de ferramenta e a renovação do token.
+
+```json
+{
+  "mcp": {
+    "servers": {
+      "khala": {
+        "url": "https://console.khala.p4f.app/api/mcp",
+        "transport": "streamable-http",
+        "auth": "oauth"
+      }
+    }
+  }
+}
+```
+
+```bash
+openclaw mcp login khala
+```
+
+Entre sempre do mesmo jeito, com o Gateway rodando ou com ele parado: o OpenClaw registra o endereço
+de retorno do que usou primeiro, e o Khala recusa o outro ("o endereço de retorno do agente não é o
+que ele registrou"). O `openclaw mcp logout khala` apaga o registro, e a próxima entrada cria um novo.
+
+Se preferir a chave, o OpenClaw expande `${VAR}` nos headers de um servidor MCP, então o config
+guarda só o nome da variável. Exporte a chave onde você inicia o Gateway:
 
 ```json
 {
@@ -932,16 +958,14 @@ a chave onde você inicia o Gateway:
 export KHALA_API_KEY="$(sed -n 's/^KHALA_API_KEY=//p' ~/.khala/credentials)"
 ```
 
-O OpenClaw chama as ferramentas de `khala__search_memory` e `khala__get_context`. Ele também aceita
-OAuth (`"auth": "oauth"` no lugar do header, depois `openclaw mcp login khala`); nos nossos testes a
-entrada funcionou, mas o primeiro uso depois foi recusado, então use a chave até isso se resolver.
+O OpenClaw chama as ferramentas de `khala__search_memory` e `khala__get_context`.
 
 ### O que funciona no OpenClaw
 
 | Parte | Hook do OpenClaw | No OpenClaw |
 | --- | --- | --- |
 | Memória no início da sessão | `before_prompt_build` (primeiro turno da sessão) | Sim, acrescentada antes do primeiro prompt (`prependContext`). |
-| Contexto para subagentes | `subagent_spawned`, depois `before_prompt_build` | Sim, pela documentação do OpenClaw: o primeiro turno de uma sessão criada como subagente recebe o contexto de subagente e nenhum hook de prompt. Ainda não testado com um subagente real. |
+| Contexto para subagentes | `subagent_spawned`, depois `before_prompt_build` | Sim, pela documentação do OpenClaw: o primeiro turno de uma sessão criada como subagente recebe o contexto que a sessão de quem a criou recebeu no início, e nenhum hook de prompt; os hooks dela rodam sob essa sessão, e a conversa dela não é capturada, como no Claude Code. Ainda não testado com um subagente real. |
 | Resposta da memória, trechos por prompt | `before_prompt_build` | Sim. |
 | Prism | `before_tool_call` (`read`, `exec`) | Sim. O shell e o `read` inteiro são cobertos como no Claude Code; a chamada é bloqueada com o mapa do arquivo como motivo, que o modelo lê. |
 | Lembrança de erro | `after_tool_call` | Sim, no turno seguinte: os hooks do OpenClaw não acrescentam nada ao resultado de uma ferramenta, então o aviso vai com o seu próximo prompt. Desligado por padrão (`KHALA_ERROR_RECALL=1`). |

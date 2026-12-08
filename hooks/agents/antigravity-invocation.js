@@ -22,6 +22,7 @@ const path = require("path");
 const agentHook = require("../agent-hook");
 const capture = require("../session-capture");
 const { privateTmpDir, ensurePrivateTmpDir } = require("../private-tmp");
+const { withLock } = require("../file-lock");
 
 const AGENT = "antigravity";
 
@@ -32,6 +33,9 @@ function statePath(conversationId, env) {
 
 function loadState(conversationId, env) {
     try {
+        // Before reading: in the shared-tmp fallback this checks the directory is this user's, since
+        // what is read here goes to the model as a system step.
+        ensurePrivateTmpDir(env);
         const state = JSON.parse(fs.readFileSync(statePath(conversationId, env), "utf8"));
         return { lastPrompt: typeof state.lastPrompt === "string" ? state.lastPrompt : null, pending: Array.isArray(state.pending) ? state.pending : [] };
     } catch {
@@ -39,12 +43,23 @@ function loadState(conversationId, env) {
     }
 }
 
-function saveState(conversationId, state, env) {
+/**
+ * Reads the state, applies `change` and writes it back under the file's lock: two commands that
+ * fail in parallel both keep their notice.
+ * @returns {({ lastPrompt: (string|null), pending: object[] }|null)} the state before the change
+ */
+function updateState(conversationId, env, change) {
     try {
         ensurePrivateTmpDir(env);
-        fs.writeFileSync(statePath(conversationId, env), JSON.stringify(state), { mode: 0o600 });
+        const file = statePath(conversationId, env);
+        return withLock(`${file}.lock`, () => {
+            const state = loadState(conversationId, env);
+            fs.writeFileSync(file, JSON.stringify(change(state)), { mode: 0o600 });
+            return state;
+        });
     } catch {
         // Without the state the next request repeats the prompt's context: harmless.
+        return null;
     }
 }
 
@@ -65,27 +80,24 @@ async function post(payload, raw, env, deps) {
     // `error` is the tool's own failure; a command that exited non-zero comes in `result`, which
     // agent-io turns into PostToolUseFailure (antigravity.js#toolError).
     const steps = await stepsOf("error-recall", payload.error ? "PostToolUseFailure" : "PostToolUse", raw, env, deps);
-    if (steps.length) {
-        const state = loadState(payload.conversationId, env);
-        saveState(payload.conversationId, { ...state, pending: [...state.pending, ...steps] }, env);
-    }
+    if (steps.length) updateState(payload.conversationId, env, (state) => ({ ...state, pending: [...state.pending, ...steps] }));
     return [];
 }
 
+// A prompt equal to the turn before it ("continue" twice) is read as the same turn and gets no
+// context: clearing it at Stop would repeat the context when a conversation stops to wait for a
+// subagent and resumes on the same prompt.
 async function pre(payload, raw, env, deps) {
-    const state = loadState(payload.conversationId, env);
     const prompt = typeof payload.lastUserInput === "string" ? payload.lastUserInput : "";
-    const steps = [];
-    if (prompt && prompt !== state.lastPrompt) {
-        const answers = await Promise.all([
-            stepsOf("prompt-context", "UserPromptSubmit", raw, env, deps),
-            stepsOf("memory-answer", "UserPromptSubmit", raw, env, deps),
-        ]);
-        steps.push(...answers.flat());
-    }
-    steps.push(...state.pending);
-    if (prompt !== state.lastPrompt || state.pending.length) saveState(payload.conversationId, { lastPrompt: prompt || state.lastPrompt, pending: [] }, env);
-    return steps;
+    const seen = loadState(payload.conversationId, env);
+    const isNew = Boolean(prompt) && prompt !== seen.lastPrompt;
+    if (!isNew && !seen.pending.length) return [];
+    const answers = isNew
+        ? await Promise.all([stepsOf("prompt-context", "UserPromptSubmit", raw, env, deps), stepsOf("memory-answer", "UserPromptSubmit", raw, env, deps)])
+        : [];
+    // The notices are taken after the hooks ran: one kept meanwhile goes out now, not lost.
+    const before = updateState(payload.conversationId, env, (state) => ({ lastPrompt: prompt || state.lastPrompt, pending: [] }));
+    return [...answers.flat(), ...(before ? before.pending : [])];
 }
 
 const MODES = { start, pre, post };

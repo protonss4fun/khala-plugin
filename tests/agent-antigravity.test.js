@@ -152,6 +152,14 @@ describe("antigravity adapter — payloads as Claude Code events", () => {
         expect(odd.tool_response).toEqual({ stdout: "The tool's output was truncated.", stderr: "" });
     });
 
+    it("reads a command that failed with no output as its exit code alone", () => {
+        // Act
+        const event = normalize(payload("PostToolUse", { ...call("run_command", { CommandLine: "false" }), result: "Command exited with code 1.\n\nCommand output:\n", error: "" }), "PostToolUse");
+
+        // Assert
+        expect(event).toMatchObject({ hook_event_name: "PostToolUseFailure", error: "exit code 1" });
+    });
+
     it("keeps the tool's own failure in `error`", () => {
         // Act
         const event = normalize(payload("PostToolUse", call("run_command", { CommandLine: "x" }, { error: "sandbox refused" })), "PostToolUseFailure");
@@ -373,6 +381,44 @@ describe("antigravity invocation hooks", () => {
         expect(calls.find((c) => c.hook === "error-recall").event).toBe("PostToolUse");
         expect(delivered).toEqual({ injectSteps: [step("this failed before: install the module")] });
         expect(after).toBeNull();
+    });
+
+    it("keeps a notice that arrives while pre is still answering a new prompt", async () => {
+        // Arrange: the prompt's context is slow, and a command fails meanwhile
+        let release;
+        const slow = new Promise((resolve) => (release = resolve));
+        const slowHook = async (argv, env, out, deps) => {
+            if (argv[0] === "prompt-context") await slow;
+            return runHook(argv, env, out, deps);
+        };
+        answers["error-recall"] = "this failed before";
+        const failed = payload("PostToolUse", call("run_command", { CommandLine: "node x" }, { error: "", result: FAILED }));
+
+        // Act
+        const answering = invocation.main("pre", { input: JSON.stringify(payload("PreInvocation")), env: process.env, out: sink(), runHook: slowHook });
+        await run("post", failed);
+        release();
+        const first = await answering;
+        const next = await run("pre", payload("PreInvocation"));
+
+        // Assert: delivered once, by one of the two
+        const delivered = [first, next].filter(Boolean).flatMap((answer) => answer.injectSteps);
+        expect(delivered).toEqual([step("this failed before")]);
+    });
+
+    it("keeps every notice of commands that fail at the same time", async () => {
+        // Arrange
+        await run("pre", payload("PreInvocation"));
+        answers["error-recall"] = "this failed before";
+        const failed = payload("PostToolUse", call("run_command", { CommandLine: "node x" }, { error: "", result: FAILED }));
+
+        // Act
+        await Promise.all([run("post", failed), run("post", failed), run("post", failed)]);
+        const delivered = await run("pre", payload("PreInvocation"));
+
+        // Assert
+        expect(delivered.injectSteps).toHaveLength(3);
+        expect(fs.existsSync(`${invocation.statePath(CONVERSATION, process.env)}.lock`)).toBe(false);
     });
 
     it("post names the tool's own failure PostToolUseFailure", async () => {

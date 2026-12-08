@@ -133,6 +133,7 @@ describe("openclaw plugin — registration", () => {
             "before_tool_call",
             "llm_output",
             "session_end",
+            "session_start",
             "subagent_spawned",
         ]);
         expect(options.before_tool_call.matcher).toEqual(["read", "exec"]);
@@ -183,18 +184,82 @@ describe("openclaw plugin — context", () => {
         fs.rmSync(dir, { recursive: true, force: true });
     });
 
-    it("gives a spawned subagent the subagent start and no prompt hooks", async () => {
+    const CHILD = { ...CTX, sessionId: "s-child", sessionKey: "agent:main:subagent:1" };
+    const spawn = (handlers) => handlers.subagent_spawned({ childSessionKey: CHILD.sessionKey }, { requesterSessionKey: CTX.sessionKey });
+
+    it("gives a spawned subagent the subagent start, under its requester's session, and no prompt hooks", async () => {
         // Arrange
         const { handlers, calls, dir } = setup({ "subagent-start": context("subagent memory") });
-        handlers.subagent_spawned({ childSessionKey: "agent:main:subagent:1" });
+        handlers.session_start({ sessionId: CTX.sessionId, sessionKey: CTX.sessionKey }, {});
+        spawn(handlers);
 
         // Act
-        const result = await handlers.before_prompt_build({ prompt: "task" }, { ...CTX, sessionId: "s-child", sessionKey: "agent:main:subagent:1" });
+        const result = await handlers.before_prompt_build({ prompt: "task" }, CHILD);
 
         // Assert
         expect(result).toEqual({ prependContext: "subagent memory" });
         expect(calls.map((c) => c.hook)).toEqual(["subagent-start"]);
-        expect(calls[0].payload).toMatchObject({ hook_event_name: "SubagentStart", agent_id: "agent:main:subagent:1" });
+        expect(calls[0].payload).toEqual({ session_id: "s-1", cwd: WORKSPACE, hook_event_name: "SubagentStart", agent_id: CHILD.sessionKey });
+        fs.rmSync(dir, { recursive: true, force: true });
+    });
+
+    it("hands a subagent, with the real subagent-start, the context its requester's session got", async () => {
+        // Arrange: what session start recorded for the requester's session
+        const dir = fs.mkdtempSync(path.join(os.tmpdir(), "khala-openclaw-ctx-"));
+        const sessionContext = require("../hooks/session-context");
+        const subagentStart = require("../hooks/subagent-start");
+        sessionContext.saveSessionContext("s-1", "Khala memory of the requester", { dir });
+        const contextStore = { loadSessionContext: (id) => sessionContext.loadSessionContext(id, { dir }) };
+        const runHook = async (hook, payload) => {
+            const sink = { data: "", write(text) { this.data += text; } };
+            await entry.run([hook, "--agent", "openclaw"], { KHALA_API_KEY: "p4f_live_x", KHALA_URL: "https://khala.test" }, sink, {
+                input: JSON.stringify(payload),
+                modules: { "subagent-start": { run: (env, out, deps) => subagentStart.run(env, out, { ...deps, contextStore }) } },
+            });
+            return entry.lastJson(sink.data);
+        };
+        const handlers = {};
+        plugin.createPlugin({ runHook, transcriptDir: () => dir }).register({ on: (name, handler) => (handlers[name] = handler) });
+        handlers.session_start({ sessionId: CTX.sessionId, sessionKey: CTX.sessionKey }, {});
+        spawn(handlers);
+
+        // Act
+        const result = await handlers.before_prompt_build({ prompt: "task" }, CHILD);
+
+        // Assert
+        expect(result).toEqual({ prependContext: expect.stringContaining("Khala memory of the requester") });
+        fs.rmSync(dir, { recursive: true, force: true });
+    });
+
+    it("marks a subagent's tool calls with agent_id and captures nothing of its conversation", async () => {
+        // Arrange
+        const { handlers, calls, dir } = setup();
+        handlers.session_start({ sessionId: CTX.sessionId, sessionKey: CTX.sessionKey }, {});
+        spawn(handlers);
+
+        // Act
+        await handlers.before_tool_call({ toolName: "read", toolCallId: "c1", params: { path: "/x" } }, CHILD);
+        handlers.before_message_write({ message: { role: "assistant", content: "sub" } }, { sessionKey: CHILD.sessionKey });
+        handlers.agent_end({}, CHILD);
+        handlers.before_compaction({}, CHILD);
+        handlers.session_end({ sessionId: CHILD.sessionId }, CHILD);
+
+        // Assert
+        expect(calls.map((c) => c.hook)).toEqual(["read-gate"]);
+        expect(calls[0].payload).toMatchObject({ session_id: "s-1", agent_id: CHILD.sessionKey });
+        expect(fs.readdirSync(dir)).toEqual([]);
+        fs.rmSync(dir, { recursive: true, force: true });
+    });
+
+    it("strips only OpenClaw's date stamp from the prompt, not a bracket the person wrote", async () => {
+        // Arrange
+        const { handlers, calls, dir } = setup();
+
+        // Act
+        await handlers.before_prompt_build({ prompt: "[Project summary] what changed?" }, CTX);
+
+        // Assert
+        expect(calls.find((c) => c.hook === "prompt-context").payload.prompt).toBe("[Project summary] what changed?");
         fs.rmSync(dir, { recursive: true, force: true });
     });
 
@@ -226,6 +291,30 @@ describe("openclaw plugin — Prism and the error recall", () => {
         expect(result).toEqual({ block: true, blockReason: "Map of big.js" });
         expect(calls[0].payload).toEqual({ session_id: "s-1", cwd: WORKSPACE, hook_event_name: "PreToolUse", tool_name: "read", tool_input: { path: "/repo/proj/hooks/big.js" } });
         fs.rmSync(dir, { recursive: true, force: true });
+    });
+
+    it("gives the hooks that wait less time than OpenClaw gives their handler", async () => {
+        // Arrange
+        const runHook = jest.fn(async () => null);
+        const handlers = {};
+        const limits = {};
+        plugin.createPlugin({ runHook, transcriptDir: () => os.tmpdir() }).register({
+            on(name, handler, opts) {
+                handlers[name] = handler;
+                limits[name] = opts && opts.timeoutMs;
+            },
+        });
+
+        // Act
+        await handlers.before_tool_call({ toolName: "exec", params: { command: "ls" } }, CTX);
+        await handlers.before_prompt_build({ prompt: "x" }, CTX);
+
+        // Assert
+        const timeouts = Object.fromEntries(runHook.mock.calls.map(([hook, , opts]) => [hook, opts.timeoutMs]));
+        expect(timeouts["read-gate"]).toBeLessThan(limits.before_tool_call);
+        expect(timeouts["session-start"]).toBeLessThan(limits.before_prompt_build);
+        expect(timeouts["prompt-context"]).toBeLessThan(limits.before_prompt_build);
+        expect(timeouts["memory-answer"]).toBeLessThan(limits.before_prompt_build);
     });
 
     it("lets the call through when Prism is silent", async () => {
@@ -298,7 +387,7 @@ describe("openclaw plugin — transcript, capture and usage", () => {
         expect(capture.hook).toBe("capture");
         expect(usage.hook).toBe("usage");
         expect(capture.payload).toMatchObject({ session_id: "s-1", hook_event_name: "Stop" });
-        expect(path.dirname(capture.payload.transcript_path)).toBe(dir);
+        expect(capture.payload.transcript_path).toBe(path.join(dir, "khala-openclaw-s-1.jsonl"));
         expect(read(capture.payload.transcript_path)).toEqual([
             { role: "user", content: "why?", timestamp: 1 },
             { role: "assistant", content: [{ type: "text", text: "because" }], timestamp: 2 },
@@ -306,24 +395,47 @@ describe("openclaw plugin — transcript, capture and usage", () => {
         fs.rmSync(dir, { recursive: true, force: true });
     });
 
-    it("starts a new transcript for the session key after session_end (`/new`)", () => {
+    it("writes each session of a session key to its own file (`/new`)", () => {
         // Arrange
         const { handlers, calls, dir } = setup();
-        handlers.before_message_write({ message: { role: "user", content: "first" } }, CTX);
+        const KEY = { sessionKey: CTX.sessionKey };
+        handlers.session_start({ sessionId: "s-1", sessionKey: CTX.sessionKey }, {});
+        handlers.before_message_write({ message: { role: "user", content: "first" } }, KEY);
 
-        // Act
-        handlers.session_end({ sessionId: "s-1", reason: "new" }, CTX);
-        handlers.before_message_write({ message: { role: "user", content: "second" } }, { ...CTX, sessionId: "s-2" });
+        // Act: OpenClaw names the next session before the old one ends
+        handlers.session_start({ sessionId: "s-2", sessionKey: CTX.sessionKey }, {});
+        handlers.session_end({ sessionId: "s-1", reason: "new" }, { ...CTX, sessionId: "s-1" });
+        handlers.before_message_write({ message: { role: "user", content: "second" } }, KEY);
         handlers.agent_end({}, { ...CTX, sessionId: "s-2" });
 
         // Assert
         const ended = calls.find((c) => c.hook === "capture" && c.payload.hook_event_name === "SessionEnd");
         const next = calls.find((c) => c.hook === "capture" && c.payload.hook_event_name === "Stop");
-        expect(ended.payload.session_id).toBe("s-1");
-        expect(next.payload.transcript_path).not.toBe(ended.payload.transcript_path);
+        expect(ended.payload).toMatchObject({ session_id: "s-1", transcript_path: path.join(dir, "khala-openclaw-s-1.jsonl") });
+        expect(next.payload).toMatchObject({ session_id: "s-2", transcript_path: path.join(dir, "khala-openclaw-s-2.jsonl") });
         expect(read(ended.payload.transcript_path)).toEqual([{ role: "user", content: "first" }]);
         expect(read(next.payload.transcript_path)).toEqual([{ role: "user", content: "second" }]);
         fs.rmSync(dir, { recursive: true, force: true });
+    });
+
+    it("goes on in the session's file after a Gateway restart, where the capture kept its offset", () => {
+        // Arrange: a first Gateway process wrote the session's first turn
+        const first = setup();
+        first.handlers.session_start({ sessionId: "s-1", sessionKey: CTX.sessionKey }, {});
+        first.handlers.before_message_write({ message: { role: "user", content: "before" } }, { sessionKey: CTX.sessionKey });
+        const handlers = {};
+        const calls = [];
+        const runHook = async (hook, payload) => calls.push({ hook, payload }) && null;
+        plugin.createPlugin({ runHook, transcriptDir: () => first.dir }).register({ on: (name, handler) => (handlers[name] = handler) });
+
+        // Act: the new process sees the message before it knows the key's session
+        handlers.before_message_write({ message: { role: "user", content: "after" } }, { sessionKey: CTX.sessionKey });
+        handlers.agent_end({}, CTX);
+
+        // Assert
+        expect(calls[0].payload.transcript_path).toBe(path.join(first.dir, "khala-openclaw-s-1.jsonl"));
+        expect(read(calls[0].payload.transcript_path)).toEqual([{ role: "user", content: "before" }, { role: "user", content: "after" }]);
+        fs.rmSync(first.dir, { recursive: true, force: true });
     });
 
     it("reports each model request's usage", () => {
@@ -361,8 +473,85 @@ describe("openclaw plugin — transcript, capture and usage", () => {
         const { handlers, dir } = setup();
         fs.rmSync(dir, { recursive: true, force: true });
 
+        handlers.session_start({ sessionId: "s-1", sessionKey: CTX.sessionKey }, {});
+
         // Act / Assert
         expect(() => handlers.before_message_write({ message: { role: "user", content: "x" } }, CTX)).not.toThrow();
+    });
+});
+
+describe("openclaw plugin — never breaks OpenClaw's turn", () => {
+    const register = (runHook) => {
+        const handlers = {};
+        plugin.createPlugin({ runHook, transcriptDir: () => os.tmpdir() }).register({ on: (name, handler) => (handlers[name] = handler) });
+        return handlers;
+    };
+
+    it("answers nothing when a hook rejects or throws, awaited or not", async () => {
+        // Arrange
+        const rejecting = register(async () => {
+            throw new Error("boom");
+        });
+        const throwing = register(() => {
+            throw new Error("boom");
+        });
+
+        // Act / Assert
+        for (const handlers of [rejecting, throwing]) {
+            await expect(handlers.before_tool_call({ toolName: "read", params: { path: "/x" } }, CTX)).resolves.toBeUndefined();
+            await expect(handlers.before_prompt_build({ prompt: "x" }, CTX)).resolves.toBeUndefined();
+            await expect(handlers.after_tool_call({ toolName: "exec", params: {} }, CTX)).resolves.toBeUndefined();
+            expect(() => handlers.llm_output({ usage: { input: 1 } }, CTX)).not.toThrow();
+            expect(() => handlers.agent_end({}, CTX)).not.toThrow();
+            expect(() => handlers.session_end({ sessionId: "s-1" }, CTX)).not.toThrow();
+        }
+        await new Promise((resolve) => setImmediate(resolve));
+    });
+
+    it("answers nothing on an event it cannot read", async () => {
+        // Arrange
+        const handlers = register(async () => null);
+        const cyclic = {};
+        cyclic.self = cyclic;
+
+        // Act / Assert
+        expect(await handlers.before_tool_call(null, CTX)).toBeUndefined();
+        expect(await handlers.before_tool_call({ toolName: "read" }, null)).toBeUndefined();
+        expect(handlers.before_message_write({ message: { role: "user", content: cyclic } }, CTX)).toBeUndefined();
+        expect(handlers.session_start(null, null)).toBeUndefined();
+    });
+
+    it("starts no process for a payload that cannot be serialized", async () => {
+        // Arrange: the real child-process runner
+        const handlers = {};
+        plugin.register({ on: (name, handler) => (handlers[name] = handler) });
+        const cyclic = {};
+        cyclic.self = cyclic;
+
+        // Act
+        const result = await handlers.before_tool_call({ toolName: "exec", params: cyclic }, { sessionId: "cyclic", workspaceDir: os.tmpdir() });
+
+        // Assert
+        expect(result).toBeUndefined();
+    });
+
+    it("keeps its collections bounded in a long-lived Gateway", async () => {
+        // Arrange
+        const dir = fs.mkdtempSync(path.join(os.tmpdir(), "khala-openclaw-cap-"));
+        const calls = [];
+        const handlers = {};
+        const runHook = async (hook, payload) => calls.push({ hook, payload }) && null;
+        plugin.createPlugin({ runHook, transcriptDir: () => dir }).register({ on: (name, handler) => (handlers[name] = handler) });
+        handlers.session_start({ sessionId: "old", sessionKey: "key-old" }, {});
+
+        // Act: more sessions than the plugin keeps
+        for (let i = 0; i < 1000; i += 1) handlers.session_start({ sessionId: `s-${i}`, sessionKey: `key-${i}` }, {});
+        handlers.before_message_write({ message: { role: "user", content: "late" } }, { sessionKey: "key-old" });
+        handlers.before_message_write({ message: { role: "user", content: "kept" } }, { sessionKey: "key-999" });
+
+        // Assert: the oldest key was dropped (its message waits for the session), the newest writes
+        expect(fs.readdirSync(dir)).toEqual(["khala-openclaw-s-999.jsonl"]);
+        fs.rmSync(dir, { recursive: true, force: true });
     });
 });
 

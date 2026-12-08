@@ -50,6 +50,9 @@ function toolFields(call, result) {
     return fields;
 }
 
+/** A subagent's conversation: its own `conversationId` under the main one's `rootConversationId`. */
+const isSubagent = (payload) => Boolean(payload.rootConversationId) && payload.rootConversationId !== payload.conversationId;
+
 /**
  * The payload with its nested and camelCase fields in the names agent-io.js reads.
  * @param {object} payload - what Antigravity wrote on stdin
@@ -57,7 +60,7 @@ function toolFields(call, result) {
  */
 function flatten(payload) {
     const roots = Array.isArray(payload.workspacePaths) ? payload.workspacePaths : [];
-    const sub = Boolean(payload.rootConversationId) && payload.rootConversationId !== payload.conversationId;
+    const sub = isSubagent(payload);
     const out = {
         ...payload,
         // A subagent's hooks run under the main conversation's session, as in Claude Code: that is
@@ -107,7 +110,8 @@ function readInput(input) {
 
 /** `Command exited with code <n>.\n\nCommand output:\n...` → `{ code, output }`; null in any other form. */
 function commandResult(text) {
-    const match = /^Command exited with code (-?\d+)\.(?:\s*\n\s*Command output:\n)?([\s\S]*)$/.exec(String(text || "").trim());
+    // Trimmed first, so a command with no output ends at `Command output:`.
+    const match = /^Command exited with code (-?\d+)\.(?:\s*\n\s*Command output:(?:\n|$))?([\s\S]*)$/.exec(String(text || "").trim());
     return match ? { code: Number(match[1]), output: match[2].replace(/\r\n/g, "\n") } : null;
 }
 
