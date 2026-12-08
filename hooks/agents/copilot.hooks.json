@@ -1,0 +1,26 @@
+{
+  "version": 1,
+  "hooks": {
+    "SessionStart": [
+      { "type": "command", "command": "node \"${PLUGIN_ROOT}/hooks/agent-hook.js\" session-start --agent copilot", "timeoutSec": 10 }
+    ],
+    "subagentStart": [
+      { "type": "command", "command": "node \"${PLUGIN_ROOT}/hooks/agent-hook.js\" subagent-start --agent copilot --event SubagentStart", "timeoutSec": 5 }
+    ],
+    "PreToolUse": [
+      { "type": "command", "matcher": "Bash|Read", "command": "node \"${PLUGIN_ROOT}/hooks/agent-hook.js\" read-gate --agent copilot", "timeoutSec": 5 }
+    ],
+    "PostToolUse": [
+      { "type": "command", "matcher": "Bash|bash|powershell", "command": "node \"${PLUGIN_ROOT}/hooks/agent-hook.js\" error-recall --agent copilot --event PostToolUse", "timeoutSec": 5 }
+    ],
+    "PostToolUseFailure": [
+      { "type": "command", "command": "node \"${PLUGIN_ROOT}/hooks/agent-hook.js\" error-recall --agent copilot --event PostToolUseFailure", "timeoutSec": 5 }
+    ],
+    "Stop": [
+      { "type": "command", "command": "node \"${PLUGIN_ROOT}/hooks/agent-hook.js\" capture --agent copilot", "timeoutSec": 5 }
+    ],
+    "PreCompact": [
+      { "type": "command", "command": "node \"${PLUGIN_ROOT}/hooks/agent-hook.js\" capture --agent copilot", "timeoutSec": 5 }
+    ]
+  }
+}

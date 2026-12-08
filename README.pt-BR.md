@@ -13,6 +13,7 @@
 
 [Comece rápido](#comece-rápido) · [Como funciona](#como-funciona) · [Revogar acesso](#revogar-acesso) ·
 [Privacidade](#o-que-sai-da-sua-máquina) · [Configurar](#configurar) · [Codex](#usar-no-codex) · [Devin](#usar-no-devin) ·
+[GitHub Copilot](#usar-no-github-copilot) ·
 [Problemas comuns](#problemas-comuns) ·
 [English](README.md)
 
@@ -506,6 +507,117 @@ rotacionar ou revogar a chave, remova o servidor e adicione de novo.
 | Barra da sessão, comandos `/khala:*` | nenhum | Não. São recursos do Claude Code; entre com o script acima. |
 
 Sem credencial, todo hook do Devin fica mudo, como no Claude Code.
+
+## Usar no GitHub Copilot
+
+A mesma memória funciona no [GitHub Copilot CLI](https://docs.github.com/en/copilot/reference/copilot-cli-reference/cli-hooks-reference)
+e no [VS Code](https://code.visualstudio.com/docs/copilot/customization/hooks), que rodam o mesmo
+harness de agente e leem os mesmos arquivos de hooks. O Copilot roda os hooks do Khala pelo
+`hooks/agent-hook.js --agent copilot`, que traduz os eventos e as respostas do Copilot para os que
+os hooks já entendem. Você precisa do Node.js 20 ou mais novo na máquina. A configuração abaixo
+segue a documentação do Copilot; ainda não foi testada numa sessão real do Copilot.
+
+**1. Instale os hooks.** Clone o plugin e escreva o `~/.copilot/hooks/khala.json` a partir do
+`hooks/agents/copilot.hooks.json` (`$COPILOT_HOME/hooks/` se você define `COPILOT_HOME`). O Copilot
+CLI e o VS Code leem essa pasta.
+
+```bash
+git clone https://github.com/protonss4fun/khala-plugin.git ~/khala-plugin
+mkdir -p ~/.copilot/hooks
+sed "s#\${PLUGIN_ROOT}#$HOME/khala-plugin#g" ~/khala-plugin/hooks/agents/copilot.hooks.json > ~/.copilot/hooks/khala.json
+```
+
+No Windows, copie o arquivo e troque `${PLUGIN_ROOT}` pela pasta do clone à mão. Não ponha o mesmo
+arquivo também no `.github/hooks/` de um repositório: os hooks rodariam duas vezes, e o arquivo
+levaria o caminho da sua máquina para o commit.
+
+O template usa os eventos PascalCase do Copilot (`SessionStart`, `PreToolUse`...): com eles o
+Copilot manda os campos em snake_case e os nomes de ferramenta do Claude Code (`Bash`, `Read`) que
+os hooks já leem. O `subagentStart` não tem nome PascalCase, então fica em camelCase.
+
+Não instale este repositório com `copilot plugin install`, nem como agent plugin no VS Code. Este
+repositório não tem manifesto do Copilot: o Copilot CLI leria o `.claude-plugin/plugin.json` do
+Claude Code e o `hooks/hooks.json` padrão, que é o do Claude Code (o formato dele, sem
+`version: 1`, com `${CLAUDE_PLUGIN_ROOT}`). O Copilot não documenta o que faz com esse arquivo; se
+rodasse esses hooks, eles responderiam no `hookSpecificOutput` do Claude Code, que o Copilot também
+não documenta, e a captura chamaria o `claude -p` sobre um transcript em outro formato. O servidor
+MCP do manifesto manda a chave por um `headersHelper`, que o Copilot não suporta, e os comandos
+`/khala:*` não estão declarados nele. Um manifesto próprio do Copilot não resolveria: o Copilot não
+diz se o campo `hooks` do manifesto substitui o `hooks/hooks.json` padrão, então ainda poderia
+carregar os hooks do Claude Code.
+
+**2. Entre.** O Copilot não tem comandos do Khala, então rode o device flow num terminal. A chave
+vai para o mesmo `~/.khala/credentials`: se você já entrou pelo Claude Code, pelo Codex ou pelo
+Devin, pule este passo.
+
+```bash
+node ~/khala-plugin/scripts/device-login.js
+```
+
+**3. Adicione o servidor MCP.** O Khala não oferece login OAuth para MCP, então a chave vai no
+header `Authorization`, lida de uma variável de ambiente. Exporte-a onde você abre o Copilot ou o
+VS Code (os hooks também a leem, e é a mesma chave):
+
+```bash
+export KHALA_API_KEY="$(sed -n 's/^KHALA_API_KEY=//p' ~/.khala/credentials)"
+```
+
+Depois adicione o servidor ao `~/.copilot/mcp-config.json`, que o Copilot CLI e o VS Code leem
+(junte à mão se o arquivo já tem servidores):
+
+```json
+{
+  "mcpServers": {
+    "khala": {
+      "type": "http",
+      "url": "https://console.khala.p4f.app/api/mcp",
+      "headers": { "Authorization": "Bearer ${KHALA_API_KEY}" },
+      "tools": ["*"]
+    }
+  }
+}
+```
+
+O Copilot expande `${KHALA_API_KEY}` ao conectar, então o arquivo guarda só o nome da variável; o
+mesmo bloco pode ir no `.mcp.json` ou no `.github/mcp.json` de um projeto. Nunca escreva a chave em
+si em nenhum desses arquivos. No VS Code você pode usar o `.vscode/mcp.json` do próprio editor, que
+pede a chave uma vez e a guarda no armazenamento de segredos do editor (o Copilot CLI não lê esse
+arquivo, e a documentação do VS Code chama esse formato de antigo):
+
+```json
+{
+  "inputs": [{ "type": "promptString", "id": "khala-key", "description": "Khala API key (p4f_live_...)", "password": true }],
+  "servers": {
+    "khala": {
+      "type": "http",
+      "url": "https://console.khala.p4f.app/api/mcp",
+      "headers": { "Authorization": "Bearer ${input:khala-key}" }
+    }
+  }
+}
+```
+
+Depois de rotacionar ou revogar a chave, entre de novo e exporte a nova.
+
+### O que funciona no GitHub Copilot
+
+| Peça | Evento do Copilot | No Copilot CLI e no VS Code |
+| --- | --- | --- |
+| Memória no início da sessão | `SessionStart` | Sim. O modelo recebe os mesmos fatos. O seu resumo não aparece: o Copilot só aproveita o `additionalContext` desse evento. |
+| Contexto dos subagentes | `subagentStart` | Sim. |
+| Resposta da memória, trechos por prompt | nenhum | Não. O Copilot descarta a resposta de um arquivo de hooks no `userPromptSubmitted`. |
+| Prism | `PreToolUse` (`Bash`, `Read`) | Em parte. O shell (`bash` e PowerShell, ambos `Bash` para o Copilot) é coberto como no Claude Code, e a negação sai como `permissionDecision: "deny"`. O Copilot não documenta os argumentos da ferramenta `view`: o hook aceita `path` ou `file_path` com `offset`/`limit` e deixa passar um `view` com qualquer outro argumento (um `view_range`), para nunca tomar um trecho por uma leitura inteira. |
+| Lembrança de erro | `PostToolUseFailure`, `PostToolUse` (shell) | Sim no CLI: uma chamada que falhou é lembrada pelo `error`, e a falha impressa por um build ou teste com pipe (`npm test 2>&1 \| tail`), pela saída. A página de hooks do VS Code não lista o `postToolUseFailure`, então lá só o caso do pipe pode ser lembrado. Desligada por padrão (`KHALA_ERROR_RECALL=1`). |
+| Respostas do MCP frescas | nenhum | Não. O Copilot consegue reescrever a resposta de uma ferramenta (`modifiedResult`), mas não documenta que isso vale para ferramentas MCP nem como uma ferramenta MCP aparece no payload do hook. As respostas do MCP chegam como o servidor mandou. |
+| Captura | `Stop`, `PreCompact` | Em parte, no servidor. O hook manda as suas mensagens e as respostas do agente, lidas do `events.jsonl` da sessão (`user.message`, `assistant.message`), para a inferência do servidor, em partes de 30.000 caracteres ou depois de 15 minutos, e o que sobrar numa compactação. O Copilot não documenta o formato do transcript nem que o `transcript_path` do hook é esse arquivo (o parser segue o schema de eventos do Copilot SDK); um transcript em outro formato não manda nada. O `SessionEnd` não passa transcript aos hooks, então o fim de uma sessão menor que uma parte não é enviado. |
+| Uso da sessão | nenhum | Não. O Copilot deixa o uso de cada requisição (`assistant.usage`) fora do `events.jsonl`, e os totais da sessão só chegam no fim dela, quando os hooks não recebem transcript. |
+| Acompanhamento do Prism, grupo de controle, custo por branch | nenhum | Não. Eles leem o transcript do Claude Code. |
+| Barra da sessão, comandos `/khala:*` | nenhum | Não. São recursos do Claude Code; entre com o script acima. |
+
+No Copilot a captura sempre passa pelo servidor: a conversa sai da máquina (até 40.000 caracteres
+por parte), como na linha "Transcrição da sessão" de
+[O que sai da sua máquina](#o-que-sai-da-sua-máquina). Sem credencial, todo hook do Copilot fica
+mudo, como no Claude Code.
 
 ## Desenvolver
 
