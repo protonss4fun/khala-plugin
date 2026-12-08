@@ -10,7 +10,8 @@
 //
 // Who decides, in order:
 //   1. the machine's own variable (`KHALA_READ_GATE`, `KHALA_CONTEXT_ON_PROMPT`,
-//      `KHALA_ERROR_RECALL`, `KHALA_READ_GATE_CONTROL`): a local test never needs the whole org
+//      `KHALA_ERROR_RECALL`, `KHALA_READ_GATE_CONTROL`, `KHALA_COST_BY_BRANCH`,
+//      `KHALA_PROJECT_MAP`, `KHALA_CAPTURE_PARTS`): a local test never needs the whole org
 //      to change;
 //   2. the org's setting, from the copy saved for THIS account, up to MAX_AGE_MS old: a copy saved
 //      under another key or server is never used, and a copy no refresh has renewed for a week is
@@ -45,6 +46,12 @@ const SETTINGS = Object.freeze({
     // made and the pull request it opened (usage-deliveries.js). Branch names and pull request
     // addresses leave the machine, so the org opts in.
     costByBranch: Object.freeze({ variable: "KHALA_COST_BY_BRANCH", defaultOn: false }),
+    // Session start adds the map of what the repository exports (project-map.js): about 900 tokens
+    // more in every session and subagent, so the org opts in.
+    projectMap: Object.freeze({ variable: "KHALA_PROJECT_MAP", defaultOn: false }),
+    // The Stop hook distills the session in parts while it runs (capture-parts.js): one more
+    // distillation per part, on each person's subscription, so the org opts in.
+    captureParts: Object.freeze({ variable: "KHALA_CAPTURE_PARTS", defaultOn: false }),
 });
 
 /**
@@ -126,7 +133,7 @@ function readSettings(auth, env = process.env, fsImpl = fs) {
 /**
  * Is this hook on? The machine's variable wins (`1` on, `0` off, for every setting); then the
  * org's setting saved for this account; then the default.
- * @param {("readGate"|"contextOnPrompt"|"errorRecall"|"readGateControl"|"costByBranch")} key
+ * @param {("readGate"|"contextOnPrompt"|"errorRecall"|"readGateControl"|"costByBranch"|"projectMap"|"captureParts")} key
  * @param {object} [env=process.env]
  * @param {({ url: string, apiKey: string }|null)} [auth] - without it, the org's setting is not read
  * @param {object} [deps] - `fsImpl` (tests)

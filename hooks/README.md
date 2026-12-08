@@ -115,7 +115,8 @@ the team's memory and lists the projects.
 shows that copy for up to 7 days and says when it was saved. A revoked key (`401`/`403`) deletes the
 copy of that account. The hook also prunes bar state and scratch files older than 7 days.
 
-**Project map (off by default).** With `KHALA_PROJECT_MAP=1`, the hook adds a map of what the
+**Project map (off by default).** When the org turns it on in the console (`projectMap`;
+`KHALA_PROJECT_MAP` on the machine wins, `1` on and `0` off), the hook adds a map of what the
 repository already exports after the memory: one line per folder, at most `KHALA_PROJECT_MAP_CHARS`
 characters (2,000). It reads the files `git ls-files` lists on your machine (ES modules,
 `module.exports`, Python's public top level, Java and Kotlin public types, Go's exported names),
@@ -317,7 +318,8 @@ sequenceDiagram
   `KHALA_AUDIT=0` turns it off.
 - **Recursion guard.** The child session carries `KHALA_DISTILLING=1`, and every Khala hook stays
   quiet inside it.
-- **Parts (off by default).** With `KHALA_CAPTURE_PARTS=1`, `capture-parts.js` checks at the end of
+- **Parts (off by default).** When the org turns it on in the console (`captureParts`;
+  `KHALA_CAPTURE_PARTS` on the machine wins, `1` on and `0` off), `capture-parts.js` checks at the end of
   each turn (`Stop`) how much conversation came since the last distillation, and dispatches the same
   worker when it reaches `KHALA_CAPTURE_PART_CHARS` (30,000), or when `KHALA_CAPTURE_PART_MINUTES`
   (15) passed with at least 2,000 characters. Why: a distillation reads at most the last 48,000

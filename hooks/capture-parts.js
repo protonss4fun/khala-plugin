@@ -23,7 +23,8 @@
 // PreCompact and SessionEnd keep distilling what is left, from the same offset: a part is never
 // distilled twice (the worker holds a per-session lock and checks again under it).
 //
-// Off by default (KHALA_CAPTURE_PARTS=1 turns it on): each part is one more `claude -p` under the
+// Off by default (the org turns it on in the console, `captureParts`; KHALA_CAPTURE_PARTS on the
+// machine wins over the org): each part is one more `claude -p` under the
 // developer's subscription, or one `POST /observations/infer` for whoever has no subscription.
 //
 // Native modules only (hooks/ has no node_modules).
@@ -31,6 +32,7 @@
 const fs = require("fs");
 
 const capture = require("./session-capture");
+const memorySettings = require("./memory-settings");
 const { distilledOffset, distilledAt, readTranscriptFrom } = require("./distill-transcript");
 const sessionSeen = require("./session-seen");
 const { positiveIntEnv } = require("./env-int");
@@ -50,10 +52,17 @@ const MINUTE_MS = 60 * 1000;
 // session never distilled counts from there).
 const PART_KIND = "capture-part";
 
-/** On only with KHALA_CAPTURE_PARTS=1 (or true). */
-function isEnabled(env = process.env) {
+/**
+ * Is it on? `KHALA_CAPTURE_PARTS` on the machine wins (`1`/`true` on, `0`/`false` off); without it,
+ * the org's setting saved at session start for this account; then off.
+ * @param {object} [env=process.env]
+ * @param {({ url: string, apiKey: string }|null)} [auth]
+ */
+function isEnabled(env = process.env, auth = capture.resolveAuth(env)) {
     const value = String(env.KHALA_CAPTURE_PARTS || "").trim().toLowerCase();
-    return value === "1" || value === "true";
+    if (value === "1" || value === "true") return true;
+    if (value === "0" || value === "false") return false;
+    return memorySettings.isOn("captureParts", env, auth);
 }
 
 /** The part size and interval, each kept inside its range. */

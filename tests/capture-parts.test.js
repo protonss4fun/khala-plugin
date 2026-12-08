@@ -14,6 +14,7 @@ const { createLocalStore } = require("../hooks/local-store");
 const { recordDistilled, distilledOffset } = require("../hooks/distill-transcript");
 const { tryLock, unlock } = require("../hooks/file-lock");
 const sessionSeen = require("../hooks/session-seen");
+const memorySettings = require("../hooks/memory-settings");
 
 const ON = Object.freeze({ KHALA_CAPTURE_PARTS: "1" });
 const ENV = Object.freeze({ ...ON, KHALA_API_KEY: "p4f_live_x", KHALA_URL: "http://localhost:5001", KHALA_PROJECT: "khala" });
@@ -59,6 +60,36 @@ describe("settings", () => {
         expect(parts.isEnabled({ KHALA_CAPTURE_PARTS: "0" })).toBe(false);
         expect(parts.isEnabled({ KHALA_CAPTURE_PARTS: "1" })).toBe(true);
         expect(parts.isEnabled({ KHALA_CAPTURE_PARTS: " TRUE " })).toBe(true);
+    });
+
+    describe("the org's setting", () => {
+        const env = Object.freeze({ KHALA_API_KEY: "p4f_live_parts", KHALA_URL: "http://localhost:5001" });
+        const auth = Object.freeze({ url: env.KHALA_URL, apiKey: env.KHALA_API_KEY });
+
+        afterEach(() => {
+            fs.rmSync(memorySettings.settingsPath(auth), { force: true });
+        });
+
+        it("is on when the org turned it on, read with the session's own credential", () => {
+            // Arrange
+            memorySettings.saveSettings({ captureParts: true }, auth);
+
+            // Act / Assert
+            expect(parts.isEnabled(env)).toBe(true);
+            expect(parts.isEnabled({})).toBe(false);
+        });
+
+        it("lets the machine win over the org, both ways", () => {
+            // Arrange
+            memorySettings.saveSettings({ captureParts: true }, auth);
+
+            // Act / Assert
+            expect(parts.isEnabled({ ...env, KHALA_CAPTURE_PARTS: "0" })).toBe(false);
+            expect(parts.isEnabled({ ...env, KHALA_CAPTURE_PARTS: "false" })).toBe(false);
+            memorySettings.saveSettings({ captureParts: false }, auth);
+            expect(parts.isEnabled({ ...env, KHALA_CAPTURE_PARTS: "1" })).toBe(true);
+            expect(parts.isEnabled(env)).toBe(false);
+        });
     });
 
     it.each([

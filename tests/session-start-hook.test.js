@@ -580,7 +580,8 @@ describe("session-start hook — the project map (off by default)", () => {
         const given = output.hookSpecificOutput.additionalContext;
         expect(given.indexOf("Fact with a map")).toBeLessThan(given.indexOf(MAP));
         expect(given.endsWith(MAP)).toBe(true);
-        expect(buildProjectMap).toHaveBeenCalledWith("/repos/khala", { env: process.env });
+        // With the session's account, so the map follows the org's setting saved for it.
+        expect(buildProjectMap).toHaveBeenCalledWith("/repos/khala", { env: process.env, auth: { url: expect.any(String), apiKey: "p4f_live_abc" } });
         expect(contextStore.saveSessionContext).toHaveBeenCalledWith("s11", given);
     });
 
@@ -590,6 +591,26 @@ describe("session-start hook — the project map (off by default)", () => {
 
         // Assert
         expect(output.hookSpecificOutput.additionalContext).toBe(MAP);
+    });
+
+    it("builds the map only after the org's settings were refreshed, so a switch turned on counts in this session", async () => {
+        // Arrange: the refresh answers late; the map builder notes whether it already ran
+        global.fetch = jest.fn().mockResolvedValue({ ok: true, status: 200, json: async () => ({ observations: [observation] }) });
+        let refreshed = false;
+        const refreshSettings = jest.fn(() => new Promise((resolve) => setTimeout(() => {
+            refreshed = true;
+            resolve({ projectMap: true });
+        }, 20)));
+        const buildProjectMap = jest.fn(() => (refreshed ? MAP : ""));
+        const sink = { write: jest.fn() };
+        const input = JSON.stringify({ session_id: "s12", cwd: "/repos/khala" });
+
+        // Act
+        await hook.run(process.env, sink, { input, stat: FRESH_STAT, buildProjectMap, refreshSettings, contextStore: { saveSessionContext: jest.fn() } });
+
+        // Assert
+        expect(refreshSettings).toHaveBeenCalledTimes(1);
+        expect(JSON.parse(sink.write.mock.calls[0][0]).hookSpecificOutput.additionalContext.endsWith(MAP)).toBe(true);
     });
 
     it("keeps the map out of the prompt in mode none", async () => {
