@@ -1,7 +1,7 @@
 {
   "name": "khala",
   "description": "Khala, by P4F: team memory for Claude Code. Distills each session into short observations tied to the files behind them and brings that context back in your team's next sessions through semantic search. Multi-tenant governance (roles, per-project access, audit, revocable keys) and device-flow sign-in with /khala:login.",
-  "version": "0.8.3",
+  "version": "0.9.0",
   "types": "./types/index.d.ts",
   "icon": "./.claude-plugin/khala-icon.png",
   "author": {
