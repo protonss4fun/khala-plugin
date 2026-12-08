@@ -12,7 +12,7 @@
 [![Claude Code](https://img.shields.io/badge/MCP%20needs%20Claude%20Code-%E2%89%A5%202.1.333-d97757)](https://docs.claude.com/en/docs/claude-code)
 
 [Quick start](#quick-start) · [How it works](#how-it-works) · [Revoke access](#revoke-access) ·
-[Privacy](#what-leaves-your-machine) · [Configure](#configure) · [Codex](#use-it-in-codex) ·
+[Privacy](#what-leaves-your-machine) · [Configure](#configure) · [Codex](#use-it-in-codex) · [Devin](#use-it-in-devin) ·
 [Troubleshooting](#troubleshooting) ·
 [Português](README.pt-BR.md)
 
@@ -437,6 +437,76 @@ In Codex the capture always goes through the server: the conversation leaves the
 40,000 characters per part), as in the "Session transcript" row of
 [What leaves your machine](#what-leaves-your-machine). Without a credential every Codex hook stays
 silent, as in Claude Code.
+
+## Use it in Devin
+
+The same memory works in the [Devin CLI](https://docs.devin.ai/cli/extensibility/hooks/overview)
+and in Devin Desktop (formerly Windsurf), whose local agent shares the CLI's harness. Devin runs the
+Khala hooks through `hooks/agent-hook.js --agent devin`, which translates Devin's events and tool
+names (`read`, `exec`) into the ones the hooks already understand. You need Node.js 20 or later on
+the machine. The setup below follows Devin's documentation; it has not been tried in a real Devin
+session yet.
+
+**1. Install the hooks.** Clone the plugin and write the project's `.devin/hooks.v1.json` from
+`hooks/agents/devin.hooks.v1.json`. The command replaces the file; if the project already has one,
+merge its events by hand instead.
+
+```bash
+git clone https://github.com/protonss4fun/khala-plugin.git ~/khala-plugin
+mkdir -p .devin
+sed "s#\${PLUGIN_ROOT}#$HOME/khala-plugin#g" ~/khala-plugin/hooks/agents/devin.hooks.v1.json > .devin/hooks.v1.json
+```
+
+For every project at once, put the same object under the `hooks` key of
+`~/.config/devin/config.json` instead. Pick one place, not both: the hooks would run twice. Devin
+Desktop does not load project hooks in Restricted Mode.
+
+Do not install this repository with `devin plugins install`. Devin documents a plugin's hooks only as
+a `hooks.json` at the plugin root, in a format and with a plugin-root variable it does not document,
+and this repository keeps no file there (GitHub Copilot CLI reads a root `hooks.json` too). Without a
+`.devin-plugin/plugin.json`, Devin would read Claude Code's `.claude-plugin/plugin.json`: no hook
+would run (Claude Code's are in `hooks/hooks.json`, and their `Read`/`Bash` matchers do not match
+Devin's `read`/`exec`), and its MCP server sends the key through a `headersHelper` that Devin does
+not document.
+
+**2. Sign in.** Devin has no plugin commands, so run the device flow from a terminal. The key goes
+to the same `~/.khala/credentials`: if you already signed in through Claude Code or Codex, skip this
+step.
+
+```bash
+node ~/khala-plugin/scripts/device-login.js
+```
+
+**3. Add the MCP server.** Devin does not document variable expansion in an MCP server's `headers`,
+and Khala does not offer the OAuth sign-in of `devin mcp login`, so the key goes into the header
+itself. At user scope, with the key read from step 2's file:
+
+```bash
+devin mcp add --transport http --scope user \
+  --header "Authorization: Bearer $(sed -n 's/^KHALA_API_KEY=//p' ~/.khala/credentials)" \
+  khala https://console.khala.p4f.app/api/mcp
+```
+
+Devin keeps that header as written in its MCP config file: the key sits there in plain text. Never
+add it to the project's `.devin/mcp_config.json`, which is committed. After you rotate or revoke the
+key, remove the server and add it again.
+
+### What works in Devin
+
+| Piece | Devin event | In Devin |
+| --- | --- | --- |
+| Memory at session start | `SessionStart` | Yes. The model gets the same facts. Your summary is not shown: Devin documents no `systemMessage`. |
+| Context for subagents | none | No. Devin has no subagent event. |
+| Answer from memory, per-prompt snippets | `UserPromptSubmit` | Yes. |
+| Prism | `PreToolUse` (`read`, `exec`) | Partly. The shell (`cat`, `sed`...) is covered as in Claude Code, and the denial goes out as `decision: "block"`. Devin does not document the `read` tool's arguments: the hook takes `file_path` or `path` with `offset`/`limit`, and lets through a `read` with any other argument, so it never mistakes a slice for a whole read. |
+| Error recall | `PostToolUse` (`exec`) | Yes, for the shell. A call with `success: false` is recalled from its `error`; a failure printed by a piped build or test run (`npm test 2>&1 \| tail`) from its output. Off by default (`KHALA_ERROR_RECALL=1`). |
+| Fresh MCP answers | none | No. Devin documents no way for a hook to rewrite a tool's answer. MCP answers arrive as the server sent them. |
+| Capture | none | No. Devin gives hooks no transcript, so there is nothing to send: Devin sessions do not become observations. |
+| Session usage | none | No. Hooks get no token counts; Devin reports usage only in ACUs, through its API. |
+| Prism follow-up, control group, cost by branch | none | No. They read Claude Code's transcript. |
+| Session bar, `/khala:*` commands | none | No. They are Claude Code features; sign in with the script above. |
+
+Without a credential every Devin hook stays silent, as in Claude Code.
 
 ## Develop
 

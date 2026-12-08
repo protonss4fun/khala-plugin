@@ -27,6 +27,9 @@
  *   Code's shape, given the Claude Code tool name (`path` → `file_path`)
  * @property {(tool: string, response: unknown) => unknown} [toolResponse] - the tool's answer in
  *   Claude Code's shape (Bash: `{ stdout, stderr }`; MCP: `[{ type: "text", text }]`)
+ * @property {(response: unknown) => (string|undefined)} [toolError] - the error of a call that
+ *   failed, read from the tool's answer: for agents whose PostToolUse also carries failures (Devin),
+ *   the event then reaches the hooks as Claude Code's PostToolUseFailure with that `error`
  * @property {string} [cwdEnv] - the variable holding the project folder when the payload has none
  * @property {AgentOutput} output - how the agent wants each kind of answer
  * @property {(jsonl: string) => string} [transcriptText] - the agent's transcript → `role: text`
@@ -42,6 +45,8 @@
  * @property {"snake"|"modifiedResult"|null} [mcpOutput] - how a rewritten MCP answer is said;
  *   null/absent when the agent cannot rewrite it (the answer is then left as it came)
  * @property {boolean} [systemMessage] - does the agent show Claude Code's `systemMessage` to the person?
+ * @property {Record<string, string>} [events] - the hook's event name → the agent's, in the answer
+ *   (a PostToolUseFailure answer goes back to the agent's PostToolUse)
  */
 
 /** The first value that is not undefined, null or "". */
@@ -89,6 +94,13 @@ function toolFieldsOf(payload, adapter) {
     return fields;
 }
 
+/** The failure carried by a PostToolUse answer, as Claude Code's PostToolUseFailure fields; {} otherwise. */
+function failureOf(payload, adapter, eventName) {
+    if (eventName !== "PostToolUse" || !adapter.toolError) return {};
+    const error = adapter.toolError(first(payload.tool_response, payload.tool_output, payload.toolResult, payload.tool_result));
+    return typeof error === "string" && error ? { hook_event_name: "PostToolUseFailure", error } : {};
+}
+
 /** Only the keys whose value is set: the hooks test for absence, not for `undefined`. */
 function compact(object) {
     return Object.fromEntries(Object.entries(object).filter(([, value]) => value !== undefined));
@@ -105,8 +117,9 @@ function compact(object) {
 function normalizeEvent(payload, adapter, { event, env = process.env } = {}) {
     const p = payload && typeof payload === "object" ? payload : {};
     const error = first(p.error, p.error_message);
+    const eventName = eventNameOf(p, adapter, event);
     return compact({
-        hook_event_name: eventNameOf(p, adapter, event),
+        hook_event_name: eventName,
         session_id: first(p.session_id, p.sessionId, p.conversation_id),
         transcript_path: first(p.transcript_path, p.transcriptPath),
         cwd: cwdOf(p, adapter, env),
@@ -122,6 +135,7 @@ function normalizeEvent(payload, adapter, { event, env = process.env } = {}) {
         response_id: typeof p.response_id === "string" ? p.response_id : undefined,
         attempt_number: Number.isInteger(p.attempt_number) ? p.attempt_number : undefined,
         ...toolFieldsOf(p, adapter),
+        ...failureOf(p, adapter, eventName),
     });
 }
 
@@ -161,7 +175,7 @@ const MCP_OUTPUT = {
 
 /** The parts of the hook's `hookSpecificOutput` the agent can take, in its own fields. */
 function specificParts(specific, spec) {
-    const event = specific.hookEventName;
+    const event = renamed(spec.events, specific.hookEventName);
     const parts = [];
     if (typeof specific.additionalContext === "string" && specific.additionalContext) parts.push(CONTEXT[spec.context](event, specific.additionalContext));
     if (specific.permissionDecision === "deny") parts.push(DENY[spec.deny](event, specific.permissionDecisionReason || ""));

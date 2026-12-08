@@ -4,4 +4,5 @@
 // shape of one). Claude Code has none: its hooks.json runs the hooks directly.
 module.exports = {
     codex: require("./codex"),
+    devin: require("./devin"),
 };
