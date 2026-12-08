@@ -175,6 +175,19 @@ describe("mcp-freshness — the shape of the answer", () => {
         expect(JSON.parse(updated.content[0].text).data).toEqual([]);
     });
 
+    it("puts the notice before the facts, so an agent that cuts a long answer keeps it", async () => {
+        // Arrange
+        const context = { context: `## [observation] stale\n\nfact stale`, sources: [fact("stale", "api/b.js")], count: 1 };
+
+        // Act
+        const search = await runHook({ response: JSON.stringify(result), mtimes });
+        const ctx = await runHook({ tool: CONTEXT_TOOL, response: JSON.stringify(context), mtimes });
+
+        // Assert
+        expect(Object.keys(JSON.parse(search.hookSpecificOutput.updatedMCPToolOutput)).slice(0, 2)).toEqual(["staleOmitted", "freshnessNotice"]);
+        expect(Object.keys(JSON.parse(ctx.hookSpecificOutput.updatedMCPToolOutput)).slice(0, 2)).toEqual(["staleOmitted", "freshnessNotice"]);
+    });
+
     it("keeps a string answer a string", async () => {
         // Act
         const output = await runHook({ response: JSON.stringify(result), mtimes });

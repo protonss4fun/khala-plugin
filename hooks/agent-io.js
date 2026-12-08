@@ -50,7 +50,7 @@ const messages = require("./messages/agent-io");
  * @typedef {object} AgentOutput
  * @property {"nested"|"flat"|"snake"} context - where `additionalContext` goes
  * @property {"nested"|"flat"|"decision"|"permission"} deny - how a denied tool call is said
- * @property {"snake"|"modifiedResult"|null} [mcpOutput] - how a rewritten MCP answer is said;
+ * @property {"snake"|"modifiedResult"|"toolOutput"|null} [mcpOutput] - how a rewritten MCP answer is said;
  *   null/absent when the agent cannot rewrite it (the answer is then left as it came)
  * @property {boolean} [systemMessage] - does the agent show Claude Code's `systemMessage` to the person?
  * @property {Record<string, string>} [events] - the hook's event name → the agent's, in the answer
@@ -189,10 +189,12 @@ function mcpText(response) {
     return texts.map((block) => block.text).join("\n");
 }
 
-// How a rewritten MCP answer is said.
+// How a rewritten MCP answer is said: Codex's snake case, Copilot's `modifiedResult`, or Devin's
+// `updatedToolOutput` (a string) under the event's `hookSpecificOutput`.
 const MCP_OUTPUT = {
-    snake: (response) => ({ updated_mcp_tool_output: response }),
-    modifiedResult: (response) => ({ modifiedResult: { resultType: "success", textResultForLlm: mcpText(response) } }),
+    snake: (event, response) => ({ updated_mcp_tool_output: response }),
+    modifiedResult: (event, response) => ({ modifiedResult: { resultType: "success", textResultForLlm: mcpText(response) } }),
+    toolOutput: (event, response) => ({ hookSpecificOutput: { hookEventName: event, updatedToolOutput: mcpText(response) } }),
 };
 
 /** The parts of the hook's `hookSpecificOutput` the agent can take, in its own fields. */
@@ -201,7 +203,7 @@ function specificParts(specific, spec, t) {
     const parts = [];
     if (typeof specific.additionalContext === "string" && specific.additionalContext) parts.push(CONTEXT[spec.context](event, specific.additionalContext));
     if (specific.permissionDecision === "deny") parts.push(DENY[spec.deny](event, specific.permissionDecisionReason || "", t));
-    if (specific.updatedMCPToolOutput !== undefined && spec.mcpOutput) parts.push(MCP_OUTPUT[spec.mcpOutput](specific.updatedMCPToolOutput));
+    if (specific.updatedMCPToolOutput !== undefined && spec.mcpOutput) parts.push(MCP_OUTPUT[spec.mcpOutput](event, specific.updatedMCPToolOutput));
     return parts;
 }
 

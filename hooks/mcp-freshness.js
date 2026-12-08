@@ -54,6 +54,8 @@ function isStale(item, { projectId, root, stat }) {
     return checkFreshness(item, { root, stat }) === STALE;
 }
 
+// Why facts are missing. It goes first in the rewritten answer: an agent that cuts a long tool
+// answer (Devin, at about 10,000 characters) keeps its beginning, so the model still reads it.
 function notice(count) {
     return (
         `${count} memory fact(s) left out: files they cite changed on this machine after they were written. ` +
@@ -68,7 +70,7 @@ function filterSearch(result, options) {
     const omitted = result.data.length - kept.length;
     if (omitted === 0) return null;
     const pagination = result.pagination ? { ...result.pagination, count: kept.length } : result.pagination;
-    return { ...result, data: kept, pagination, staleOmitted: omitted, freshnessNotice: notice(omitted) };
+    return { staleOmitted: omitted, freshnessNotice: notice(omitted), ...result, data: kept, pagination };
 }
 
 /**
@@ -87,13 +89,13 @@ function filterContext(result, options) {
     const sources = result.sources.filter((_, i) => !stale[i]);
     const blockDropped = context === "" && sources.length > 0;
     return {
+        staleOmitted: omitted,
+        freshnessNotice: blockDropped ? `${notice(omitted)} Call search_memory for the other facts.` : notice(omitted),
         ...result,
         context,
         sources,
         count: sources.length,
         contextTokens: Math.ceil(context.length / CHARS_PER_TOKEN),
-        staleOmitted: omitted,
-        freshnessNotice: blockDropped ? `${notice(omitted)} Call search_memory for the other facts.` : notice(omitted),
     };
 }
 
