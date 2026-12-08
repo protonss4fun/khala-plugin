@@ -5,10 +5,10 @@
  * mirrors it rule for rule, and the bar suite pins the same table as `tests/i18n.test.js`:
  * `KHALA_LANG` when it names a supported language, else the POSIX locale (`LC_ALL`, then
  * `LC_MESSAGES`, then `LANG`). `C` and `POSIX` name no language and are skipped. `pt*` is
- * Brazilian Portuguese, `en*` is English, anything else falls back to English.
+ * Brazilian Portuguese, `en*` is English, `es*` is Spanish, anything else falls back to English.
  */
 
-export const LOCALES = ['en', 'pt-BR'] as const
+export const LOCALES = ['en', 'pt-BR', 'es'] as const
 export type Locale = (typeof LOCALES)[number]
 export const DEFAULT_LOCALE: Locale = 'en'
 
@@ -22,12 +22,13 @@ export type LocaleVariables = {
 
 const POSIX_VARIABLES = ['LC_ALL', 'LC_MESSAGES', 'LANG'] as const
 
-/** The supported locale a value names (`pt_BR.UTF-8`, `pt-BR`, `en_US`, `en`), or null (`fr_FR`, `C`, empty). */
+/** The supported locale a value names (`pt_BR.UTF-8`, `pt-BR`, `en_US`, `en`, `es_MX`), or null (`fr_FR`, `C`, empty). */
 export function localeOf(value: unknown): Locale | null {
   const text = String(value ?? '').trim().toLowerCase()
   if (!text || text === 'c' || text === 'posix' || text.startsWith('c.')) return null
   if (/^pt(?:[-_.@]|$)/.test(text)) return 'pt-BR'
   if (/^en(?:[-_.@]|$)/.test(text)) return 'en'
+  if (/^es(?:[-_.@]|$)/.test(text)) return 'es'
   return null
 }
 

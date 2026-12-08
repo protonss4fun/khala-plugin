@@ -15,7 +15,7 @@
 [Privacy](#what-leaves-your-machine) · [Configure](#configure) · [Codex](#use-it-in-codex) · [Devin](#use-it-in-devin) ·
 [GitHub Copilot](#use-it-in-github-copilot) · [Grok Build](#use-it-in-grok-build) · [Zed](#use-it-in-zed) ·
 [Troubleshooting](#troubleshooting) ·
-[Português](README.pt-BR.md)
+[Português](README.pt-BR.md) · [Español](README.es.md)
 
 </div>
 
@@ -265,7 +265,7 @@ at the plugin root.
 | `KHALA_URL` | `https://console.khala.p4f.app/api` | The API base for hooks, login and `/khala:share`. Export it before `/khala:login` to use your own server. | yes, paired with the key in the same file |
 | `KHALA_PROJECT_ENV` | off | `1` or `true` lets the plugin read `KHALA_*` from the open project's `.env`. | no |
 | `KHALA_PROJECT` | the repository name | Forces the project observations go to and the hooks read memory from (the MCP tools search the project the model names, else every project you can access). By default: the `origin` remote's repository name, else the git root folder name, else the current folder name. | yes |
-| `KHALA_LANG` | your system locale | Language of everything the plugin shows you: `en` or `pt-BR`. See [Language](#language). | yes |
+| `KHALA_LANG` | your system locale | Language of everything the plugin shows you: `en`, `pt-BR` or `es`. See [Language](#language). | yes |
 | `KHALA_SESSION_CONTEXT` | `compact` | What session start gives the model: `compact` (up to 8 recent facts, at most 1,200 characters), `none` or `full`. | yes |
 | `KHALA_PROJECT_MAP` | your org's setting (off) | `1` adds a project map to what session start gives the model: what the repository exports, one line per folder, read from the tracked files on your machine. `0` or `false` turns it off, whatever the org set; any other value leaves it to the org. | yes |
 | `KHALA_PROJECT_MAP_CHARS` | `2000` | Size of the project map, in characters (300 to 8,000). | yes |
@@ -316,7 +316,8 @@ Value rules:
 
 The plugin resolves its language from the first of `KHALA_LANG`, `LC_ALL`, `LC_MESSAGES` and
 `LANG` that names a supported language. A value that starts with `pt` (`pt`, `pt-BR`, `pt_BR.UTF-8`)
-selects Brazilian Portuguese; one that starts with `en` selects English. `C`, `POSIX` and other
+selects Brazilian Portuguese; one that starts with `es` (`es`, `es_ES.UTF-8`, `es_MX.UTF-8`) selects
+Spanish; one that starts with `en` selects English. `C`, `POSIX` and other
 languages are skipped. With no match, the plugin speaks English. What the model reads is always in
 English.
 

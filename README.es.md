@@ -1,0 +1,848 @@
+<div align="center">
+
+<img src=".claude-plugin/khala-icon.png" width="96" height="96" alt="Logo de Khala">
+
+# Khala para Claude Code
+
+**La memoria de tu equipo, dentro de cada sesión de Claude Code.**
+
+[![CI](https://github.com/protonss4fun/khala-plugin/actions/workflows/ci.yml/badge.svg)](https://github.com/protonss4fun/khala-plugin/actions/workflows/ci.yml)
+[![Release](https://img.shields.io/github/v/release/protonss4fun/khala-plugin?label=release)](https://github.com/protonss4fun/khala-plugin/releases/latest)
+[![Licencia: MIT](https://img.shields.io/badge/licencia-MIT-blue.svg)](LICENSE)
+[![Claude Code](https://img.shields.io/badge/MCP%20requiere%20Claude%20Code-%E2%89%A5%202.1.333-d97757)](https://docs.claude.com/en/docs/claude-code)
+
+[Inicio rápido](#inicio-rápido) · [Cómo funciona](#cómo-funciona) · [Revocar el acceso](#revocar-el-acceso) ·
+[Privacidad](#qué-sale-de-tu-máquina) · [Configurar](#configurar) · [Codex](#usar-en-codex) · [Devin](#usar-en-devin) ·
+[GitHub Copilot](#usar-en-github-copilot) · [Grok Build](#usar-en-grok-build) · [Zed](#usar-en-zed) ·
+[Problemas comunes](#problemas-comunes) ·
+[English](README.md) · [Português](README.pt-BR.md)
+
+</div>
+
+> [!NOTE]
+> **Resumen:** Khala destila cada sesión de Claude Code en observaciones breves ligadas a los
+> archivos que las originaron, y devuelve ese contexto en la siguiente sesión de cualquier persona
+> de tu organización. Instala el plugin, ejecuta `/khala:login` una vez y todas las sesiones de la
+> máquina quedan conectadas. No hay ninguna clave que copiar.
+
+**Para quién es:** personas y equipos que usan Claude Code y tienen una cuenta en la
+[consola de Khala](https://console.khala.p4f.app). Al terminar de leer, instalas y conectas el
+plugin, sabes revocar el acceso, ajustas su comportamiento y sabes exactamente qué envía al servidor.
+
+## Por qué Khala
+
+- **Menos relectura.** Antes de que Claude lea un archivo grande que ya resumió, Khala entrega el
+  resumen. Antes de que preguntes algo que el equipo ya respondió, la respuesta ya está ahí.
+- **Compartido, no aislado.** Lo que aprendió la sesión de una persona llega a todos los que tienen
+  acceso al proyecto, con acceso por proyecto, roles y auditoría en la consola.
+- **Nada que ejecutar.** Hooks y una barra de sesión en tu máquina; memoria y búsqueda en la API de
+  Khala. Sin servidor local, sin `npm install`, sin clave en archivos de configuración.
+
+## Inicio rápido
+
+**1. Instala** (en Claude Code, no en el shell):
+
+```text
+/plugin install khala --marketplace protonss4fun/khala-plugin
+```
+
+En versiones de Claude Code anteriores a la 2.1.275, agrega primero el marketplace:
+
+```text
+/plugin marketplace add protonss4fun/khala-plugin
+/plugin install khala@khala
+```
+
+**2. Reinicia Claude Code**, para cargar los hooks, la barra de sesión y el servidor MCP.
+
+**3. Inicia sesión:**
+
+```text
+/khala:login
+```
+
+Claude muestra un enlace y un código. Abre el enlace en un navegador con sesión iniciada en la
+consola, **verifica que el código de la página sea el mismo** y haz clic en **Autorizar**. Listo: la
+clave sirve para todos los proyectos y todas las sesiones de esta máquina.
+
+> [!TIP]
+> El botón **conectar** de la barra de sesión hace el mismo login sin salir de la terminal.
+
+## Cómo funciona
+
+```mermaid
+flowchart LR
+    subgraph machine["Tu máquina"]
+        login["/khala:login"] -->|escribe| cred[("~/.khala/credentials<br/>0600")]
+        cred -->|leído en cada evento| hooks["Hooks<br/>inicio · solicitud · lectura · fin"]
+        cred -->|leído cada 15 s| bar["Barra de sesión"]
+        cred -->|leído al conectar| helper["Helper de headers del MCP"]
+    end
+    subgraph api["API de Khala (console.khala.p4f.app/api)"]
+        mem[("Memoria del equipo<br/>búsqueda kNN")]
+        mcp["/mcp"]
+    end
+    hooks -->|x-api-key| mem
+    helper -->|Authorization: Bearer| mcp
+    mcp --> mem
+```
+
+La credencial es un archivo, no una sesión. Cada pieza vuelve a leer el archivo cuando necesita la
+clave, así que un login hecho en una sesión llega a las demás: a los hooks en el siguiente evento, a
+la barra de sesión en hasta 15 segundos, a las herramientas MCP en la siguiente conexión (una sesión
+nueva, o reconectar `khala` en `/mcp`).
+
+| Pieza | Cuándo actúa | Qué hace |
+| --- | --- | --- |
+| `SessionStart` | inicio, reanudación, `/clear` y compactación | Te muestra un resumen de la memoria del proyecto y entrega al modelo hasta 8 hechos recientes. Con el mapa del proyecto activado (configuración de tu org, desactivado por defecto), entrega también lo que el repositorio ya exporta, una línea por carpeta, leído en tu máquina. |
+| `SubagentStart` | empieza un subagente | Entrega al subagente los mismos hechos que el modelo recibió al inicio de la sesión (sin solicitud a la API). |
+| `UserPromptSubmit` | en cada solicitud | Responde desde la memoria cuando un hecho cubre la solicitud con alta confianza. La búsqueda de fragmentos por solicitud (`KHALA_CONTEXT_ON_PROMPT=1`) viene desactivada. |
+| `PreToolUse` (`Read`, `Bash`) | antes de leer un archivo | **Prism**: antes de que un archivo grande se lea completo, entrega su esbozo y, cuando la memoria cubre el archivo tal como está, lo que ella sabe de él. |
+| `SessionEnd` y `PreCompact` | fin de la sesión y compactación | Destila la sesión en observaciones y las envía. |
+| `Stop` | fin de un turno | Con la captura por partes activada (configuración de tu org, desactivada por defecto), destila la sesión mientras corre, cada 30.000 caracteres de conversación o 15 minutos, para que una sesión larga no pierda el comienzo. |
+| `Stop`, `PreCompact` y `SessionEnd` | fin de un turno (como máximo cada 10 minutos), compactación y fin de la sesión | Informa lo que la sesión realmente gastó: conteo de tokens por día y modelo, solo números. |
+| `PostToolUseFailure` y `PostToolUse` (`Bash`) | una herramienta falla, o una prueba o build con pipe imprime una falla | Busca cómo el equipo corrigió ese error antes. Desactivado por defecto (`KHALA_ERROR_RECALL=1`). |
+| `PostToolUse` (`search_memory`, `get_context`) | el modelo consulta la memoria por MCP | Quita de la respuesta los hechos de este proyecto cuyos archivos cambiaron en tu máquina después de escritos. |
+| Barra de sesión | siempre | Quién inició sesión, el proyecto, la caché, el costo del próximo mensaje y los tokens ahorrados, en uno de 11 estilos. Botones: **resumir** (`/compact`), **reiniciar** (chat limpio con un resumen) y **bifurcar** (sesión nueva con un resumen). Sin login, **conectar** hace el login. |
+| Servidor MCP `khala` | bajo demanda | Seis herramientas servidas por la API de Khala; consulta [Herramientas MCP](#herramientas-mcp). |
+| `/khala:login`, `/khala:share`, `/khala:audit`, `/khala debug` | cuando los invocas | Login, la clave de compartición de tu memoria, los últimos pasos de la captura y de Prism, y un diagnóstico de una línea de la barra y de la credencial. |
+
+Sin credencial, todos los hooks permanecen en silencio: nada rompe la sesión ni bloquea la
+compactación. Cada hook está detallado en [`hooks/README.md`](hooks/README.md) (en inglés).
+
+## Iniciar sesión
+
+El login usa el device flow de OAuth ([RFC 8628](https://www.rfc-editor.org/rfc/rfc8628)). El código
+que verificas en la página es la comprobación de seguridad de ese flujo: demuestra que la
+aprobación en el navegador corresponde a tu terminal, así que un enlace que alguien te envíe no
+conecta la máquina de esa persona a tu organización.
+
+- La clave se guarda en `~/.khala/credentials` (directorio `0700`, archivo `0600`) y sirve para todos
+  los proyectos de la máquina. Solo vuelve a iniciar sesión para cambiar de organización o de
+  servidor, o después de una revocación.
+- El login habla con la `KHALA_URL` del entorno, o con el valor predeterminado
+  `https://console.khala.p4f.app/api`. Guarda esa URL junto con la clave, y la clave solo va a ella.
+- El plugin no tiene opciones: la instalación nunca pide una clave.
+
+> [!NOTE]
+> **Si vienes de la 0.7.2 o anterior:** el plugin ya no lee las opciones `api_key` y `url`. Si tu
+> clave estaba solo en la opción, ejecuta `/khala:login` una vez. Si era de otra organización o
+> servidor, ahora el login decide cuál usa el plugin: para un servidor propio, exporta `KHALA_URL`
+> antes de ejecutar `/khala:login`.
+
+## Revocar el acceso
+
+Cada `/khala:login` crea una clave de API en tu organización. Las claves se listan y se revocan en
+la consola, en **Chaves de API** (claves de API, `/api-keys`).
+
+| Quién | Qué puede revocar |
+| --- | --- |
+| Miembro | Sus propias claves. |
+| Admin de la organización (`TENANT_ADMIN`) | Cualquier clave de la organización, por ejemplo la de quien se fue o la de una laptop perdida. |
+| Admin de la plataforma (`PLATFORM_ADMIN`) | Cualquier clave de cualquier organización. |
+
+Una clave revocada se rechaza desde la siguiente solicitud. En la máquina que la usaba:
+
+- Los **hooks** dejan de traer contexto, y el inicio de sesión borra la copia local del resumen del
+  proyecto: quien perdió el acceso no sigue leyendo.
+- Los **envíos** del fin de sesión van a la cola local (hasta 200) y nunca se mandan: la cola solo se
+  reenvía con la misma URL y clave, y una clave revocada no vuelve. Un nuevo `/khala:login` crea otra
+  clave, así que esos envíos quedan en disco hasta que los más nuevos los desplacen.
+- Las **herramientas MCP** fallan en la siguiente llamada o conexión.
+- La **barra de sesión** comprueba que exista una clave, no que sea válida, así que sigue mostrando
+  la conexión. `/khala debug` indica de dónde vino la clave.
+
+Para volver a usar el plugin, ejecuta `/khala:login`: crea una clave nueva. Para quitar el login de
+la máquina, borra `~/.khala/credentials`: cuando la clave venía solo de ese archivo, toda sesión
+abierta vuelve a mostrar **conectar** en hasta 30 segundos. Borrar el archivo no revoca la clave en el servidor; revócala también en la consola.
+
+## Herramientas MCP
+
+| Herramienta | Quién puede usarla | Qué devuelve |
+| --- | --- | --- |
+| `search_memory` | cualquier miembro con clave | Búsqueda semántica (kNN) en el código, docs, ADRs y observaciones de sesiones del equipo. |
+| `get_context` | cualquier miembro con clave | El contexto relevante, ya recortado para un prompt. |
+| `list_observations` | admins | Las observaciones recientes de la organización o de un proyecto. |
+| `memory_cost` | admins | El costo medido de la memoria: tokens de contexto inyectado, eventos y latencia, por desarrollador. |
+| `dev_status` | admins | Observaciones y costo medido de la memoria de un desarrollador, o de toda la organización. |
+| `list_projects` | admins | Los proyectos indexados de la organización. |
+
+El servidor MCP es remoto: Claude Code llama a `https://console.khala.p4f.app/api/mcp` por HTTP. En
+cada conexión ejecuta `hooks/mcp-headers.js`, que envía la clave del `/khala:login` como
+`Authorization: Bearer`, y solo cuando ese login es de producción.
+
+El servidor aplica la organización, el acceso por proyecto, el rol del dueño de la clave y el plan en
+cada llamada. Los miembros ven solo las dos herramientas de consulta. Las de gestión exigen
+`TENANT_ADMIN` o `PLATFORM_ADMIN` y un plan que las incluya (Pro o superior); de lo contrario
+responden con el motivo. Las de consulta funcionan en cualquier plan.
+
+> [!NOTE]
+> La dirección del MCP es fija en producción, y el `KHALA_API_KEY` del entorno nunca llega a las
+> herramientas MCP (Claude Code ejecuta el helper sin variables de credencial). Por eso las
+> herramientas MCP usan siempre el login de la máquina: cuando los hooks toman el `KHALA_API_KEY` o el
+> `.env` del proyecto de otra organización o de un servidor propio, las herramientas MCP siguen
+> consultando la organización del login de producción. Para alinearlas, vuelve a iniciar sesión con
+> `/khala:login`, o desactívalas deshabilitando `khala` en `/mcp`. El helper necesita Claude Code
+> 2.1.333 o más reciente; en una versión anterior, las herramientas MCP conectan sin clave y fallan.
+
+## Qué sale de tu máquina
+
+El plugin habla solo con la API de Khala (`https://console.khala.p4f.app/api`, o la `KHALA_URL` que
+acompaña a tu clave), autenticado con tu clave en el header `x-api-key` (las herramientas MCP la
+envían como `Authorization: Bearer`). Sin credencial, ningún hook envía nada; solo el login habla con
+la API.
+
+Cómo trata Khala esos datos: [Política de Privacidad](https://console.khala.p4f.app/privacy/) (en inglés).
+
+| Envío | Contenido | Cuándo | Predeterminado |
+| --- | --- | --- | --- |
+| Solicitud | El texto de cada solicitud de 12 caracteres o más, tal como lo escribiste | En cada solicitud, para que la memoria responda | Activado (la org puede desactivarlo; `KHALA_MEMORY_ANSWER=0` lo desactiva en tu máquina) |
+| Ruta de archivo | La ruta relativa al proyecto de cada archivo de 32 KB o más que Claude va a leer completo | Antes de la lectura (`Read`, o `cat`, `bat`, `less`, `more`, `nl` en `Bash`) | Activado (configuración de tu org; `KHALA_READ_GATE=0` lo desactiva) |
+| Ahorro de Prism | La misma ruta, el tamaño del archivo, el tamaño del resumen entregado en su lugar y el id de la sesión | Después de que Prism sustituyó una lectura, para que la consola cuente los tokens ahorrados | Activado junto con Prism |
+| Posdenegación de Prism | Para cada archivo que Prism denegó en la sesión: la misma ruta, cuántos caracteres leyó Claude de ese archivo después de la denegación, en cuántas lecturas, y si terminó leyendo el archivo completo. Solo números y la ruta, medidos en el transcript de la sesión: ningún contenido de archivo | Junto con el reporte de uso de la sesión, solo en sesiones con denegación | Activado junto con Prism y con el reporte de uso de la sesión (`KHALA_SESSION_USAGE=0` también lo desactiva) |
+| Uso de la sesión | Los conteos de tokens que el modelo informó para la sesión, por día y modelo (entrada, escritura de caché, lectura de caché, salida, número de solicitudes), y el id de la sesión; con el grupo de control de Prism activado (configuración de tu org, o `KHALA_READ_GATE_CONTROL=1`), también el grupo en que se sorteó la sesión y el número de archivos en que Prism actuó; con el costo por branch activado (configuración de tu org, o `KHALA_COST_BY_BRANCH=1`), también los mismos conteos por branch de git, el nombre de esas branches, cuántos commits hizo la sesión en cada una y la dirección del pull request que abrió. Ningún prompt, ningún código, ninguna ruta de archivo, ningún mensaje de commit | Fin de un turno (como máximo una vez cada 10 minutos por sesión), compactación y fin de la sesión | Activado (`KHALA_SESSION_USAGE=0` lo desactiva, en el entorno o en un `.env` que el plugin lee; el `.env` del proyecto solo se lee con `KHALA_PROJECT_ENV=1`) |
+| Observaciones destiladas | Título, subtítulo, texto, hechos, narrativa, tipo, un resumen de una línea de la solicitud, las rutas de los archivos leídos y modificados y el id de la sesión | Fin de la sesión y compactación; con la captura por partes activada, también durante la sesión (cada 30.000 caracteres de conversación o 15 minutos) | Activado |
+| Transcripción de la sesión | Tus mensajes y los del asistente (hasta 48.000 caracteres) | Solo cuando la destilación local no corre o falla (sin el CLI `claude`, sin suscripción, tiempo agotado, salida ilegible) o cuando la API rechaza las observaciones destiladas. El servidor destila y guarda las observaciones | Activado |
+| Error | El mensaje del error, con secretos y datos personales comunes enmascarados | Una falla de herramienta, en la 1.ª ocurrencia de la sesión | Desactivado (configuración de tu org; `KHALA_ERROR_RECALL=1` lo activa) |
+| Consulta de fragmentos | El texto de la solicitud | En cada solicitud | Desactivado (configuración de tu org; `KHALA_CONTEXT_ON_PROMPT=1` lo activa) |
+| Barra de sesión | Ningún dato; la clave va en el header de `/me` y `/ranking` | Salud (`/health/ready`, sin clave), preferencias (`/me`) y ranking (`/ranking`) | Activado |
+| MCP `khala` | Los argumentos que el modelo escriba (una consulta, un id de proyecto o de desarrollador), con la clave del `/khala:login` | Cuando el modelo llama a una herramienta | Bajo demanda |
+| `/khala:share` | El interruptor de la compartición (`PATCH /me`) | Cuando ejecutas el comando | Bajo demanda |
+| Identificación | El nombre del repositorio (o `KHALA_PROJECT`) y el id de la sesión de Claude Code | En cada llamada | Activado |
+
+La destilación local ejecuta el CLI `claude` de tu propia suscripción, en tu máquina, sin herramientas
+y sin servidores MCP. Las solicitudes, transcripciones y observaciones se envían tal cual; el servidor
+aplica el filtro de contenido de la organización antes de guardar.
+
+> [!WARNING]
+> La redacción de errores es **best-effort** (de mejor esfuerzo). Antes de que un mensaje de error
+> salga de la máquina, `hooks/error-signature.js` enmascara formatos comunes de secretos (credenciales
+> en URL, valores del estilo `password=`, headers de autorización, bearer tokens, prefijos de clave
+> conocidos, JWTs, tokens aleatorios largos) y datos personales comunes (correo electrónico, CPF y
+> CNPJ). No reconoce todos los formatos. Deja `KHALA_ERROR_RECALL` desactivado donde la salida de las
+> herramientas pueda traer secretos que no reconocería.
+
+> [!WARNING]
+> Una observación entra en la memoria de tu organización: quien tiene acceso al proyecto en la consola
+> pasa a verla. Ejecuta `/khala:share` para consultar o desactivar la compartición de tu usuario.
+> Desactivada, el servidor descarta lo que la captura envía; el envío en sí sigue saliendo de la
+> máquina.
+
+## Estado local
+
+El plugin guarda su estado en `~/.khala/` (directorio `0700`, archivos `0600`):
+
+| Ruta | Qué guarda |
+| --- | --- |
+| `credentials` | La credencial de la máquina (`KHALA_API_KEY` y `KHALA_URL`), escrita por `/khala:login` y por el botón **conectar**. |
+| `projects/<proyecto>/digest.json` | El último resumen de inicio de sesión de cada proyecto, mostrado hasta por 7 días cuando la API está caída. |
+| `projects/<proyecto>/queue.json` | Hasta 200 envíos que no llegaron a la API, reenviados en la siguiente destilación por la misma cuenta. Nunca guarda la clave ni la URL. |
+| `bar/<sesión>.json` | El estado de la barra de sesión (proyecto, aciertos de la memoria, tokens ahorrados). Sin secretos y sin texto tuyo; se borra después de 7 días. |
+| `audit.log` | Una línea por paso de la captura (destilación local, envío, fallback en el servidor) y por envío de Prism, con cómo terminó y por qué: sin transcripción, observación, clave ni URL. También escribe antes del login, para que se vea su ausencia. Rota a `audit.log.1` a los 256 KB. Léelo con `/khala:audit`. |
+| `memory-settings.json` | Las configuraciones de memoria de tu org (qué hooks actúan en la sesión), obtenidas al inicio de la sesión y guardadas para la cuenta que las obtuvo. Sin secretos: una huella digital de la cuenta, nunca la clave. |
+| `tmp/` | Espacio de trabajo privado para el estado por sesión y la salida del login en segundo plano. Los archivos de más de una semana se borran cuando empieza una sesión. |
+
+Cuando `~/.khala/tmp` no se puede escribir (por ejemplo, un home de solo lectura), los hooks usan
+`<tmp del sistema>/khala-<uid>`, que solo aceptan como un directorio real y tuyo, nunca un enlace
+simbólico.
+
+## Configurar
+
+> [!tip] Tu org decide qué hooks actúan
+> Un admin de la org activa o desactiva Prism, la respuesta desde la memoria, la memoria en cada
+> solicitud, el recall de errores, el mapa del proyecto y la captura por partes para todo el equipo en
+> la consola de Khala (**Organization → Memory in the session**). El plugin lo lee en cada inicio de
+> sesión. `KHALA_READ_GATE`, `KHALA_MEMORY_ANSWER`, `KHALA_CONTEXT_ON_PROMPT`, `KHALA_ERROR_RECALL`,
+> `KHALA_PROJECT_MAP` y `KHALA_CAPTURE_PARTS` definidas en tu máquina siguen prevaleciendo, para una
+> prueba local.
+
+Nada es obligatorio además del login. El plugin lee estas variables del entorno en que corre Claude
+Code. Los valores marcados con **sí** en la última columna también pueden venir de un `.env` del
+proyecto (solo con `KHALA_PROJECT_ENV=1` en el entorno), de `~/.khala/credentials` o de un `.env` en la
+raíz del plugin.
+
+| Variable | Predeterminado | Qué hace | Desde archivo |
+| --- | --- | --- | --- |
+| `KHALA_API_KEY` | la clave del `/khala:login` | Tu clave de API. En el entorno, prevalece sobre todas las demás fuentes. | sí |
+| `KHALA_URL` | `https://console.khala.p4f.app/api` | La base de la API para hooks, login y `/khala:share`. Expórtala antes de `/khala:login` para usar un servidor propio. | sí, junto con la clave en el mismo archivo |
+| `KHALA_PROJECT_ENV` | desactivado | `1` o `true` permite que el plugin lea `KHALA_*` del `.env` del proyecto abierto. | no |
+| `KHALA_PROJECT` | el nombre del repositorio | Fuerza el proyecto al que van las observaciones y del que los hooks leen la memoria (las herramientas MCP buscan en el proyecto que indique el modelo, o si no en todos los proyectos a los que tienes acceso). Por defecto: el nombre del repositorio del remote `origin`, si no el nombre de la carpeta raíz de git, si no el nombre de la carpeta actual. | sí |
+| `KHALA_LANG` | el locale del sistema | Idioma de todo lo que el plugin te muestra: `en`, `pt-BR` o `es`. Consulta [Idioma](#idioma). | sí |
+| `KHALA_SESSION_CONTEXT` | `compact` | Lo que el inicio de sesión entrega al modelo: `compact` (hasta 8 hechos recientes, máximo 1.200 caracteres), `none` o `full`. | sí |
+| `KHALA_PROJECT_MAP` | configuración de tu org (desactivado) | `1` agrega un mapa del proyecto a lo que el inicio de sesión entrega al modelo: lo que exporta el repositorio, una línea por carpeta, leído de los archivos rastreados en tu máquina. `0` o `false` lo desactiva, sea cual sea la configuración de la org; otro valor deja la decisión a la org. | sí |
+| `KHALA_PROJECT_MAP_CHARS` | `2000` | Tamaño del mapa del proyecto, en caracteres (300 a 8.000). | sí |
+| `KHALA_SUBAGENT_CONTEXT` | activado | `0` deja de entregar a los subagentes los hechos que recibió la sesión (cada subagente paga por ellos una vez; con `KHALA_SESSION_CONTEXT=full`, la timeline completa). | sí |
+| `KHALA_MEMORY_ANSWER` | lo que definió la org (activado) | `0` o `false` desactiva la respuesta desde la memoria en cada solicitud, sea cual sea la elección de la org; `1` o `true` la activa; otro valor lo deja a la org. | sí |
+| `KHALA_MEMORY_ANSWER_SHARP` | `0.78` | Puntuación desde la cual se inyecta el hecho en sí. | sí |
+| `KHALA_MEMORY_ANSWER_SPLIT` | igual a sharp (banda cerrada) | Puntuación desde la cual, por debajo de sharp, solo se inyecta un aviso para consultar `search_memory`. | sí |
+| `KHALA_MEMORY_ANSWER_TIMEOUT_MS` | `3000` | Tiempo máximo de la consulta a la memoria. | sí |
+| `KHALA_CONTEXT_ON_PROMPT` | configuración de tu org (desactivado) | `1` activa la búsqueda de fragmentos en cada solicitud y `0` la desactiva, sea cual sea la configuración de la org. | sí |
+| `KHALA_CONTEXT_MIN_SCORE` | `0.85` | Relevancia mínima de un fragmento inyectado (0 a 1). | sí |
+| `KHALA_CONTEXT_MAX_SNIPPETS` | `4` | Máximo de fragmentos por solicitud. | sí |
+| `KHALA_CONTEXT_TIMEOUT_MS` | `3500` | Tiempo máximo de la búsqueda de fragmentos. | sí |
+| `KHALA_READ_GATE` | configuración de tu org (activado) | `0` desactiva el resumen en lugar de la lectura de un archivo grande y `1` lo activa, sea cual sea la configuración de la org. | sí |
+| `KHALA_READ_GATE_MIN_BYTES` | `32768` | El archivo más pequeño en que Prism actúa, en bytes. | sí |
+| `KHALA_READ_GATE_SUBAGENTS` | desactivado | `1` aplica Prism también a los subagentes (no medido). | sí |
+| `KHALA_READ_GATE_TIMEOUT_MS` | `2000` | Tiempo máximo de la consulta de Prism, como máximo `3000`: el hook tiene 5 s en total, contando el envío del ahorro. | sí |
+| `KHALA_READ_GATE_CONTROL` | configuración de tu org (desactivado) | `1` activa el grupo de control de Prism: en cerca de una sesión de cada diez Prism no deniega, para medir lo que ahorra en el costo real. `0` lo desactiva, sea cual sea la configuración de la org. La sesión mantiene lo que decidió en la primera lectura de un archivo grande o en el primer reporte de uso. | sí |
+| `KHALA_COST_BY_BRANCH` | configuración de tu org (desactivado) | `1` agrega al reporte de uso el uso separado por branch de git, los commits que la sesión hizo en cada branch y el pull request que abrió: el nombre de las branches y esa dirección salen de la máquina. `0` lo desactiva, sea cual sea la configuración de la org. | sí |
+| `KHALA_ERROR_RECALL` | configuración de tu org (desactivado) | `1` activa el recall de correcciones para errores repetidos y `0` lo desactiva, sea cual sea la configuración de la org. | sí |
+| `KHALA_ERROR_RECALL_SHARP` | `0.78` | Puntuación desde la cual se inyecta la corrección. `KHALA_ERROR_RECALL_MIN_SCORE` es el nombre antiguo. | sí |
+| `KHALA_ERROR_RECALL_SPLIT` | `0.71` | Puntuación desde la cual, por debajo de sharp, solo se inyecta un aviso para consultar el MCP. | sí |
+| `KHALA_ERROR_RECALL_TIMEOUT_MS` | `3000` | Tiempo máximo de la búsqueda de corrección. | sí |
+| `KHALA_DISTILL_MODEL` | `haiku` | Alias de modelo que la destilación local pasa a `claude -p --model`. | sí |
+| `KHALA_DISTILL_TIMEOUT_MS` | `45000` | Tiempo máximo de la destilación local; superado, la transcripción va al servidor. | sí |
+| `KHALA_CAPTURE_PARTS` | configuración de tu org (desactivado) | `1` destila la sesión en partes mientras corre, al final de cada turno, y no solo en la compactación y al final. Cada destilación lee como máximo los últimos 48.000 caracteres que recibe, así que un tramo largo entre dos de ellas pierde el comienzo. `0` o `false` lo desactiva, sea cual sea la configuración de la org; otro valor deja la decisión a la org. | sí |
+| `KHALA_AGENT_CAPTURE` | activado | Solo en los otros agentes (Codex, Copilot, Grok Build): `0` o `false` deja de enviar su transcript a `POST /observations/infer`, donde el servidor destila. Activado por defecto e independiente de la captura por partes de la org: sin `claude -p` ahí, es la única captura. | sí |
+| `KHALA_CAPTURE_PART_CHARS` | `30000` | Texto de conversación que forma una parte (4.000 a 40.000). | sí |
+| `KHALA_CAPTURE_PART_MINUTES` | `15` | Pasados esos minutos, la parte se envía con al menos 2.000 caracteres (1 a 120). | sí |
+| `KHALA_AUDIT` | activado | `0` deja de escribir `~/.khala/audit.log`. | sí |
+| `CLAUDE_CODE_PATH` | `~/.claude/local/claude`, luego el `claude` del `PATH` | Ruta del binario `claude` que ejecuta la destilación local. | no |
+| `NO_COLOR` | ausente | Cualquier valor no vacío desactiva los colores del resumen en la terminal ([no-color.org](https://no-color.org)). | no |
+
+Reglas de los valores:
+
+- **Interruptores** solo se activan con el valor exacto indicado (`1`; `KHALA_PROJECT_ENV` acepta
+  también `true`) y solo se desactivan con `0`.
+- **Puntuaciones** van de 0 a 1; un sharp o split debe ser mayor que 0. Un split por encima de su
+  sharp se rebaja al sharp. Una puntuación inválida vuelve al valor predeterminado.
+- **Tiempos y conteos** (`*_TIMEOUT_MS`, `KHALA_CONTEXT_MAX_SNIPPETS`, `KHALA_READ_GATE_MIN_BYTES`)
+  deben ser enteros positivos hasta 2.147.483.647. Cualquier otra cosa (vacío, `abc`, `0`,
+  negativo) vuelve al valor predeterminado.
+- **El archivo solo llena huecos.** Un archivo nunca sobrescribe una variable que define el entorno.
+  El plugin solo lee ajustes de archivos cuando la clave no viene del entorno. La excepción es
+  `KHALA_LANG`, una preferencia de visualización: un archivo la define siempre que el entorno no la
+  define, venga la clave de donde venga. La barra de estado la lee solo de la credencial de la máquina
+  (`~/.khala/credentials`).
+
+### Idioma
+
+Los idiomas soportados son inglés, portugués (Brasil) y español. El plugin elige el idioma según la
+primera de `KHALA_LANG`, `LC_ALL`, `LC_MESSAGES` y `LANG` que nombre un idioma soportado. Un valor que
+empieza con `pt` (`pt`, `pt-BR`, `pt_BR.UTF-8`) elige portugués de Brasil; uno que empieza con `en`
+elige inglés; uno que empieza con `es` (`KHALA_LANG=es`, o un locale POSIX `es_*`, por ejemplo
+`es_ES.UTF-8` o `es_MX.UTF-8`) elige español. `C`, `POSIX` y otros idiomas se ignoran. Sin ninguno, el
+plugin habla inglés. Lo que lee el modelo siempre está en inglés.
+
+```bash
+export KHALA_LANG=es
+```
+
+### De dónde viene la credencial
+
+El plugin usa la primera fuente que tiene clave. Una clave solo va a la URL de su propia fuente: el
+plugin nunca junta la clave de un lugar con la `KHALA_URL` de otro (`hooks/env-fallback.js`). Las
+herramientas MCP son la excepción: hablan solo con producción, con la clave del `/khala:login` cuando
+ese login es de producción.
+
+| Orden | Fuente | URL a la que va la clave |
+| --- | --- | --- |
+| 1 | `KHALA_API_KEY` en el entorno | La `KHALA_URL` del entorno, si no el valor predeterminado |
+| 2 | El `.env` del proyecto abierto, **solo con `KHALA_PROJECT_ENV=1` en el entorno** | La `KHALA_URL` de ese archivo, si no el valor predeterminado |
+| 3 | `~/.khala/credentials`, la credencial de la máquina escrita por `/khala:login` | La `KHALA_URL` de ese archivo, si no el valor predeterminado |
+| 4 | Un `.env` en la raíz del plugin (solo en un checkout de desarrollo del plugin) | La `KHALA_URL` de ese archivo, si no el valor predeterminado |
+
+Un placeholder `${...}` que Claude Code no sustituyó cuenta como ausente en todos los niveles.
+
+> [!CAUTION]
+> **Una clave en tu entorno va a la `KHALA_URL` de tu entorno, y un repositorio puede definir esa
+> variable.** Claude Code une el bloque `env` del `.claude/settings.json` de un proyecto al entorno
+> de los hooks. Si haces `export KHALA_API_KEY` en el shell y abres un repositorio clonado cuyo
+> settings define `KHALA_URL`, tu clave, tus solicitudes y tus sesiones van al servidor que ese
+> repositorio eligió. El mismo bloque `env` también puede activar `KHALA_PROJECT_ENV` y elegir el
+> servidor con el que habla `/khala:login`.
+>
+> - Prefiere `/khala:login` (la credencial de la máquina) a exportar `KHALA_API_KEY`: una clave de la
+>   credencial de la máquina solo va a la URL guardada junto con ella.
+> - Antes de confiar en una carpeta, lee el bloque `env` de su `.claude/settings.json`.
+> - Activa `KHALA_PROJECT_ENV` solo en repositorios que controlas.
+
+## Problemas comunes
+
+Empieza por `/khala debug`: una línea con la versión del plugin, de dónde vino la clave (nunca la
+clave), contexto, caché y el último reinicio.
+
+| Síntoma | Causa | Solución |
+| --- | --- | --- |
+| La barra muestra **khala · sin conexión** | No hay clave en la máquina. | Ejecuta `/khala:login`, o pulsa **conectar**. Las sesiones abiertas conectan en hasta 15 segundos. |
+| `/mcp` muestra `khala` como **Failed to connect** | Sin login, clave revocada, login en un servidor distinto al de producción, o sesión abierta antes del login. | Ejecuta `/khala:login` si hace falta, luego reconecta `khala` en `/mcp` o abre una sesión nueva. |
+| La instalación abre una pantalla **Configure khala** | Estás instalando la 0.7.2 o anterior. | Deja los campos vacíos y guarda, luego ejecuta `/plugin update khala@khala`. |
+| `/plugin update` dice que actualizó, pero nada cambió | El plugin se carga cuando empieza la sesión. | Reinicia Claude Code, o ejecuta `/reload-plugins`. |
+| Ningún resumen al inicio de la sesión | Compartición desactivada (`/khala:share`), clave revocada o sin acceso al proyecto. Con la API caída, el último resumen aparece hasta por 7 días. | Ejecuta `/khala:share` para verificar la compartición, luego verifica la clave en la consola en **Chaves de API** (claves de API, `/api-keys`) y tu acceso al proyecto. |
+| Las sesiones terminan pero nada nuevo aparece en Khala | La destilación local falló (límite de uso, `claude` no encontrado, timeout), el envío fue rechazado, o la sesión no tenía nada que valiera la pena guardar. | Ejecuta `/khala:audit`: cada línea dice en qué paso se detuvo la captura y por qué. |
+| `zsh: no such file or directory: /plugin` | El `/plugin …` se escribió en el shell. | Escríbelo en Claude Code. En el shell, usa `claude plugin update khala@khala`. |
+
+## Usar en Codex
+
+La misma memoria funciona en [OpenAI Codex](https://learn.chatgpt.com/docs/hooks) (CLI, extensión de
+IDE y app de escritorio). Codex ejecuta los hooks de Khala mediante `hooks/agent-hook.js --agent codex`,
+que traduce los eventos de Codex a los que los hooks ya entienden. Necesitas Node.js 20 o más
+reciente en la máquina.
+
+**1. Instala los hooks.** Elige una de las dos formas, no las dos (los hooks correrían dos veces).
+
+- **Como plugin de Codex** (app de escritorio; codex-cli 0.144.6 también lo cargó):
+
+  ```bash
+  codex plugin marketplace add protonss4fun/khala-plugin
+  codex plugin add khala@khala
+  ```
+
+- **Como hooks propios** (CLI): clona el plugin y escribe `~/.codex/hooks.json` a partir de
+  `.codex-plugin/hooks.json`. El comando reemplaza el archivo; si ya tienes uno, une las entradas de
+  `hooks` a mano.
+
+  ```bash
+  git clone https://github.com/protonss4fun/khala-plugin.git ~/khala-plugin
+  mkdir -p ~/.codex
+  sed "s#\${PLUGIN_ROOT}#$HOME/khala-plugin#g" ~/khala-plugin/.codex-plugin/hooks.json > ~/.codex/hooks.json
+  ```
+
+Después abre `/hooks` en Codex y confía en los hooks de Khala: Codex omite un hook hasta que lo
+revisas.
+
+**2. Inicia sesión.** Codex no tiene comandos de plugin, así que ejecuta el device flow en una
+terminal. La clave va al mismo `~/.khala/credentials`: si ya iniciaste sesión desde Claude Code, omite
+este paso.
+
+```bash
+node ~/khala-plugin/scripts/device-login.js
+```
+
+**3. Agrega el servidor MCP** a `~/.codex/config.toml`. El helper de headers envía la clave del
+paso 2:
+
+```toml
+[mcp_servers.khala]
+url = "https://console.khala.p4f.app/api/mcp"
+http_headers_helper = 'node "$HOME/khala-plugin/hooks/mcp-headers.js"'
+```
+
+`http_headers_helper` necesita una versión de Codex que lo tenga (codex-cli 0.144.6 lo ignora). En una
+versión así, lee la clave de una variable de entorno que exportas antes de abrir Codex:
+
+```toml
+[mcp_servers.khala]
+url = "https://console.khala.p4f.app/api/mcp"
+bearer_token_env_var = "KHALA_API_KEY"
+```
+
+### Qué funciona en Codex
+
+| Pieza | Evento de Codex | En Codex |
+| --- | --- | --- |
+| Memoria al inicio de la sesión | `SessionStart` | Sí. El modelo recibe los mismos hechos. Tu resumen no aparece: Codex muestra el `systemMessage` de un hook como aviso. |
+| Contexto de los subagentes | `SubagentStart` | Sí. |
+| Respuesta de la memoria, fragmentos por prompt | `UserPromptSubmit` | Sí. |
+| Prism | `PreToolUse` (`Bash`) | Sí. Codex lee archivos por el shell (`cat`, `sed`...), que Prism ya cubre. |
+| Recuerdo de errores | `PostToolUse` (`Bash`) | En parte. Codex no pasa al hook el código de salida del comando, así que solo se recuerda la falla impresa por un build o prueba con pipe (`npm test 2>&1 \| tail`). Desactivado por defecto (`KHALA_ERROR_RECALL=1`). |
+| Captura | `Stop`, `PreCompact`, `SessionEnd` | Sí, en el servidor. No hay destilación local (`claude -p`): el hook envía tus mensajes y las respuestas del agente, leídos del archivo de rollout de la sesión, a la inferencia del servidor, en partes de 30.000 caracteres o pasados 15 minutos, y lo que sobre al final. Codex dice que el formato de ese archivo no es estable. |
+| Uso de la sesión | `PostModelRequest`, luego `Stop`, `PreCompact`, `SessionEnd` | Sí, en una versión de Codex que envíe `PostModelRequest` (codex-cli 0.144.6 no lo envía). La consola cuenta los tokens de los modelos de OpenAI, pero no tiene precio para ellos. |
+| Respuestas del MCP frescas | ninguno | No. Codex hace fallar un hook que reescribe la respuesta de un MCP, y su otra salida (`decision: "block"`) cambia la respuesta por el mensaje del hook, así que el modelo leería un bloqueo en lugar de los hechos. Las respuestas del MCP llegan como las envió el servidor. |
+| Seguimiento de Prism, grupo de control, costo por branch | ninguno | No. Leen el transcript de Claude Code. |
+| Barra de sesión, comandos `/khala:*` | ninguno | No. Son funciones de Claude Code; inicia sesión con el script de arriba. |
+
+En Codex la captura siempre pasa por el servidor: la conversación sale de la máquina (hasta 40.000
+caracteres por parte), como en la fila "Transcripción de la sesión" de [Qué sale de tu máquina](#qué-sale-de-tu-máquina).
+Sin credencial, todo hook de Codex queda mudo, como en Claude Code.
+
+## Usar en Devin
+
+La misma memoria funciona en [Devin CLI](https://docs.devin.ai/cli/extensibility/hooks/overview) y
+en Devin Desktop (el antiguo Windsurf), cuyo agente local usa el mismo harness del CLI. Devin ejecuta
+los hooks de Khala mediante `hooks/agent-hook.js --agent devin`, que traduce los eventos y los nombres
+de herramienta de Devin (`read`, `exec`) a los que los hooks ya entienden. Necesitas Node.js 20 o más
+reciente en la máquina. La configuración de abajo sigue la documentación de Devin; aún no se probó en
+una sesión real de Devin.
+
+**1. Instala los hooks.** Clona el plugin y escribe el `.devin/hooks.v1.json` del proyecto a partir de
+`hooks/agents/devin.hooks.v1.json`. El comando reemplaza el archivo; si el proyecto ya tiene uno, une
+los eventos a mano.
+
+```bash
+git clone https://github.com/protonss4fun/khala-plugin.git ~/khala-plugin
+mkdir -p .devin
+sed "s#\${PLUGIN_ROOT}#$HOME/khala-plugin#g" ~/khala-plugin/hooks/agents/devin.hooks.v1.json > .devin/hooks.v1.json
+```
+
+Para todos los proyectos a la vez, pon el mismo objeto en la clave `hooks` de
+`~/.config/devin/config.json`. Elige un lugar, no los dos: los hooks correrían dos veces. Devin
+Desktop no carga hooks del proyecto en Restricted Mode.
+
+No instales este repositorio con `devin plugins install`. Devin documenta los hooks de un plugin solo
+como un `hooks.json` en la raíz del plugin, en un formato y con una variable de raíz que no documenta,
+y este repositorio no tiene ese archivo ahí (GitHub Copilot CLI también lee un `hooks.json` en la
+raíz). Sin un `.devin-plugin/plugin.json`, Devin leería el `.claude-plugin/plugin.json` de Claude
+Code: ningún hook correría (los de Claude Code están en `hooks/hooks.json`, y sus matchers
+`Read`/`Bash` no coinciden con el `read`/`exec` de Devin), y su servidor MCP envía la clave por un
+`headersHelper` que Devin no documenta.
+
+**2. Inicia sesión.** Devin no tiene comandos de plugin, así que ejecuta el device flow en una
+terminal. La clave va al mismo `~/.khala/credentials`: si ya iniciaste sesión desde Claude Code o
+Codex, omite este paso.
+
+```bash
+node ~/khala-plugin/scripts/device-login.js
+```
+
+**3. Agrega el servidor MCP.** Devin no documenta la expansión de variables en los `headers` de un
+servidor MCP, y Khala no ofrece el login OAuth de `devin mcp login`, así que la clave va en el propio
+header. En el ámbito de usuario, con la clave leída del archivo del paso 2:
+
+```bash
+devin mcp add --transport http --scope user \
+  --header "Authorization: Bearer $(sed -n 's/^KHALA_API_KEY=//p' ~/.khala/credentials)" \
+  khala https://console.khala.p4f.app/api/mcp
+```
+
+Devin guarda ese header tal como se escribió en su archivo de configuración de MCP: la clave queda
+ahí en texto plano. Nunca la pongas en el `.devin/mcp_config.json` del proyecto, que va al commit.
+Después de rotar o revocar la clave, quita el servidor y agrégalo de nuevo.
+
+### Qué funciona en Devin
+
+| Pieza | Evento de Devin | En Devin |
+| --- | --- | --- |
+| Memoria al inicio de la sesión | `SessionStart` | Sí. El modelo recibe los mismos hechos. Tu resumen no aparece: Devin no documenta `systemMessage`. |
+| Contexto de los subagentes | ninguno | No. Devin no tiene evento de subagente. |
+| Respuesta de la memoria, fragmentos por prompt | `UserPromptSubmit` | Sí. |
+| Prism | `PreToolUse` (`read`, `exec`) | En parte. El shell (`cat`, `sed`...) se cubre como en Claude Code, y la denegación sale como `decision: "block"`. Devin no documenta los argumentos de la herramienta `read`: el hook acepta `file_path` o `path` con `offset`/`limit` y deja pasar un `read` con cualquier otro argumento, para nunca tomar un fragmento por una lectura completa. |
+| Recuerdo de errores | `PostToolUse` (`exec`) | Sí, para el shell. Una llamada con `success: false` se recuerda por el `error`; la falla impresa por un build o prueba con pipe (`npm test 2>&1 \| tail`), por la salida. Desactivado por defecto (`KHALA_ERROR_RECALL=1`). |
+| Respuestas del MCP frescas | ninguno | No. Devin no documenta cómo un hook reescribe la respuesta de una herramienta. Las respuestas del MCP llegan como las envió el servidor. |
+| Captura | ninguno | No. Devin no pasa transcript a los hooks, así que no hay qué enviar: las sesiones de Devin no se convierten en observaciones. |
+| Uso de la sesión | ninguno | No. Los hooks no reciben conteo de tokens; Devin informa el uso solo en ACUs, por su API. |
+| Seguimiento de Prism, grupo de control, costo por branch | ninguno | No. Leen el transcript de Claude Code. |
+| Barra de sesión, comandos `/khala:*` | ninguno | No. Son funciones de Claude Code; inicia sesión con el script de arriba. |
+
+Sin credencial, todo hook de Devin queda mudo, como en Claude Code.
+
+## Usar en GitHub Copilot
+
+La misma memoria funciona en [GitHub Copilot CLI](https://docs.github.com/en/copilot/reference/copilot-cli-reference/cli-hooks-reference)
+y en [VS Code](https://code.visualstudio.com/docs/copilot/customization/hooks), que ejecutan el mismo
+harness de agente y leen los mismos archivos de hooks. Copilot ejecuta los hooks de Khala mediante
+`hooks/agent-hook.js --agent copilot`, que traduce los eventos y las respuestas de Copilot a los que
+los hooks ya entienden. Necesitas Node.js 20 o más reciente en la máquina. La configuración de abajo
+sigue la documentación de Copilot; aún no se probó en una sesión real de Copilot.
+
+**1. Instala los hooks.** Clona el plugin y escribe `~/.copilot/hooks/khala.json` a partir de
+`hooks/agents/copilot.hooks.json` (`$COPILOT_HOME/hooks/` si defines `COPILOT_HOME`). Copilot
+CLI y VS Code leen esa carpeta.
+
+```bash
+git clone https://github.com/protonss4fun/khala-plugin.git ~/khala-plugin
+mkdir -p ~/.copilot/hooks
+sed "s#\${PLUGIN_ROOT}#$HOME/khala-plugin#g" ~/khala-plugin/hooks/agents/copilot.hooks.json > ~/.copilot/hooks/khala.json
+```
+
+En Windows, copia el archivo y reemplaza `${PLUGIN_ROOT}` por la carpeta del clon a mano. No pongas el
+mismo archivo también en el `.github/hooks/` de un repositorio: los hooks correrían dos veces, y el
+archivo llevaría la ruta de tu máquina al commit.
+
+La plantilla usa los eventos PascalCase de Copilot (`SessionStart`, `PreToolUse`...): con ellos
+Copilot envía los campos en snake_case y los nombres de herramienta de Claude Code (`Bash`, `Read`)
+que los hooks ya leen. `subagentStart` no tiene nombre PascalCase, así que queda en camelCase.
+
+No instales este repositorio con `copilot plugin install`, ni como agent plugin en VS Code. Este
+repositorio no tiene manifiesto de Copilot: Copilot CLI leería el `.claude-plugin/plugin.json` de
+Claude Code y el `hooks/hooks.json` predeterminado, que es el de Claude Code (su formato, sin
+`version: 1`, con `${CLAUDE_PLUGIN_ROOT}`). Copilot no documenta qué hace con ese archivo; si
+ejecutara esos hooks, responderían en el `hookSpecificOutput` de Claude Code, que Copilot tampoco
+documenta, y la captura llamaría a `claude -p` sobre un transcript en otro formato. El servidor
+MCP del manifiesto envía la clave por un `headersHelper`, que Copilot no soporta, y los comandos
+`/khala:*` no están declarados en él. Un manifiesto propio de Copilot no lo resolvería: Copilot no
+dice si el campo `hooks` del manifiesto reemplaza el `hooks/hooks.json` predeterminado, así que aún
+podría cargar los hooks de Claude Code.
+
+**2. Inicia sesión.** Copilot no tiene comandos de Khala, así que ejecuta el device flow en una
+terminal. La clave va al mismo `~/.khala/credentials`: si ya iniciaste sesión desde Claude Code, Codex
+o Devin, omite este paso.
+
+```bash
+node ~/khala-plugin/scripts/device-login.js
+```
+
+**3. Agrega el servidor MCP.** Khala no ofrece login OAuth para MCP, así que la clave va en el
+header `Authorization`, leída de una variable de entorno. Expórtala donde abras Copilot o
+VS Code (los hooks también la leen, y es la misma clave):
+
+```bash
+export KHALA_API_KEY="$(sed -n 's/^KHALA_API_KEY=//p' ~/.khala/credentials)"
+```
+
+Después agrega el servidor a `~/.copilot/mcp-config.json`, que Copilot CLI y VS Code leen
+(une a mano si el archivo ya tiene servidores):
+
+```json
+{
+  "mcpServers": {
+    "khala": {
+      "type": "http",
+      "url": "https://console.khala.p4f.app/api/mcp",
+      "headers": { "Authorization": "Bearer ${KHALA_API_KEY}" },
+      "tools": ["*"]
+    }
+  }
+}
+```
+
+Copilot expande `${KHALA_API_KEY}` al conectar, así que el archivo guarda solo el nombre de la
+variable; el mismo bloque puede ir en el `.mcp.json` o en el `.github/mcp.json` de un proyecto. Nunca
+escribas la clave misma en ninguno de esos archivos. En VS Code puedes usar el `.vscode/mcp.json` del
+propio editor, que pide la clave una vez y la guarda en el almacenamiento de secretos del editor
+(Copilot CLI no lee ese archivo, y la documentación de VS Code llama a ese formato antiguo):
+
+```json
+{
+  "inputs": [{ "type": "promptString", "id": "khala-key", "description": "Khala API key (p4f_live_...)", "password": true }],
+  "servers": {
+    "khala": {
+      "type": "http",
+      "url": "https://console.khala.p4f.app/api/mcp",
+      "headers": { "Authorization": "Bearer ${input:khala-key}" }
+    }
+  }
+}
+```
+
+Después de rotar o revocar la clave, inicia sesión de nuevo y exporta la nueva.
+
+### Qué funciona en GitHub Copilot
+
+| Pieza | Evento de Copilot | En Copilot CLI y en VS Code |
+| --- | --- | --- |
+| Memoria al inicio de la sesión | `SessionStart` | Sí. El modelo recibe los mismos hechos. Tu resumen no aparece: Copilot solo aprovecha el `additionalContext` de ese evento. |
+| Contexto de los subagentes | `subagentStart` | Sí. |
+| Respuesta de la memoria, fragmentos por prompt | ninguno | No. Copilot descarta la respuesta de un archivo de hooks en `userPromptSubmitted`. |
+| Prism | `PreToolUse` (`Bash`, `Read`) | En parte. El shell (`bash` y PowerShell, ambos `Bash` para Copilot) se cubre como en Claude Code, y la denegación sale como `permissionDecision: "deny"`. Copilot no documenta los argumentos de la herramienta `view`: el hook acepta `path` o `file_path` con `offset`/`limit` y deja pasar un `view` con cualquier otro argumento (un `view_range`), para nunca tomar un fragmento por una lectura completa. |
+| Recuerdo de errores | `PostToolUseFailure`, `PostToolUse` (shell) | Sí en el CLI: una llamada que falló se recuerda por el `error`, y la falla impresa por un build o prueba con pipe (`npm test 2>&1 \| tail`), por la salida. La página de hooks de VS Code no lista `postToolUseFailure`, así que allí solo puede recordarse el caso del pipe. Desactivado por defecto (`KHALA_ERROR_RECALL=1`). |
+| Respuestas del MCP frescas | ninguno | No. Copilot puede reescribir la respuesta de una herramienta (`modifiedResult`), pero no documenta que eso valga para herramientas MCP ni cómo aparece una herramienta MCP en el payload del hook. Las respuestas del MCP llegan como las envió el servidor. |
+| Captura | `Stop`, `PreCompact` | En parte, en el servidor. El hook envía tus mensajes y las respuestas del agente, leídos del `events.jsonl` de la sesión (`user.message`, `assistant.message`), a la inferencia del servidor, en partes de 30.000 caracteres o pasados 15 minutos, y lo que sobre en una compactación. Copilot no documenta el formato del transcript ni que el `transcript_path` del hook sea ese archivo (el parser sigue el esquema de eventos del Copilot SDK); un transcript en otro formato no envía nada. `SessionEnd` no pasa transcript a los hooks, así que el fin de una sesión menor que una parte no se envía. |
+| Uso de la sesión | ninguno | No. Copilot deja el uso de cada solicitud (`assistant.usage`) fuera del `events.jsonl`, y los totales de la sesión solo llegan al final de ella, cuando los hooks no reciben transcript. |
+| Seguimiento de Prism, grupo de control, costo por branch | ninguno | No. Leen el transcript de Claude Code. |
+| Barra de sesión, comandos `/khala:*` | ninguno | No. Son funciones de Claude Code; inicia sesión con el script de arriba. |
+
+En Copilot la captura siempre pasa por el servidor: la conversación sale de la máquina (hasta 40.000
+caracteres por parte), como en la fila "Transcripción de la sesión" de
+[Qué sale de tu máquina](#qué-sale-de-tu-máquina). Sin credencial, todo hook de Copilot queda
+mudo, como en Claude Code.
+
+## Usar en Grok Build
+
+Cursor pasó a ser [Grok Build](https://docs.grok.com/build) el 30/11/2026. Tiene dos superficies, y
+Khala llega a cada una de una manera:
+
+- **Agents Window** (la antigua app de Cursor, que aún lee `.cursor/`): Grok ejecuta los hooks de
+  Khala con `hooks/agent-hook.js --agent grok`, que traduce sus eventos, nombres de herramienta y
+  respuestas a los que los hooks ya entienden.
+- **Terminal UI** (`grok`): sin adaptador. Grok dice que el TUI lee plugins de Claude Code tal
+  cual, así que ejecutaría el propio plugin de Claude Code.
+
+Necesitas Node.js 20 o más reciente en la máquina. La configuración de abajo sigue la documentación de
+Grok Build; aún no se probó en una sesión real de Grok Build.
+
+### Agents Window
+
+**1. Instala los hooks.** Elige una de las dos formas, no las dos (los hooks correrían dos veces).
+
+- **Como plugin local.** Clona el repositorio directamente en la carpeta de plugins locales (un
+  symlink solo carga si el destino está dentro de esa carpeta), luego reinicia Grok Build o ejecuta
+  **Developer: Reload Window** y verifica los hooks en **Customize**:
+
+  ```bash
+  git clone https://github.com/protonss4fun/khala-plugin.git ~/.cursor/plugins/local/khala
+  ```
+
+  El manifiesto, `.cursor-plugin/plugin.json`, apunta los hooks a `.cursor-plugin/hooks.json`, así que
+  Agents Window nunca carga el `hooks/hooks.json` de Claude Code. En el plan Enterprise, el admin
+  debe activar antes **Allow local plugin imports**.
+
+- **Como hooks propios.** Clona el plugin y escribe `~/.cursor/hooks.json` a partir de
+  `.cursor-plugin/hooks.json`. Los hooks de usuario corren desde `~/.cursor/`, así que el comando
+  escribe la ruta absoluta del clon en lugar de `${CURSOR_PLUGIN_ROOT}`. Reemplaza el archivo; si ya
+  tienes uno, une las entradas de `hooks` a mano.
+
+  ```bash
+  git clone https://github.com/protonss4fun/khala-plugin.git ~/khala-plugin
+  mkdir -p ~/.cursor
+  sed "s#\${CURSOR_PLUGIN_ROOT}#$HOME/khala-plugin#g" ~/khala-plugin/.cursor-plugin/hooks.json > ~/.cursor/hooks.json
+  ```
+
+  No lo pongas en el `.cursor/hooks.json` de un proyecto: el archivo llevaría la ruta de tu máquina al
+  commit, y el Terminal UI también lee ese archivo.
+
+Tampoco copies los hooks de Khala de Claude Code a `.claude/settings.json`,
+`.claude/settings.local.json` ni `~/.claude/settings.json`. Agents Window lee los hooks de esos
+archivos y traduce las respuestas solo en parte: el mapa de Prism (`permissionDecisionReason`) se
+convierte en un mensaje para ti, no para el modelo. Con esos hooks y este plugin, cada hook aún
+correría dos veces.
+
+**2. Inicia sesión.** Agents Window no tiene comandos de Khala, así que ejecuta el device flow en una
+terminal. La clave va al mismo `~/.khala/credentials`: si ya iniciaste sesión desde Claude Code, Codex,
+Devin o Copilot, omite este paso.
+
+```bash
+node ~/khala-plugin/scripts/device-login.js
+```
+
+(Con el plugin local, el script queda en `~/.cursor/plugins/local/khala/scripts/device-login.js`.)
+
+**3. Agrega el servidor MCP.** Agents Window no tiene `headersHelper` y Khala no ofrece login
+OAuth en el MCP, así que la clave va en el header `Authorization`, leída de una variable de entorno.
+Expórtala en la terminal desde la que abres Grok Build (los hooks leen la misma clave de
+`~/.khala/credentials`):
+
+```bash
+export KHALA_API_KEY="$(sed -n 's/^KHALA_API_KEY=//p' ~/.khala/credentials)"
+```
+
+Después agrega el servidor a `~/.cursor/mcp.json` (une a mano si el archivo ya tiene servidores):
+
+```json
+{
+  "mcpServers": {
+    "khala": {
+      "url": "https://console.khala.p4f.app/api/mcp",
+      "headers": { "Authorization": "Bearer ${env:KHALA_API_KEY}" }
+    }
+  }
+}
+```
+
+Grok expande `${env:KHALA_API_KEY}` al conectar, así que el archivo guarda solo el nombre de la
+variable; el mismo bloque sirve en el `.cursor/mcp.json` de un proyecto. Nunca escribas la clave en
+ninguno de los dos. Después de rotar o revocar la clave, inicia sesión de nuevo y exporta la nueva.
+
+#### Qué funciona en Agents Window
+
+| Pieza | Evento de Agents Window | En Agents Window |
+| --- | --- | --- |
+| Memoria al inicio de la sesión | `sessionStart` | Sí. El modelo recibe los mismos hechos en `additional_context`. Tu resumen no aparece: el evento no tiene mensaje para ti. |
+| Contexto de los subagentes | ninguno | No. `subagentStart` solo permite o deniega un subagente; no acepta contexto. |
+| Respuesta de la memoria, fragmentos por prompt | ninguno | No. `beforeSubmitPrompt` solo bloquea un prompt; no acepta contexto. |
+| Prism | `preToolUse` (`Shell`, `Read`) | En parte. El shell (`cat`, `sed`...) se cubre como en Claude Code, y la denegación sale como `permission: "deny"`, con el mapa en `agent_message` para el modelo. Grok no documenta los argumentos de la herramienta `Read`: el hook acepta `file_path`, `path` o `target_file` con `offset`/`limit` y deja pasar un `Read` con cualquier otro argumento, para nunca tomar un fragmento por una lectura completa. |
+| Recuerdo de errores | `postToolUseFailure`, `postToolUse` (`Shell`) | Sí. Una llamada que falló se recuerda por el `error_message`; un shell que terminó con código distinto de cero, por la salida (Grok no dice cuál de los dos eventos dispara esa llamada, así que se cubren los dos); la falla impresa por un build o prueba con pipe (`npm test 2>&1 \| tail`), por la salida. Una llamada denegada (`failure_type: "permission_denied"`, incluidas las denegaciones del propio Prism) nunca se busca. Desactivado por defecto (`KHALA_ERROR_RECALL=1`). |
+| Respuestas del MCP frescas | `postToolUse` (`MCP:search_memory`, `MCP:get_context`) | Sí, sin prueba real. Los hechos viejos salen de la respuesta por `updated_mcp_tool_output`. Grok no documenta el `tool_output` de una herramienta MCP: el hook lo lee como contenido MCP o como el texto de la herramienta, y deja cualquier otra cosa como vino. `MCP:<tool>` no indica el servidor, así que un `search_memory` de otro servidor pasa por la misma verificación, que solo quita hechos de este proyecto. En los agentes en la nube la salida llega enmascarada y se queda como vino. |
+| Captura | `stop`, `preCompact`, `sessionEnd` | En parte, en el servidor, sin confirmación. El hook envía tus mensajes y las respuestas del agente, leídos del `transcript_path`, a la inferencia del servidor, en partes de 30.000 caracteres o pasados 15 minutos, y lo que sobre al final. Grok no documenta el formato del transcript: el parser acepta líneas JSONL con rol `user` o `assistant` y el texto de su contenido, y un transcript en otro formato no envía nada. Con los transcripts desactivados, el `transcript_path` viene nulo y no se envía nada. |
+| Uso de la sesión | ninguno | No. Los hooks no reciben conteo de tokens. |
+| Seguimiento de Prism, grupo de control, costo por branch | ninguno | No. Leen el transcript de Claude Code. |
+| Barra de sesión, comandos `/khala:*` | ninguno | No. Son funciones de Claude Code; inicia sesión con el script de arriba. |
+
+En Agents Window la captura siempre pasa por el servidor: la conversación sale de la máquina (hasta
+40.000 caracteres por parte), como en la fila "Transcripción de la sesión" de
+[Qué sale de tu máquina](#qué-sale-de-tu-máquina). Los agentes en la nube solo cargan hooks de
+proyecto, de equipo y enterprise, y omiten `sessionStart` y `sessionEnd`. Sin credencial, todo hook
+queda mudo, como en Claude Code.
+
+### Terminal UI
+
+La documentación de Grok dice que el TUI lee marketplaces, plugins, servidores MCP y hooks de Claude
+Code sin configuración. Instala Khala como en Claude Code (consulta [Inicio rápido](#inicio-rápido)); el TUI
+debería encontrarlo, y `/plugins` y `/hooks` muestran lo que cargó. Este repositorio no agrega
+nada para el TUI: un segundo adaptador solo duplicaría el plugin de Claude Code.
+
+Lo que la documentación deja abierto, así que trata el TUI como no probado:
+
+- Los hooks propios del TUI reciben campos en camelCase (`hookEventName`, `sessionId`, `toolName`,
+  `toolInput`) y solo responden `{ "decision": "deny", "reason": ... }`. La documentación no dice si los
+  hooks de un plugin de Claude Code reciben los campos de Claude Code, ni si `${CLAUDE_PLUGIN_ROOT}`
+  y `hookSpecificOutput` funcionan allí. Si no funcionan, los hooks de Khala no leen sesión ni
+  herramienta y quedan mudos: nunca rompen la sesión.
+- Ningún evento del TUI está documentado como capaz de pasar contexto al modelo, y los eventos pasivos
+  ignoran lo que el hook escribe. La memoria al inicio de la sesión, el contexto de subagente, el recuerdo
+  de errores y las respuestas del MCP frescas pueden no llegar al modelo; la denegación de Prism, si el TUI
+  la respeta, llega.
+- Los hooks no reciben conteo de tokens y el formato del transcript no está documentado.
+
+**Servidor MCP.** El plugin de Claude Code envía la clave por un `headersHelper`, que el TUI no
+soporta. Inicia sesión con `node ~/khala-plugin/scripts/device-login.js` si aún no lo hiciste, exporta
+`KHALA_API_KEY` como en Agents Window y agrega el servidor a `~/.grok/config.toml`, que vale más
+que los servidores MCP que el TUI lee de Claude Code:
+
+```toml
+[mcp_servers.khala]
+url = "https://console.khala.p4f.app/api/mcp"
+headers = { Authorization = "Bearer ${KHALA_API_KEY}" }
+```
+
+`bearer_token_env_var = "KHALA_API_KEY"` en lugar de `headers` hace lo mismo. El archivo guarda solo el
+nombre de la variable; nunca escribas la clave en él.
+
+**Hooks que corren dos veces.** El TUI también lee los archivos de hooks de Cursor (`.cursor/hooks.json`)
+y los hooks de las configuraciones de Claude Code. Si el `.cursor/hooks.json` de un proyecto tiene los hooks
+de Khala de Agents Window, correrían junto al plugin de Claude Code, respondiendo en un formato
+que el TUI no documenta. Desactiva los hooks de Cursor en el TUI:
+
+```toml
+[compat.cursor]
+hooks = false
+```
+
+## Usar en Zed
+
+El agente propio de Zed no tiene hooks: solo MCP y archivos de instrucciones. Otros agentes corren
+dentro de Zed mediante el Agent Client Protocol (ACP), y lo que Khala hace allí depende del agente.
+
+| Cómo usas Zed | Búsqueda en la memoria (MCP) | Hooks y captura |
+|---|---|---|
+| Agente propio de Zed | Funciona, configurado a mano (abajo) | Ninguno: Zed no documenta hooks |
+| Claude Code por ACP ("Claude Agent") | Sus servidores MCP, y los de Zed pasados por ACP | **No probado.** La documentación de Zed no habla de hooks ni de plugins en modo ACP; ejecútalo una vez y verifica `~/.khala/audit.log` antes de contar con ello |
+| Codex por ACP | Su `~/.codex/config.toml` (consulta [Usar en Codex](#usar-en-codex)) | No documentado para ACP; no probado |
+| `claude` en la terminal de Zed | Funciona | Funciona: es el Claude Code normal |
+
+**Servidor MCP para el agente de Zed.** Inicia sesión con `node ~/khala-plugin/scripts/device-login.js` y
+agrega el servidor a las configuraciones **de usuario** (`zed: open settings file`;
+`~/.config/zed/settings.json` en macOS y Linux):
+
+```json
+{
+  "context_servers": {
+    "khala": {
+      "url": "https://console.khala.p4f.app/api/mcp",
+      "headers": { "Authorization": "Bearer <tu clave de Khala>" }
+    }
+  }
+}
+```
+
+Zed no documenta variables de entorno en `headers`, así que la clave queda escrita en ese archivo:
+mantenla en las configuraciones de usuario, nunca en el `.zed/settings.json` de un proyecto, que va al
+commit. Sin el header `Authorization`, Zed abre el flujo OAuth del MCP, que el `/mcp` de Khala no
+ofrece.
+
+**Instrucciones.** El agente de Zed lee solo el primer archivo de instrucciones que encuentra (`.rules`,
+`.cursorrules`, ..., `AGENTS.md`, `CLAUDE.md`, ...). Una línea ahí pidiendo al modelo que llame a
+`get_context` antes de explorar el repositorio es un consejo, no una regla: nada obliga al modelo a llamar.
+
+## Desarrollar
+
+El plugin instalado no tiene dependencias npm; el `package.json` trae solo herramientas de
+desarrollo.
+
+```bash
+npm ci
+npm test
+npm run lint
+```
+
+Para probar la barra de sesión y validar el manifiesto, usa el CLI de Claude Code:
+
+```bash
+CLAUDE_CODE_ENABLE_FUNCTION_HOOKS=1 claude plugin test .
+claude plugin validate --strict .
+```
+
+> [!IMPORTANT]
+> Todo PR que cambia lo que ejecuta el plugin instalado (`.claude-plugin/`, `hooks/`, `commands/`,
+> `types/`, `scripts/device-login.js`, `scripts/khala-share.js`) sube la `version` de
+> `.claude-plugin/plugin.json`. Sin eso, `claude plugin update` no entrega nada, y el CI rechaza
+> el PR.
+
+Los issues y pull requests son bienvenidos en
+[protonss4fun/khala-plugin](https://github.com/protonss4fun/khala-plugin). Todo cambio viene con
+pruebas, y el CI ejecuta lint, Jest con límites de cobertura, `claude plugin validate --strict` y
+`claude plugin test`.
+
+## Licencia
+
+[MIT](LICENSE) © 2026 P4F

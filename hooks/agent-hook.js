@@ -119,7 +119,7 @@ async function answerOf(hook, event, adapter, env, deps) {
     const module = (deps.modules && deps.modules[hook]) || require(HOOKS[hook].module);
     const sink = { data: "", write(text) { this.data += text; } };
     await module.run(env, sink, { input: JSON.stringify(event) });
-    return agentIo.formatOutput(lastJson(sink.data), adapter);
+    return agentIo.formatOutput(lastJson(sink.data), adapter, env);
 }
 
 /** The detached worker (capture or usage report): the event comes from the file the hook wrote. */

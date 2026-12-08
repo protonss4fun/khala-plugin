@@ -4,7 +4,7 @@
 // Claude Code SessionStart hook — the "consumption surface" of Khala's memory.
 // When a session opens in this repo, it calls GET /context/session-start on the backend and
 // prints on stdout a DIGEST: a summary of what was loaded (for the person, in their locale —
-// English or Brazilian Portuguese, see `hooks/i18n.js`) and, with the default `compact` mode or
+// English, Brazilian Portuguese or Spanish, see `hooks/i18n.js`) and, with the default `compact` mode or
 // `full`, the recent observations for the model (English only). `KHALA_SESSION_CONTEXT=none`
 // keeps everything out of the prompt — see `hookOutput`.
 //

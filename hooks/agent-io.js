@@ -17,6 +17,9 @@
 //
 // Native modules only (hooks/ has no node_modules).
 
+const { translator } = require("./i18n");
+const messages = require("./messages/agent-io");
+
 /**
  * @typedef {object} AgentAdapter
  * @property {string} name - the `--agent` value
@@ -152,9 +155,9 @@ const CONTEXT = {
     snake: (event, text) => ({ additional_context: text }),
 };
 
-// A user-facing line for agents that show one beside the denial: the reason itself is long (the
-// file's map) and is meant for the model.
-const DENY_USER_MESSAGE = "Khala Prism: the whole read was denied; the agent got the file's map instead.";
+// A user-facing line for agents that show one beside the denial, in the person's language: the
+// reason itself is long (the file's map) and is meant for the model.
+const DENY_USER_MESSAGE = messages.en.denyUserMessage;
 
 // How a denied tool call is said: Claude Code's nest, its fields at the top level, the older
 // `decision: "block"`, or `permission: "deny"` with separate messages for the model and the person.
@@ -162,7 +165,7 @@ const DENY = {
     nested: (event, reason) => ({ hookSpecificOutput: { hookEventName: event, permissionDecision: "deny", permissionDecisionReason: reason } }),
     flat: (event, reason) => ({ permissionDecision: "deny", permissionDecisionReason: reason }),
     decision: (event, reason) => ({ decision: "block", reason }),
-    permission: (event, reason) => ({ permission: "deny", agent_message: reason, user_message: DENY_USER_MESSAGE }),
+    permission: (event, reason, t) => ({ permission: "deny", agent_message: reason, user_message: t("denyUserMessage") }),
 };
 
 /** The text of an MCP answer in Claude Code's shape: the string, or its single text block. */
@@ -180,11 +183,11 @@ const MCP_OUTPUT = {
 };
 
 /** The parts of the hook's `hookSpecificOutput` the agent can take, in its own fields. */
-function specificParts(specific, spec) {
+function specificParts(specific, spec, t) {
     const event = renamed(spec.events, specific.hookEventName);
     const parts = [];
     if (typeof specific.additionalContext === "string" && specific.additionalContext) parts.push(CONTEXT[spec.context](event, specific.additionalContext));
-    if (specific.permissionDecision === "deny") parts.push(DENY[spec.deny](event, specific.permissionDecisionReason || ""));
+    if (specific.permissionDecision === "deny") parts.push(DENY[spec.deny](event, specific.permissionDecisionReason || "", t));
     if (specific.updatedMCPToolOutput !== undefined && spec.mcpOutput) parts.push(MCP_OUTPUT[spec.mcpOutput](specific.updatedMCPToolOutput));
     return parts;
 }
@@ -200,12 +203,13 @@ function merge(target, part) {
  * The hook's Claude Code answer in the agent's format.
  * @param {object|null} output - what the hook wrote (parsed), or null
  * @param {AgentAdapter} adapter
+ * @param {object} [env=process.env] - picks the language of the text meant for the person
  * @returns {object|null} null when nothing in it reaches this agent (the hook then stays silent)
  */
-function formatOutput(output, adapter) {
+function formatOutput(output, adapter, env = process.env) {
     if (!output || typeof output !== "object") return null;
     const spec = adapter.output;
-    const parts = output.hookSpecificOutput ? specificParts(output.hookSpecificOutput, spec) : [];
+    const parts = output.hookSpecificOutput ? specificParts(output.hookSpecificOutput, spec, translator(messages, env)) : [];
     if (spec.systemMessage && typeof output.systemMessage === "string" && output.systemMessage) parts.unshift({ systemMessage: output.systemMessage });
     return parts.length ? parts.reduce(merge, {}) : null;
 }

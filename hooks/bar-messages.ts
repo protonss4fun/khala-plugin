@@ -2,8 +2,8 @@ import { translator } from './bar-i18n'
 import type { Catalog, Locale, Message, Translate } from './bar-i18n'
 
 /**
- * Every sentence and label of the session bar a person sees, in English and Brazilian
- * Portuguese: the bar line of each style, the Connect flow, toasts and the `/khala debug`
+ * Every sentence and label of the session bar a person sees, in English, Brazilian
+ * Portuguese and Spanish: the bar line of each style, the Connect flow, toasts and the `/khala debug`
  * answer. Text only the model reads (the handoff fork prompt) is English and lives in
  * `bar-text.ts`. Symbols and numbers that read the same in both (`🏆 #2`, `◷ 59m`, `READY ▏`)
  * stay inline in the style code.
@@ -203,7 +203,96 @@ const ptBR: Record<BarKey, Message> = {
   sourceNone: 'nenhuma — rode /khala:login',
 }
 
-export const barMessages: Catalog<BarKey> = { en, 'pt-BR': ptBR }
+const es: Record<BarKey, Message> = {
+  cacheCold: '❄ caché fría',
+  cacheUnderMinute: 'caché <1m',
+  cacheMinutes: 'caché {minutes}m',
+  nextMessageUnderCent: 'próx. msj <$0,01',
+  nextMessageCost: 'próx. msj ~${usd}',
+  saved: 'ahorró ~{tokens} tok',
+  projectDown: '{name} ○ caído',
+  team: '∞ equipo',
+  alone: '⊘ aislado',
+  compactButton: 'resumir',
+  restartButton: 'reiniciar',
+  forkButton: 'bifurcar',
+  nextShort: 'próx ${usd}',
+  nextShortUnderCent: 'próx <$0,01',
+  savedShort: 'ahorró {tokens} tok',
+  mainframeCold: '◷ FRÍA',
+  mainframeTeam: '∞ EQUIPO',
+  mainframeAlone: '⊘ SOLO',
+  hackerCold: '◷ fr14',
+  win95Cold: '◷ fría',
+  win95Tip: '⌕ parece que intentas ahorrar tokens.',
+  mircCold: '*caché fría*',
+  bbsCold: ' ◷ fría ',
+  avalancheCold: '❄ caché helada',
+  ninjaCold: '✕ caché fría',
+  matrixWake: 'wake up, {who}',
+  matrixCold: 'déjà vu: caché fría',
+  matrixLit: 'píldora roja',
+  messengerSays: '{who} dice:',
+  messengerAway: '{who} está ausente',
+  messengerAt: 'en {name}',
+  messengerCold: 'la caché se enfrió',
+  messengerLit: 'zumbido',
+  pagerCold: '¡uh-oh! caché fría',
+  decimalSeparator: ',',
+  loginWaiting: 'khala · autoriza el código {code} en el navegador',
+  loginFailed: 'khala · no se conectó: {why}',
+  loginOff: 'khala · sin conexión',
+  cancelButton: 'cancelar',
+  retryButton: 'reintentar',
+  connectButton: 'conectar',
+  busyHandoff: 'escribiendo el resumen…',
+  busyCompact: 'compactando…',
+  busyFork: 'escribiendo el resumen de la sesión nueva…',
+  whyStatus: 'Khala respondió {status}',
+  whyNoAnswer: 'Khala no respondió en {url}',
+  whyExpired: 'el código expiró antes de la aprobación',
+  whyDenied: 'la autorización se rechazó en el navegador',
+  whyNotSaved: 'no se pudo escribir ~/.khala/credentials (Node no se ejecutó); ejecuta /khala:login',
+  compactFailed: 'Khala: no se pudo compactar ({error})',
+  handoffNotWritten: 'Khala: el resumen no se escribió; no se borró nada.',
+  handoffFailed: 'Khala: no se pudo reiniciar ({error})',
+  forkNotWritten: 'Khala: el resumen no se escribió; nada cambió.',
+  forkFailed: 'Khala: no se pudo bifurcar ({error})',
+  forkCopied: 'Khala: resumen guardado y comando copiado. Pégalo en una terminal para abrir la sesión nueva; esta sigue igual.',
+  forkRun: 'Khala: resumen guardado. Ejecuta esto en una terminal para abrir la sesión nueva; esta sigue igual: {command}',
+  forkWindows: 'Khala: resumen guardado en {file}. Abre una sesión nueva de Claude Code en esta carpeta y envía: Lee {file}. Este chat sigue igual.',
+  loginOpened: 'Khala: verifica el código {code} en el navegador y haz clic en Autorizar.',
+  loginOpenLink: 'Khala: abre {link} y autoriza el código {code}.',
+  connected: 'Khala conectado — {email} · org {tenant} ({key}). {note}',
+  connectedNote: 'Vale para todos los proyectos de esta máquina, desde el próximo mensaje.',
+  connectedShadowed:
+    'Vale para todos los proyectos de esta máquina, pero el .env de este proyecto tiene otra KHALA_API_KEY, que tiene prioridad aquí: borra esa línea.',
+  forkMessage:
+    'Bifurcado de otro chat, que sigue por su cuenta:\n\n{text}\n\nNo continúes ese trabajo por tu cuenta: di en una línea lo que tienes y espera la instrucción.',
+  handoffMessage:
+    'Traspaso del chat anterior:\n\n{text}\n\nContinúa con el siguiente paso. Si está marcado "needs the user" (necesita al usuario), di lo que necesitas y espera.',
+  commandDescription: 'Khala: /khala debug muestra el estado de la barra y de la credencial.',
+  commandUsage: 'Usa /khala debug.',
+  debugFailed: 'Khala: el diagnóstico falló ({error})',
+  debugCredential: 'credencial: {source}',
+  debugContext: 'contexto: {percent}%',
+  debugContextUnread: 'contexto: aún no leído',
+  debugCache: 'caché: {cache} (TTL {ttl})',
+  debugCacheNoReply: 'aún sin respuesta',
+  debugHandoff: 'último reinicio: {handoff}',
+  handoffNone: 'ninguno en esta sesión',
+  handoffWritten: 'escrito por el modelo',
+  handoffEmpty: 'el modelo no escribió nada',
+  handoffDone: 'hecho: chat borrado y resumen enviado',
+  handoffClearFailed: 'falló al borrar o enviar',
+  sourceEnv: 'entorno',
+  sourceProjectEnv: '.env del proyecto',
+  sourceMachine: 'credencial de la máquina',
+  sourcePluginEnv: '.env del plugin',
+  sourceNone: 'ninguna — ejecuta /khala:login',
+}
+
+export const barMessages: Catalog<BarKey> = { en, 'pt-BR': ptBR, es }
 
 /** The bar's `t(key, vars)` for one locale. */
 export function barText(locale: Locale): Translate<BarKey> {

@@ -15,7 +15,7 @@
 [Privacidade](#o-que-sai-da-sua-máquina) · [Configurar](#configurar) · [Codex](#usar-no-codex) · [Devin](#usar-no-devin) ·
 [GitHub Copilot](#usar-no-github-copilot) · [Grok Build](#usar-no-grok-build) · [Zed](#usar-no-zed) ·
 [Problemas comuns](#problemas-comuns) ·
-[English](README.md)
+[English](README.md) · [Español](README.es.md)
 
 </div>
 
@@ -264,7 +264,7 @@ com `KHALA_PROJECT_ENV=1` no ambiente), do `~/.khala/credentials` ou de um `.env
 | `KHALA_URL` | `https://console.khala.p4f.app/api` | A base da API para hooks, login e `/khala:share`. Exporte antes do `/khala:login` para usar um servidor próprio. | sim, junto da chave no mesmo arquivo |
 | `KHALA_PROJECT_ENV` | desligado | `1` ou `true` deixa o plugin ler `KHALA_*` do `.env` do projeto aberto. | não |
 | `KHALA_PROJECT` | o nome do repositório | Força o projeto para onde vão as observações e de onde os hooks leem a memória (as ferramentas MCP buscam no projeto que o modelo indicar, senão em todo projeto a que você tem acesso). Por padrão: o nome do repositório do remote `origin`, senão o nome da pasta raiz do git, senão o nome da pasta atual. | sim |
-| `KHALA_LANG` | o locale do sistema | Idioma de tudo que o plugin mostra a você: `en` ou `pt-BR`. Veja [Idioma](#idioma). | sim |
+| `KHALA_LANG` | o locale do sistema | Idioma de tudo que o plugin mostra a você: `en`, `pt-BR` ou `es`. Veja [Idioma](#idioma). | sim |
 | `KHALA_SESSION_CONTEXT` | `compact` | O que o início de sessão entrega ao modelo: `compact` (até 8 fatos recentes, no máximo 1.200 caracteres), `none` ou `full`. | sim |
 | `KHALA_PROJECT_MAP` | configuração da sua org (desligado) | `1` acrescenta um mapa do projeto ao que o início da sessão entrega ao modelo: o que o repositório exporta, uma linha por pasta, lido dos arquivos rastreados na sua máquina. `0` ou `false` desliga, seja qual for a configuração da org; outro valor deixa a decisão com a org. | sim |
 | `KHALA_PROJECT_MAP_CHARS` | `2000` | Tamanho do mapa do projeto, em caracteres (300 a 8.000). | sim |
@@ -316,7 +316,8 @@ Regras dos valores:
 
 O plugin escolhe o idioma pela primeira de `KHALA_LANG`, `LC_ALL`, `LC_MESSAGES` e `LANG` que
 nomeia um idioma suportado. Um valor que começa com `pt` (`pt`, `pt-BR`, `pt_BR.UTF-8`) escolhe
-português do Brasil; um que começa com `en` escolhe inglês. `C`, `POSIX` e outros idiomas são
+português do Brasil; um que começa com `es` (`es`, `es_ES.UTF-8`, `es_MX.UTF-8`) escolhe espanhol;
+um que começa com `en` escolhe inglês. `C`, `POSIX` e outros idiomas são
 ignorados. Sem nenhum, o plugin fala inglês. O que o modelo lê é sempre em inglês.
 
 ```bash
