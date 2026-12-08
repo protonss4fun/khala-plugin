@@ -57,9 +57,12 @@ function toolFields(call, result) {
  */
 function flatten(payload) {
     const roots = Array.isArray(payload.workspacePaths) ? payload.workspacePaths : [];
+    const sub = Boolean(payload.rootConversationId) && payload.rootConversationId !== payload.conversationId;
     const out = {
         ...payload,
-        session_id: payload.conversationId,
+        // A subagent's hooks run under the main conversation's session, as in Claude Code: that is
+        // where session start recorded the context subagent-start hands over.
+        session_id: sub ? payload.rootConversationId : payload.conversationId,
         transcript_path: payload.transcriptPath,
         cwd: payload.cwd || roots[0],
         prompt: payload.lastUserInput,
@@ -69,7 +72,7 @@ function flatten(payload) {
     const call = payload.toolCall && typeof payload.toolCall === "object" ? payload.toolCall : null;
     if (call) Object.assign(out, toolFields(call, payload.result));
     // A subagent's conversation: the hooks treat it as Claude Code's subagent.
-    if (payload.rootConversationId && payload.rootConversationId !== payload.conversationId) out.agent_id = payload.conversationId;
+    if (sub) out.agent_id = payload.conversationId;
     // SessionStart fires only for a new conversation.
     if (payload.hookEventName === "SessionStart") out.source = "startup";
     // PostToolUse sends `error: ""` when the tool did not fail.

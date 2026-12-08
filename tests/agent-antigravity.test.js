@@ -167,8 +167,9 @@ describe("antigravity adapter — payloads as Claude Code events", () => {
 
         // Assert
         expect(sub.agent_id).toBe(SUBAGENT);
-        expect(sub.session_id).toBe(SUBAGENT);
+        expect(sub.session_id).toBe(CONVERSATION);
         expect(main).not.toHaveProperty("agent_id");
+        expect(main.session_id).toBe(CONVERSATION);
     });
 });
 
@@ -202,6 +203,29 @@ describe("antigravity adapter — answers in Antigravity's format", () => {
         // Assert
         expect(module.got).toMatchObject({ hook_event_name: "SessionStart", session_id: CONVERSATION, cwd: PROJECT, source: "startup" });
         expect(answer).toEqual({ injectSteps: [{ systemMessage: { systemMessage: "Khala memory" } }] });
+    });
+});
+
+describe("antigravity adapter — the real subagent start", () => {
+    it("hands a subagent the context the main conversation got at its start", async () => {
+        // Arrange: what session start recorded for the main conversation
+        const dir = fs.mkdtempSync(path.join(os.tmpdir(), "khala-agy-ctx-"));
+        const env = { ...ENV, KHALA_CREDENTIALS_FILE: path.join(dir, "credentials") };
+        const sessionContext = require("../hooks/session-context");
+        const contextStore = { loadSessionContext: (id) => sessionContext.loadSessionContext(id, { dir }) };
+        sessionContext.saveSessionContext(CONVERSATION, "Khala memory of the main conversation", { dir });
+        const subagentStart = require("../hooks/subagent-start");
+        const module = { run: (e, out, deps) => subagentStart.run(e, out, { ...deps, contextStore }) };
+
+        // Act
+        const answer = await entry.run(["subagent-start", "--agent", "antigravity", "--event", "SubagentStart"], env, sink(), {
+            input: JSON.stringify(payload("SessionStart", { conversationId: SUBAGENT })),
+            modules: { "subagent-start": module },
+        });
+
+        // Assert
+        expect(answer).toEqual({ injectSteps: [{ systemMessage: { systemMessage: expect.stringContaining("Khala memory of the main conversation") } }] });
+        fs.rmSync(dir, { recursive: true, force: true });
     });
 });
 
