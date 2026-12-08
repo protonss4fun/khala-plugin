@@ -12,7 +12,9 @@
 // What is NOT judged, and passes as served:
 //   - code and doc snippets, and facts that cite no file (`unverifiable`): there is nothing to
 //     compare. Session start keeps those out of its digest, but here the model asked for them;
-//   - facts of another project: their files are not under this root.
+//   - facts of another project: their files are not under this root;
+//   - anything, when the session was opened below the repository root: the facts' paths may be
+//     relative to the repository, and a file read from the wrong root would look vanished.
 //
 // Native modules only. Never throws: any doubt leaves the tool's answer as it came.
 
@@ -22,8 +24,8 @@ const capture = require("./session-capture");
 const files = require("./session-files");
 const { checkFreshness, STALE } = require("./freshness");
 
-// The tool names this hook acts on, whatever the MCP server was called on this machine.
-const TOOL_PATTERN = /^mcp__.*__(search_memory|get_context)$/;
+// The Khala query tools: from the plugin (`plugin_khala_khala`) or a server named `khala`.
+const TOOL_PATTERN = /^mcp__(?:plugin_khala_)?khala__(search_memory|get_context)$/;
 // The separator the API puts between the blocks of `get_context` (composeContextBlock).
 const BLOCK_SEPARATOR = "\n\n---\n\n";
 // Same estimate as the API (CHARS_PER_TOKEN), so `contextTokens` stays comparable.
@@ -83,6 +85,7 @@ function filterContext(result, options) {
     const context =
         blocks.length === result.sources.length ? blocks.filter((_, i) => !stale[i]).join(BLOCK_SEPARATOR) : "";
     const sources = result.sources.filter((_, i) => !stale[i]);
+    const blockDropped = context === "" && sources.length > 0;
     return {
         ...result,
         context,
@@ -90,7 +93,7 @@ function filterContext(result, options) {
         count: sources.length,
         contextTokens: Math.ceil(context.length / CHARS_PER_TOKEN),
         staleOmitted: omitted,
-        freshnessNotice: context || sources.length === 0 ? notice(omitted) : `${notice(omitted)} Call search_memory for the other facts.`,
+        freshnessNotice: blockDropped ? `${notice(omitted)} Call search_memory for the other facts.` : notice(omitted),
     };
 }
 
@@ -125,8 +128,8 @@ function hookOutput(event, { root, projectId, stat = fs.statSync }) {
 /**
  * @param {object} [env=process.env]
  * @param {{ write: Function }} [out=process.stdout]
- * @param {{ input?: string, stat?: Function, exec?: Function }} [deps] - the event JSON and the
- *   injectable `stat` / project-id `exec` (tests)
+ * @param {{ input?: string, stat?: Function, exec?: Function, findRepoRoot?: Function }} [deps] -
+ *   the event JSON and the injectable `stat`, project-id `exec` and repository lookup (tests)
  */
 async function run(env = process.env, out = process.stdout, deps = {}) {
     try {
@@ -135,6 +138,9 @@ async function run(env = process.env, out = process.stdout, deps = {}) {
         const projectRoot = files.projectRoot(event, env);
         if (!projectRoot) return;
         const root = path.resolve(projectRoot);
+        // Opened below the repository root: the paths may not be relative to this folder.
+        const repoRoot = (deps.findRepoRoot || files.findRepoRoot)(path.join(root, "_"));
+        if (repoRoot && repoRoot !== root) return;
         const projectId = capture.resolveProjectId(root, env, deps.exec ? { exec: deps.exec } : {});
         const output = hookOutput(event, { root, projectId, stat: deps.stat || fs.statSync });
         if (output) out.write(`${JSON.stringify(output)}\n`);

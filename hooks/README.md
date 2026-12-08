@@ -35,7 +35,7 @@ the [main README](../README.md).
 | `PreToolUse` | `Read`, `Bash` | `read-gate.js` | 5 s | Replaces a whole-file read with memory's summary when memory is fresh. On by default. With the cost by branch on, also marks a Bash call that may commit or open a pull request. |
 | `PostToolUseFailure` | any tool | `error-recall.js` | 5 s | Recalls how the team fixed this error before. Off by default. Also notes the commits of a marked Bash call that failed. |
 | `PostToolUse` | `Bash` | `error-recall.js` | 5 s | The same recall, for a piped test or build run that exited 0 but printed a failure. Off by default. Also notes the commits and the pull request of a marked Bash call. |
-| `PostToolUse` | `mcp__…__search_memory`, `mcp__…__get_context` | `mcp-freshness.js` | 5 s | Takes out of the MCP answer the facts of this project whose files changed after they were written. On by default. |
+| `PostToolUse` | `search_memory`, `get_context` of the `khala` MCP server | `mcp-freshness.js` | 5 s | Takes out of the MCP answer the facts of this project whose files changed after they were written. On by default. |
 | `SessionEnd` | any | `session-distill.js` | 60 s | Hands the session to a detached distillation worker. |
 | `PreCompact` | `manual`, `auto` | `session-distill.js` | 60 s | The same, before compaction. |
 | `Stop` | any | `capture-parts.js` | 5 s | The same, for a part of the session still running, when one is due. Off by default. |
@@ -178,7 +178,8 @@ here, after the tool answered, with the same yardstick as session start (`freshn
    how many left (`staleOmitted`) and tells the model to read the current files. If the block of
    `get_context` cannot be cut source by source, the whole block goes.
 3. **What passes as served.** Code and doc snippets, facts that cite no file, facts of another
-   project, and any answer the hook cannot read (an error message, an unknown shape). `get_context`
+   project, any answer the hook cannot read (an error message, an unknown shape), and every answer
+   of a session opened below the repository root, where the facts' paths may not resolve. `get_context`
    needs an API that sends the files and `createdAt` of each source; with an older API nothing is
    judged there.
 

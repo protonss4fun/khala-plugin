@@ -124,7 +124,7 @@
         ]
       },
       {
-        "matcher": "mcp__.*__(search_memory|get_context)",
+        "matcher": "mcp__(plugin_khala_)?khala__(search_memory|get_context)",
         "hooks": [
           {
             "type": "command",

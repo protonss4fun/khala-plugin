@@ -24,11 +24,12 @@ const statOf = (mtimes) => (p) => {
 };
 
 /** Runs the hook on a tool answer and returns what it wrote (parsed), or null when it stayed quiet. */
-async function runHook({ tool = SEARCH_TOOL, result, response, mtimes = {}, env = ENV, input } = {}) {
+async function runHook({ tool = SEARCH_TOOL, result, response, mtimes = {}, env = ENV, input, repoRoot = null, cwd = "/repo/api" } = {}) {
     const out = { data: "", write(text) { this.data += text; } };
     const toolResponse = response !== undefined ? response : [{ type: "text", text: JSON.stringify(result) }];
-    const event = { hook_event_name: "PostToolUse", tool_name: tool, tool_response: toolResponse, cwd: "/repo/api" };
-    await hook.run(env, out, { input: input !== undefined ? input : JSON.stringify(event), stat: statOf(mtimes) });
+    const event = { hook_event_name: "PostToolUse", tool_name: tool, tool_response: toolResponse, cwd };
+    const deps = { input: input !== undefined ? input : JSON.stringify(event), stat: statOf(mtimes), findRepoRoot: () => repoRoot };
+    await hook.run(env, out, deps);
     return out.data ? JSON.parse(out.data) : null;
 }
 
@@ -130,6 +131,21 @@ describe("mcp-freshness — get_context", () => {
         expect(seen.freshnessNotice).toContain("Call search_memory");
     });
 
+    it("cuts the block of the API's recorded response (the contract fixture)", async () => {
+        // Arrange — the observation of the fixture cites api/utils/client-ip.js, changed after it
+        const result = require("./fixtures/context-response.json");
+        const mtimes = { "/repo/api/utils/client-ip.js": AFTER, "/repo/api/server.js": BEFORE };
+
+        // Act
+        const output = await runHook({ tool: CONTEXT_TOOL, result, mtimes });
+
+        // Assert
+        const seen = seenByModel(output);
+        expect(seen.sources.map((s) => s.id)).toEqual(["c1"]);
+        expect(seen.context).toContain("conta o hop da direita");
+        expect(seen.context).not.toContain("Cloud Run");
+    });
+
     it("judges nothing when an older API sends sources without files", async () => {
         // Arrange
         const result = { context: blockOf("old"), sources: [{ id: "old", kind: "observation", projectId: "khala" }], count: 1 };
@@ -189,9 +205,27 @@ describe("mcp-freshness — when it leaves the answer alone", () => {
         expect(output).toBeNull();
     });
 
+    const staleAnswer = { result: { data: [fact("stale", "api/b.js")] }, mtimes: { "/repo/api/b.js": AFTER } };
+
     it("stays quiet without a project root", async () => {
+        // Act — the same stale fact the other tests take out, with no root to read it from
+        const output = await runHook({ ...staleAnswer, env: { KHALA_PROJECT: "khala" }, cwd: null });
+
+        // Assert
+        expect(output).toBeNull();
+    });
+
+    it("stays quiet when the session was opened below the repository root", async () => {
+        // Act — the fact's path may be relative to /repo, so read from /repo/api it would look vanished
+        const output = await runHook({ ...staleAnswer, env: { KHALA_PROJECT: "khala" }, cwd: "/repo/api", repoRoot: "/repo" });
+
+        // Assert
+        expect(output).toBeNull();
+    });
+
+    it("ignores the same tool names on another MCP server", async () => {
         // Act
-        const output = await runHook({ env: {}, input: JSON.stringify({ tool_name: SEARCH_TOOL, tool_response: "{}" }) });
+        const output = await runHook({ ...staleAnswer, tool: "mcp__other__search_memory" });
 
         // Assert
         expect(output).toBeNull();
@@ -207,7 +241,7 @@ describe("mcp-freshness — registration in the plugin's hooks.json", () => {
     const manifest = require("../hooks/hooks.json");
     const entry = manifest.hooks.PostToolUse.find((e) => e.hooks.some((h) => h.command.includes("mcp-freshness.js")));
 
-    it("runs on both query tools, whatever the server is called, and nothing else", () => {
+    it("runs on both query tools of the khala server, and nothing else", () => {
         // Arrange
         const matcher = new RegExp(`^(?:${entry.matcher})$`);
 
@@ -215,6 +249,7 @@ describe("mcp-freshness — registration in the plugin's hooks.json", () => {
         expect(matcher.test(SEARCH_TOOL)).toBe(true);
         expect(matcher.test(CONTEXT_TOOL)).toBe(true);
         expect(matcher.test("mcp__khala__search_memory")).toBe(true);
+        expect(matcher.test("mcp__other__search_memory")).toBe(false);
         expect(matcher.test("mcp__plugin_khala_khala__list_observations")).toBe(false);
         expect(matcher.test("Bash")).toBe(false);
     });
