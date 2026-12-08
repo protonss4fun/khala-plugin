@@ -200,6 +200,27 @@ describe("grok-tui adapter — normalizeEvent on real payloads", () => {
         expect(normalized.tool_response).toBe('{"data":[]}');
     });
 
+    it("reads a shell answer over 128 KiB, which comes as the model's text, as stdout of a call that did not fail", () => {
+        // Act
+        const event = agentIo.normalizeEvent(payload("PostToolUse", tool("run_terminal_command", { command: "npm test" }, { tool_response: "FAIL x\n" })), tui);
+
+        // Assert
+        expect(event.hook_event_name).toBe("PostToolUse");
+        expect(event.tool_response).toEqual({ stdout: "FAIL x\n", stderr: "" });
+    });
+
+    it.each([
+        [{ success: { content: '{"data":[]}' } }, '{"data":[]}'],
+        [{ success: { content: [{ type: "text", text: "a" }, { text: { text: "b" } }, { image: {} }] } }, "a\nb"],
+    ])("reads an MCP answer's text from %j", (response, expected) => {
+        // Act
+        const event = agentIo.normalizeEvent(payload("PostToolUse", tool("khala__get_context", { tool_input: "not an object" }, { tool_response: response })), tui);
+
+        // Assert
+        expect(event.tool_response).toBe(expected);
+        expect(event.tool_input).toEqual({ tool_input: "not an object" });
+    });
+
     it("leaves an answer it does not know as it came", () => {
         // Arrange
         const read = { type: "ReadFile", FileContent: { content: "1→# proj\n", total_lines: 1 } };
@@ -207,13 +228,10 @@ describe("grok-tui adapter — normalizeEvent on real payloads", () => {
         // Act
         const a = agentIo.normalizeEvent(payload("PostToolUse", tool("read_file", { target_file: "/x" }, { tool_response: read })), tui);
         const b = agentIo.normalizeEvent(payload("PostToolUse", tool("khala__get_context", {}, { tool_response: { error: "boom" } })), tui);
-        const c = agentIo.normalizeEvent(payload("PostToolUse", tool("run_terminal_command", {}, { tool_response: "plain" })), tui);
 
         // Assert
         expect(a.tool_response).toEqual(read);
         expect(b.tool_response).toEqual({ error: "boom" });
-        expect(c.tool_response).toBe("plain");
-        expect(c.hook_event_name).toBe("PostToolUse");
     });
 });
 
@@ -369,6 +387,45 @@ describe("grok-tui adapter — the hooks through agent-hook", () => {
         // Assert
         expect(first).toEqual({ hookSpecificOutput: { hookEventName: "PostToolUse", additionalContext: "Khala memory — observations" } });
         expect(second).toBeNull();
+    });
+
+    it("replaces a read in the terminal only when all the line ran was reading, and never a failed one", async () => {
+        // Arrange
+        writeBig();
+        const run = (command, exitCode = 0) =>
+            entry.run(["read-gate", "--agent", "grok-tui"], ENV, sink(), {
+                input: JSON.stringify(payload("PostToolUse", { ...tool("run_terminal_command", { command }, { tool_response: shellAnswer(command, "out\n", exitCode) }), cwd: dir }, unique("line"))),
+            });
+
+        // Act
+        const counted = await run("wc -l big.js && cat -n big.js");
+        const sideEffect = await run("npm test; cat big.js");
+        const write = await run("echo x >> notes.js && cat big.js");
+        const failed = await run("cat big.js", 1);
+
+        // Assert
+        expect(counted.hookSpecificOutput.updatedToolOutput).toContain("Map of big.js");
+        expect(sideEffect).toBeNull();
+        expect(write).toBeNull();
+        expect(failed).toBeNull();
+    });
+
+    it("leaves a subagent's calls and Stop alone: the TUI names the subagent by its subagentType", async () => {
+        // Arrange
+        writeBig();
+        const dispatch = jest.fn();
+        const read = JSON.stringify(payload("PostToolUse", { ...tool("read_file", { target_file: path.join(dir, "big.js") }), cwd: dir, subagentType: "explore" }, unique("sub")));
+        const stop = JSON.stringify(payload("Stop", { reason: "end_turn", subagentType: "explore" }));
+
+        // Act
+        const prism = await entry.run(["read-gate", "--agent", "grok-tui"], ENV, sink(), { input: read });
+        const capture = await entry.run(["capture", "--agent", "grok-tui"], ENV, sink(), { input: stop, dispatch });
+
+        // Assert
+        expect(agentIo.normalizeEvent(JSON.parse(stop), tui).agent_id).toBe("explore");
+        expect(prism).toBeNull();
+        expect(capture).toBeNull();
+        expect(dispatch).not.toHaveBeenCalled();
     });
 });
 
@@ -541,7 +598,7 @@ describe("grok Terminal UI plugin (.grok-plugin/)", () => {
         const all = handlers();
 
         // Assert
-        expect(all.length).toBe(11);
+        expect(all.length).toBe(13);
         for (const { hook } of all) {
             const match = /^(?:test -e "[^"]+" \|\| )?node "\$\{GROK_PLUGIN_ROOT\}\/hooks\/agent-hook\.js" ([a-z-]+) --agent grok-tui$/.exec(hook.command);
             expect(match).not.toBeNull();
@@ -551,7 +608,8 @@ describe("grok Terminal UI plugin (.grok-plugin/)", () => {
             expect(hook).not.toHaveProperty("statusMessage");
         }
         expect(all.map((h) => h.hook.command).join("\n")).not.toMatch(/prompt-context|memory-answer|subagent-start/);
-        expect(all.filter((h) => h.event === "SessionStart")[0].matcher).toBeUndefined();
+        expect(all.filter((h) => h.event === "SessionStart").every((h) => h.matcher === undefined)).toBe(true);
+        expect(all.filter((h) => h.hook.command.includes(" start-context ")).map((h) => h.event).sort()).toEqual(["PostToolUse", "PreCompact", "SessionStart"]);
         for (const hook of ["capture", "usage"]) {
             expect(all.filter((h) => h.hook.command.includes(` ${hook} `)).map((h) => h.event).sort()).toEqual(["PreCompact", "SessionEnd", "Stop"]);
         }
@@ -562,7 +620,7 @@ describe("grok Terminal UI plugin (.grok-plugin/)", () => {
         const prism = matcherOf("read-gate");
         const recall = matcherOf("error-recall");
         const fresh = matcherOf("mcp-freshness");
-        const start = handlers().find((h) => h.hook.command.includes(" start-context "));
+        const start = handlers().find((h) => h.event === "PostToolUse" && h.hook.command.includes(" start-context "));
 
         // Assert
         expect(["read_file", "run_terminal_command"].every((name) => prism.test(name))).toBe(true);
@@ -575,17 +633,26 @@ describe("grok Terminal UI plugin (.grok-plugin/)", () => {
         expect(start.matcher).toBeUndefined();
     });
 
-    it("skips starting Node for the start context once the session's claim file exists", () => {
+    it("its start-context command skips Node once the session's claim file exists, and runs it before", () => {
         // Arrange
-        const start = handlers().find((h) => h.hook.command.includes(" start-context ")).hook.command;
-        const home = "/home/dev";
-        const claim = sessionSeen.seenPath(SESSION, "start-context", path.join(home, ".khala", "tmp"));
+        const { spawnSync } = require("child_process");
+        const command = handlers().find((h) => h.event === "PostToolUse" && h.hook.command.includes(" start-context ")).hook.command;
+        const root = path.join(dir, "plugin");
+        fs.mkdirSync(path.join(root, "hooks"), { recursive: true });
+        // A stand-in agent-hook.js that says it ran.
+        fs.writeFileSync(path.join(root, "hooks", "agent-hook.js"), 'process.stdout.write("ran")');
+        const env = { PATH: process.env.PATH, HOME: dir, GROK_SESSION_ID: SESSION, GROK_PLUGIN_ROOT: root };
+        const run = () => spawnSync("sh", ["-c", command], { env, input: "{}", encoding: "utf8" }).stdout;
 
         // Act
-        const guard = /^test -e "([^"]+)" \|\| /.exec(start)[1].replace("$HOME", home).replace("$GROK_SESSION_ID", SESSION);
+        const before = run();
+        const claim = sessionSeen.seenPath(SESSION, "start-context", path.join(dir, ".khala", "tmp"));
+        fs.mkdirSync(path.dirname(claim), { recursive: true });
+        fs.writeFileSync(claim, "{}");
+        const after = run();
 
         // Assert
-        expect(guard).toBe(claim);
-        expect(require("../hooks/start-context").KIND).toBe("start-context");
+        expect(before).toBe("ran");
+        expect(after).toBe("");
     });
 });

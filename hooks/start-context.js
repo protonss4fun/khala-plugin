@@ -9,16 +9,22 @@
 // model gets the team's memory after one step instead of never.
 //
 // Run through agent-hook.js only (`start-context --agent grok-tui`); Claude Code needs none of it.
-// Silent without a key, with nothing recorded, after the first call of a session, or when
-// KHALA_START_CONTEXT=0. Never throws.
+// On SessionStart (a session reopened) and PreCompact (the context leaves the conversation; the TUI
+// fires no SessionStart after a compaction) it clears the session's claim, so the next tool result
+// carries the context again. Silent without a key, with nothing recorded, after the first call of a
+// session, or when KHALA_START_CONTEXT=0. Never throws.
 
+const fs = require("fs");
 const { isInsideDistill } = require("./session-capture");
 const sessionContext = require("./session-context");
 const sessionSeen = require("./session-seen");
 
 const EVENT_NAME = "PostToolUse";
 // The per-session claim: the first call that counts 1 gives the context, any other stays silent.
+// Its file also lets the hook's command skip Node once it exists (.grok-plugin/hooks.json).
 const KIND = "start-context";
+// The events that clear the claim.
+const RESETS = new Set(["SessionStart", "PreCompact"]);
 
 /** Is the hook turned off on this machine (`KHALA_START_CONTEXT=0`)? */
 function isDisabled(env) {
@@ -28,6 +34,11 @@ function isDisabled(env) {
 /** Silent inside the distiller, when turned off, or without a key (session start kept nothing then). */
 function isSilenced(env) {
     return isInsideDistill(env) || isDisabled(env) || !env.KHALA_API_KEY;
+}
+
+/** Clears the session's claim: the next tool result carries the context again. */
+function clearClaim(sessionId, seenOpts = {}) {
+    fs.rmSync(sessionSeen.seenPath(sessionId, KIND, seenOpts.dir), { force: true });
 }
 
 /** The event; a missing or invalid input becomes `{}`. */
@@ -52,9 +63,11 @@ async function run(env = process.env, out = process.stdout, deps = {}) {
         const event = parseEvent(deps.input);
         // A subagent's call (`agent_id`) never takes the main session's turn.
         if (!event.session_id || event.agent_id) return;
+        if (RESETS.has(event.hook_event_name)) return clearClaim(event.session_id, deps.seenOpts);
         const text = (deps.contextStore || sessionContext).loadSessionContext(event.session_id);
         if (!text) return;
-        // Claimed under a lock: parallel calls of the first step give it once.
+        // Claimed under a lock, before the write: parallel calls of the first step give it once, and
+        // an answer the TUI then drops (a timeout) is lost rather than given twice.
         if (sessionSeen.bumpCount(event.session_id, KIND, "given", {}, deps.seenOpts || {}) !== 1) return;
         out.write(`${JSON.stringify({ hookSpecificOutput: { hookEventName: EVENT_NAME, additionalContext: text } })}\n`);
     } catch {
@@ -62,4 +75,4 @@ async function run(env = process.env, out = process.stdout, deps = {}) {
     }
 }
 
-module.exports = { run, isDisabled, KIND };
+module.exports = { run, isDisabled, KIND, RESETS };

@@ -148,8 +148,9 @@ function normalizeEvent(payload, adapter, { event, env = process.env } = {}) {
         cwd: cwdOf(p, adapter, env),
         prompt: p.prompt,
         source: p.source,
-        // A subagent's own event (Copilot's camelCase payloads say `agentId`).
-        agent_id: first(p.agent_id, p.agentId),
+        // A subagent's own event (Copilot's camelCase payloads say `agentId`; Grok's TUI names only
+        // the subagent's type, `subagentType`, on the events that fire inside one).
+        agent_id: first(p.agent_id, p.agentId, p.subagentType),
         is_interrupt: p.is_interrupt,
         error: typeof error === "string" ? error : undefined,
         // A model request's own fields (Codex's PostModelRequest), for agent-usage.js.

@@ -17,7 +17,7 @@
 //     shows only `systemMessage`, to the person;
 //   - a PreToolUse denial's reason reaches the model cut at 256 characters (seen, not documented):
 //     Prism's map would be lost. PostToolUse's `updatedToolOutput` (a string becomes the model's
-//     text verbatim) replaces a read's result instead, so Prism runs after the read (hooks-tui.json)
+//     text verbatim) replaces a read's result instead, so Prism runs after the read (.grok-plugin/hooks.json)
 //     and its denial becomes that replacement;
 //   - hooks get no token counts and the transcript has none: each turn's usage is in
 //     `agent-host/sessions/<session>/usage.json`, beside the transcripts (seen, not documented;
@@ -88,6 +88,8 @@ function mcpAnswerText(response) {
  */
 function toolResponse(tool, response) {
     if (tool === "Bash") {
+        // A result over 128 KiB comes as the text the model read, without its exit code.
+        if (typeof response === "string") return { stdout: response, stderr: "" };
         const text = shellText(response);
         return text === null ? response : { stdout: text, stderr: "" };
     }
@@ -177,7 +179,7 @@ module.exports = {
     toolInput,
     toolResponse,
     toolError,
-    // Every hook answers on PostToolUse (hooks-tui.json): Prism's denial becomes the read's new
+    // Every hook answers on PostToolUse (.grok-plugin/hooks.json): Prism's denial becomes the read's new
     // result, and the error recall's context goes with the shell call that failed.
     output: { context: "nested", deny: "toolOutput", mcpOutput: "toolOutput", systemMessage: true, events: { PreToolUse: "PostToolUse", PostToolUseFailure: "PostToolUse" } },
     transcriptText: grok.transcriptText,

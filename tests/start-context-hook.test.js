@@ -64,6 +64,32 @@ describe("start-context hook — the session start's memory on the first tool ca
     });
 });
 
+describe("start-context hook — gives it again after a reopen or a compaction", () => {
+    it.each(["SessionStart", "PreCompact"])("%s clears the claim, so the next tool result carries the context again", async (event) => {
+        // Arrange
+        const first = await runHook();
+
+        // Act
+        const cleared = await runHook({ input: JSON.stringify({ hook_event_name: event, session_id: "s-1" }) });
+        const again = await runHook();
+
+        // Assert
+        expect(first).not.toBeNull();
+        expect(cleared).toBeNull();
+        expect(again).toEqual({ hookSpecificOutput: { hookEventName: "PostToolUse", additionalContext: GIVEN } });
+    });
+
+    it("a reset for a session that never got it changes nothing", async () => {
+        // Act
+        const cleared = await runHook({ input: JSON.stringify({ hook_event_name: "PreCompact", session_id: "s-9" }) });
+        const given = await runHook();
+
+        // Assert
+        expect(cleared).toBeNull();
+        expect(given).not.toBeNull();
+    });
+});
+
 describe("start-context hook — fails silently", () => {
     it.each([
         ["no api-key is configured", { env: {} }],
