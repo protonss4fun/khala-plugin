@@ -39,6 +39,11 @@ const messages = require("./messages/agent-io");
  *   blocks (agent-capture.js); absent when the agent exposes no transcript
  * @property {(usage: object) => (object|null)} [tokenUsage] - one model request's `token_usage` →
  *   the meters of `POST /metrics/session-usage` (agent-usage.js); absent when the agent reports none
+ * @property {(payload: object, env: object) => (string|undefined)} [transcriptPath] - where the
+ *   agent keeps the session's transcript, for a payload that names none
+ * @property {(jsonl: string) => Array<{ key: string, date: string, model: string, meters: object }>} [transcriptUsage] -
+ *   every model request's usage written in the transcript (agent-usage.js), for agents whose hooks
+ *   get no `token_usage`
  */
 
 /**
@@ -82,6 +87,13 @@ function eventNameOf(payload, adapter, fallback) {
 function cwdOf(payload, adapter, env) {
     const roots = Array.isArray(payload.workspace_roots) ? payload.workspace_roots[0] : undefined;
     return first(payload.cwd, payload.workspaceRoot, roots, adapter.cwdEnv ? env[adapter.cwdEnv] : undefined, process.cwd());
+}
+
+/** The transcript: the payload's, else where the adapter knows the agent keeps it (Copilot's SessionEnd). */
+function transcriptOf(payload, adapter, env) {
+    const given = first(payload.transcript_path, payload.transcriptPath);
+    if (given !== undefined || typeof adapter.transcriptPath !== "function") return given;
+    return adapter.transcriptPath(payload, env);
 }
 
 /** The tool fields (`tool_name`, `tool_input`, `tool_response`) in Claude Code's names and shapes. */
@@ -130,11 +142,12 @@ function normalizeEvent(payload, adapter, { event, env = process.env } = {}) {
     return compact({
         hook_event_name: eventName,
         session_id: first(p.session_id, p.sessionId, p.conversation_id),
-        transcript_path: first(p.transcript_path, p.transcriptPath),
+        transcript_path: transcriptOf(p, adapter, env),
         cwd: cwdOf(p, adapter, env),
         prompt: p.prompt,
         source: p.source,
-        agent_id: p.agent_id,
+        // A subagent's own event (Copilot's camelCase payloads say `agentId`).
+        agent_id: first(p.agent_id, p.agentId),
         is_interrupt: p.is_interrupt,
         error: typeof error === "string" ? error : undefined,
         // A model request's own fields (Codex's PostModelRequest), for agent-usage.js.

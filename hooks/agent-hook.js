@@ -26,17 +26,30 @@ const agentUsage = require("./agent-usage");
 const ADAPTERS = require("./agents");
 
 // Each hook, with the Claude Code event it answers when neither the command nor the payload says.
+// `mainOnly`: the hook stays silent on a subagent's own UserPromptSubmit and Stop (`agent_id`,
+// MAIN_ONLY_EVENTS); a real Copilot run fires no other main-session event for a subagent. Copilot fires
+// UserPromptSubmit and Stop for subagents too, which Claude Code does not: the subagent already
+// got its context at SubagentStart, and its Stop points at the parent's transcript, so a capture
+// would send the parent's conversation again under the subagent's id.
 const HOOKS = {
     "session-start": { module: "./session-start", event: "SessionStart" },
     "subagent-start": { module: "./subagent-start", event: "SubagentStart" },
-    "prompt-context": { module: "./prompt-context", event: "UserPromptSubmit" },
-    "memory-answer": { module: "./memory-answer", event: "UserPromptSubmit" },
+    "prompt-context": { module: "./prompt-context", event: "UserPromptSubmit", mainOnly: true },
+    "memory-answer": { module: "./memory-answer", event: "UserPromptSubmit", mainOnly: true },
     "read-gate": { module: "./read-gate", event: "PreToolUse" },
     "error-recall": { module: "./error-recall", event: "PostToolUseFailure" },
     "mcp-freshness": { module: "./mcp-freshness", event: "PostToolUse" },
-    capture: { event: "Stop" },
-    usage: { event: "Stop" },
+    capture: { event: "Stop", mainOnly: true },
+    usage: { event: "Stop", mainOnly: true },
 };
+// The events a subagent fires in Copilot and not in Claude Code. A subagent's model request
+// (Codex's PostModelRequest) still counts toward the session's usage.
+const MAIN_ONLY_EVENTS = new Set(["UserPromptSubmit", "Stop"]);
+
+/** Does this hook stay silent on this event, a subagent's own UserPromptSubmit or Stop? */
+function subagentSilences(hook, event) {
+    return Boolean(HOOKS[hook].mainOnly && event.agent_id && MAIN_ONLY_EVENTS.has(event.hook_event_name));
+}
 
 // The hooks that hand the event over and answer nothing.
 const HAND_OFF = {
@@ -95,6 +108,7 @@ async function run(argv, env = process.env, out = process.stdout, deps = {}) {
         if (!adapter || !HOOKS[args.hook]) return null;
         const raw = typeof deps.input === "string" ? deps.input : await capture.readStdin(process.stdin);
         const event = eventOf(raw, args, adapter, env);
+        if (subagentSilences(args.hook, event)) return null;
         const handOff = Object.prototype.hasOwnProperty.call(HAND_OFF, args.hook) ? HAND_OFF[args.hook] : null;
         if (handOff) {
             handOff(event, adapter, env, deps);
