@@ -194,7 +194,7 @@ How Khala handles this data: [Privacy Policy](https://console.khala.p4f.app/priv
 
 | Upload | Content | When | Default |
 | --- | --- | --- | --- |
-| Prompt | The text of each prompt of 12 characters or more, as you typed it | Every prompt, so memory can answer | On (`KHALA_MEMORY_ANSWER=0` turns it off) |
+| Prompt | The text of each prompt of 12 characters or more, as you typed it | Every prompt, so memory can answer | On (your org may turn it off; `KHALA_MEMORY_ANSWER=0` turns it off on your machine) |
 | File path | The project-relative path of each file of 32 KB or more that Claude is about to read whole | Before the read (`Read`, or `cat`, `bat`, `less`, `more`, `nl` in `Bash`) | On (your org's setting; `KHALA_READ_GATE=0` turns it off) |
 | Prism savings | The same path, the file size and the size of the summary handed over instead, and the session id | After Prism replaced a read, so the console counts the tokens saved | On with Prism |
 | Prism follow-up | For each file Prism denied in the session: the same path, how many characters Claude read of that file after the denial, in how many reads, and whether it read the whole file after all. Numbers and the path only, measured from the session's transcript: no file content | With the session usage report, only for a session with a denial | On with Prism and the session usage report (`KHALA_SESSION_USAGE=0` turns it off too) |
@@ -245,11 +245,11 @@ symlink.
 ## Configure
 
 > [!tip] Your org decides which hooks act
-> An org admin turns Prism, the per-prompt memory, the error recall, the project map and the
-> capture in parts on or off for everyone in the Khala console (**Organization → Memory in the
-> session**). The plugin reads that at each session start. `KHALA_READ_GATE`,
-> `KHALA_CONTEXT_ON_PROMPT`, `KHALA_ERROR_RECALL`, `KHALA_PROJECT_MAP` and `KHALA_CAPTURE_PARTS`
-> set on your machine still win, for a local test.
+> An org admin turns Prism, the answer from memory, the per-prompt memory, the error recall, the
+> project map and the capture in parts on or off for everyone in the Khala console (**Organization →
+> Memory in the session**). The plugin reads that at each session start. `KHALA_READ_GATE`,
+> `KHALA_MEMORY_ANSWER`, `KHALA_CONTEXT_ON_PROMPT`, `KHALA_ERROR_RECALL`, `KHALA_PROJECT_MAP` and
+> `KHALA_CAPTURE_PARTS` set on your machine still win, for a local test.
 
 Nothing is required besides signing in. The plugin reads these variables from the environment
 Claude Code runs in. Values marked **yes** in the last column may also come from a project `.env`
@@ -267,7 +267,7 @@ at the plugin root.
 | `KHALA_PROJECT_MAP` | your org's setting (off) | `1` adds a project map to what session start gives the model: what the repository exports, one line per folder, read from the tracked files on your machine. `0` or `false` turns it off, whatever the org set; any other value leaves it to the org. | yes |
 | `KHALA_PROJECT_MAP_CHARS` | `2000` | Size of the project map, in characters (300 to 8,000). | yes |
 | `KHALA_SUBAGENT_CONTEXT` | on | `0` stops giving subagents the facts the session got (each subagent pays for them once; with `KHALA_SESSION_CONTEXT=full`, the whole timeline). | yes |
-| `KHALA_MEMORY_ANSWER` | on | `0` turns off the answer from memory on each prompt. | yes |
+| `KHALA_MEMORY_ANSWER` | your org's setting (on) | `0` or `false` turns off the answer from memory on each prompt, whatever the org set; `1` or `true` turns it on; any other value leaves it to the org. | yes |
 | `KHALA_MEMORY_ANSWER_SHARP` | `0.78` | Score from which the fact itself is injected. | yes |
 | `KHALA_MEMORY_ANSWER_SPLIT` | equal to sharp (band closed) | Score from which, below sharp, only a hint to consult `search_memory` is injected. | yes |
 | `KHALA_MEMORY_ANSWER_TIMEOUT_MS` | `3000` | Time limit of the memory lookup. | yes |

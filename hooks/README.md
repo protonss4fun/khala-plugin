@@ -160,8 +160,9 @@ holds:
 
 Between `KHALA_MEMORY_ANSWER_SPLIT` and the sharp score, the model gets only a hint to consult
 `search_memory`. The split defaults to the sharp value, so that band ships closed. When nothing
-matches, the hook injects nothing. The bar shows what the last lookup delivered. `KHALA_MEMORY_ANSWER=0`
-turns the hook off.
+matches, the hook injects nothing. The bar shows what the last lookup delivered. On by default; the org
+may turn it off in the console (`memoryAnswer`), and `KHALA_MEMORY_ANSWER` on the machine wins (`1` on,
+`0` off).
 
 ## Per-prompt context — `prompt-context.js` (off by default)
 

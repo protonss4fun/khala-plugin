@@ -162,7 +162,8 @@ A cada pedido com 12 caracteres ou mais, o hook busca nas observações do proje
 Entre o `KHALA_MEMORY_ANSWER_SPLIT` e a nota sharp, o modelo recebe só um aviso para consultar o
 `search_memory`. O split tem como padrão o próprio sharp, então essa faixa vem fechada. Quando nada
 corresponde, o hook não injeta nada. A barra mostra o que a última consulta entregou.
-`KHALA_MEMORY_ANSWER=0` desliga o hook.
+Ligado por padrão; a org pode desligar no console (`memoryAnswer`), e `KHALA_MEMORY_ANSWER` na
+máquina vence (`1` liga, `0` desliga).
 
 ## Contexto por pedido — `prompt-context.js` (desligado por padrão)
 

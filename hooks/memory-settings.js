@@ -11,7 +11,7 @@
 // Who decides, in order:
 //   1. the machine's own variable (`KHALA_READ_GATE`, `KHALA_CONTEXT_ON_PROMPT`,
 //      `KHALA_ERROR_RECALL`, `KHALA_READ_GATE_CONTROL`, `KHALA_COST_BY_BRANCH`,
-//      `KHALA_PROJECT_MAP`, `KHALA_CAPTURE_PARTS`): a local test never needs the whole org
+//      `KHALA_PROJECT_MAP`, `KHALA_CAPTURE_PARTS`, `KHALA_MEMORY_ANSWER`): a local test never needs the whole org
 //      to change;
 //   2. the org's setting, from the copy saved for THIS account, up to MAX_AGE_MS old: a copy saved
 //      under another key or server is never used, and a copy no refresh has renewed for a week is
@@ -52,6 +52,9 @@ const SETTINGS = Object.freeze({
     // The Stop hook distills the session in parts while it runs (capture-parts.js): one more
     // distillation per part, on each person's subscription, so the org opts in.
     captureParts: Object.freeze({ variable: "KHALA_CAPTURE_PARTS", defaultOn: false }),
+    // Each prompt gets the one verified, fresh fact that covers it (memory-answer.js). On since the
+    // pre-registered benchmark of 2026-11-03 (55/56 right with it); the org may turn it off.
+    memoryAnswer: Object.freeze({ variable: "KHALA_MEMORY_ANSWER", defaultOn: true }),
 });
 
 /**
@@ -133,7 +136,7 @@ function readSettings(auth, env = process.env, fsImpl = fs) {
 /**
  * Is this hook on? The machine's variable wins (`1` on, `0` off, for every setting); then the
  * org's setting saved for this account; then the default.
- * @param {("readGate"|"contextOnPrompt"|"errorRecall"|"readGateControl"|"costByBranch"|"projectMap"|"captureParts")} key
+ * @param {("readGate"|"contextOnPrompt"|"errorRecall"|"readGateControl"|"costByBranch"|"projectMap"|"captureParts"|"memoryAnswer")} key
  * @param {object} [env=process.env]
  * @param {({ url: string, apiKey: string }|null)} [auth] - without it, the org's setting is not read
  * @param {object} [deps] - `fsImpl` (tests)
