@@ -158,11 +158,13 @@ describe("agent-io — formatOutput", () => {
         // Act
         const snake = io.formatOutput(mcp, adapter({ mcpOutput: "snake" }));
         const copilot = io.formatOutput(mcp, adapter({ mcpOutput: "modifiedResult" }));
+        const devin = io.formatOutput(mcp, adapter({ mcpOutput: "toolOutput" }));
         const none = io.formatOutput(mcp, adapter());
 
         // Assert
         expect(snake).toEqual({ updated_mcp_tool_output: mcp.hookSpecificOutput.updatedMCPToolOutput });
         expect(copilot).toEqual({ modifiedResult: { resultType: "success", textResultForLlm: "{\"data\":[]}" } });
+        expect(devin).toEqual({ hookSpecificOutput: { hookEventName: "PostToolUse", updatedToolOutput: "{\"data\":[]}" } });
         expect(none).toBeNull();
     });
 
