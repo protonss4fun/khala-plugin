@@ -518,7 +518,7 @@ and in [VS Code](https://code.visualstudio.com/docs/copilot/customization/hooks)
 agent harness and read the same hook files. Copilot runs the Khala hooks through
 `hooks/agent-hook.js --agent copilot`, which translates Copilot's events and answers into the ones
 the hooks already understand. You need Node.js 20 or later on the machine. The setup below follows
-Copilot's documentation; it has not been tried in a real Copilot session yet.
+Copilot's documentation and was tried with the Copilot CLI 1.0.123 and VS Code 1.149 (Copilot agent).
 
 **1. Install the hooks.** Clone the plugin and write `~/.copilot/hooks/khala.json` from
 `hooks/agents/copilot.hooks.json` (`$COPILOT_HOME/hooks/` when you set `COPILOT_HOME`). The Copilot
@@ -608,12 +608,12 @@ After you rotate or revoke the key, sign in again and export the new one.
 | --- | --- | --- |
 | Memory at session start | `SessionStart` | Yes. The model gets the same facts. Your summary is not shown: Copilot takes only `additionalContext` from this event. |
 | Context for subagents | `subagentStart` | Yes. |
-| Answer from memory, per-prompt snippets | none | No. Copilot drops the answer of a hook file on `userPromptSubmitted`. |
-| Prism | `PreToolUse` (`Bash`, `Read`) | Partly. The shell (`bash` and PowerShell, both `Bash` to Copilot) is covered as in Claude Code, and the denial goes out as `permissionDecision: "deny"`. Copilot does not document the `view` tool's arguments: the hook takes `path` or `file_path` with `offset`/`limit`, and lets through a `view` with any other argument (a `view_range`), so it never mistakes a slice for a whole read. |
-| Error recall | `PostToolUseFailure`, `PostToolUse` (shell) | Yes in the CLI: a failed call is recalled from its `error`, and a failure printed by a piped build or test run (`npm test 2>&1 \| tail`) from its output. VS Code's hooks page does not list `postToolUseFailure`, so there only the piped run may be recalled. Off by default (`KHALA_ERROR_RECALL=1`). |
-| Fresh MCP answers | none | No. Copilot can rewrite a tool's answer (`modifiedResult`), but does not document that it applies to MCP tools nor how an MCP tool is named in the hook's payload. MCP answers arrive as the server sent them. |
-| Capture | `Stop`, `PreCompact` | Partly, on the server. The hook sends your messages and the agent's answers, read from the session's `events.jsonl` (`user.message`, `assistant.message`), to the server's inference, in parts of 30,000 characters or after 15 minutes, and what is left at a compaction. Copilot does not document the transcript's format nor that the hook's `transcript_path` is that file (the parser follows the Copilot SDK's event schema); a transcript in any other format sends nothing. `SessionEnd` gives hooks no transcript, so the tail of a session shorter than a part is not sent. |
-| Session usage | none | No. Copilot keeps each request's usage (`assistant.usage`) out of `events.jsonl`, and the session's totals come only at its end, where hooks get no transcript. |
+| Answer from memory, per-prompt snippets | `UserPromptSubmit` | Yes. Copilot's documentation says a hook file's answer is dropped here, but the CLI and VS Code add the flat `additionalContext` to the end of your message, where the model reads it. A subagent's prompt, which Copilot sends through the same event, gets nothing. |
+| Prism | `PreToolUse` (`Bash`, `Read`) | Yes. The shell (`bash` and PowerShell, both `Bash` to Copilot) and the `view` tool (`path`) are covered as in Claude Code, and the denial goes out as `permissionDecision: "deny"`. A `view` with `forceReadLargeFiles`, which the model adds after Copilot refuses a large file, is a whole read; a `view` with `view_range` is a slice and goes through. |
+| Error recall | `PostToolUseFailure`, `PostToolUse` (shell) | Yes. A failed call is recalled from its `error`. Copilot reports every shell command as a success, so the hook reads the exit code Copilot appends to its output (`<shellId: N completed with exit code X>`): any code but 0 is a failure. Off by default (`KHALA_ERROR_RECALL=1`). |
+| Fresh MCP answers | `PostToolUse` (`khala-search_memory`, `khala-get_context`) | Yes, up to 20 KB. Copilot names a server's tools `<server>-<tool>`, so the server must be called `khala` in `mcp-config.json`; the hook rewrites the answer with `modifiedResult`. Copilot saves an answer over 20 KB to a file and hands the hook only a notice, so that answer arrives as the server sent it. |
+| Capture | `Stop`, `PreCompact`, `SessionEnd` | Yes, on the server. The hook sends your messages and the agent's answers, read from the session's `events.jsonl` (`user.message`, `assistant.message`), to the server's inference, in parts of 30,000 characters or after 15 minutes, and what is left at a compaction or at the session's end. `SessionEnd` carries no transcript path, so the hook takes the file from `$COPILOT_HOME/session-state/<session>/` (`~/.copilot` without `COPILOT_HOME`). A subagent's turns, which Copilot writes to the same file, are left out, and its `Stop` captures nothing. |
+| Session usage | `Stop`, `SessionEnd` | Yes. The hook reads each request's usage (`session.usage_record`) from `events.jsonl` and sends the session's totals by day and model. Copilot gives cache writes as one number, counted as 5-minute writes. |
 | Prism follow-up, control group, cost by branch | none | No. They read Claude Code's transcript. |
 | Session bar, `/khala:*` commands | none | No. They are Claude Code features; sign in with the script above. |
 
