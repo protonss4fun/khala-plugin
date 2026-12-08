@@ -100,6 +100,7 @@ done in one session reaches the others: the hooks on their next event, the sessi
 | `Stop` | end of a turn | With the capture in parts on (your org's setting, off by default), distills the session while it runs, every 30,000 characters of conversation or 15 minutes, so a long session does not lose its beginning. |
 | `Stop`, `PreCompact` and `SessionEnd` | end of a turn (at most every 10 minutes), compaction and end of session | Reports what the session really spent: token counts per day and model, numbers only. |
 | `PostToolUseFailure` and `PostToolUse` (`Bash`) | a tool fails, or a piped test or build run prints a failure | Looks up how the team fixed that error before. Off by default (`KHALA_ERROR_RECALL=1`). |
+| `PostToolUse` (`search_memory`, `get_context`) | the model queries memory through MCP | Takes out of the answer the facts of this project whose files changed on your machine after they were written. |
 | Session bar | always | Who is signed in, the project, cache, next-message cost and tokens saved, in one of 11 styles. Buttons: **summarize** (`/compact`), **restart** (clean chat with a summary) and **fork** (a new session with a summary). Without a login, **connect** signs you in. |
 | MCP server `khala` | on demand | Six tools served by the Khala API; see [MCP tools](#mcp-tools). |
 | `/khala:login`, `/khala:share`, `/khala:audit`, `/khala debug` | when you run them | Sign-in, your shared-memory switch, the last steps of the capture and of Prism, and a one-line diagnosis of the bar and the credential. |

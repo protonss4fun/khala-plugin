@@ -35,6 +35,7 @@ the [main README](../README.md).
 | `PreToolUse` | `Read`, `Bash` | `read-gate.js` | 5 s | Replaces a whole-file read with memory's summary when memory is fresh. On by default. With the cost by branch on, also marks a Bash call that may commit or open a pull request. |
 | `PostToolUseFailure` | any tool | `error-recall.js` | 5 s | Recalls how the team fixed this error before. Off by default. Also notes the commits of a marked Bash call that failed. |
 | `PostToolUse` | `Bash` | `error-recall.js` | 5 s | The same recall, for a piped test or build run that exited 0 but printed a failure. Off by default. Also notes the commits and the pull request of a marked Bash call. |
+| `PostToolUse` | `mcp__…__search_memory`, `mcp__…__get_context` | `mcp-freshness.js` | 5 s | Takes out of the MCP answer the facts of this project whose files changed after they were written. On by default. |
 | `SessionEnd` | any | `session-distill.js` | 60 s | Hands the session to a detached distillation worker. |
 | `PreCompact` | `manual`, `auto` | `session-distill.js` | 60 s | The same, before compaction. |
 | `Stop` | any | `capture-parts.js` | 5 s | The same, for a part of the session still running, when one is due. Off by default. |
@@ -163,6 +164,23 @@ Between `KHALA_MEMORY_ANSWER_SPLIT` and the sharp score, the model gets only a h
 matches, the hook injects nothing. The bar shows what the last lookup delivered. On by default; the org
 may turn it off in the console (`memoryAnswer`), and `KHALA_MEMORY_ANSWER` on the machine wins (`1` on,
 `0` off).
+
+## MCP freshness — `mcp-freshness.js` (`PostToolUse` on `search_memory` and `get_context`)
+
+The MCP tools are served by the Khala API, which cannot see your files, so the freshness check runs
+here, after the tool answered, with the same yardstick as session start (`freshness.js`).
+
+1. **What is judged.** Only facts of the session's project (`projectId` equal to the one the hooks
+   resolve). A fact is stale when a file it cites changed after it was written (`mtime` later than
+   `createdAt`), vanished, or lies outside the project root.
+2. **What happens.** Stale facts leave the answer (`updatedMCPToolOutput`): from `data` in
+   `search_memory`; from `sources` and their blocks of `context` in `get_context`. The answer says
+   how many left (`staleOmitted`) and tells the model to read the current files. If the block of
+   `get_context` cannot be cut source by source, the whole block goes.
+3. **What passes as served.** Code and doc snippets, facts that cite no file, facts of another
+   project, and any answer the hook cannot read (an error message, an unknown shape). `get_context`
+   needs an API that sends the files and `createdAt` of each source; with an older API nothing is
+   judged there.
 
 ## Per-prompt context — `prompt-context.js` (off by default)
 
