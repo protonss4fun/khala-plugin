@@ -17,7 +17,8 @@
 // postToolUse or postToolUseFailure, the shape of an MCP tool's `tool_output`, and the format of
 // the file at `transcript_path`. What the adapter does with each is said where it does it.
 //
-// The Terminal UI (`grok`) has no adapter: it says it loads Claude Code plugins as they are.
+// The Terminal UI (`grok`) runs Claude Code plugins but keeps its own tools and payloads: it has
+// an adapter of its own (grok-tui.js), which reuses this transcript parser.
 
 const EVENTS = {
     sessionStart: "SessionStart",
@@ -160,4 +161,5 @@ module.exports = {
     cwdEnv: "CURSOR_PROJECT_DIR",
     output: { context: "snake", deny: "permission", mcpOutput: "snake", systemMessage: false },
     transcriptText,
+    parsedOutput,
 };

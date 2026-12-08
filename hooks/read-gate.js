@@ -124,6 +124,11 @@ function isFullFileRead(event, opts = {}) {
 // Commands that dump the WHOLE FILE. `sed -n A,Bp`, `head`, `tail` and `grep` read a slice —
 // which is exactly what the gate wants the agent to do — so they pass.
 const WHOLE_FILE_COMMANDS = new Set(["cat", "bat", "less", "more", "nl"]);
+// What a command may run beside the read when Prism acts AFTER it (Grok's TUI, where the denial
+// replaces the result): commands that change nothing, so replacing their output loses no effect.
+// `&` alone (not `&&`, `2>&1` or `&>`), `$(`, a backtick, or a process substitution `<(` / `>(`.
+const HIDDEN_COMMANDS = /(?:^|[^&>])&(?![&>])|\$\(|`|[<>]\(/;
+const READ_ONLY_COMMANDS = new Set([...WHOLE_FILE_COMMANDS, "cd", "pwd", "ls", "wc", "head", "tail", "file", "stat"]);
 
 /** Splits a shell segment into words, honouring single and double quotes (enough for this). */
 function words(segment) {
@@ -311,17 +316,39 @@ function bashWholeFileReads(command, cwd) {
 }
 
 /**
+ * Does every command of this shell line only read (READ_ONLY_COMMANDS, each stage of each pipeline)?
+ * @param {string} command
+ * @returns {boolean}
+ */
+function onlyReads(command) {
+    // A background job (`cat f & npm test`) or a command substitution runs more than the words say.
+    if (HIDDEN_COMMANDS.test(command)) return false;
+    return splitOutsideQuotes(command, ["&&", "||", ";", "\n"]).every((pipeline) =>
+        splitOutsideQuotes(pipeline, ["|"]).every((stage) => {
+            const [cmd] = words(stage.trim());
+            return cmd === undefined || READ_ONLY_COMMANDS.has(cmd);
+        })
+    );
+}
+
+/**
  * The event's candidate file: the whole `Read`, or the first file a Bash command reads whole.
+ * After the call (Grok's TUI: PostToolUse), a failed call is left alone, and a shell line only
+ * when all it ran was reading: its output is what the map replaces.
  * @returns {({ file: string, via: "Read"|"Bash" }|null)}
  */
 function candidateOf(event, opts = {}) {
-    if (!event || skipsAgent(event, opts)) return null;
+    if (!event || skipsAgent(event, opts) || event.hook_event_name === "PostToolUseFailure") return null;
     if (isFullFileRead(event, opts)) return { file: event.tool_input.file_path, via: "Read" };
-    if (event.tool_name === "Bash") {
-        const [file] = bashWholeFileReads((event.tool_input || {}).command, event.cwd || "");
-        return file ? { file, via: "Bash" } : null;
-    }
-    return null;
+    return event.tool_name === "Bash" ? bashCandidate(event) : null;
+}
+
+/** The first file a Bash command reads whole; after the call, only from a line that only reads. */
+function bashCandidate(event) {
+    const command = String((event.tool_input || {}).command || "");
+    if (event.hook_event_name === "PostToolUse" && !onlyReads(command)) return null;
+    const [file] = bashWholeFileReads(command, event.cwd || "");
+    return file ? { file, via: "Bash" } : null;
 }
 
 // The "already shown in this session" state lives in session-seen.js, shared by the hooks.
@@ -615,7 +642,7 @@ async function run(env = process.env, out = process.stdout, deps = {}) {
     }
 }
 
-module.exports = { REPORT_TIMEOUT_MS, AUDIT_MARGIN_MS, MIN_MAP_SYMBOLS, SEEN_KIND, SIZES_KIND, STDOUT_REDIRECT, words, splitOutsideQuotes, mapOf, isEnabled, isFullFileRead, bashWholeFileReads, candidateOf, seenPath, memoryIsFresh, denyReason, fetchByFile, reportSaving, savedTokens, run, MIN_BYTES: DEFAULT_MIN_BYTES, minBytes, requestTimeoutMs, MAX_LOOKUP_MS };
+module.exports = { REPORT_TIMEOUT_MS, AUDIT_MARGIN_MS, MIN_MAP_SYMBOLS, SEEN_KIND, SIZES_KIND, STDOUT_REDIRECT, words, splitOutsideQuotes, onlyReads, mapOf, isEnabled, isFullFileRead, bashWholeFileReads, candidateOf, seenPath, memoryIsFresh, denyReason, fetchByFile, reportSaving, savedTokens, run, MIN_BYTES: DEFAULT_MIN_BYTES, minBytes, requestTimeoutMs, MAX_LOOKUP_MS };
 
 // Direct execution (Claude Code runs `node hooks/read-gate.js`).
 if (require.main === module) {

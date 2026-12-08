@@ -44,12 +44,14 @@ const messages = require("./messages/agent-io");
  * @property {(jsonl: string) => Array<{ key: string, date: string, model: string, meters: object }>} [transcriptUsage] -
  *   every model request's usage written in the transcript (agent-usage.js), for agents whose hooks
  *   get no `token_usage`
+ * @property {(event: object) => (string|null)} [usagePath] - the file `transcriptUsage` reads, when the
+ *   agent writes its usage outside the transcript (Grok's TUI)
  */
 
 /**
  * @typedef {object} AgentOutput
  * @property {"nested"|"flat"|"snake"} context - where `additionalContext` goes
- * @property {"nested"|"flat"|"decision"|"permission"} deny - how a denied tool call is said
+ * @property {"nested"|"flat"|"decision"|"permission"|"toolOutput"} deny - how a denied tool call is said
  * @property {"snake"|"modifiedResult"|"toolOutput"|null} [mcpOutput] - how a rewritten MCP answer is said;
  *   null/absent when the agent cannot rewrite it (the answer is then left as it came)
  * @property {boolean} [systemMessage] - does the agent show Claude Code's `systemMessage` to the person?
@@ -146,8 +148,9 @@ function normalizeEvent(payload, adapter, { event, env = process.env } = {}) {
         cwd: cwdOf(p, adapter, env),
         prompt: p.prompt,
         source: p.source,
-        // A subagent's own event (Copilot's camelCase payloads say `agentId`).
-        agent_id: first(p.agent_id, p.agentId),
+        // A subagent's own event (Copilot's camelCase payloads say `agentId`; Grok's TUI names only
+        // the subagent's type, `subagentType`, on the events that fire inside one).
+        agent_id: first(p.agent_id, p.agentId, p.subagentType),
         is_interrupt: p.is_interrupt,
         error: typeof error === "string" ? error : undefined,
         // A model request's own fields (Codex's PostModelRequest), for agent-usage.js.
@@ -173,8 +176,10 @@ const CONTEXT = {
 const DENY_USER_MESSAGE = messages.en.denyUserMessage;
 
 // How a denied tool call is said: Claude Code's nest, its fields at the top level, the older
-// `decision: "block"`, or `permission: "deny"` with separate messages for the model and the person.
+// `decision: "block"`, `permission: "deny"` with separate messages for the model and the person, or
+// (Grok's TUI, where the hook runs after the call) the reason as the tool's new result.
 const DENY = {
+    toolOutput: (event, reason) => ({ hookSpecificOutput: { hookEventName: event, updatedToolOutput: reason } }),
     nested: (event, reason) => ({ hookSpecificOutput: { hookEventName: event, permissionDecision: "deny", permissionDecisionReason: reason } }),
     flat: (event, reason) => ({ permissionDecision: "deny", permissionDecisionReason: reason }),
     decision: (event, reason) => ({ decision: "block", reason }),

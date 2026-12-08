@@ -34,6 +34,8 @@ const ADAPTERS = require("./agents");
 const HOOKS = {
     "session-start": { module: "./session-start", event: "SessionStart" },
     "subagent-start": { module: "./subagent-start", event: "SubagentStart" },
+    // Grok's TUI only: the session-start context, on the session's first tool call (start-context.js).
+    "start-context": { module: "./start-context", event: "PostToolUse" },
     "prompt-context": { module: "./prompt-context", event: "UserPromptSubmit", mainOnly: true },
     "memory-answer": { module: "./memory-answer", event: "UserPromptSubmit", mainOnly: true },
     "read-gate": { module: "./read-gate", event: "PreToolUse" },
