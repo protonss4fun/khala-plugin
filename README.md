@@ -13,7 +13,7 @@
 
 [Quick start](#quick-start) · [How it works](#how-it-works) · [Revoke access](#revoke-access) ·
 [Privacy](#what-leaves-your-machine) · [Configure](#configure) · [Codex](#use-it-in-codex) · [Devin](#use-it-in-devin) ·
-[GitHub Copilot](#use-it-in-github-copilot) · [Grok Build](#use-it-in-grok-build) ·
+[GitHub Copilot](#use-it-in-github-copilot) · [Grok Build](#use-it-in-grok-build) · [Zed](#use-it-in-zed) ·
 [Troubleshooting](#troubleshooting) ·
 [Português](README.pt-BR.md)
 
@@ -768,6 +768,41 @@ Cursor hooks off in the TUI:
 [compat.cursor]
 hooks = false
 ```
+
+## Use it in Zed
+
+Zed's own agent has no hooks: only MCP and instruction files. Other agents run inside Zed through
+the Agent Client Protocol (ACP), and what Khala does there depends on the agent.
+
+| How you use Zed | Memory search (MCP) | Hooks and capture |
+|---|---|---|
+| Zed's own agent | Works, configured by hand (below) | None: Zed documents no hooks |
+| Claude Code through ACP ("Claude Agent") | Its own MCP servers, and Zed's forwarded over ACP | **Untested.** Zed's docs say nothing about hooks or plugins in ACP mode; run it once and check `~/.khala/audit.log` before counting on it |
+| Codex through ACP | Its own `~/.codex/config.toml` (see [Use it in Codex](#use-it-in-codex)) | Not documented for ACP; untested |
+| `claude` in Zed's terminal | Works | Works: it is plain Claude Code |
+
+**MCP server for Zed's own agent.** Sign in with `node ~/khala-plugin/scripts/device-login.js` and
+add the server to your **user** settings (`zed: open settings file`; `~/.config/zed/settings.json`
+on macOS and Linux):
+
+```json
+{
+  "context_servers": {
+    "khala": {
+      "url": "https://console.khala.p4f.app/api/mcp",
+      "headers": { "Authorization": "Bearer <your Khala key>" }
+    }
+  }
+}
+```
+
+Zed does not document environment variables in `headers`, so the key is written in that file: keep
+it in the user settings, never in a project's `.zed/settings.json`, which goes into commits. Without
+the `Authorization` header Zed starts the MCP OAuth flow, which Khala's `/mcp` does not offer.
+
+**Instructions.** Zed's agent reads only the first instructions file it finds (`.rules`,
+`.cursorrules`, ..., `AGENTS.md`, `CLAUDE.md`, ...). A line there asking the model to call
+`get_context` before exploring the repository is advice, not a rule: nothing makes the model call it.
 
 ## Develop
 

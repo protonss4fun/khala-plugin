@@ -13,7 +13,7 @@
 
 [Comece rápido](#comece-rápido) · [Como funciona](#como-funciona) · [Revogar acesso](#revogar-acesso) ·
 [Privacidade](#o-que-sai-da-sua-máquina) · [Configurar](#configurar) · [Codex](#usar-no-codex) · [Devin](#usar-no-devin) ·
-[GitHub Copilot](#usar-no-github-copilot) · [Grok Build](#usar-no-grok-build) ·
+[GitHub Copilot](#usar-no-github-copilot) · [Grok Build](#usar-no-grok-build) · [Zed](#usar-no-zed) ·
 [Problemas comuns](#problemas-comuns) ·
 [English](README.md)
 
@@ -768,6 +768,42 @@ que o TUI não documenta. Desligue os hooks do Cursor no TUI:
 [compat.cursor]
 hooks = false
 ```
+
+## Usar no Zed
+
+O agente próprio do Zed não tem hooks: só MCP e arquivos de instruções. Outros agentes rodam dentro
+do Zed pelo Agent Client Protocol (ACP), e o que o Khala faz ali depende do agente.
+
+| Como você usa o Zed | Busca na memória (MCP) | Hooks e captura |
+|---|---|---|
+| Agente próprio do Zed | Funciona, configurado à mão (abaixo) | Nenhum: o Zed não documenta hooks |
+| Claude Code pelo ACP ("Claude Agent") | Os servidores MCP dele, e os do Zed repassados pelo ACP | **Não testado.** A documentação do Zed não fala de hooks nem de plugins no modo ACP; rode uma vez e confira o `~/.khala/audit.log` antes de contar com isso |
+| Codex pelo ACP | O `~/.codex/config.toml` dele (veja [Usar no Codex](#usar-no-codex)) | Não documentado para o ACP; não testado |
+| `claude` no terminal do Zed | Funciona | Funciona: é o Claude Code normal |
+
+**Servidor MCP para o agente do Zed.** Entre com `node ~/khala-plugin/scripts/device-login.js` e
+adicione o servidor às configurações **de usuário** (`zed: open settings file`;
+`~/.config/zed/settings.json` no macOS e no Linux):
+
+```json
+{
+  "context_servers": {
+    "khala": {
+      "url": "https://console.khala.p4f.app/api/mcp",
+      "headers": { "Authorization": "Bearer <sua chave do Khala>" }
+    }
+  }
+}
+```
+
+O Zed não documenta variáveis de ambiente em `headers`, então a chave fica escrita nesse arquivo:
+mantenha-a nas configurações de usuário, nunca no `.zed/settings.json` de um projeto, que vai para o
+commit. Sem o header `Authorization`, o Zed abre o fluxo OAuth do MCP, que o `/mcp` do Khala não
+oferece.
+
+**Instruções.** O agente do Zed lê só o primeiro arquivo de instruções que encontrar (`.rules`,
+`.cursorrules`, ..., `AGENTS.md`, `CLAUDE.md`, ...). Uma linha ali pedindo ao modelo que chame
+`get_context` antes de explorar o repositório é conselho, não regra: nada obriga o modelo a chamar.
 
 ## Desenvolver
 
