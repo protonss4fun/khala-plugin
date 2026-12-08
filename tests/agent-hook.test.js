@@ -158,6 +158,7 @@ describe("agent-hook — run", () => {
         // Act
         const withKey = await entry.run(["capture", "--agent", "fake", "--event", "SessionEnd"], { KHALA_API_KEY: "k" }, sink(), { input, adapters: ADAPTERS, dispatch });
         await entry.run(["capture", "--agent", "fake"], {}, sink(), { input, adapters: ADAPTERS, dispatch });
+        await entry.run(["capture", "--agent", "fake"], { KHALA_API_KEY: "k", KHALA_AGENT_CAPTURE: "0" }, sink(), { input, adapters: ADAPTERS, dispatch });
 
         // Assert
         expect(withKey).toBeNull();

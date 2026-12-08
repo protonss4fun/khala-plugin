@@ -291,6 +291,7 @@ at the plugin root.
 | `KHALA_DISTILL_MODEL` | `haiku` | Model alias the local distillation passes to `claude -p --model`. | yes |
 | `KHALA_DISTILL_TIMEOUT_MS` | `45000` | Time limit of the local distillation; past it, the transcript goes to the server instead. | yes |
 | `KHALA_CAPTURE_PARTS` | your org's setting (off) | `1` distills the session in parts while it runs, at the end of a turn, not only at compaction and at the end. Each distillation reads at most the last 48,000 characters it was handed, so a long stretch between them loses its beginning. `0` or `false` turns it off, whatever the org set; any other value leaves it to the org. | yes |
+| `KHALA_AGENT_CAPTURE` | on | Other agents only (Codex, Copilot, Grok Build): `0` or `false` stops sending their transcript to `POST /observations/infer`, where the server distills it. On by default, and not tied to the org's capture in parts: with no `claude -p` there, it is the only capture. | yes |
 | `KHALA_CAPTURE_PART_CHARS` | `30000` | Conversation text that makes a part (4,000 to 40,000). | yes |
 | `KHALA_CAPTURE_PART_MINUTES` | `15` | After this many minutes, a part goes with at least 2,000 characters (1 to 120). | yes |
 | `KHALA_AUDIT` | on | `0` stops writing `~/.khala/audit.log`. | yes |

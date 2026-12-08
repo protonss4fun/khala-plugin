@@ -42,7 +42,7 @@ const HOOKS = {
 const HAND_OFF = {
     capture(event, adapter, env, deps) {
         // A credential first: without one, not even a worker is started.
-        if (capture.resolveAuth(env)) (deps.dispatch || agentCapture.dispatch)(event, adapter.name);
+        if (agentCapture.isEnabled(env) && capture.resolveAuth(env)) (deps.dispatch || agentCapture.dispatch)(event, adapter.name);
     },
     usage(event, adapter, env, deps) {
         (deps.usage || agentUsage.handle)(event, adapter, env);

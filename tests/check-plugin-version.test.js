@@ -38,6 +38,14 @@ describe("check-plugin-version — what counts as the plugin", () => {
         expect(check.pluginChanges(files)).toEqual(files);
     });
 
+    it("the other agents' plugin manifests and hooks count too", () => {
+        // Arrange
+        const files = [".codex-plugin/hooks.json", ".cursor-plugin/plugin.json"];
+
+        // Act / Assert
+        expect(check.pluginChanges(files)).toEqual(files);
+    });
+
     it("dev tooling, tests, CI and docs do not", () => {
         // Act
         const touched = check.pluginChanges(["scripts/check-plugin-version.js", "tests/x.test.js", ".github/workflows/ci.yml", "package.json", "README.md", "hooksfoo.js"]);

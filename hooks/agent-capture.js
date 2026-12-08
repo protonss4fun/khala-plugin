@@ -36,16 +36,46 @@ const { tryLock, unlock } = require("./file-lock");
 const MAX_SENT_CHARS = 40000;
 // Events after which nothing more of the session may come: what is left goes, whatever its size.
 const FINAL_EVENTS = new Set(["SessionEnd", "PreCompact"]);
-const EVENT_PREFIX = "agent-capture-";
+// `khala-`: the weekly prune at session start removes the files a dead worker never read.
+const EVENT_PREFIX = "khala-agent-capture-";
 // A worker holds the session for the read and the request (8 s); one that died frees it later.
 const LOCK_STALE_MS = 60 * 1000;
 const LOCK_WAIT_MS = 30 * 1000;
 const LOCK_POLL_MS = 250;
 const WORKER_ENV = "KHALA_AGENT_CAPTURE_WORKER";
 const EVENT_FILE_ENV = "KHALA_AGENT_CAPTURE_EVENT_FILE";
+// Session state kind that remembers the last part tried, so a failed part waits before a retry.
+const ATTEMPT_KIND = "agent-capture-attempt";
 
 /**
- * Is a capture due for this event? Cheap first: the byte count alone rules out most turns.
+ * Is the capture on? `KHALA_AGENT_CAPTURE=0` (or `false`) on the machine turns it off.
+ * @param {object} [env=process.env]
+ * @returns {boolean}
+ */
+function isEnabled(env = process.env) {
+    const value = String(env.KHALA_AGENT_CAPTURE || "").trim().toLowerCase();
+    return value !== "0" && value !== "false";
+}
+
+/**
+ * True when a part tried from this same offset failed less than the interval ago and less than a
+ * part's worth of text came since: Stop does not resend it every turn (same rule as capture-parts.js).
+ */
+function backingOff(event, { offset, newChars, now, settings, deps }) {
+    if (FINAL_EVENTS.has(event.hook_event_name)) return false;
+    const attempt = sessionSeen.loadCounts(event.session_id, ATTEMPT_KIND, deps.seenOpts || {}).last;
+    if (!attempt || attempt.offset !== offset || !Number.isFinite(attempt.at)) return false;
+    return now - attempt.at < settings.intervalMs && newChars < (Number(attempt.chars) || 0) + settings.chars;
+}
+
+/** The complete lines of a read: a last line still being written waits for the next capture. */
+function completeLines(text, size) {
+    const end = text.lastIndexOf("\n") + 1;
+    return { text: text.slice(0, end), size: size - Buffer.byteLength(text.slice(end)) };
+}
+
+/**
+ * Is a capture due for this event, given the conversation text that came since the last one?
  * @param {object} event - the normalized event (agent-io.js)
  * @param {number} newChars - characters of conversation text since the last capture
  * @param {{ env?: object, deps?: object, now?: number }} [opts]
@@ -78,17 +108,44 @@ async function sendNew(event, adapter, auth, env, deps) {
     // The interval of a session never captured counts from the first time it is seen.
     if (distilledAt(event.session_id, deps) === undefined) recordDistilled(event.session_id, 0, deps);
     const offset = distilledOffset(event.session_id, deps);
-    const { text: raw, size } = readTranscriptFrom(event.transcript_path, offset, deps.fsImpl ? { fsImpl: deps.fsImpl } : {});
-    const conversation = adapter.transcriptText(raw);
-    if (!isDue(event, conversation.length, { env, deps, now: (deps.now || Date.now)() })) return { outcome: "skipped", reason: "not due" };
+    const now = (deps.now || Date.now)();
+    const fresh = readNew(event, adapter, offset, deps);
+    const reason = skipReason(event, fresh, { offset, now, env, deps });
+    if (reason) return { outcome: "skipped", reason };
     const projectId = capture.resolveProjectId(event.cwd, env);
     if (!projectId) return { outcome: "skipped", reason: "no project" };
+    // Recorded before the request: a timeout that kills it still counts as an attempt.
+    sessionSeen.bumpCount(event.session_id, ATTEMPT_KIND, "last", { offset, chars: fresh.conversation.length, at: now }, deps.seenOpts || {});
     let result = {};
     const post = deps.postInference || capture.postInference;
-    const transcript = conversation.slice(-MAX_SENT_CHARS);
+    const transcript = fresh.conversation.slice(-MAX_SENT_CHARS);
     const delivered = await post({ ...auth, projectId, transcript, sessionId: event.session_id, onResult: (seen) => (result = seen) });
-    if (delivered) recordDistilled(event.session_id, size, deps);
+    if (delivered) recordDistilled(event.session_id, fresh.size, deps);
     return { outcome: delivered ? "accepted" : "rejected", ...result };
+}
+
+/**
+ * The conversation since `offset`, in complete lines, and the byte it reaches; null at Stop when
+ * too few bytes came to hold a part (a byte carries at most a character), so the file is not read.
+ */
+function readNew(event, adapter, offset, deps) {
+    const newBytes = (deps.fsImpl || fs).statSync(event.transcript_path).size - offset;
+    if (!FINAL_EVENTS.has(event.hook_event_name) && newBytes >= 0 && newBytes < MIN_PART_CHARS) return null;
+    const read = readTranscriptFrom(event.transcript_path, offset, deps.fsImpl ? { fsImpl: deps.fsImpl } : {});
+    const { text, size } = completeLines(read.text, read.size);
+    return { conversation: adapter.transcriptText(text), size };
+}
+
+/** Why this capture is not sent now, or "" when it is. */
+function skipReason(event, fresh, { offset, now, env, deps }) {
+    if (!fresh || !isDue(event, fresh.conversation.length, { env, deps, now })) return "not due";
+    const settings = settingsOf(env);
+    return backingOff(event, { offset, newChars: fresh.conversation.length, now, settings, deps }) ? "backing off" : "";
+}
+
+/** Does the event point at a transcript this adapter can read? */
+function hasTranscript(event, adapter) {
+    return Boolean(event && event.session_id && event.transcript_path && typeof adapter.transcriptText === "function");
 }
 
 /**
@@ -107,8 +164,8 @@ async function run(event, adapter, env = process.env, deps = {}) {
         return false;
     };
     const auth = capture.resolveAuth(env);
-    if (!auth) return skip("no credential");
-    if (!event || !event.session_id || !event.transcript_path || typeof adapter.transcriptText !== "function") return skip("no transcript");
+    const missing = !isEnabled(env) ? "off" : !auth ? "no credential" : !hasTranscript(event, adapter) ? "no transcript" : "";
+    if (missing) return skip(missing);
     const release = await lockSession(event.session_id, deps);
     if (!release) return skip("busy");
     try {
@@ -170,4 +227,4 @@ function readEventFile(file, deps = {}) {
     }
 }
 
-module.exports = { run, dispatch, readEventFile, isDue, MAX_SENT_CHARS, WORKER_ENV, EVENT_FILE_ENV, EVENT_PREFIX };
+module.exports = { run, dispatch, readEventFile, isDue, isEnabled, MAX_SENT_CHARS, WORKER_ENV, EVENT_FILE_ENV, EVENT_PREFIX };

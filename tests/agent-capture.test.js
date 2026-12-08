@@ -57,7 +57,7 @@ describe("agent-capture — isDue", () => {
 describe("agent-capture — run", () => {
     it("sends the new conversation once and moves the session's offset", async () => {
         // Arrange
-        fs.writeFileSync(transcript, "x".repeat(MIN_PART_CHARS));
+        fs.writeFileSync(transcript, `${"x".repeat(MIN_PART_CHARS)}\n`);
         const { sent, post } = posting();
 
         // Act
@@ -70,12 +70,12 @@ describe("agent-capture — run", () => {
         expect(sent).toHaveLength(1);
         expect(sent[0]).toMatchObject({ apiKey: "k", url: "https://khala.test", projectId: "proj", sessionId: "s1" });
         expect(sent[0].transcript).toHaveLength(MIN_PART_CHARS);
-        expect(distilledOffset("s1", { seenOpts: { dir } })).toBe(MIN_PART_CHARS);
+        expect(distilledOffset("s1", { seenOpts: { dir } })).toBe(MIN_PART_CHARS + 1);
     });
 
     it("keeps the most recent characters when the conversation is longer than the API reads", async () => {
         // Arrange
-        fs.writeFileSync(transcript, `${"a".repeat(10)}${"b".repeat(agentCapture.MAX_SENT_CHARS)}`);
+        fs.writeFileSync(transcript, `${"a".repeat(10)}${"b".repeat(agentCapture.MAX_SENT_CHARS)}\n`);
         const { sent, post } = posting();
 
         // Act
@@ -87,7 +87,7 @@ describe("agent-capture — run", () => {
 
     it("leaves the offset where it was when the server refuses, so the next capture retries", async () => {
         // Arrange
-        fs.writeFileSync(transcript, "x".repeat(MIN_PART_CHARS));
+        fs.writeFileSync(transcript, `${"x".repeat(MIN_PART_CHARS)}\n`);
         const trail = [];
         const { post } = posting(false);
 
@@ -134,7 +134,7 @@ describe("agent-capture — run", () => {
 
     it("skips when the project cannot be named", async () => {
         // Arrange
-        fs.writeFileSync(transcript, "x".repeat(MIN_PART_CHARS));
+        fs.writeFileSync(transcript, `${"x".repeat(MIN_PART_CHARS)}\n`);
         const trail = [];
         const env = { KHALA_API_KEY: "k" };
 
@@ -148,7 +148,7 @@ describe("agent-capture — run", () => {
 
     it("skips while another worker holds the session", async () => {
         // Arrange
-        fs.writeFileSync(transcript, "x".repeat(MIN_PART_CHARS));
+        fs.writeFileSync(transcript, `${"x".repeat(MIN_PART_CHARS)}\n`);
         const { sent, post } = posting();
         let release;
         const slow = (args) => new Promise((resolve) => { release = () => resolve(post(args)); });
@@ -230,5 +230,86 @@ describe("agent-capture — dispatch and readEventFile", () => {
         // Act / Assert
         expect(agentCapture.readEventFile(file, { tmpDir: dir })).toBeNull();
         expect(fs.existsSync(file)).toBe(false);
+    });
+});
+
+describe("agent-capture — review fixes", () => {
+    it("does not resend at every Stop a part the server failed, until the interval passes", async () => {
+        // Arrange
+        fs.writeFileSync(transcript, `${"x".repeat(30000)}\n`);
+        const { sent, post } = posting(false);
+        const now = Date.now();
+        const at = (ms) => deps({ postInference: post, now: () => now + ms });
+
+        // Act
+        await agentCapture.run(event("Stop"), ADAPTER, ENV, at(0));
+        await agentCapture.run(event("Stop"), ADAPTER, ENV, at(1000));
+        await agentCapture.run(event("Stop"), ADAPTER, ENV, at(16 * 60 * 1000));
+
+        // Assert
+        expect(sent).toHaveLength(2);
+    });
+
+    it("still sends what is left at SessionEnd after a failed part", async () => {
+        // Arrange
+        fs.writeFileSync(transcript, `${"x".repeat(30000)}\n`);
+        const failing = posting(false);
+        const working = posting(true);
+
+        // Act
+        await agentCapture.run(event("Stop"), ADAPTER, ENV, deps({ postInference: failing.post }));
+        const final = await agentCapture.run(event("SessionEnd"), ADAPTER, ENV, deps({ postInference: working.post }));
+
+        // Assert
+        expect(final).toBe(true);
+        expect(working.sent).toHaveLength(1);
+    });
+
+    it("leaves a line still being written for the next capture", async () => {
+        // Arrange
+        fs.writeFileSync(transcript, `${"x".repeat(MIN_PART_CHARS)}\n{"half":`);
+        const { sent, post } = posting();
+
+        // Act
+        await agentCapture.run(event(), ADAPTER, ENV, deps({ postInference: post }));
+
+        // Assert
+        expect(sent[0].transcript).toBe("x".repeat(MIN_PART_CHARS));
+        expect(distilledOffset("s1", { seenOpts: { dir } })).toBe(MIN_PART_CHARS + 1);
+    });
+
+    it("does not read the transcript at Stop when too few bytes came since the last capture", async () => {
+        // Arrange
+        fs.writeFileSync(transcript, "short turn\n");
+        const seen = [];
+        const adapter = { name: "fake", transcriptText: (raw) => seen.push(raw) && raw };
+
+        // Act
+        await agentCapture.run(event("Stop"), adapter, ENV, deps());
+
+        // Assert
+        expect(seen).toEqual([]);
+    });
+
+    it("is off with KHALA_AGENT_CAPTURE=0", async () => {
+        // Arrange
+        fs.writeFileSync(transcript, `${"x".repeat(MIN_PART_CHARS)}\n`);
+        const { sent, post } = posting();
+        const trail = [];
+
+        // Act
+        const result = await agentCapture.run(event(), ADAPTER, { ...ENV, KHALA_AGENT_CAPTURE: "0" }, deps({ postInference: post, audit: (e) => trail.push(e) }));
+
+        // Assert
+        expect(result).toBe(false);
+        expect(sent).toEqual([]);
+        expect(trail[0]).toMatchObject({ outcome: "skipped", reason: "off" });
+        expect(agentCapture.isEnabled({ KHALA_AGENT_CAPTURE: "false" })).toBe(false);
+        expect(agentCapture.isEnabled({})).toBe(true);
+    });
+
+    it("names its event files so the weekly prune of khala- files removes the orphans", () => {
+        // Assert
+        expect(agentCapture.EVENT_PREFIX.startsWith("khala-")).toBe(true);
     });
 });
