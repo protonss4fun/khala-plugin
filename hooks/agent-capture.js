@@ -127,7 +127,8 @@ async function run(event, adapter, env = process.env, deps = {}) {
  * The hook side: hands the event to a detached worker and returns at once.
  * @param {object} event - the normalized event
  * @param {string} agent - the `--agent` value, passed on to the worker
- * @param {{ tmpDir?: string, spawn?: Function, writeFile?: Function, script?: string }} [deps]
+ * @param {{ tmpDir?: string, spawn?: Function, writeFile?: Function, script?: string, hook?: string }} [deps] -
+ *   `hook`: the agent-hook.js hook the worker runs (`capture` by default, `usage` for agent-usage.js)
  * @returns {string|null} the event file handed over, or null when nothing was dispatched
  */
 function dispatch(event, agent, deps = {}) {
@@ -136,7 +137,7 @@ function dispatch(event, agent, deps = {}) {
         const file = path.join(dir, `${EVENT_PREFIX}${process.pid}-${Date.now()}.json`);
         (deps.writeFile || ((p, text) => fs.writeFileSync(p, text, { mode: 0o600 })))(file, JSON.stringify(event));
         const script = deps.script || path.join(__dirname, "agent-hook.js");
-        const child = (deps.spawn || spawn)(process.execPath, [script, "capture", "--agent", agent], {
+        const child = (deps.spawn || spawn)(process.execPath, [script, deps.hook || "capture", "--agent", agent], {
             detached: true,
             stdio: "ignore",
             env: { ...process.env, [WORKER_ENV]: "1", [EVENT_FILE_ENV]: file },

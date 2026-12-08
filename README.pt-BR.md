@@ -12,7 +12,8 @@
 [![Claude Code](https://img.shields.io/badge/MCP%20pede%20Claude%20Code-%E2%89%A5%202.1.333-d97757)](https://docs.claude.com/en/docs/claude-code)
 
 [Comece rápido](#comece-rápido) · [Como funciona](#como-funciona) · [Revogar acesso](#revogar-acesso) ·
-[Privacidade](#o-que-sai-da-sua-máquina) · [Configurar](#configurar) · [Problemas comuns](#problemas-comuns) ·
+[Privacidade](#o-que-sai-da-sua-máquina) · [Configurar](#configurar) · [Codex](#usar-no-codex) ·
+[Problemas comuns](#problemas-comuns) ·
 [English](README.md)
 
 </div>
@@ -363,6 +364,78 @@ contexto, cache e o último recomeço.
 | Nenhum resumo no início da sessão | Compartilhamento desligado (`/khala:share`), chave revogada ou sem acesso ao projeto. Com a API fora do ar, o último resumo aparece por até 7 dias. | Rode `/khala:share` para conferir o compartilhamento, depois confira a chave no console em **Chaves de API** (`/api-keys`) e o seu acesso ao projeto. |
 | As sessões terminam mas nada novo aparece no Khala | A destilação local falhou (limite de uso, `claude` não encontrado, timeout), o envio foi recusado, ou a sessão não tinha nada que valesse guardar. | Rode `/khala:audit`: cada linha diz em que passo a captura parou e por quê. |
 | `zsh: no such file or directory: /plugin` | O `/plugin …` foi digitado no shell. | Digite no Claude Code. No shell, use `claude plugin update khala@khala`. |
+
+## Usar no Codex
+
+A mesma memória funciona no [OpenAI Codex](https://learn.chatgpt.com/docs/hooks) (CLI, extensão de
+IDE e app desktop). O Codex roda os hooks do Khala pelo `hooks/agent-hook.js --agent codex`, que
+traduz os eventos do Codex para os que os hooks já entendem. Você precisa do Node.js 20 ou mais
+novo na máquina.
+
+**1. Instale os hooks.** Escolha um dos dois jeitos, não os dois (os hooks rodariam duas vezes).
+
+- **Como plugin do Codex** (app desktop; o codex-cli 0.144.6 também o carregou):
+
+  ```bash
+  codex plugin marketplace add protonss4fun/khala-plugin
+  codex plugin add khala@khala
+  ```
+
+- **Como hooks seus** (CLI): clone o plugin e escreva o `~/.codex/hooks.json` a partir do
+  `.codex-plugin/hooks.json`. O comando substitui o arquivo; se você já tem um, junte as entradas
+  de `hooks` à mão.
+
+  ```bash
+  git clone https://github.com/protonss4fun/khala-plugin.git ~/khala-plugin
+  mkdir -p ~/.codex
+  sed "s#\${PLUGIN_ROOT}#$HOME/khala-plugin#g" ~/khala-plugin/.codex-plugin/hooks.json > ~/.codex/hooks.json
+  ```
+
+Depois abra `/hooks` no Codex e confie nos hooks do Khala: o Codex pula um hook até você revisá-lo.
+
+**2. Entre.** O Codex não tem comandos de plugin, então rode o device flow num terminal. A chave vai
+para o mesmo `~/.khala/credentials`: se você já entrou pelo Claude Code, pule este passo.
+
+```bash
+node ~/khala-plugin/scripts/device-login.js
+```
+
+**3. Adicione o servidor MCP** ao `~/.codex/config.toml`. O helper de headers manda a chave do
+passo 2:
+
+```toml
+[mcp_servers.khala]
+url = "https://console.khala.p4f.app/api/mcp"
+http_headers_helper = 'node "$HOME/khala-plugin/hooks/mcp-headers.js"'
+```
+
+O `http_headers_helper` precisa de uma versão do Codex que o tenha (o codex-cli 0.144.6 o ignora).
+Numa versão assim, leia a chave de uma variável de ambiente que você exporta antes de abrir o Codex:
+
+```toml
+[mcp_servers.khala]
+url = "https://console.khala.p4f.app/api/mcp"
+bearer_token_env_var = "KHALA_API_KEY"
+```
+
+### O que funciona no Codex
+
+| Peça | Evento do Codex | No Codex |
+| --- | --- | --- |
+| Memória no início da sessão | `SessionStart` | Sim. O modelo recebe os mesmos fatos. O seu resumo não aparece: o Codex mostra o `systemMessage` de um hook como aviso. |
+| Contexto dos subagentes | `SubagentStart` | Sim. |
+| Resposta da memória, trechos por prompt | `UserPromptSubmit` | Sim. |
+| Prism | `PreToolUse` (`Bash`) | Sim. O Codex lê arquivos pelo shell (`cat`, `sed`...), que o Prism já cobre. |
+| Lembrança de erro | `PostToolUse` (`Bash`) | Em parte. O Codex não passa ao hook o código de saída do comando, então só a falha impressa por um build ou teste com pipe (`npm test 2>&1 \| tail`) é lembrada. Desligada por padrão (`KHALA_ERROR_RECALL=1`). |
+| Captura | `Stop`, `PreCompact`, `SessionEnd` | Sim, no servidor. Não há destilação local (`claude -p`): o hook manda as suas mensagens e as respostas do agente, lidas do arquivo de rollout da sessão, para a inferência do servidor, em partes de 30.000 caracteres ou depois de 15 minutos, e o que sobrar no fim. O Codex diz que o formato desse arquivo não é estável. |
+| Uso da sessão | `PostModelRequest`, depois `Stop`, `PreCompact`, `SessionEnd` | Sim, numa versão do Codex que manda o `PostModelRequest` (o codex-cli 0.144.6 não manda). O console conta os tokens dos modelos da OpenAI, mas não tem preço para eles. |
+| Respostas do MCP frescas | nenhum | Não. O Codex falha um hook que reescreve a resposta de um MCP, e a outra saída dele (`decision: "block"`) troca a resposta pela mensagem do hook, então o modelo leria um bloqueio no lugar dos fatos. As respostas do MCP chegam como o servidor mandou. |
+| Acompanhamento do Prism, grupo de controle, custo por branch | nenhum | Não. Eles leem o transcript do Claude Code. |
+| Barra da sessão, comandos `/khala:*` | nenhum | Não. São recursos do Claude Code; entre com o script acima. |
+
+No Codex a captura sempre passa pelo servidor: a conversa sai da máquina (até 40.000 caracteres por
+parte), como na linha "Transcrição da sessão" de [O que sai da sua máquina](#o-que-sai-da-sua-máquina).
+Sem credencial, todo hook do Codex fica mudo, como no Claude Code.
 
 ## Desenvolver
 

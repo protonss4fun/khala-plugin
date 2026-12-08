@@ -31,6 +31,8 @@
  * @property {AgentOutput} output - how the agent wants each kind of answer
  * @property {(jsonl: string) => string} [transcriptText] - the agent's transcript → `role: text`
  *   blocks (agent-capture.js); absent when the agent exposes no transcript
+ * @property {(usage: object) => (object|null)} [tokenUsage] - one model request's `token_usage` →
+ *   the meters of `POST /metrics/session-usage` (agent-usage.js); absent when the agent reports none
  */
 
 /**
@@ -113,6 +115,12 @@ function normalizeEvent(payload, adapter, { event, env = process.env } = {}) {
         agent_id: p.agent_id,
         is_interrupt: p.is_interrupt,
         error: typeof error === "string" ? error : undefined,
+        // A model request's own fields (Codex's PostModelRequest), for agent-usage.js.
+        model: typeof p.model === "string" ? p.model : undefined,
+        token_usage: p.token_usage && typeof p.token_usage === "object" ? p.token_usage : undefined,
+        request_id: typeof p.request_id === "string" ? p.request_id : undefined,
+        response_id: typeof p.response_id === "string" ? p.response_id : undefined,
+        attempt_number: Number.isInteger(p.attempt_number) ? p.attempt_number : undefined,
         ...toolFieldsOf(p, adapter),
     });
 }

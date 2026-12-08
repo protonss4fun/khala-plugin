@@ -12,7 +12,8 @@
 //
 // The hook runs exactly as under Claude Code: the payload is translated into a Claude Code event
 // (agent-io.js), the hook writes its usual answer, and the answer is translated into the agent's
-// format. `capture` is the exception: it hands the event to agent-capture.js.
+// format. `capture` and `usage` are the exceptions: they hand the event to agent-capture.js and
+// agent-usage.js, which answer nothing.
 //
 // Like every Khala hook: silent without a credential, never throws, always exits 0.
 //
@@ -21,6 +22,7 @@
 const capture = require("./session-capture");
 const agentIo = require("./agent-io");
 const agentCapture = require("./agent-capture");
+const agentUsage = require("./agent-usage");
 const ADAPTERS = require("./agents");
 
 // Each hook, with the Claude Code event it answers when neither the command nor the payload says.
@@ -33,6 +35,18 @@ const HOOKS = {
     "error-recall": { module: "./error-recall", event: "PostToolUseFailure" },
     "mcp-freshness": { module: "./mcp-freshness", event: "PostToolUse" },
     capture: { event: "Stop" },
+    usage: { event: "Stop" },
+};
+
+// The hooks that hand the event over and answer nothing.
+const HAND_OFF = {
+    capture(event, adapter, env, deps) {
+        // A credential first: without one, not even a worker is started.
+        if (capture.resolveAuth(env)) (deps.dispatch || agentCapture.dispatch)(event, adapter.name);
+    },
+    usage(event, adapter, env, deps) {
+        (deps.usage || agentUsage.handle)(event, adapter, env);
+    },
 };
 
 /**
@@ -70,7 +84,7 @@ function lastJson(text) {
  * @param {string[]} argv - the arguments after the script
  * @param {object} [env=process.env]
  * @param {{ write: Function }} [out=process.stdout]
- * @param {{ input?: string, adapters?: object, modules?: object, dispatch?: Function }} [deps] -
+ * @param {{ input?: string, adapters?: object, modules?: object, dispatch?: Function, usage?: Function }} [deps] -
  *   the payload, the adapters and the hook modules (tests)
  * @returns {Promise<object|null>} what was written (the agent's answer), or null
  */
@@ -81,9 +95,9 @@ async function run(argv, env = process.env, out = process.stdout, deps = {}) {
         if (!adapter || !HOOKS[args.hook]) return null;
         const raw = typeof deps.input === "string" ? deps.input : await capture.readStdin(process.stdin);
         const event = eventOf(raw, args, adapter, env);
-        if (args.hook === "capture") {
-            // A credential first: without one, not even a worker is started.
-            if (capture.resolveAuth(env)) (deps.dispatch || agentCapture.dispatch)(event, adapter.name);
+        const handOff = Object.prototype.hasOwnProperty.call(HAND_OFF, args.hook) ? HAND_OFF[args.hook] : null;
+        if (handOff) {
+            handOff(event, adapter, env, deps);
             return null;
         }
         const answer = await answerOf(args.hook, event, adapter, env, deps);
@@ -108,11 +122,13 @@ async function answerOf(hook, event, adapter, env, deps) {
     return agentIo.formatOutput(lastJson(sink.data), adapter);
 }
 
-/** The detached capture worker: the event comes from the file the hook wrote. */
+/** The detached worker (capture or usage report): the event comes from the file the hook wrote. */
 function runWorker(argv, env = process.env, deps = {}) {
-    const adapter = adapterOf(parseArgs(argv).agent, deps.adapters);
+    const args = parseArgs(argv);
+    const adapter = adapterOf(args.agent, deps.adapters);
     const event = agentCapture.readEventFile(env[agentCapture.EVENT_FILE_ENV], deps);
     if (!adapter || !event) return Promise.resolve(false);
+    if (args.hook === "usage") return (deps.report || agentUsage.report)(event, adapter, env);
     return (deps.capture || agentCapture.run)(event, adapter, env);
 }
 

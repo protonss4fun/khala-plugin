@@ -1,0 +1,8 @@
+{
+  "name": "khala",
+  "description": "Khala, by P4F: team memory for Codex. Brings the observations your team's sessions recorded back into each Codex session, guards whole reads of large files with their map, and sends each session to Khala's server-side capture. Hooks only: the MCP server and the sign-in are configured once per machine (see the README).",
+  "homepage": "https://github.com/protonss4fun/khala-plugin",
+  "repository": "https://github.com/protonss4fun/khala-plugin",
+  "license": "MIT",
+  "hooks": "./.codex-plugin/hooks.json"
+}

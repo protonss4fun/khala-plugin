@@ -1,0 +1,128 @@
+{
+  "description": "Khala memory in Codex. SessionStart and SubagentStart give the model the project's recent observations; UserPromptSubmit answers from memory and, when the org turns it on, adds the matching snippets; PreToolUse on Bash denies a whole read of a large file and hands over its map (Prism); PostToolUse on Bash, with KHALA_ERROR_RECALL=1, recalls how a failure printed by a piped build or test command was fixed before; Stop, PreCompact and SessionEnd send the conversation from the rollout to Khala's server-side capture; PostModelRequest keeps each request's token usage on this machine and Stop, PreCompact and SessionEnd report the session's totals. Every hook stays silent without a credential (node <plugin>/scripts/device-login.js).",
+  "hooks": {
+    "SessionStart": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "node \"${PLUGIN_ROOT}/hooks/agent-hook.js\" session-start --agent codex",
+            "timeout": 10,
+            "statusMessage": "Loading Khala memory..."
+          }
+        ]
+      }
+    ],
+    "SubagentStart": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "node \"${PLUGIN_ROOT}/hooks/agent-hook.js\" subagent-start --agent codex",
+            "timeout": 5
+          }
+        ]
+      }
+    ],
+    "UserPromptSubmit": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "node \"${PLUGIN_ROOT}/hooks/agent-hook.js\" prompt-context --agent codex",
+            "timeout": 8,
+            "statusMessage": "Searching Khala memory..."
+          },
+          {
+            "type": "command",
+            "command": "node \"${PLUGIN_ROOT}/hooks/agent-hook.js\" memory-answer --agent codex",
+            "timeout": 5
+          }
+        ]
+      }
+    ],
+    "PreToolUse": [
+      {
+        "matcher": "Bash",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "node \"${PLUGIN_ROOT}/hooks/agent-hook.js\" read-gate --agent codex",
+            "timeout": 5
+          }
+        ]
+      }
+    ],
+    "PostToolUse": [
+      {
+        "matcher": "Bash",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "node \"${PLUGIN_ROOT}/hooks/agent-hook.js\" error-recall --agent codex",
+            "timeout": 5
+          }
+        ]
+      }
+    ],
+    "PostModelRequest": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "node \"${PLUGIN_ROOT}/hooks/agent-hook.js\" usage --agent codex",
+            "timeout": 5
+          }
+        ]
+      }
+    ],
+    "Stop": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "node \"${PLUGIN_ROOT}/hooks/agent-hook.js\" capture --agent codex",
+            "timeout": 5
+          },
+          {
+            "type": "command",
+            "command": "node \"${PLUGIN_ROOT}/hooks/agent-hook.js\" usage --agent codex",
+            "timeout": 5
+          }
+        ]
+      }
+    ],
+    "PreCompact": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "node \"${PLUGIN_ROOT}/hooks/agent-hook.js\" capture --agent codex",
+            "timeout": 5
+          },
+          {
+            "type": "command",
+            "command": "node \"${PLUGIN_ROOT}/hooks/agent-hook.js\" usage --agent codex",
+            "timeout": 5
+          }
+        ]
+      }
+    ],
+    "SessionEnd": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "node \"${PLUGIN_ROOT}/hooks/agent-hook.js\" capture --agent codex",
+            "timeout": 3
+          },
+          {
+            "type": "command",
+            "command": "node \"${PLUGIN_ROOT}/hooks/agent-hook.js\" usage --agent codex",
+            "timeout": 3
+          }
+        ]
+      }
+    ]
+  }
+}
