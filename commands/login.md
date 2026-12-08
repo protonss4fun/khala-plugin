@@ -33,7 +33,7 @@ user in the language they use.
    - A line starting with `✓` and naming `~/.khala/credentials` means **success**: the key is saved for
      the whole machine and works in every project from the next message on. Tell the user they do
      not need to sign in again in other projects. Pass on any warning the output prints. Then look
-     at the `Server:` line of the output (`Servidor:` in Portuguese; no such line means the default):
+     at the `Server:` line of the output (`Servidor:` in Portuguese and Spanish; no such line means the default):
      - no `Server:` / `Servidor:` line, or `https://console.khala.p4f.app/api` (the default, with or without a
        trailing `/`): tell them that the MCP tools
        (`search_memory`, `get_context`) use this login too, from a new session or after they

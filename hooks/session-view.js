@@ -64,7 +64,7 @@ const ANSI = {
 const painter = (color) => (codes, text) => (color ? `${codes}${text}${ANSI.reset}` : text);
 const PLAIN = painter(false);
 
-const INTL_LOCALES = Object.freeze({ en: "en-US", "pt-BR": "pt-BR" });
+const INTL_LOCALES = Object.freeze({ en: "en-US", "pt-BR": "pt-BR", es: "es" });
 const formatterCache = new Map();
 
 /** The Intl formatters of a locale, built once per process. */
@@ -111,9 +111,9 @@ function viewFor(env = process.env) {
         const date = toDate(iso);
         return date ? fmt.time.format(date) : "";
     };
-    // "19/10/2026 16:18" in pt-BR, "2026-10-19 16:18" in English (in the person's time zone).
+    // "19/10/2026 16:18" in pt-BR and Spanish, "2026-10-19 16:18" in English (in the person's time zone).
     const stamp = (date) => {
-        if (t.locale === "pt-BR") return `${fmt.shortDate.format(date)} ${fmt.time.format(date)}`;
+        if (t.locale !== "en") return `${fmt.shortDate.format(date)} ${fmt.time.format(date)}`;
         const part = Object.fromEntries(fmt.parts.formatToParts(date).map(({ type, value }) => [type, value]));
         return `${part.year}-${part.month}-${part.day} ${fmt.time.format(date)}`;
     };

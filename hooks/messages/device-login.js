@@ -42,4 +42,24 @@ module.exports = {
         notLoginOutput: "Este não é um arquivo de saída de login do Khala.",
         outputNotReady: "A saída do login ainda não está lá.",
     },
+    es: {
+        requesting: "Solicitando un código de acceso a Khala...",
+        server: "Servidor: {url}",
+        open: "Abre: {uri}   (código: {code})",
+        waiting: "Esperando la aprobación en el navegador...",
+        authenticated: "Sesión iniciada: {email} (org {org})",
+        tokenSaved:
+            "Token guardado en {file} ({token}). Vale para todos los proyectos de esta máquina, desde el próximo mensaje (el resumen de apertura llega en la próxima sesión)",
+        projectEnvOverride:
+            "{file} tiene su propia KHALA_API_KEY, que tiene prioridad sobre la credencial de la máquina en este proyecto. Borra esa línea para usar este inicio de sesión aquí.",
+        codeRequestFailed: "No se pudo solicitar el código de acceso (HTTP {status}).",
+        codeUnexpected: "Respuesta inesperada del backend en POST /device/code.",
+        statusFailed: "No se pudo consultar el estado del inicio de sesión (HTTP {status}).",
+        statusUnexpected: "Respuesta inesperada del backend en POST /device/token.",
+        timedOut: "Tiempo agotado: el código expiró antes de ser aprobado. Ejecuta /khala:login de nuevo.",
+        denied: "Inicio de sesión denegado: la aprobación se rechazó en el navegador.",
+        expired: "Código expirado. Ejecuta /khala:login de nuevo.",
+        notLoginOutput: "No es un archivo de salida de inicio de sesión de Khala.",
+        outputNotReady: "La salida del inicio de sesión todavía no está disponible.",
+    },
 };

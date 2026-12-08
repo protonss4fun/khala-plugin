@@ -16,4 +16,9 @@ module.exports = {
         invalidApiKey: "api-key ausente ou inválida",
         invalidUrl: "URL inválida",
     },
+    es: {
+        inputNotJson: "la entrada no es JSON",
+        invalidApiKey: "api-key ausente o no válida",
+        invalidUrl: "URL no válida",
+    },
 };

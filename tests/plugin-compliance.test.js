@@ -87,6 +87,18 @@ describe("plugin compliance", () => {
         expect(read(readme)).toContain(`](${url})`);
     });
 
+    it("README.es.md links the English privacy policy, saying so: the console has no Spanish page", () => {
+        expect(read("README.es.md")).toContain("](https://console.khala.p4f.app/privacy/) (en inglés)");
+    });
+
+    it("each README links the other two languages", () => {
+        const links = { "README.md": "en", "README.pt-BR.md": "pt-BR", "README.es.md": "es" };
+        for (const [readme, own] of Object.entries(links)) {
+            const others = Object.keys(links).filter((other) => links[other] !== own);
+            for (const other of others) expect(`${readme} → ${read(readme).includes(`](${other})`)}`).toBe(`${readme} → true`);
+        }
+    });
+
     it("the README is long enough for the plugin directory (40+ words)", () => {
         expect(read("README.md").split(/\s+/).filter(Boolean).length).toBeGreaterThanOrEqual(40);
     });

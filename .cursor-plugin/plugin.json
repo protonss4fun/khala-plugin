@@ -1,0 +1,9 @@
+{
+  "name": "khala",
+  "description": "Khala, by P4F: team memory for the Grok Build Agents Window. Brings the observations your team's sessions recorded back into each session, guards whole reads of large files with their map, drops stale facts from the MCP answers and recalls how an error was fixed. Hooks only: the MCP server and the sign-in are configured once per machine (see the README).",
+  "homepage": "https://github.com/protonss4fun/khala-plugin",
+  "repository": "https://github.com/protonss4fun/khala-plugin",
+  "license": "MIT",
+  "keywords": ["memory", "team-memory", "rag", "mcp", "hooks"],
+  "hooks": "./.cursor-plugin/hooks.json"
+}

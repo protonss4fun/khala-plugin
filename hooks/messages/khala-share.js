@@ -24,4 +24,15 @@ module.exports = {
         meGetUnexpected: "Resposta inesperada do backend em GET /me.",
         mePatchUnexpected: "Resposta inesperada do backend em PATCH /me.",
     },
+    es: {
+        statusOn: "Conciencia compartida: ACTIVADA. Contribuyes a la memoria colectiva de {tenant} y la usas.",
+        statusOff:
+            "Conciencia compartida: DESACTIVADA. Tu sesión está aislada (Dark Templar): no recibe nada de la memoria colectiva ni escribe en ella.",
+        noApiKey: "KHALA_API_KEY no está configurada. Ejecuta /khala:login primero.",
+        invalidArgument: 'Argumento no válido: "{arg}". Usa "on", "off" o ningún argumento.',
+        meFailed: "No se pudo consultar /me (HTTP {status}).",
+        meUpdateFailed: "No se pudo actualizar /me (HTTP {status}).",
+        meGetUnexpected: "Respuesta inesperada del backend en GET /me.",
+        mePatchUnexpected: "Respuesta inesperada del backend en PATCH /me.",
+    },
 };

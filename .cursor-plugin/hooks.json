@@ -1,0 +1,27 @@
+{
+  "version": 1,
+  "hooks": {
+    "sessionStart": [
+      { "command": "node \"${CURSOR_PLUGIN_ROOT}/hooks/agent-hook.js\" session-start --agent grok", "timeout": 10 }
+    ],
+    "preToolUse": [
+      { "matcher": "^(Shell|Read)$", "command": "node \"${CURSOR_PLUGIN_ROOT}/hooks/agent-hook.js\" read-gate --agent grok", "timeout": 5 }
+    ],
+    "postToolUse": [
+      { "matcher": "^Shell$", "command": "node \"${CURSOR_PLUGIN_ROOT}/hooks/agent-hook.js\" error-recall --agent grok", "timeout": 5 },
+      { "matcher": "^MCP:(search_memory|get_context)$", "command": "node \"${CURSOR_PLUGIN_ROOT}/hooks/agent-hook.js\" mcp-freshness --agent grok", "timeout": 5 }
+    ],
+    "postToolUseFailure": [
+      { "command": "node \"${CURSOR_PLUGIN_ROOT}/hooks/agent-hook.js\" error-recall --agent grok", "timeout": 5 }
+    ],
+    "stop": [
+      { "command": "node \"${CURSOR_PLUGIN_ROOT}/hooks/agent-hook.js\" capture --agent grok", "timeout": 5 }
+    ],
+    "preCompact": [
+      { "command": "node \"${CURSOR_PLUGIN_ROOT}/hooks/agent-hook.js\" capture --agent grok", "timeout": 5 }
+    ],
+    "sessionEnd": [
+      { "command": "node \"${CURSOR_PLUGIN_ROOT}/hooks/agent-hook.js\" capture --agent grok", "timeout": 5 }
+    ]
+  }
+}
