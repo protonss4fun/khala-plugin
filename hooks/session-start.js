@@ -350,13 +350,13 @@ function recordForBar(sessionId, projectId, deps) {
 
 /**
  * The options of `hookOutput` for this run: surface, colors, mode, freshness root and the project
- * map (`hooks/project-map.js`, off unless `KHALA_PROJECT_MAP=1`).
+ * map (`hooks/project-map.js`, off unless the org or `KHALA_PROJECT_MAP` turns it on).
  * @param {object} env
  * @param {{ stat?: Function, buildProjectMap?: Function }} deps
- * @param {{ root: string, sessionRoot: string, offline: (object|null) }} session
+ * @param {{ root: string, sessionRoot: string, offline: (object|null), auth: { url: string, apiKey: string } }} session
  * @returns {object}
  */
-function outputOptions(env, deps, { root, sessionRoot, offline }) {
+function outputOptions(env, deps, { root, sessionRoot, offline, auth }) {
     const buildMap = deps.buildProjectMap || projectMap.buildProjectMap;
     // `none` keeps the map out of the prompt: do not read the repository for nothing.
     const wantsMap = resolveContextMode(env.KHALA_SESSION_CONTEXT) !== "none";
@@ -369,7 +369,7 @@ function outputOptions(env, deps, { root, sessionRoot, offline }) {
         stat: deps.stat,
         offline,
         env,
-        projectMap: wantsMap ? buildMap(sessionRoot, { env }) : "",
+        projectMap: wantsMap ? buildMap(sessionRoot, { env, auth }) : "",
     };
 }
 
@@ -422,7 +422,7 @@ async function run(env = process.env, out = process.stdout, deps = {}) {
             contextStore.saveSessionContext(event.session_id, "");
             return;
         }
-        const options = outputOptions(env, deps, { root, sessionRoot, offline: loaded.offline });
+        const options = outputOptions(env, deps, { root, sessionRoot, offline: loaded.offline, auth: { url, apiKey } });
         const output = hookOutput(loaded.digest, projectId, options);
         // What the model got, for this session's subagents (`subagent-start.js`): the same text.
         const given = output.hookSpecificOutput ? output.hookSpecificOutput.additionalContext : "";

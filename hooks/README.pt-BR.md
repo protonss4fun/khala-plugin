@@ -116,7 +116,8 @@ mostra essa cópia por até 7 dias e diz quando ela foi gravada. Uma chave revog
 apaga a cópia daquela conta. O hook também apaga estado da barra e arquivos de rascunho com mais de
 7 dias.
 
-**Mapa do projeto (desligado por padrão).** Com `KHALA_PROJECT_MAP=1`, o hook acrescenta, depois
+**Mapa do projeto (desligado por padrão).** Quando a org liga no console (`projectMap`;
+`KHALA_PROJECT_MAP` na máquina vence, `1` liga e `0` desliga), o hook acrescenta, depois
 da memória, um mapa do que o repositório já exporta: uma linha por pasta, no máximo
 `KHALA_PROJECT_MAP_CHARS` caracteres (2.000). Ele lê os arquivos que o `git ls-files` lista na sua
 máquina (módulos ES, `module.exports`, o nível de topo público do Python, tipos públicos de Java e
@@ -317,7 +318,8 @@ sequenceDiagram
   `/khala:audit` mostra; `KHALA_AUDIT=0` desliga.
 - **Trava de recursão.** A sessão-filha carrega `KHALA_DISTILLING=1`, e todo hook do Khala fica
   quieto dentro dela.
-- **Partes (desligado por padrão).** Com `KHALA_CAPTURE_PARTS=1`, o `capture-parts.js` olha no fim de
+- **Partes (desligado por padrão).** Quando a org liga no console (`captureParts`;
+  `KHALA_CAPTURE_PARTS` na máquina vence, `1` liga e `0` desliga), o `capture-parts.js` olha no fim de
   cada turno (`Stop`) quanta conversa veio desde a última destilação e despacha o mesmo processo
   quando ela chega a `KHALA_CAPTURE_PART_CHARS` (30.000), ou quando `KHALA_CAPTURE_PART_MINUTES` (15)
   passou com pelo menos 2.000 caracteres. Por quê: uma destilação lê no máximo os últimos 48.000

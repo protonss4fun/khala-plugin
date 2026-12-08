@@ -7,6 +7,7 @@ const fs = require("fs");
 const os = require("os");
 const path = require("path");
 const { buildProjectMap, exportedNames, formatMap, candidates, budgetOf, isEnabled, HEADER } = require("../hooks/project-map");
+const memorySettings = require("../hooks/memory-settings");
 
 const ON = Object.freeze({ KHALA_PROJECT_MAP: "1" });
 
@@ -205,6 +206,50 @@ describe("settings", () => {
         expect(isEnabled({ KHALA_PROJECT_MAP: "0" })).toBe(false);
         expect(isEnabled({ KHALA_PROJECT_MAP: "1" })).toBe(true);
         expect(isEnabled({ KHALA_PROJECT_MAP: " TRUE " })).toBe(true);
+    });
+
+    describe("the org's setting", () => {
+        const auth = Object.freeze({ url: "http://localhost:5001", apiKey: "p4f_live_map" });
+
+        afterEach(() => {
+            fs.rmSync(memorySettings.settingsPath(auth), { force: true });
+        });
+
+        it("is on when the org turned it on and the machine says nothing", () => {
+            // Arrange
+            memorySettings.saveSettings({ projectMap: true }, auth);
+
+            // Act / Assert
+            expect(isEnabled({}, auth)).toBe(true);
+            // Without the account, the org's copy is never read.
+            expect(isEnabled({})).toBe(false);
+        });
+
+        it("lets the machine win over the org, both ways", () => {
+            // Arrange
+            memorySettings.saveSettings({ projectMap: true }, auth);
+
+            // Act / Assert
+            expect(isEnabled({ KHALA_PROJECT_MAP: "0" }, auth)).toBe(false);
+            expect(isEnabled({ KHALA_PROJECT_MAP: "false" }, auth)).toBe(false);
+            memorySettings.saveSettings({ projectMap: false }, auth);
+            expect(isEnabled({ KHALA_PROJECT_MAP: "1" }, auth)).toBe(true);
+            expect(isEnabled({}, auth)).toBe(false);
+        });
+
+        it("builds the map for the session's account when the org turned it on", () => {
+            // Arrange
+            memorySettings.saveSettings({ projectMap: true }, auth);
+            const exec = repo({ "lib/a.js": "export function alpha() {}" });
+
+            // Act
+            const map = buildProjectMap(root, { env: {}, auth, exec });
+            const without = buildProjectMap(root, { env: {}, exec });
+
+            // Assert
+            expect(map.split("\n")).toEqual([HEADER, "lib/: alpha"]);
+            expect(without).toBe("");
+        });
     });
 
     it("keeps the budget between 300 and 8,000 characters, 2,000 by default", () => {

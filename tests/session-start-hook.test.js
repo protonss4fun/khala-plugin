@@ -580,7 +580,8 @@ describe("session-start hook — the project map (off by default)", () => {
         const given = output.hookSpecificOutput.additionalContext;
         expect(given.indexOf("Fact with a map")).toBeLessThan(given.indexOf(MAP));
         expect(given.endsWith(MAP)).toBe(true);
-        expect(buildProjectMap).toHaveBeenCalledWith("/repos/khala", { env: process.env });
+        // With the session's account, so the map follows the org's setting saved for it.
+        expect(buildProjectMap).toHaveBeenCalledWith("/repos/khala", { env: process.env, auth: { url: expect.any(String), apiKey: "p4f_live_abc" } });
         expect(contextStore.saveSessionContext).toHaveBeenCalledWith("s11", given);
     });
 

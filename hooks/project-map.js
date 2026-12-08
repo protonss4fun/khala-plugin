@@ -1,8 +1,8 @@
 "use strict";
 
 // The PROJECT MAP — what already exists in the repository, one line per folder, so the model can
-// reuse it instead of searching for it or writing it again. Off by default (`KHALA_PROJECT_MAP=1`
-// turns it on) until the benchmark says whether it saves more than it costs.
+// reuse it instead of searching for it or writing it again. Off by default: the org turns it on in
+// the console (`projectMap`), and `KHALA_PROJECT_MAP` on the machine wins over the org.
 //
 // Idea taken from ponytail's `hooks/ponytail-map.js` (MIT): the exported names of the tracked
 // source files, inside a character budget. Here it rides on session start's `additionalContext`,
@@ -21,6 +21,7 @@
 const fs = require("fs");
 const path = require("path");
 const { execFileSync } = require("child_process");
+const memorySettings = require("./memory-settings");
 
 const DEFAULT_BUDGET_CHARS = 2000;
 // Below this the header and the closing note leave no room for a single folder.
@@ -78,9 +79,17 @@ const BY_LANG = {
 };
 const LANG_OF = { js: "js", cjs: "js", mjs: "js", jsx: "js", ts: "js", tsx: "js", py: "py", java: "java", kt: "kt", go: "go" };
 
-/** Is the map turned on (`KHALA_PROJECT_MAP=1` or `true`)? */
-function isEnabled(env = process.env) {
-    return ["1", "true"].includes(String(env.KHALA_PROJECT_MAP || "").trim().toLowerCase());
+/**
+ * Is the map turned on? `KHALA_PROJECT_MAP` on the machine wins (`1`/`true` on, `0`/`false` off);
+ * without it, the org's setting saved at session start for this account; then off.
+ * @param {object} [env=process.env]
+ * @param {({ url: string, apiKey: string }|null)} [auth] - without it, the org's setting is not read
+ */
+function isEnabled(env = process.env, auth = null) {
+    const local = String(env.KHALA_PROJECT_MAP || "").trim().toLowerCase();
+    if (local === "1" || local === "true") return true;
+    if (local === "0" || local === "false") return false;
+    return memorySettings.isOn("projectMap", env, auth);
 }
 
 /** The character budget (`KHALA_PROJECT_MAP_CHARS`), kept between 200 and 8,000. */
@@ -228,12 +237,13 @@ function formatMap(folders, budget, partial = false) {
  * The project map of the repository at `root`; "" when off, outside git, or nothing is exported.
  * Never throws.
  * @param {string} root - the session's project root
- * @param {{ env?: object, exec?: Function, fsImpl?: object, now?: Function }} [deps]
+ * @param {{ env?: object, auth?: object, exec?: Function, fsImpl?: object, now?: Function }} [deps]
+ *   `auth`: the session's account, to read the org's setting
  * @returns {string}
  */
 function buildProjectMap(root, deps = {}) {
     const env = deps.env || process.env;
-    if (!root || !isEnabled(env)) return "";
+    if (!root || !isEnabled(env, deps.auth || null)) return "";
     try {
         const files = candidates(trackedFiles(root, deps.exec));
         const { folders, partial } = namesByFolder(root, files, deps);

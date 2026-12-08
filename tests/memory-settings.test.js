@@ -74,6 +74,21 @@ describe("memory-settings — who decides", () => {
         expect(settings.cleanSettings({ readGateControl: "yes", readGate: true })).toEqual({ readGate: true });
     });
 
+    it("keeps the project map and the capture in parts off unless the org or the machine turns them on", () => {
+        // Act / Assert: off by default
+        expect(settings.isOn("projectMap", env, auth)).toBe(false);
+        expect(settings.isOn("captureParts", env, auth)).toBe(false);
+
+        // Arrange: the org turns both on
+        settings.saveSettings({ projectMap: true, captureParts: true }, auth, env);
+
+        // Act / Assert: the org's copy is followed, and the machine's variable wins over it
+        expect(settings.isOn("projectMap", env, auth)).toBe(true);
+        expect(settings.isOn("captureParts", env, auth)).toBe(true);
+        expect(settings.isOn("projectMap", { ...env, KHALA_PROJECT_MAP: "0" }, auth)).toBe(false);
+        expect(settings.isOn("captureParts", { ...env, KHALA_CAPTURE_PARTS: "0" }, auth)).toBe(false);
+    });
+
     it("follows the org's copy saved for this account", () => {
         // Arrange
         settings.saveSettings({ readGate: false, contextOnPrompt: true }, auth, env);
