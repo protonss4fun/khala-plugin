@@ -231,6 +231,22 @@ describe("openclaw plugin — context", () => {
         fs.rmSync(dir, { recursive: true, force: true });
     });
 
+    it("knows a subagent by its session key when its hooks come before subagent_spawned", async () => {
+        // Arrange
+        const { handlers, calls, dir } = setup();
+
+        // Act
+        await handlers.before_prompt_build({ prompt: "task" }, CHILD);
+        handlers.before_message_write({ message: { role: "user", content: "task" } }, { sessionKey: CHILD.sessionKey });
+        handlers.agent_end({}, CHILD);
+
+        // Assert
+        expect(calls.map((c) => c.hook)).toEqual(["subagent-start"]);
+        expect(calls[0].payload.agent_id).toBe(CHILD.sessionKey);
+        expect(fs.readdirSync(dir)).toEqual([]);
+        fs.rmSync(dir, { recursive: true, force: true });
+    });
+
     it("marks a subagent's tool calls with agent_id and captures nothing of its conversation", async () => {
         // Arrange
         const { handlers, calls, dir } = setup();
@@ -533,6 +549,42 @@ describe("openclaw plugin — never breaks OpenClaw's turn", () => {
 
         // Assert
         expect(result).toBeUndefined();
+    });
+
+    it("keeps a session in use when many others came after it", () => {
+        // Arrange
+        const dir = fs.mkdtempSync(path.join(os.tmpdir(), "khala-openclaw-use-"));
+        const handlers = {};
+        plugin.createPlugin({ runHook: async () => null, transcriptDir: () => dir }).register({ on: (name, handler) => (handlers[name] = handler) });
+        handlers.session_start({ sessionId: "busy", sessionKey: "key-busy" }, {});
+
+        // Act: the busy session ends a turn among a thousand new sessions
+        for (let i = 0; i < 600; i += 1) handlers.session_start({ sessionId: `a-${i}`, sessionKey: `key-a-${i}` }, {});
+        handlers.agent_end({}, { sessionId: "busy", sessionKey: "key-busy", workspaceDir: WORKSPACE });
+        for (let i = 0; i < 600; i += 1) handlers.session_start({ sessionId: `b-${i}`, sessionKey: `key-b-${i}` }, {});
+        handlers.before_message_write({ message: { role: "user", content: "still here" } }, { sessionKey: "key-busy" });
+
+        // Assert
+        expect(fs.readdirSync(dir)).toEqual(["khala-openclaw-busy.jsonl"]);
+        fs.rmSync(dir, { recursive: true, force: true });
+    });
+
+    it("keeps only the last messages of a key whose session never shows up", () => {
+        // Arrange
+        const dir = fs.mkdtempSync(path.join(os.tmpdir(), "khala-openclaw-early-"));
+        const handlers = {};
+        plugin.createPlugin({ runHook: async () => null, transcriptDir: () => dir }).register({ on: (name, handler) => (handlers[name] = handler) });
+
+        // Act
+        for (let i = 0; i < 250; i += 1) handlers.before_message_write({ message: { role: "user", content: `m${i}` } }, { sessionKey: CTX.sessionKey });
+        handlers.agent_end({}, CTX);
+
+        // Assert
+        const lines = fs.readFileSync(path.join(dir, "khala-openclaw-s-1.jsonl"), "utf8").trim().split("\n").map((line) => JSON.parse(line).content);
+        expect(lines).toHaveLength(200);
+        expect(lines[0]).toBe("m50");
+        expect(lines[199]).toBe("m249");
+        fs.rmSync(dir, { recursive: true, force: true });
     });
 
     it("keeps its collections bounded in a long-lived Gateway", async () => {

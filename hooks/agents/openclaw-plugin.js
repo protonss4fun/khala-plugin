@@ -37,6 +37,10 @@ const TOOL_TIMEOUT_MS = 8000;
 const TIMEOUT_MARGIN_MS = 2000;
 // This process lives as long as the Gateway: each collection drops its oldest entry past this.
 const MAX_ENTRIES = 1000;
+// Messages kept for a session key whose session is not known yet.
+const MAX_EARLY_LINES = 200;
+// OpenClaw's session key of a subagent (docs.openclaw.ai/tools/subagents).
+const SUBAGENT_KEY = /^agent:[^:]+:subagent:/;
 
 /**
  * Runs a Khala hook on the payload in a child process.
@@ -58,7 +62,10 @@ function spawnHook(hook, payload, { event, timeoutMs = HOOK_TIMEOUT_MS } = {}) {
         }
         const timer = setTimeout(() => child.kill("SIGKILL"), timeoutMs);
         child.stdout.on("data", (chunk) => (out += chunk));
-        child.on("error", () => resolve(null));
+        child.on("error", () => {
+            clearTimeout(timer);
+            resolve(null);
+        });
         child.on("close", () => {
             clearTimeout(timer);
             const lines = out.trim().split("\n").filter(Boolean);
@@ -93,6 +100,8 @@ function toolResultOf(event) {
 
 /** Adds to a Set (or sets in a Map) of this long-lived process, dropping the oldest entry past the limit. */
 function remember(collection, key, value) {
+    // Deleted first: an entry written again becomes the newest, so a session in use is not the one dropped.
+    collection.delete(key);
     if (collection instanceof Map) collection.set(key, value);
     else collection.add(key);
     if (collection.size > MAX_ENTRIES) collection.delete(collection.keys().next().value);
@@ -132,7 +141,8 @@ function createPlugin(deps = {}) {
     // A denied call's after_tool_call carries the denial as its `error`: not an error to recall.
     const blocked = new Set();
 
-    const isChild = (ctx) => Boolean(ctx && ctx.sessionKey && parents.has(ctx.sessionKey));
+    // By the key's form too: subagent_spawned may come after the subagent's first hooks.
+    const isChild = (ctx) => Boolean(ctx && ctx.sessionKey && (parents.has(ctx.sessionKey) || SUBAGENT_KEY.test(ctx.sessionKey)));
 
     function base(ctx) {
         const cwd = ctx.workspaceDir || process.cwd();
@@ -210,7 +220,7 @@ function createPlugin(deps = {}) {
 
     function llmOutput(event, ctx) {
         if (!event || !event.usage) return;
-        const from = { sessionId: event.sessionId, ...(ctx || {}) };
+        const from = { ...(ctx || {}), sessionId: (ctx && ctx.sessionId) || event.sessionId };
         if (!from.sessionId) return;
         runHook("usage", { ...base(from), hook_event_name: "PostModelRequest", model: event.model, token_usage: event.usage, request_id: event.runId });
     }
@@ -222,7 +232,7 @@ function createPlugin(deps = {}) {
         const line = `${JSON.stringify({ role: message.role, content: message.content, timestamp: message.timestamp })}\n`;
         const sessionId = sessions.get(ctx.sessionKey);
         if (sessionId) append(sessionId, [line]);
-        else remember(early, ctx.sessionKey, [...(early.get(ctx.sessionKey) || []), line]);
+        else remember(early, ctx.sessionKey, [...(early.get(ctx.sessionKey) || []), line].slice(-MAX_EARLY_LINES));
         return undefined;
     }
 

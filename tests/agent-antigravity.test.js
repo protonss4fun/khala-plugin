@@ -406,7 +406,7 @@ describe("antigravity invocation hooks", () => {
         expect(delivered).toEqual([step("this failed before")]);
     });
 
-    it("keeps every notice of commands that fail at the same time", async () => {
+    it("keeps the notice of each of several failed commands, and leaves no lock behind", async () => {
         // Arrange
         await run("pre", payload("PreInvocation"));
         answers["error-recall"] = "this failed before";
