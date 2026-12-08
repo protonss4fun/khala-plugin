@@ -131,6 +131,8 @@ describe("copilot adapter — registry and shapes", () => {
         // Act / Assert
         expect(copilot.toolError({ result_type: "success", text_result_for_llm: shellText("> test\n\nError: Cannot find module ./x", 1) })).toBe("> test\n\nError: Cannot find module ./x");
         expect(copilot.toolError({ result_type: "success", text_result_for_llm: shellText("", 2) })).toBe("Exit code 2");
+        expect(copilot.toolError({ result_type: "success", text_result_for_llm: shellText("killed", -9) })).toBe("killed");
+        expect(copilot.toolResponse("Bash", { result_type: "success", text_result_for_llm: shellText("killed", -9) })).toEqual({ stdout: "killed", stderr: "" });
     });
 
     it("finds no error in a zero exit, an answer without the exit line or a foreign answer", () => {

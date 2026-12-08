@@ -455,6 +455,19 @@ describe("agent-usage — report (the worker)", () => {
         ]);
     });
 
+    it("counts a subagent's model request too: only Stop and UserPromptSubmit are main-session only", async () => {
+        // Arrange
+        const usage = jest.fn(() => true);
+
+        // Act
+        const answer = await entry.run(["usage", "--agent", "codex"], ENV, sink(), { input: JSON.stringify({ ...modelRequest(USAGE), agent_id: "a1" }), usage });
+
+        // Assert
+        expect(answer).toBeNull();
+        expect(usage).toHaveBeenCalledTimes(1);
+        expect(usage.mock.calls[0][0]).toMatchObject({ hook_event_name: "PostModelRequest", agent_id: "a1" });
+    });
+
     it("runs from agent-hook: the hook keeps or dispatches, the worker reports", async () => {
         // Arrange
         const usage = jest.fn(() => true);

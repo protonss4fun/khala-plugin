@@ -67,7 +67,7 @@ function toolInput(tool, input) {
 }
 
 // The last line of a shell's answer: `<shellId: 0 completed with exit code 1>`.
-const EXIT_LINE = /\n?<shellId: [^>\n]* completed with exit code (\d+)>\s*$/;
+const EXIT_LINE = /\n?<shellId: [^>\n]* completed with exit code (-?\d+)>\s*$/;
 
 /** The answer's text, or null when it is not Copilot's `{ text_result_for_llm }`. */
 function textOf(response) {
