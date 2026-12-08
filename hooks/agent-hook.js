@@ -26,16 +26,20 @@ const agentUsage = require("./agent-usage");
 const ADAPTERS = require("./agents");
 
 // Each hook, with the Claude Code event it answers when neither the command nor the payload says.
+// `mainOnly`: the hook stays silent on a subagent's own event (`agent_id`). Copilot fires
+// UserPromptSubmit and Stop for subagents too, which Claude Code does not: the subagent already
+// got its context at SubagentStart, and its Stop points at the parent's transcript, so a capture
+// would send the parent's conversation again under the subagent's id.
 const HOOKS = {
     "session-start": { module: "./session-start", event: "SessionStart" },
     "subagent-start": { module: "./subagent-start", event: "SubagentStart" },
-    "prompt-context": { module: "./prompt-context", event: "UserPromptSubmit" },
-    "memory-answer": { module: "./memory-answer", event: "UserPromptSubmit" },
+    "prompt-context": { module: "./prompt-context", event: "UserPromptSubmit", mainOnly: true },
+    "memory-answer": { module: "./memory-answer", event: "UserPromptSubmit", mainOnly: true },
     "read-gate": { module: "./read-gate", event: "PreToolUse" },
     "error-recall": { module: "./error-recall", event: "PostToolUseFailure" },
     "mcp-freshness": { module: "./mcp-freshness", event: "PostToolUse" },
-    capture: { event: "Stop" },
-    usage: { event: "Stop" },
+    capture: { event: "Stop", mainOnly: true },
+    usage: { event: "Stop", mainOnly: true },
 };
 
 // The hooks that hand the event over and answer nothing.
@@ -95,6 +99,7 @@ async function run(argv, env = process.env, out = process.stdout, deps = {}) {
         if (!adapter || !HOOKS[args.hook]) return null;
         const raw = typeof deps.input === "string" ? deps.input : await capture.readStdin(process.stdin);
         const event = eventOf(raw, args, adapter, env);
+        if (HOOKS[args.hook].mainOnly && event.agent_id) return null;
         const handOff = Object.prototype.hasOwnProperty.call(HAND_OFF, args.hook) ? HAND_OFF[args.hook] : null;
         if (handOff) {
             handOff(event, adapter, env, deps);

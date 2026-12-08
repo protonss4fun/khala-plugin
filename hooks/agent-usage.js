@@ -9,6 +9,8 @@
 //   - Stop (at most once every KHALA_SESSION_USAGE_INTERVAL_MS), PreCompact and SessionEnd: a
 //     detached worker sends the session's totals per UTC day and model, the same report
 //     session-usage.js sends. The server keeps the highest value it saw, so sending again is harmless.
+// Copilot gives hooks no usage but writes each request's in its transcript (`session.usage_record`):
+// for an adapter with `transcriptUsage`, the worker first keeps the requests it finds there.
 // NUMBERS ONLY: model ids, days, token counts and the session id. KHALA_SESSION_USAGE=0 turns it
 // off, like in Claude Code. Silent without a credential; never throws.
 //
@@ -99,9 +101,39 @@ function handle(event, adapter, env = process.env, deps = {}) {
     }
 }
 
-/** Marks the session as reported and starts the worker, when the session has usage and a report is due. */
+/** Does the agent write each request's usage in the transcript this event points at (Copilot)? */
+function readsTranscript(event, adapter) {
+    return typeof adapter.transcriptUsage === "function" && typeof event.transcript_path === "string" && event.transcript_path !== "";
+}
+
+/**
+ * Keeps the requests the transcript reports that the session has not kept yet. The worker does it,
+ * so the hook never reads the whole transcript. Never throws.
+ * @returns {number} how many requests were kept
+ */
+function recordTranscript(event, adapter, deps = {}) {
+    try {
+        const text = (deps.readFile || ((file) => fs.readFileSync(file, "utf8")))(event.transcript_path);
+        const known = sessionSeen.loadCounts(event.session_id, STATE_KIND, deps.seenOpts || {});
+        let kept = 0;
+        for (const { key, date, model, meters } of adapter.transcriptUsage(text)) {
+            const id = String(model).toLowerCase();
+            if (Object.prototype.hasOwnProperty.call(known, key) || !MODEL_PATTERN.test(id)) continue;
+            if (sessionSeen.bumpCount(event.session_id, STATE_KIND, key, { date, model: id, meters }, deps.seenOpts || {}) > 0) kept += 1;
+        }
+        return kept;
+    } catch {
+        return 0;
+    }
+}
+
+/**
+ * Marks the session as reported and starts the worker, when a report is due and the session has
+ * usage (or a transcript the worker will read it from).
+ */
 function startReport(event, adapter, deps) {
-    if (bucketsOf(event.session_id, deps.seenOpts).length === 0 || !isDue(event, deps)) return false;
+    const hasUsage = readsTranscript(event, adapter) || bucketsOf(event.session_id, deps.seenOpts).length > 0;
+    if (!hasUsage || !isDue(event, deps)) return false;
     const dir = deps.tmpDir || ensurePrivateTmpDir();
     (deps.markFile || ((file) => fs.writeFileSync(file, "", { mode: 0o600 })))(sessionUsage.markPath(event.session_id, dir));
     return Boolean((deps.dispatch || agentCapture.dispatch)(event, adapter.name, { hook: "usage", tmpDir: dir }));
@@ -112,13 +144,14 @@ function startReport(event, adapter, deps) {
  * @param {object} event - the normalized event the hook handed over
  * @param {import("./agent-io").AgentAdapter} adapter
  * @param {object} [env=process.env]
- * @param {{ seenOpts?: object, postUsage?: Function, audit?: Function }} [deps]
+ * @param {{ seenOpts?: object, postUsage?: Function, audit?: Function, readFile?: Function }} [deps]
  * @returns {Promise<boolean>} true when the server recorded the report
  */
 async function report(event, adapter, env = process.env, deps = {}) {
     const trail = deps.audit || ((entry) => audit.record(entry, env));
     const base = { hook: "usage", step: "report", agent: adapter.name, session: event && event.session_id };
     try {
+        if (readsTranscript(event, adapter)) recordTranscript(event, adapter, deps);
         const result = await sendTotals(event, env, deps);
         trail({ ...base, ...result });
         return result.outcome === "recorded";
@@ -140,4 +173,4 @@ async function sendTotals(event, env, deps) {
     return { project: projectId, ...result, count: buckets.length };
 }
 
-module.exports = { handle, record, report, bucketsOf, isDue, STATE_KIND };
+module.exports = { handle, record, recordTranscript, report, bucketsOf, isDue, STATE_KIND };
