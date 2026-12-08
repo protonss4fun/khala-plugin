@@ -389,6 +389,26 @@ describe("grok-tui adapter — the hooks through agent-hook", () => {
         expect(second).toBeNull();
     });
 
+    it("gives the session-start context again after the TUI's PreCompact", async () => {
+        // Arrange
+        const session = unique("compact");
+        sessionContext.saveSessionContext(session, "Khala memory — observations");
+        const call = JSON.stringify(payload("PostToolUse", tool("list_dir", { target_directory: "." }), session));
+        const compact = JSON.stringify(payload("PreCompact", { trigger: "auto" }, session));
+
+        // Act
+        const first = await entry.run(["start-context", "--agent", "grok-tui"], ENV, sink(), { input: call });
+        const reset = await entry.run(["start-context", "--agent", "grok-tui"], ENV, sink(), { input: compact });
+        const again = await entry.run(["start-context", "--agent", "grok-tui"], ENV, sink(), { input: call });
+        fs.rmSync(sessionContext.contextPath(session), { force: true });
+        fs.rmSync(sessionSeen.seenPath(session, "start-context"), { force: true });
+
+        // Assert
+        expect(first).not.toBeNull();
+        expect(reset).toBeNull();
+        expect(again).toEqual(first);
+    });
+
     it("replaces a read in the terminal only when all the line ran was reading, and never a failed one", async () => {
         // Arrange
         writeBig();
@@ -402,12 +422,18 @@ describe("grok-tui adapter — the hooks through agent-hook", () => {
         const sideEffect = await run("npm test; cat big.js");
         const write = await run("echo x >> notes.js && cat big.js");
         const failed = await run("cat big.js", 1);
+        const background = await run("cat big.js & npm test");
+        const substituted = await run("cat big.js $(npm test)");
+        const merged = await run("cat big.js 2>&1");
 
         // Assert
         expect(counted.hookSpecificOutput.updatedToolOutput).toContain("Map of big.js");
         expect(sideEffect).toBeNull();
         expect(write).toBeNull();
         expect(failed).toBeNull();
+        expect(background).toBeNull();
+        expect(substituted).toBeNull();
+        expect(merged.hookSpecificOutput.updatedToolOutput).toContain("Map of big.js");
     });
 
     it("leaves a subagent's calls and Stop alone: the TUI names the subagent by its subagentType", async () => {

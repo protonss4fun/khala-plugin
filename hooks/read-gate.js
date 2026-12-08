@@ -126,6 +126,8 @@ function isFullFileRead(event, opts = {}) {
 const WHOLE_FILE_COMMANDS = new Set(["cat", "bat", "less", "more", "nl"]);
 // What a command may run beside the read when Prism acts AFTER it (Grok's TUI, where the denial
 // replaces the result): commands that change nothing, so replacing their output loses no effect.
+// `&` alone (not `&&`, `2>&1` or `&>`), `$(`, a backtick, or a process substitution `<(` / `>(`.
+const HIDDEN_COMMANDS = /(?:^|[^&>])&(?![&>])|\$\(|`|[<>]\(/;
 const READ_ONLY_COMMANDS = new Set([...WHOLE_FILE_COMMANDS, "cd", "pwd", "ls", "wc", "head", "tail", "file", "stat"]);
 
 /** Splits a shell segment into words, honouring single and double quotes (enough for this). */
@@ -319,6 +321,8 @@ function bashWholeFileReads(command, cwd) {
  * @returns {boolean}
  */
 function onlyReads(command) {
+    // A background job (`cat f & npm test`) or a command substitution runs more than the words say.
+    if (HIDDEN_COMMANDS.test(command)) return false;
     return splitOutsideQuotes(command, ["&&", "||", ";", "\n"]).every((pipeline) =>
         splitOutsideQuotes(pipeline, ["|"]).every((stage) => {
             const [cmd] = words(stage.trim());
