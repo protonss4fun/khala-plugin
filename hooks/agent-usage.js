@@ -9,8 +9,9 @@
 //   - Stop (at most once every KHALA_SESSION_USAGE_INTERVAL_MS), PreCompact and SessionEnd: a
 //     detached worker sends the session's totals per UTC day and model, the same report
 //     session-usage.js sends. The server keeps the highest value it saw, so sending again is harmless.
-// Copilot gives hooks no usage but writes each request's in its transcript (`session.usage_record`):
-// for an adapter with `transcriptUsage`, the worker first keeps the requests it finds there.
+// Copilot gives hooks no usage but writes each request's in its transcript (`session.usage_record`),
+// and Grok's TUI each turn's in a usage.json of its own (adapter.usagePath): for an adapter with
+// `transcriptUsage`, the worker first keeps the requests it finds there.
 // NUMBERS ONLY: model ids, days, token counts and the session id. KHALA_SESSION_USAGE=0 turns it
 // off, like in Claude Code. Silent without a credential; never throws.
 //
@@ -101,9 +102,15 @@ function handle(event, adapter, env = process.env, deps = {}) {
     }
 }
 
-/** Does the agent write each request's usage in the transcript this event points at (Copilot)? */
+/** The file the agent writes its usage in: the adapter's (Grok's TUI), else the event's transcript (Copilot). */
+function usageFileOf(event, adapter) {
+    return typeof adapter.usagePath === "function" ? adapter.usagePath(event) : event.transcript_path;
+}
+
+/** Does the agent write each request's usage in a file this event leads to (Copilot, Grok's TUI)? */
 function readsTranscript(event, adapter) {
-    return typeof adapter.transcriptUsage === "function" && typeof event.transcript_path === "string" && event.transcript_path !== "";
+    const file = usageFileOf(event, adapter);
+    return typeof adapter.transcriptUsage === "function" && typeof file === "string" && file !== "";
 }
 
 /**
@@ -113,7 +120,7 @@ function readsTranscript(event, adapter) {
  */
 function recordTranscript(event, adapter, deps = {}) {
     try {
-        const text = (deps.readFile || ((file) => fs.readFileSync(file, "utf8")))(event.transcript_path);
+        const text = (deps.readFile || ((file) => fs.readFileSync(file, "utf8")))(usageFileOf(event, adapter));
         const known = sessionSeen.loadCounts(event.session_id, STATE_KIND, deps.seenOpts || {});
         let kept = 0;
         for (const { key, date, model, meters } of adapter.transcriptUsage(text)) {

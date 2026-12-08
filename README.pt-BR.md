@@ -269,6 +269,7 @@ com `KHALA_PROJECT_ENV=1` no ambiente), do `~/.khala/credentials` ou de um `.env
 | `KHALA_PROJECT_MAP` | configuração da sua org (desligado) | `1` acrescenta um mapa do projeto ao que o início da sessão entrega ao modelo: o que o repositório exporta, uma linha por pasta, lido dos arquivos rastreados na sua máquina. `0` ou `false` desliga, seja qual for a configuração da org; outro valor deixa a decisão com a org. | sim |
 | `KHALA_PROJECT_MAP_CHARS` | `2000` | Tamanho do mapa do projeto, em caracteres (300 a 8.000). | sim |
 | `KHALA_SUBAGENT_CONTEXT` | ligado | `0` para de entregar aos subagentes os fatos que a sessão recebeu (cada subagente paga por eles uma vez; com `KHALA_SESSION_CONTEXT=full`, a timeline inteira). | sim |
+| `KHALA_START_CONTEXT` | ligado | Só no Terminal UI do Grok Build: `0` para de dar ao modelo os fatos do início da sessão com o primeiro resultado de ferramenta da sessão (o TUI os descarta no início da sessão). | sim |
 | `KHALA_MEMORY_ANSWER` | o que a org definiu (ligado) | `0` ou `false` desliga a resposta pela memória a cada pedido, seja qual for a escolha da org; `1` ou `true` liga; outro valor deixa com a org. | sim |
 | `KHALA_MEMORY_ANSWER_SHARP` | `0.78` | Nota a partir da qual o próprio fato é injetado. | sim |
 | `KHALA_MEMORY_ANSWER_SPLIT` | igual ao sharp (faixa fechada) | Nota a partir da qual, abaixo do sharp, só um aviso para consultar o `search_memory` é injetado. | sim |
@@ -638,16 +639,77 @@ mudo, como no Claude Code.
 ## Usar no Grok Build
 
 O Cursor virou [Grok Build](https://docs.grok.com/build) em 30/11/2026. Ele tem duas superfícies, e
-o Khala chega a cada uma de um jeito:
+o Khala chega a cada uma por um adaptador próprio:
 
+- **Terminal UI** (`grok`): o Grok roda plugins do Claude Code, mas entrega aos hooks dele os
+  próprios nomes de ferramenta e formatos, e descarta o contexto de alguns eventos. O manifesto
+  `.grok-plugin/` do plugin, que o TUI lê no lugar do `.claude-plugin/`, roda os hooks por
+  `hooks/agent-hook.js --agent grok-tui`, que os traduz. Testado em execuções reais do `grok -p`
+  (grok 2.0.15).
 - **Agents Window** (o antigo app do Cursor, que ainda lê `.cursor/`): o Grok roda os hooks do Khala
   por `hooks/agent-hook.js --agent grok`, que traduz os eventos, os nomes de ferramenta e as
-  respostas dele para os que os hooks já entendem.
-- **Terminal UI** (`grok`): sem adaptador. O Grok diz que o TUI lê plugins do Claude Code como
-  estão, então ele rodaria o próprio plugin do Claude Code.
+  respostas dele. Segue a documentação do Grok Build e ainda não foi testado no app.
 
-Você precisa do Node.js 20 ou mais novo na máquina. A configuração abaixo segue a documentação do
-Grok Build; ainda não foi testada numa sessão real do Grok Build.
+Você precisa do Node.js 20 ou mais novo na máquina.
+
+### Terminal UI
+
+**1. Instale o plugin.** Se o Claude Code já tem o Khala 0.8.3 ou mais novo, pule este passo: o TUI
+carrega os plugins que o Claude Code instalou, na versão que o Claude Code lista, e lê ali o
+manifesto `.grok-plugin/` do Khala. Senão, instale no Grok, pelo GitHub ou por um clone:
+
+```bash
+grok plugin install protonss4fun/khala-plugin --trust
+```
+
+`/plugins` (ou `grok inspect`) deve mostrar um único `khala`, com os hooks de
+`.grok-plugin/hooks.json`. Não copie os hooks do Khala para `~/.claude/settings.json`,
+`~/.grok/hooks/` nem para um `.cursor/hooks.json`: o TUI lê esses arquivos também, e cada hook
+rodaria duas vezes.
+
+**2. Entre.** O TUI não tem comandos do Khala, então rode o device flow num terminal. A chave vai
+para o mesmo `~/.khala/credentials`: se você já entrou pelo Claude Code ou por outro agente, pule
+este passo.
+
+```bash
+node ~/khala-plugin/scripts/device-login.js
+```
+
+(Qualquer cópia do plugin tem o script: com o plugin instalado pelo Grok, ele fica em
+`~/.grok/installed-plugins/`.)
+
+**3. Servidor MCP.** Ele vem com o plugin. O `headersHelper` dele manda a chave do
+`~/.khala/credentials`, então as ferramentas MCP funcionam logo depois do passo 2. Sem chave, ele
+não manda nada, e o Grok recorre ao OAuth do Khala: `grok mcp doctor khala` mostra então o login que
+o servidor pede, e você entra uma vez no navegador; o Grok guarda o token em
+`~/.grok/mcp_credentials.json`, e nenhuma chave é gravada em arquivo.
+
+```bash
+grok mcp login khala
+```
+
+Sob uma política MCP da organização o Grok não roda nenhum `headersHelper`, e aí o login OAuth é o
+caminho.
+
+#### O que funciona no Terminal UI
+
+| Peça | Evento do TUI | No TUI |
+| --- | --- | --- |
+| Memória no início da sessão | `SessionStart`, depois o primeiro `PostToolUse` | Sim, com um passo de atraso. O TUI mostra a você o resumo do início da sessão, mas não dá ao modelo nada do contexto de um hook `SessionStart`, então o mesmo texto chega ao modelo com o primeiro resultado de ferramenta da sessão. Depois disso, um teste de arquivo no comando do hook evita iniciar o Node. `KHALA_START_CONTEXT=0` desliga. |
+| Contexto dos subagentes | nenhum | Não. O `SubagentStart` do TUI não aceita contexto. |
+| Resposta da memória, trechos por prompt | nenhum | Não. O TUI descarta o que um hook `UserPromptSubmit` diz, então esses hooks não estão ligados: só custariam uma requisição por prompt. |
+| Prism | `PostToolUse` (`read_file`, `run_terminal_command`) | Sim, depois da leitura. O TUI corta o motivo de uma negação em 256 caracteres, o que perderia o mapa, então o Prism deixa passar a leitura inteira de um arquivo grande e troca o que o modelo lê pela memória e pelo mapa (`updatedToolOutput`). As regras são as do Claude Code: um trecho (`offset`/`limit`) passa, e repetir a leitura passa. |
+| Lembrança de erro | `PostToolUse` (`run_terminal_command`) | Sim. O TUI reporta um comando que sai com código diferente de zero como uma chamada concluída com `exit_code`: o hook lembra pela saída que o modelo leu, e também a falha impressa por um build ou teste com pipe (`npm test 2>&1 \| tail`). Desligada por padrão (`KHALA_ERROR_RECALL=1`). |
+| Respostas do MCP frescas | `PostToolUse` (`khala__search_memory`, `khala__get_context`) | Sim. Os fatos velhos saem da resposta pelo `updatedToolOutput`. |
+| Captura | `Stop`, `PreCompact`, `SessionEnd` | Sim, no servidor. O hook manda as suas mensagens e as respostas do agente, lidas do transcript, para a inferência do servidor, em partes de 30.000 caracteres ou depois de 15 minutos, e o que sobrar no fim. |
+| Uso da sessão | `Stop`, `PreCompact`, `SessionEnd` | Sim. Os hooks não recebem contagem de tokens, então um worker lê o uso de cada turno em `agent-host/sessions/<session>/usage.json`. O Grok não documenta esse arquivo; `grok usage <session>` mostra os mesmos números. |
+| Acompanhamento do Prism, grupo de controle, custo por branch | nenhum | Não. Eles leem o transcript do Claude Code. |
+| Barra da sessão, comandos `/khala:*` | nenhum | Não. São recursos do Claude Code; entre com o script acima. |
+
+No TUI a captura sempre passa pelo servidor: a conversa sai da máquina (até 40.000 caracteres por
+parte), como na linha "Transcrição da sessão" de
+[O que sai da sua máquina](#o-que-sai-da-sua-máquina). Sem credencial, todo hook fica mudo, como no
+Claude Code.
 
 ### Agents Window
 
@@ -686,8 +748,8 @@ mensagem para você, não para o modelo. Com esses hooks e este plugin, cada hoo
 vezes.
 
 **2. Entre.** O Agents Window não tem comandos do Khala, então rode o device flow num terminal. A
-chave vai para o mesmo `~/.khala/credentials`: se você já entrou pelo Claude Code, Codex, Devin ou
-Copilot, pule este passo.
+chave vai para o mesmo `~/.khala/credentials`: se você já entrou pelo Claude Code ou por outro
+agente, pule este passo.
 
 ```bash
 node ~/khala-plugin/scripts/device-login.js
@@ -695,30 +757,30 @@ node ~/khala-plugin/scripts/device-login.js
 
 (Com o plugin local, o script fica em `~/.cursor/plugins/local/khala/scripts/device-login.js`.)
 
-**3. Adicione o servidor MCP.** O Agents Window não tem `headersHelper` e o Khala não oferece login
-OAuth no MCP, então a chave vai no header `Authorization`, lida de uma variável de ambiente. Exporte
-no terminal de onde você abre o Grok Build (os hooks leem a mesma chave do `~/.khala/credentials`):
+**3. Adicione o servidor MCP.** O MCP do Khala aceita OAuth, e o Agents Window documenta OAuth
+para servidores remotos (ele se registra e entra pelo navegador): adicione o servidor sem headers ao
+`~/.cursor/mcp.json` (junte à mão se o arquivo já tem servidores) e entre quando o Grok Build pedir.
+Ainda não foi testado no app.
+
+```json
+{
+  "mcpServers": {
+    "khala": { "url": "https://console.khala.p4f.app/api/mcp" }
+  }
+}
+```
+
+Se preferir a chave, ela vai no header `Authorization`, lida de uma variável de ambiente (o Agents
+Window não tem `headersHelper`). Exporte no terminal de onde você abre o Grok Build:
 
 ```bash
 export KHALA_API_KEY="$(sed -n 's/^KHALA_API_KEY=//p' ~/.khala/credentials)"
 ```
 
-Depois adicione o servidor ao `~/.cursor/mcp.json` (junte à mão se o arquivo já tem servidores):
-
-```json
-{
-  "mcpServers": {
-    "khala": {
-      "url": "https://console.khala.p4f.app/api/mcp",
-      "headers": { "Authorization": "Bearer ${env:KHALA_API_KEY}" }
-    }
-  }
-}
-```
-
-O Grok expande `${env:KHALA_API_KEY}` ao conectar, então o arquivo guarda só o nome da variável; o
-mesmo bloco serve no `.cursor/mcp.json` de um projeto. Nunca escreva a chave em nenhum dos dois.
-Depois de rotacionar ou revogar a chave, entre de novo e exporte a nova.
+e adicione `"headers": { "Authorization": "Bearer ${env:KHALA_API_KEY}" }` ao servidor acima. O Grok
+expande `${env:KHALA_API_KEY}` ao conectar, então o arquivo guarda só o nome da variável; o mesmo
+bloco serve no `.cursor/mcp.json` de um projeto. Nunca escreva a chave em nenhum dos dois. Depois de
+rotacionar ou revogar a chave, entre de novo e exporte a nova.
 
 #### O que funciona no Agents Window
 
@@ -730,7 +792,7 @@ Depois de rotacionar ou revogar a chave, entre de novo e exporte a nova.
 | Prism | `preToolUse` (`Shell`, `Read`) | Em parte. O shell (`cat`, `sed`...) é coberto como no Claude Code, e a negação sai como `permission: "deny"`, com o mapa em `agent_message` para o modelo. O Grok não documenta os argumentos da ferramenta `Read`: o hook aceita `file_path`, `path` ou `target_file` com `offset`/`limit` e deixa passar um `Read` com qualquer outro argumento, para nunca tomar um trecho por uma leitura inteira. |
 | Lembrança de erro | `postToolUseFailure`, `postToolUse` (`Shell`) | Sim. Uma chamada que falhou é lembrada pelo `error_message`; um shell que saiu com código diferente de zero, pela saída (o Grok não diz qual dos dois eventos essa chamada dispara, então os dois são cobertos); a falha impressa por um build ou teste com pipe (`npm test 2>&1 \| tail`), pela saída. Uma chamada negada (`failure_type: "permission_denied"`, inclusive as negações do próprio Prism) nunca é buscada. Desligada por padrão (`KHALA_ERROR_RECALL=1`). |
 | Respostas do MCP frescas | `postToolUse` (`MCP:search_memory`, `MCP:get_context`) | Sim, sem teste real. Os fatos velhos saem da resposta pelo `updated_mcp_tool_output`. O Grok não documenta o `tool_output` de uma ferramenta MCP: o hook lê como conteúdo MCP ou como o texto da ferramenta, e deixa qualquer outra coisa como veio. `MCP:<tool>` não diz o servidor, então um `search_memory` de outro servidor passa pela mesma conferência, que só tira fatos deste projeto. Nos agentes na nuvem a saída chega mascarada e fica como veio. |
-| Captura | `stop`, `preCompact`, `sessionEnd` | Em parte, no servidor, sem confirmação. O hook manda as suas mensagens e as respostas do agente, lidas do `transcript_path`, para a inferência do servidor, em partes de 30.000 caracteres ou depois de 15 minutos, e o que sobrar no fim. O Grok não documenta o formato do transcript: o parser aceita linhas JSONL com papel `user` ou `assistant` e o texto do conteúdo delas, e um transcript em outro formato não manda nada. Com os transcripts desligados, o `transcript_path` vem nulo e nada é enviado. |
+| Captura | `stop`, `preCompact`, `sessionEnd` | Em parte, no servidor, sem confirmação. O hook manda as suas mensagens e as respostas do agente, lidas do `transcript_path`, para a inferência do servidor, em partes de 30.000 caracteres ou depois de 15 minutos, e o que sobrar no fim. O Grok não documenta o formato do transcript: o parser aceita linhas JSONL com papel `user` ou `assistant` e o texto do conteúdo delas (o formato dos transcripts do Terminal UI, onde ele funciona), e um transcript em outro formato não manda nada. Com os transcripts desligados, o `transcript_path` vem nulo e nada é enviado. |
 | Uso da sessão | nenhum | Não. Os hooks não recebem contagem de tokens. |
 | Acompanhamento do Prism, grupo de controle, custo por branch | nenhum | Não. Eles leem o transcript do Claude Code. |
 | Barra da sessão, comandos `/khala:*` | nenhum | Não. São recursos do Claude Code; entre com o script acima. |
@@ -740,50 +802,6 @@ caracteres por parte), como na linha "Transcrição da sessão" de
 [O que sai da sua máquina](#o-que-sai-da-sua-máquina). Os agentes na nuvem só carregam hooks de
 projeto, de time e enterprise, e pulam o `sessionStart` e o `sessionEnd`. Sem credencial, todo hook
 fica mudo, como no Claude Code.
-
-### Terminal UI
-
-A documentação do Grok diz que o TUI lê marketplaces, plugins, servidores MCP e hooks do Claude Code
-sem configuração. Instale o Khala como no Claude Code (veja [Comece rápido](#comece-rápido)); o TUI
-deve encontrá-lo, e `/plugins` e `/hooks` mostram o que ele carregou. Este repositório não acrescenta
-nada para o TUI: um segundo adaptador só duplicaria o plugin do Claude Code.
-
-O que a documentação deixa em aberto, então trate o TUI como não testado:
-
-- Os hooks próprios do TUI recebem campos em camelCase (`hookEventName`, `sessionId`, `toolName`,
-  `toolInput`) e só respondem `{ "decision": "deny", "reason": ... }`. A documentação não diz se os
-  hooks de um plugin do Claude Code recebem os campos do Claude Code, nem se `${CLAUDE_PLUGIN_ROOT}`
-  e `hookSpecificOutput` funcionam ali. Se não funcionarem, os hooks do Khala não leem sessão nem
-  ferramenta e ficam mudos: nunca quebram a sessão.
-- Nenhum evento do TUI é documentado como capaz de passar contexto ao modelo, e os eventos passivos
-  ignoram o que o hook escreve. Memória no início da sessão, contexto de subagente, lembrança de erro
-  e respostas do MCP frescas podem não chegar ao modelo; a negação do Prism, se o TUI respeitar,
-  chega.
-- Os hooks não recebem contagem de tokens e o formato do transcript não é documentado.
-
-**Servidor MCP.** O plugin do Claude Code manda a chave por um `headersHelper`, que o TUI não
-suporta. Entre com `node ~/khala-plugin/scripts/device-login.js` se ainda não entrou, exporte o
-`KHALA_API_KEY` como no Agents Window e adicione o servidor ao `~/.grok/config.toml`, que vale mais
-que os servidores MCP que o TUI lê do Claude Code:
-
-```toml
-[mcp_servers.khala]
-url = "https://console.khala.p4f.app/api/mcp"
-headers = { Authorization = "Bearer ${KHALA_API_KEY}" }
-```
-
-`bearer_token_env_var = "KHALA_API_KEY"` no lugar de `headers` faz o mesmo. O arquivo guarda só o
-nome da variável; nunca escreva a chave nele.
-
-**Hooks rodando duas vezes.** O TUI também lê os arquivos de hooks do Cursor (`.cursor/hooks.json`)
-e os hooks das configurações do Claude Code. Se o `.cursor/hooks.json` de um projeto tiver os hooks
-do Khala do Agents Window, eles rodariam ao lado do plugin do Claude Code, respondendo num formato
-que o TUI não documenta. Desligue os hooks do Cursor no TUI:
-
-```toml
-[compat.cursor]
-hooks = false
-```
 
 ## Usar no Zed
 

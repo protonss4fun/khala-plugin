@@ -24,9 +24,10 @@ const MANIFEST = ".claude-plugin/plugin.json";
 // What the installed plugin executes or reads. A prefix ending in "/" means the whole folder.
 const PLUGIN_PATHS = Object.freeze([
     ".claude-plugin/",
-    // The Codex and Grok Build Agents Window plugins installed from this same repository.
+    // The Codex and Grok Build (Agents Window, Terminal UI) plugins installed from this same repository.
     ".codex-plugin/",
     ".cursor-plugin/",
+    ".grok-plugin/",
     "hooks/",
     "commands/",
     "types/",

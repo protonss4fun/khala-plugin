@@ -7,4 +7,5 @@ module.exports = {
     copilot: require("./copilot"),
     devin: require("./devin"),
     grok: require("./grok"),
+    "grok-tui": require("./grok-tui"),
 };
