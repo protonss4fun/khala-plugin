@@ -17,13 +17,15 @@
 //
 // ON BY DEFAULT since the pre-registered benchmark of 2026-11-03: with it (and the `compact` of
 // SessionStart), Khala got 55/56 memory questions right; the hook brought the fact in 32 of them.
-// KHALA_MEMORY_ANSWER=0 turns it off.
+// The org admin may turn it off in the console (`memoryAnswer`, read from 0.7.25 on);
+// KHALA_MEMORY_ANSWER on the machine wins over the org (`1`/`true` on, `0`/`false` off).
 // Silent without credentials, short timeout, never throws. Native modules only.
 
 const fs = require("fs");
 const path = require("path");
 const { positiveIntEnv } = require("./env-int");
 const capture = require("./session-capture");
+const memorySettings = require("./memory-settings");
 const files = require("./session-files");
 const sessionSeen = require("./session-seen");
 const gate = require("./confidence-gate");
@@ -57,8 +59,17 @@ const MAX_CHARS = 600;
 // Cap for the fact title (characters).
 const TITLE_MAX = 200;
 
-function isEnabled(env) {
-    return env.KHALA_MEMORY_ANSWER !== "0";
+/**
+ * Is it on? `KHALA_MEMORY_ANSWER` on the machine wins (`1`/`true` on, `0`/`false` off); without it,
+ * the org's setting saved at session start for this account; then on.
+ * @param {object} [env=process.env]
+ * @param {({ url: string, apiKey: string }|null)} [auth] - without it, the org's setting is not read
+ */
+function isEnabled(env = process.env, auth = null) {
+    const value = String(env.KHALA_MEMORY_ANSWER || "").trim().toLowerCase();
+    if (value === "1" || value === "true") return true;
+    if (value === "0" || value === "false") return false;
+    return memorySettings.isOn("memoryAnswer", env, auth);
 }
 
 /** `POST /knowledge/search`, observations only. `null` on any failure. */
@@ -159,9 +170,9 @@ function recordForBar(sessionId, projectId, hits, answer, deps) {
  *   `readFile`, `writeFile` (tests)
  */
 async function run(env = process.env, out = process.stdout, deps = {}) {
-    if (capture.isInsideDistill(env) || !isEnabled(env)) return;
+    if (capture.isInsideDistill(env)) return;
     const auth = capture.resolveAuth(env);
-    if (!auth) return;
+    if (!auth || !isEnabled(env, auth)) return;
     try {
         const raw = typeof deps.input === "string" ? deps.input : await capture.readStdin(process.stdin);
         const event = JSON.parse(raw);

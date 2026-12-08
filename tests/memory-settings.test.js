@@ -74,6 +74,18 @@ describe("memory-settings — who decides", () => {
         expect(settings.cleanSettings({ readGateControl: "yes", readGate: true })).toEqual({ readGate: true });
     });
 
+    it("keeps the answer from memory on unless the org or the machine turns it off", () => {
+        // Act / Assert: on by default
+        expect(settings.isOn("memoryAnswer", env, auth)).toBe(true);
+
+        // Arrange: the org turns it off
+        settings.saveSettings({ memoryAnswer: false }, auth, env);
+
+        // Act / Assert: the org's copy is followed, and the machine's variable wins over it
+        expect(settings.isOn("memoryAnswer", env, auth)).toBe(false);
+        expect(settings.isOn("memoryAnswer", { ...env, KHALA_MEMORY_ANSWER: "1" }, auth)).toBe(true);
+    });
+
     it("keeps the project map and the capture in parts off unless the org or the machine turns them on", () => {
         // Act / Assert: off by default
         expect(settings.isOn("projectMap", env, auth)).toBe(false);

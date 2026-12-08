@@ -193,7 +193,7 @@ Como o Khala trata esses dados: [Política de Privacidade](https://console.khala
 
 | Envio | Conteúdo | Quando | Padrão |
 | --- | --- | --- | --- |
-| Pedido | O texto de cada pedido com 12 caracteres ou mais, como você digitou | A cada pedido, para a memória responder | Ligado (`KHALA_MEMORY_ANSWER=0` desliga) |
+| Pedido | O texto de cada pedido com 12 caracteres ou mais, como você digitou | A cada pedido, para a memória responder | Ligado (a org pode desligar; `KHALA_MEMORY_ANSWER=0` desliga na sua máquina) |
 | Caminho de arquivo | O caminho relativo ao projeto de cada arquivo de 32 KB ou mais que o Claude vai ler inteiro | Antes da leitura (`Read`, ou `cat`, `bat`, `less`, `more`, `nl` no `Bash`) | Ligado (configuração da sua org; `KHALA_READ_GATE=0` desliga) |
 | Economia do Prisma | O mesmo caminho, o tamanho do arquivo, o tamanho do resumo entregue no lugar e o id da sessão | Depois que o Prisma trocou uma leitura, para o console contar os tokens poupados | Ligado junto com o Prisma |
 | Pós-negação do Prisma | Para cada arquivo que o Prisma negou na sessão: o mesmo caminho, quantos caracteres o Claude leu desse arquivo depois da negação, em quantas leituras, e se acabou lendo o arquivo inteiro. Só números e o caminho, medidos no transcript da sessão: nenhum conteúdo de arquivo | Junto com o relato de uso da sessão, só em sessão com negação | Ligado junto com o Prisma e com o relato de uso da sessão (`KHALA_SESSION_USAGE=0` também desliga) |
@@ -245,11 +245,11 @@ simbólico.
 ## Configurar
 
 > [!tip] A sua org decide quais hooks agem
-> Um admin da org liga ou desliga o Prisma, a memória a cada pedido, o recall de erros, o mapa do
-> projeto e a captura em partes para todo o time no console do Khala (**Organização → Memória na
-> sessão**). O plugin lê isso a cada início de sessão. `KHALA_READ_GATE`,
-> `KHALA_CONTEXT_ON_PROMPT`, `KHALA_ERROR_RECALL`, `KHALA_PROJECT_MAP` e `KHALA_CAPTURE_PARTS`
-> definidas na sua máquina ainda vencem, para um teste local.
+> Um admin da org liga ou desliga o Prisma, a resposta pela memória, a memória a cada pedido, o
+> recall de erros, o mapa do projeto e a captura em partes para todo o time no console do Khala
+> (**Organização → Memória na sessão**). O plugin lê isso a cada início de sessão. `KHALA_READ_GATE`,
+> `KHALA_MEMORY_ANSWER`, `KHALA_CONTEXT_ON_PROMPT`, `KHALA_ERROR_RECALL`, `KHALA_PROJECT_MAP` e
+> `KHALA_CAPTURE_PARTS` definidas na sua máquina ainda vencem, para um teste local.
 
 Nada é obrigatório além do login. O plugin lê estas variáveis do ambiente em que o Claude Code
 roda. Os valores marcados com **sim** na última coluna também podem vir de um `.env` do projeto (só
@@ -266,7 +266,7 @@ com `KHALA_PROJECT_ENV=1` no ambiente), do `~/.khala/credentials` ou de um `.env
 | `KHALA_PROJECT_MAP` | configuração da sua org (desligado) | `1` acrescenta um mapa do projeto ao que o início da sessão entrega ao modelo: o que o repositório exporta, uma linha por pasta, lido dos arquivos rastreados na sua máquina. `0` ou `false` desliga, seja qual for a configuração da org; outro valor deixa a decisão com a org. | sim |
 | `KHALA_PROJECT_MAP_CHARS` | `2000` | Tamanho do mapa do projeto, em caracteres (300 a 8.000). | sim |
 | `KHALA_SUBAGENT_CONTEXT` | ligado | `0` para de entregar aos subagentes os fatos que a sessão recebeu (cada subagente paga por eles uma vez; com `KHALA_SESSION_CONTEXT=full`, a timeline inteira). | sim |
-| `KHALA_MEMORY_ANSWER` | ligado | `0` desliga a resposta pela memória a cada pedido. | sim |
+| `KHALA_MEMORY_ANSWER` | o que a org definiu (ligado) | `0` ou `false` desliga a resposta pela memória a cada pedido, seja qual for a escolha da org; `1` ou `true` liga; outro valor deixa com a org. | sim |
 | `KHALA_MEMORY_ANSWER_SHARP` | `0.78` | Nota a partir da qual o próprio fato é injetado. | sim |
 | `KHALA_MEMORY_ANSWER_SPLIT` | igual ao sharp (faixa fechada) | Nota a partir da qual, abaixo do sharp, só um aviso para consultar o `search_memory` é injetado. | sim |
 | `KHALA_MEMORY_ANSWER_TIMEOUT_MS` | `3000` | Tempo máximo da consulta à memória. | sim |

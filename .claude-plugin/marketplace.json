@@ -9,7 +9,7 @@
       "name": "khala",
       "source": "./",
       "description": "Your team's shared memory in Claude Code: distills sessions into observations (on your own subscription), brings relevant context back before each turn and exposes semantic search through MCP. Device-flow sign-in with /khala:login.",
-      "version": "0.7.24",
+      "version": "0.7.25",
       "category": "productivity"
     }
   ]

@@ -4,7 +4,9 @@
 // when it is highly relevant AND none of its files changed afterwards — and stay quiet in any
 // doubt, because the cost of staying quiet is zero and the cost of being wrong is a wrong answer.
 
+const fs = require("fs");
 const hook = require("../hooks/memory-answer");
+const memorySettings = require("../hooks/memory-settings");
 
 const ENV = { KHALA_MEMORY_ANSWER: "1", KHALA_API_KEY: "p4f_live_x", KHALA_URL: "http://localhost:5001", KHALA_PROJECT: "khala", CLAUDE_PROJECT_DIR: "/repo" };
 const PROMPT = "what is the relevance cutoff of the context search?";
@@ -164,6 +166,89 @@ describe("memory-answer — when it stays quiet", () => {
         const { out, deps } = harness({ hits: [hit({ filesRead: ["../../etc/passwd"] })], mtimes: { "/etc/passwd": BEFORE } });
         await hook.run(ENV, out, deps);
         expect(out.data).toBe("");
+    });
+});
+
+describe("memory-answer — who turns it on", () => {
+    const env = Object.freeze({ KHALA_API_KEY: "p4f_live_answer", KHALA_URL: "http://localhost:5001", KHALA_PROJECT: "khala", CLAUDE_PROJECT_DIR: "/repo" });
+    const auth = Object.freeze({ url: env.KHALA_URL, apiKey: env.KHALA_API_KEY });
+
+    afterEach(() => {
+        fs.rmSync(memorySettings.settingsPath(auth), { force: true });
+    });
+
+    it("is on when neither the org nor the machine says otherwise", () => {
+        // Act / Assert
+        expect(hook.isEnabled({}, auth)).toBe(true);
+        expect(hook.isEnabled({})).toBe(true);
+    });
+
+    it("follows the org when it turns it off, and only for that account", () => {
+        // Arrange
+        memorySettings.saveSettings({ memoryAnswer: false }, auth);
+
+        // Act / Assert
+        expect(hook.isEnabled({}, auth)).toBe(false);
+        // Without the account, the org's copy is never read.
+        expect(hook.isEnabled({})).toBe(true);
+    });
+
+    it("lets the machine win over the org, both ways", () => {
+        // Arrange
+        memorySettings.saveSettings({ memoryAnswer: false }, auth);
+
+        // Act / Assert
+        expect(hook.isEnabled({ KHALA_MEMORY_ANSWER: "1" }, auth)).toBe(true);
+        expect(hook.isEnabled({ KHALA_MEMORY_ANSWER: " TRUE " }, auth)).toBe(true);
+        memorySettings.saveSettings({ memoryAnswer: true }, auth);
+        expect(hook.isEnabled({ KHALA_MEMORY_ANSWER: "0" }, auth)).toBe(false);
+        expect(hook.isEnabled({ KHALA_MEMORY_ANSWER: "false" }, auth)).toBe(false);
+    });
+
+    it("does not search when the org turned it off, with the session's own credential", async () => {
+        // Arrange
+        memorySettings.saveSettings({ memoryAnswer: false }, auth);
+        const { out, deps } = harness();
+
+        // Act
+        await hook.run(env, out, deps);
+
+        // Assert
+        expect(deps.search).not.toHaveBeenCalled();
+        expect(out.data).toBe("");
+    });
+
+    it("leaves an unknown machine value to the org", () => {
+        // Arrange
+        memorySettings.saveSettings({ memoryAnswer: false }, auth);
+
+        // Act / Assert
+        expect(hook.isEnabled({ KHALA_MEMORY_ANSWER: "off" }, auth)).toBe(false);
+    });
+
+    it("does not search with KHALA_MEMORY_ANSWER=false, which used to leave it on", async () => {
+        // Arrange
+        const { out, deps } = harness();
+
+        // Act
+        await hook.run({ ...env, KHALA_MEMORY_ANSWER: "false" }, out, deps);
+
+        // Assert
+        expect(deps.search).not.toHaveBeenCalled();
+        expect(out.data).toBe("");
+    });
+
+    it("answers when the machine turns it on over the org", async () => {
+        // Arrange
+        memorySettings.saveSettings({ memoryAnswer: false }, auth);
+        const { out, deps } = harness();
+
+        // Act
+        await hook.run({ ...env, KHALA_MEMORY_ANSWER: "1" }, out, deps);
+
+        // Assert
+        expect(deps.search).toHaveBeenCalledTimes(1);
+        expect(injected(out)).toContain("Relevance cutoff 0.85");
     });
 });
 
