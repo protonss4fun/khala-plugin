@@ -132,7 +132,8 @@ function readNew(event, adapter, offset, deps) {
     const newBytes = (deps.fsImpl || fs).statSync(event.transcript_path).size - offset;
     if (!FINAL_EVENTS.has(event.hook_event_name) && newBytes >= 0 && newBytes < MIN_PART_CHARS) return null;
     const read = readTranscriptFrom(event.transcript_path, offset, deps.fsImpl ? { fsImpl: deps.fsImpl } : {});
-    const { text, size } = completeLines(read.text, read.size);
+    // After SessionEnd or PreCompact no later capture may come: the last line goes as it is.
+    const { text, size } = FINAL_EVENTS.has(event.hook_event_name) ? read : completeLines(read.text, read.size);
     return { conversation: adapter.transcriptText(text), size };
 }
 

@@ -265,17 +265,17 @@ describe("agent-capture — review fixes", () => {
         expect(working.sent).toHaveLength(1);
     });
 
-    it("leaves a line still being written for the next capture", async () => {
+    it("leaves a line still being written at Stop for the next capture", async () => {
         // Arrange
-        fs.writeFileSync(transcript, `${"x".repeat(MIN_PART_CHARS)}\n{"half":`);
+        fs.writeFileSync(transcript, `${"x".repeat(30000)}\n{"half":`);
         const { sent, post } = posting();
 
         // Act
-        await agentCapture.run(event(), ADAPTER, ENV, deps({ postInference: post }));
+        await agentCapture.run(event("Stop"), ADAPTER, ENV, deps({ postInference: post }));
 
         // Assert
-        expect(sent[0].transcript).toBe("x".repeat(MIN_PART_CHARS));
-        expect(distilledOffset("s1", { seenOpts: { dir } })).toBe(MIN_PART_CHARS + 1);
+        expect(sent[0].transcript).toBe("x".repeat(30000));
+        expect(distilledOffset("s1", { seenOpts: { dir } })).toBe(30001);
     });
 
     it("does not read the transcript at Stop when too few bytes came since the last capture", async () => {
@@ -311,5 +311,20 @@ describe("agent-capture — review fixes", () => {
     it("names its event files so the weekly prune of khala- files removes the orphans", () => {
         // Assert
         expect(agentCapture.EVENT_PREFIX.startsWith("khala-")).toBe(true);
+    });
+});
+
+describe("agent-capture — the last line at the end of a session", () => {
+    it("sends a last line with no newline at SessionEnd: no later capture would read it", async () => {
+        // Arrange
+        fs.writeFileSync(transcript, "x".repeat(MIN_PART_CHARS));
+        const { sent, post } = posting();
+
+        // Act
+        await agentCapture.run(event("SessionEnd"), ADAPTER, ENV, deps({ postInference: post }));
+
+        // Assert
+        expect(sent[0].transcript).toBe("x".repeat(MIN_PART_CHARS));
+        expect(distilledOffset("s1", { seenOpts: { dir } })).toBe(MIN_PART_CHARS);
     });
 });
