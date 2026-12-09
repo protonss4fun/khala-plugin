@@ -627,10 +627,12 @@ describe("device-login — openBrowser", () => {
         // Act
         deviceLogin.openBrowser(URI, { platform: "win32", spawnImpl, env: { SystemRoot: "D:\\WINNT" } });
         deviceLogin.openBrowser(URI, { platform: "win32", spawnImpl, env: {} });
+        deviceLogin.openBrowser(URI, { platform: "win32", spawnImpl, env: { SystemRoot: "..\\proj" } });
 
         // Assert
         expect(spawnImpl.mock.calls[0][0]).toBe("D:\\WINNT\\System32\\rundll32.exe");
         expect(spawnImpl.mock.calls[1][0]).toBe("C:\\Windows\\System32\\rundll32.exe");
+        expect(spawnImpl.mock.calls[2][0]).toBe("C:\\Windows\\System32\\rundll32.exe");
     });
 
     it("returns false when the opener cannot start, without throwing", () => {

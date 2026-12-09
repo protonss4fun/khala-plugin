@@ -548,12 +548,27 @@ const post = ($: EngineInterface, url: string, body: unknown) =>
     }),
   ])
 
+/** A Windows folder like `C:\\Windows`; anything else in SystemRoot falls back to that one. */
+const WINDOWS_ROOT = /^[A-Za-z]:\\[^\\/]+$/
+
+/**
+ * The commands that may open a link, in order. Windows has neither `open` nor `xdg-open`: there
+ * rundll32 opens it, by absolute path (a bare name is looked up in the project folder first) and
+ * without `cmd /c start`, which splits the link on `&`.
+ */
+async function browserOpeners($: EngineInterface, link: string): Promise<string[][]> {
+  if (!(await onWindows($))) return [['open', link], ['xdg-open', link]]
+  const root = String((await settled($.env.get('SystemRoot'))) ?? '')
+  const windows = WINDOWS_ROOT.test(root) ? root : 'C:\\Windows'
+  return [[`${windows}\\System32\\rundll32.exe`, 'url.dll,FileProtocolHandler', link]]
+}
+
 /** Opens the browser on the code's link. If it cannot, the bar shows the link to click. */
 async function openBrowser($: EngineInterface, link: string): Promise<boolean> {
   // Only http(s): the link comes from the server, and `open` would open any scheme (file:, app:).
   if (!/^https?:\/\//i.test(link)) return false
-  for (const opener of ['open', 'xdg-open']) {
-    const done = await $.process.run([opener, link], { timeoutMs: 10_000 }).catch(() => null)
+  for (const argv of await browserOpeners($, link)) {
+    const done = await $.process.run(argv, { timeoutMs: 10_000 }).catch(() => null)
     if (done && done.exitCode === 0) return true
   }
   return false

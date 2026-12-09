@@ -123,12 +123,17 @@ function diskOf(env, deps) {
     };
 }
 
+/** `SystemRoot` when it is a plain `C:\\Windows`-like folder; anything else falls back to that one. */
+function windowsRoot(env) {
+    return /^[A-Za-z]:\\[^\\/]+$/.test(env.SystemRoot || "") ? env.SystemRoot : "C:\\Windows";
+}
+
 /**
  * How each OS opens a URL in the default browser. Windows: no `cmd /c start`, which splits on `&`,
  * and an absolute rundll32 path, since a bare name is looked up in the project folder first.
  */
 const BROWSER_OPENERS = Object.freeze({
-    win32: (uri, env) => [path.win32.join(env.SystemRoot || "C:\\Windows", "System32", "rundll32.exe"), ["url.dll,FileProtocolHandler", uri]],
+    win32: (uri, env) => [path.win32.join(windowsRoot(env), "System32", "rundll32.exe"), ["url.dll,FileProtocolHandler", uri]],
     darwin: (uri) => ["open", [uri]],
 });
 const DEFAULT_OPENER = (uri) => ["xdg-open", [uri]];
