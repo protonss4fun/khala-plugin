@@ -97,6 +97,28 @@ describe('Connect: the login without leaving the terminal', () => {
     await after.unmount()
   })
 
+  for (const [systemRoot, rundll32] of [
+    ['D:\\WINNT', 'D:\\WINNT\\System32\\rundll32.exe'],
+    ['', 'C:\\Windows\\System32\\rundll32.exe'],
+    ['..\\proj', 'C:\\Windows\\System32\\rundll32.exe'],
+  ] as const) {
+    test(`on Windows (SystemRoot "${systemRoot}") Connect opens the browser through ${rundll32}, never a bare name`, async ($, on) => {
+      // Arrange
+      engine(on, 30, [], { OS: 'Windows_NT', SystemRoot: systemRoot })
+      const seen = deviceFlow(on, 'pending')
+      mock.clock(on)
+      await start($)
+      const bar = await $.ui.mount(BAND)
+
+      // Act
+      await bar.press({ key: 'khala-connect' })
+      await bar.unmount()
+
+      // Assert
+      expect(seen.opened).toEqual([`${rundll32} url.dll,FileProtocolHandler http://localhost:5010/device?code=ABCD-EFGH`])
+    })
+  }
+
   test('a raw ${KHALA_URL} placeholder in the environment is not a server: Connect signs in on the default', async ($, on) => {
     // Arrange
     engine(on, 30, [], { KHALA_URL: '${KHALA_URL}' })

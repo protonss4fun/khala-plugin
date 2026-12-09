@@ -241,7 +241,7 @@ The plugin keeps its state under `~/.khala/` (directory `0700`, files `0600`):
 | `bar/<session>.json` | Session bar state (project, memory hits, tokens saved). No secret and no text you wrote; removed after 7 days. |
 | `audit.log` | One line per step of the capture (local distillation, upload, server fallback) and per Prism report, with how it ended and why: no transcript, observation, key or URL. Written before you sign in too, so a missing login shows up. Rotates to `audit.log.1` at 256 KB. Read it with `/khala:audit`. |
 | `memory-settings.json` | Your org's memory settings (which hooks act in a session), fetched at session start and kept for the account that fetched them. No secret: a fingerprint of the account, never the key. |
-| `tmp/` | Private scratch space for per-session state and the background login's output. Files older than a week are removed when a session starts. |
+| `tmp/` | Private scratch space for per-session state. Files older than a week are removed when a session starts. |
 
 When `~/.khala/tmp` cannot be written (for example, a read-only home), the hooks fall back to
 `<system tmp>/khala-<uid>`, which they accept only as a real directory owned by you, never a

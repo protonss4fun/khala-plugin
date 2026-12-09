@@ -11,25 +11,27 @@ user in the language they use.
 
 ## Steps
 
-1. **Start the login in the background**. It prints the file it writes to:
+1. **Start the login as a background task** of the Bash tool (`run_in_background: true`), not with
+   `&`, `nohup` or `start`. Claude Code keeps it running on macOS, Linux and Windows, and tells you
+   when it ends, so you do not lose the result:
 
    ```bash
-   node "${CLAUDE_PLUGIN_ROOT}/scripts/device-login.js" --background
+   node "${CLAUDE_PLUGIN_ROOT}/scripts/device-login.js"
    ```
 
-2. **Read the progress** with the path printed as `OUT=…`. Repeat until the link shows up:
-
-   ```bash
-   node "${CLAUDE_PLUGIN_ROOT}/scripts/device-login.js" --show "<path from OUT=>"
-   ```
+2. **Read the task's output** until the link shows up (it takes a second or two). The script opens
+   the link in the default browser by itself (only on Khala's server or localhost) and says so.
 
 3. **Show the user, prominently and copyable**, the link and the **code** (`XXXX-XXXX`). Ask them to:
-   - open the link in a browser signed in to the Khala console;
-   - **check that the code on the page is the same one** — this is the device-flow security check;
+   - use the browser tab that opened (or open the link, if none did) signed in to the Khala console;
+   - **keep this session open until the `✓` line**: the login lives in this session, and closing it
+     before then loses the key;
+   - **check that the code on the page is the same one**: this is the device-flow security check;
    - click **Authorize**.
 
-4. **Keep reading** the progress every few seconds, without an endless loop (the code expires in
-   about 10 minutes):
+   Then end your turn: you are woken up when the task ends. Do not loop with `sleep`.
+
+4. **When the task ends**, read its whole output (the code expires in about 10 minutes):
    - A line starting with `✓` and naming `~/.khala/credentials` means **success**: the key is saved for
      the whole machine and works in every project from the next message on. Tell the user they do
      not need to sign in again in other projects. Pass on any warning the output prints. Then look
@@ -44,7 +46,8 @@ user in the language they use.
      Do not read `~/.khala/credentials` or print the key yourself.
    - A line starting with `✗` (denied, expired, timeout, server down) means it failed: show the message
      and offer to run `/khala:login` again.
-   - If the user says they approved but nothing changed, read once more before concluding.
+   - If the user writes before the task ends (for example, "I approved"), read the output once; if it
+     is still waiting, say so and end the turn again.
 
 5. **Never** show the full api-key; the script already masks it. Never ask for or type credentials:
    the flow happens entirely in the browser.

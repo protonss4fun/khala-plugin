@@ -58,8 +58,9 @@ Two ways, one device flow (RFC 8628):
   a new session or a reconnect in `/mcp`; see the README.) When the approval is denied or expires,
   the bar says why and offers to try again. If the credential cannot be written
   (`node` did not run), the login fails with a warning: the key never goes to a project file.
-- **`/khala:login`.** Claude runs `scripts/device-login.js` in the background, shows you the link and
-  the code, and follows the progress. The script talks to `POST /device/code` and
+- **`/khala:login`.** Claude runs `scripts/device-login.js` as a Claude Code background task (which
+  keeps it alive on Windows too and wakes Claude when it ends), the script opens the browser on the
+  link, and Claude shows you the link and the code. The script talks to `POST /device/code` and
   `POST /device/token`, never prints the full key, and exits non-zero when the code expires, is
   denied or the server is down.
 
