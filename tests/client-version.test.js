@@ -27,6 +27,13 @@ describe("client-version", () => {
         expect(clientHeader({ [AGENT_ENV]: adapter })[HEADER]).toBe(`khala-plugin/${manifest.version} (${id})`);
     });
 
+    it("every adapter the plugin ships has an agent id (a new one cannot go out unnamed)", () => {
+        // Act / Assert
+        for (const adapter of Object.keys(require("../hooks/agents"))) {
+            expect(agentOf({ [AGENT_ENV]: adapter })).toMatch(/^[a-z][a-z-]+$/);
+        }
+    });
+
     it("an adapter it does not know: the build alone, never a guessed agent", () => {
         // Act / Assert
         expect(agentOf({ [AGENT_ENV]: "evil" })).toBeNull();

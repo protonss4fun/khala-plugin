@@ -21,6 +21,7 @@ let dir;
 let file;
 
 beforeEach(() => {
+    delete process.env.KHALA_CLIENT_AGENT;
     dir = fs.mkdtempSync(path.join(os.tmpdir(), "khala-mcp-headers-"));
     file = path.join(dir, "credentials");
 });
@@ -63,6 +64,21 @@ describe("mcp-headers — which credential becomes a header", () => {
 
         // Assert
         expect(JSON.parse(out.text())["x-khala-client"]).toBe(CLIENT.replace("(claude-code)", "(grok-build)"));
+    });
+
+    it.each([
+        ["an adapter it does not know", ["--agent", "evil"], CLIENT.replace(" (claude-code)", "")],
+        ["--agent with no value", ["--agent"], CLIENT],
+    ])("--agent with %s: never a guessed agent", (_case, argv, expected) => {
+        // Arrange
+        fs.writeFileSync(file, `KHALA_API_KEY=${KEY}\nKHALA_URL=${DEFAULT_URL}\n`);
+        const out = sink();
+
+        // Act
+        main(out, { KHALA_CREDENTIALS_FILE: file }, argv);
+
+        // Assert
+        expect(JSON.parse(out.text())["x-khala-client"]).toBe(expected);
     });
 
     it("sends the login's key as a bearer token when the login is for production", () => {

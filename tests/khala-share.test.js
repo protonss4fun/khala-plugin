@@ -17,6 +17,11 @@ function jsonResponse(body, ok = true, status = 200) {
     return { ok, status, json: async () => body };
 }
 
+// The client header names the agent from the environment: a shell that exported one must not change it.
+beforeEach(() => {
+    delete process.env.KHALA_CLIENT_AGENT;
+});
+
 describe("khala-share — unwrapBody", () => {
     it("unwraps a gateway-enveloped body (payload.data)", () => {
         expect(khalaShare.unwrapBody({ data: { sharedConsciousness: true } })).toEqual({

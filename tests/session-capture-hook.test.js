@@ -7,6 +7,11 @@
 
 const hook = require("../hooks/session-capture");
 
+// The client header names the agent from the environment: a shell that exported one must not change it.
+beforeEach(() => {
+    delete process.env.KHALA_CLIENT_AGENT;
+});
+
 describe("session-capture hook — extractTranscript (.jsonl)", () => {
     it("extracts only user/assistant text (string and text blocks), ignoring other lines", () => {
         // Arrange — mixes real Claude Code transcript line types.

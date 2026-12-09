@@ -26,6 +26,11 @@ function okResponse(body) {
     return { ok: true, status: 200, json: async () => body };
 }
 
+// The client header names the agent from the environment: a shell that exported one must not change it.
+beforeEach(() => {
+    delete process.env.KHALA_CLIENT_AGENT;
+});
+
 describe("memory-settings — location", () => {
     it("KHALA_MEMORY_SETTINGS_FILE moves the copy, still one file per account", () => {
         // Act
