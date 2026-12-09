@@ -111,6 +111,24 @@ describe("machine-credentials — writing", () => {
         expect(fs.readdirSync(path.dirname(file))).toEqual([]);
     });
 
+    it("removes an old tmp left by another write (it holds a key) and keeps a fresh one, which may be a write in progress", () => {
+        // Arrange
+        const dir = path.dirname(file);
+        fs.mkdirSync(dir, { recursive: true });
+        const old = path.join(dir, "credentials.4242.tmp");
+        const fresh = path.join(dir, "credentials.4343.tmp");
+        fs.writeFileSync(old, "KHALA_API_KEY=p4f_live_old\n");
+        fs.writeFileSync(fresh, "KHALA_API_KEY=p4f_live_fresh\n");
+        const anHourAgo = new Date(Date.now() - 3600_000);
+        fs.utimesSync(old, anHourAgo, anHourAgo);
+
+        // Act
+        creds.writeCredentials({ apiKey: "p4f_live_abc" }, { file });
+
+        // Assert
+        expect(fs.readdirSync(dir).sort()).toEqual(["credentials", "credentials.4343.tmp"]);
+    });
+
     it("does not retry a rename that fails for another reason", () => {
         // Arrange
         const renameSync = jest.fn(() => {

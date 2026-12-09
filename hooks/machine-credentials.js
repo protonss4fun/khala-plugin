@@ -87,6 +87,32 @@ function pause(ms) {
     Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
 }
 
+/** A tmp older than this is a leftover of a write that died (or that Windows would not let go). */
+const STALE_TMP_MS = 60_000;
+
+/**
+ * Removes `credentials.<pid>.tmp` leftovers, which hold a key: a cleanup that failed on a locked
+ * file leaves one behind under another pid. Fresh ones may be a write running right now, so they stay.
+ */
+function removeStaleTmps(fsImpl, file, now = Date.now()) {
+    const dir = path.dirname(file);
+    const pattern = new RegExp(`^${path.basename(file).replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}\\.\\d+\\.tmp$`);
+    let names = [];
+    try {
+        names = fsImpl.readdirSync(dir);
+    } catch {
+        return;
+    }
+    for (const name of names.filter((n) => pattern.test(n))) {
+        try {
+            const leftover = path.join(dir, name);
+            if (now - fsImpl.statSync(leftover).mtimeMs > STALE_TMP_MS) fsImpl.unlinkSync(leftover);
+        } catch {
+            // still locked or already gone: the next write tries again
+        }
+    }
+}
+
 /** Moves `tmp` over `file`, again on a busy file; on failure the tmp, which holds the key, is removed. */
 function replaceFile(fsImpl, tmp, file) {
     for (let attempt = 1; ; attempt += 1) {
@@ -132,6 +158,7 @@ function writeCredentials({ apiKey, url }, opts = {}) {
     }
     content = upsertLine(content, "KHALA_API_KEY", apiKey);
     if (url) content = upsertLine(content, "KHALA_URL", url);
+    removeStaleTmps(fsImpl, file);
     const tmp = `${file}.${process.pid}.tmp`;
     // The tmp file is born 0600 (`wx` refuses to reuse a leftover that is more open) and only then becomes the file.
     try {

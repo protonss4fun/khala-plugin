@@ -299,6 +299,27 @@ describe('Connect: the login without leaving the terminal', () => {
     await bar.unmount()
   })
 
+  test('outside Windows HOME wins over USERPROFILE, like os.homedir() there', async ($, on) => {
+    // Arrange
+    engine(on, 30, [], { HOME: '/home/dev', USERPROFILE: '/elsewhere' })
+    mock.clock(on)
+    on('session.root', () => ({ value: '/work/other' }) as never)
+    on('fs.read', (_$, e) => {
+      const path = String((e as { path?: string }).path ?? '')
+      if (path === '/home/dev/.khala/credentials') return { value: 'KHALA_API_KEY=p4f_live_machine\nKHALA_URL=http://khala.local:5001\n' } as never
+      throw new Error('ENOENT')
+    })
+    on('http.fetch', () => ({ value: { ok: true, status: 200, headers: {}, text: '{"status":"UP"}' } }) as never)
+
+    // Act
+    await start($)
+    const bar = await $.ui.mount(BAND)
+
+    // Assert
+    expect(await drawn(bar)).not.toContain('not connected')
+    await bar.unmount()
+  })
+
   test('without Node, Connect stops before asking for a code: no key is born on the server that could not be saved', async ($, on) => {
     // Arrange
     engine(on, 30, [], { HOME: '/home/dev' })
