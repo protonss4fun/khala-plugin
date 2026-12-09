@@ -129,6 +129,42 @@ describe("machine-credentials — writing", () => {
         expect(fs.readdirSync(dir).sort()).toEqual(["credentials", "credentials.4343.tmp"]);
     });
 
+    it("an old tmp Windows still holds does not stop the login: the key is written and the tmp waits for the next write", () => {
+        // Arrange
+        const dir = path.dirname(file);
+        fs.mkdirSync(dir, { recursive: true });
+        const old = path.join(dir, "credentials.4242.tmp");
+        fs.writeFileSync(old, "KHALA_API_KEY=p4f_live_old\n");
+        const anHourAgo = new Date(Date.now() - 3600_000);
+        fs.utimesSync(old, anHourAgo, anHourAgo);
+        const unlinkSync = jest.fn((target) => {
+            if (target === old) throw Object.assign(new Error("EPERM: operation not permitted, unlink"), { code: "EPERM" });
+            return fs.unlinkSync(target);
+        });
+
+        // Act
+        creds.writeCredentials({ apiKey: "p4f_live_abc" }, { file, fsImpl: { ...fs, unlinkSync } });
+
+        // Assert
+        expect(unlinkSync).toHaveBeenCalledWith(old);
+        expect(fs.readFileSync(file, "utf8")).toBe("KHALA_API_KEY=p4f_live_abc\n");
+        expect(fs.existsSync(old)).toBe(true);
+    });
+
+    it("a folder it cannot list does not stop the login", () => {
+        // Arrange
+        const readdirSync = jest.fn(() => {
+            throw Object.assign(new Error("EACCES: permission denied, scandir"), { code: "EACCES" });
+        });
+
+        // Act
+        creds.writeCredentials({ apiKey: "p4f_live_abc" }, { file, fsImpl: { ...fs, readdirSync } });
+
+        // Assert
+        expect(readdirSync).toHaveBeenCalled();
+        expect(fs.readFileSync(file, "utf8")).toBe("KHALA_API_KEY=p4f_live_abc\n");
+    });
+
     it("does not retry a rename that fails for another reason", () => {
         // Arrange
         const renameSync = jest.fn(() => {
