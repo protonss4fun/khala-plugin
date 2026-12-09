@@ -32,7 +32,8 @@ user in the language they use.
    Then end your turn: you are woken up when the task ends. Do not loop with `sleep`.
 
 4. **When the task ends**, read its whole output (the code expires in about 10 minutes):
-   - A line starting with `✓` and naming `~/.khala/credentials` means **success**: the key is saved for
+   - A line starting with `✓` and naming the credential file (`~/.khala/credentials`; on Windows
+     `C:\Users\<name>\.khala\credentials`) means **success**: the key is saved for
      the whole machine and works in every project from the next message on. Tell the user they do
      not need to sign in again in other projects. Pass on any warning the output prints. Then look
      at the `Server:` line of the output (`Servidor:` in Portuguese and Spanish; no such line means the default):
