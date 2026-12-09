@@ -57,8 +57,9 @@ Dois caminhos, um device flow (RFC 8628):
   nova ou de reconectar em `/mcp`; veja o README.) Quando a aprovação é negada ou expira, a barra
   diz o motivo e oferece tentar de novo. Se a credencial não puder ser gravada (o
   `node` não rodou), o login falha com aviso: a chave nunca vai para um arquivo do projeto.
-- **`/khala:login`.** O Claude roda o `scripts/device-login.js` em segundo plano, mostra a você o
-  link e o código e acompanha o progresso. O script fala com `POST /device/code` e
+- **`/khala:login`.** O Claude roda o `scripts/device-login.js` como tarefa em segundo plano do
+  Claude Code (que o mantém vivo também no Windows e acorda o Claude quando ele termina), o script
+  abre o navegador no link e o Claude mostra a você o link e o código. O script fala com `POST /device/code` e
   `POST /device/token`, nunca imprime a chave inteira e sai com código diferente de zero quando o
   código expira, é negado ou o servidor está fora do ar.
 

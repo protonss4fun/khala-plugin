@@ -6,6 +6,7 @@ module.exports = {
         requesting: "Requesting an access code from Khala...",
         server: "Server: {url}",
         open: "Open: {uri}   (code: {code})",
+        browserOpened: "The browser was opened on this link. If it did not open, copy the link above.",
         waiting: "Waiting for approval in the browser...",
         authenticated: "Signed in: {email} (org {org})",
         tokenSaved:
@@ -19,13 +20,12 @@ module.exports = {
         timedOut: "Timed out: the code expired before it was approved. Run /khala:login again.",
         denied: "Login denied: the approval was refused in the browser.",
         expired: "Code expired. Run /khala:login again.",
-        notLoginOutput: "Not a Khala login output file.",
-        outputNotReady: "The login output is not there yet.",
     },
     "pt-BR": {
         requesting: "Solicitando código de acesso ao Khala...",
         server: "Servidor: {url}",
         open: "Abra: {uri}   (código: {code})",
+        browserOpened: "O navegador foi aberto neste link. Se não abriu, copie o link acima.",
         waiting: "Aguardando aprovação no navegador...",
         authenticated: "Autenticado: {email} (org {org})",
         tokenSaved:
@@ -39,13 +39,12 @@ module.exports = {
         timedOut: "Tempo esgotado: o código expirou antes da aprovação. Rode /khala:login novamente.",
         denied: "Login negado: a aprovação foi recusada no navegador.",
         expired: "Código expirado. Rode /khala:login novamente.",
-        notLoginOutput: "Este não é um arquivo de saída de login do Khala.",
-        outputNotReady: "A saída do login ainda não está lá.",
     },
     es: {
         requesting: "Solicitando un código de acceso a Khala...",
         server: "Servidor: {url}",
         open: "Abre: {uri}   (código: {code})",
+        browserOpened: "Se abrió el navegador en este enlace. Si no se abrió, copia el enlace de arriba.",
         waiting: "Esperando la aprobación en el navegador...",
         authenticated: "Sesión iniciada: {email} (org {org})",
         tokenSaved:
@@ -59,7 +58,5 @@ module.exports = {
         timedOut: "Tiempo agotado: el código expiró antes de ser aprobado. Ejecuta /khala:login de nuevo.",
         denied: "Inicio de sesión denegado: la aprobación se rechazó en el navegador.",
         expired: "Código expirado. Ejecuta /khala:login de nuevo.",
-        notLoginOutput: "No es un archivo de salida de inicio de sesión de Khala.",
-        outputNotReady: "La salida del inicio de sesión todavía no está disponible.",
     },
 };

@@ -2,9 +2,10 @@
 "use strict";
 
 // Khala DEVICE-FLOW login CLI (RFC 8628), in the style of `gh auth login`.
-// Called by the /khala:login slash command. Flow:
+// Called by the /khala:login slash command, which runs it as a Claude Code background task: the
+// harness keeps the process alive on every OS and wakes the assistant when it exits. Flow:
 //   1. POST /device/code  → asks for { deviceCode, userCode, verificationUriComplete, expiresIn, interval }.
-//   2. Shows the link and the device code prominently (copyable).
+//   2. Shows the link and the device code prominently (copyable) and opens the link in the browser.
 //   3. POLLS POST /device/token every `interval` seconds until:
 //        - status "approved" → writes the api-key to the MACHINE credential (~/.khala/credentials,
 //          hooks/machine-credentials.js) and exits 0: one login covers every project.
@@ -16,6 +17,7 @@
 // logs the full token (only the masked prefix). Everything printed to a person comes from the
 // `hooks/messages/device-login.js` catalog, in the locale of the environment.
 
+const childProcess = require("node:child_process");
 const fs = require("node:fs");
 const path = require("node:path");
 const machineCredentials = require("../hooks/machine-credentials");
@@ -36,7 +38,6 @@ function translatorFor(env) {
 const messages = require("../hooks/messages/device-login");
 
 const { DEFAULT_URL } = require("../hooks/default-url");
-const { privateTmpDir } = require("../hooks/private-tmp");
 const DEFAULT_CLIENT_NAME = "claude-code-cli";
 const DEFAULT_INTERVAL_SECONDS = 5;
 const DEFAULT_EXPIRES_IN_SECONDS = 600;
@@ -120,6 +121,48 @@ function diskOf(env, deps) {
         credentialsFile: deps.credentialsFile || machineCredentials.credentialsPathFor(env),
         cwd: deps.cwd || process.cwd(),
     };
+}
+
+/** How each OS opens a URL in the default browser. Windows: no `cmd /c start`, which splits on `&`. */
+const BROWSER_OPENERS = Object.freeze({
+    win32: (uri) => ["rundll32.exe", ["url.dll,FileProtocolHandler", uri]],
+    darwin: (uri) => ["open", [uri]],
+});
+const DEFAULT_OPENER = (uri) => ["xdg-open", [uri]];
+
+/**
+ * Opens `uri` in the default browser, without a shell and without waiting. Only http(s) links are
+ * opened: the link comes from the server, and any other scheme could start a local program.
+ * Never throws: with no browser (SSH, CI) the person still has the link on screen.
+ * @param {string} uri
+ * @param {{ platform?: string, spawnImpl?: Function }} [deps]
+ * @returns {boolean} whether an opener was started
+ */
+function openBrowser(uri, { platform = process.platform, spawnImpl = childProcess.spawn } = {}) {
+    let url;
+    try {
+        url = new URL(uri);
+    } catch {
+        return false;
+    }
+    if (url.protocol !== "https:" && url.protocol !== "http:") return false;
+    const [command, args] = (BROWSER_OPENERS[platform] || DEFAULT_OPENER)(url.href);
+    try {
+        const child = spawnImpl(command, args, { stdio: "ignore", detached: true, windowsHide: true });
+        // A missing opener (no xdg-open) fails here, after spawn returns: it must not end the login.
+        child.on("error", () => {});
+        child.unref();
+        return true;
+    } catch {
+        return false;
+    }
+}
+
+/** Prints the link and the code, opens the link in the browser and says the login is waiting. */
+function showLink(out, t, { uri, code, openImpl }) {
+    out.write(`\n${t("open", { uri, code })}\n`);
+    if (openImpl(uri)) out.write(`${t("browserOpened")}\n`);
+    out.write(`\n${t("waiting")}\n`);
 }
 
 /** Async sleep, in seconds (testable by injecting `sleepImpl`). */
@@ -208,7 +251,7 @@ async function pollUntilResolved({ url, fetchImpl, deviceCode, interval, expires
  * @param {object} [env=process.env]
  * @param {{ write: Function }} [out=process.stdout]
  * @param {{ write: Function }} [errOut=process.stderr]
- * @param {{ fetchImpl?: Function, fsImpl?: typeof fs, credentialsFile?: string, cwd?: string, sleepImpl?: Function, now?: Function }} [deps={}]
+ * @param {{ fetchImpl?: Function, fsImpl?: typeof fs, credentialsFile?: string, cwd?: string, sleepImpl?: Function, now?: Function, openImpl?: Function }} [deps={}]
  * @returns {Promise<number>} exit code (0 = success)
  */
 async function run(env = process.env, out = process.stdout, errOut = process.stderr, deps = {}) {
@@ -224,8 +267,7 @@ async function run(env = process.env, out = process.stdout, errOut = process.std
         const codeResponse = await requestDeviceCode({ url, fetchImpl, clientName: DEFAULT_CLIENT_NAME });
         const { deviceCode, userCode, verificationUriComplete, expiresIn, interval } = codeResponse;
 
-        out.write(`\n${t("open", { uri: verificationUriComplete, code: userCode })}\n`);
-        out.write(`\n${t("waiting")}\n`);
+        showLink(out, t, { uri: verificationUriComplete, code: userCode, openImpl: deps.openImpl || openBrowser });
 
         const approved = await pollUntilResolved({
             url,
@@ -247,77 +289,8 @@ async function run(env = process.env, out = process.stdout, errOut = process.std
     }
 }
 
-/** Private directory for the background login's output: next to the machine credential, 0700. */
-function loginTmpDir(env = process.env) {
-    return privateTmpDir(env);
-}
-
-/**
- * Starts the login detached from the caller and returns the file it writes to. The file lives in
- * a fresh 0700 directory under ~/.khala/tmp and is created 0600 with `wx`: no other user can read
- * the user code, and no planted symlink can redirect it.
- * @param {{ env?: object, fsImpl?: typeof fs, spawnImpl?: Function, script?: string }} [deps]
- * @returns {string} path of the output file
- */
-function startBackground({ env = process.env, fsImpl = fs, spawnImpl = require("node:child_process").spawn, script = __filename } = {}) {
-    const base = loginTmpDir(env);
-    fsImpl.mkdirSync(base, { recursive: true, mode: 0o700 });
-    const dir = fsImpl.mkdtempSync(path.join(base, "login-"));
-    const file = path.join(dir, "out");
-    const fd = fsImpl.openSync(file, "wx", 0o600);
-    try {
-        const child = spawnImpl(process.execPath, [script], { detached: true, stdio: ["ignore", fd, fd], env });
-        child.unref();
-    } finally {
-        fsImpl.closeSync(fd);
-    }
-    return file;
-}
-
-/**
- * Prints what the background login wrote so far. Only files inside ~/.khala/tmp are read, so the
- * command cannot be turned into a generic file reader.
- * @param {string} file
- * @param {{ env?: object, fsImpl?: typeof fs, out?: { write: Function } }} [deps]
- * @returns {number} exit code
- */
-function showOutput(file, { env = process.env, fsImpl = fs, out = process.stdout } = {}) {
-    const t = translatorFor(env);
-    const base = path.resolve(loginTmpDir(env)) + path.sep;
-    const target = path.resolve(String(file || ""));
-    if (!target.startsWith(base) || path.basename(target) !== "out") {
-        out.write(`${t("notLoginOutput")}\n`);
-        return 2;
-    }
-    try {
-        out.write(fsImpl.readFileSync(target, "utf8"));
-        return 0;
-    } catch {
-        out.write(`${t("outputNotReady")}\n`);
-        return 1;
-    }
-}
-
-/**
- * CLI entry: no flag runs the login in the foreground; `--background` starts it detached and
- * prints `OUT=<file>`; `--show <file>` prints that file.
- * @param {string[]} argv
- * @returns {Promise<number>}
- */
-async function cli(argv = process.argv.slice(2)) {
-    if (argv[0] === "--background") {
-        process.stdout.write(`OUT=${startBackground()}\n`);
-        return 0;
-    }
-    if (argv[0] === "--show") return showOutput(argv[1]);
-    return run();
-}
-
 module.exports = {
-    loginTmpDir,
-    startBackground,
-    showOutput,
-    cli,
+    openBrowser,
     maskToken,
     projectEnvHasKey,
     unwrapBody,
@@ -329,5 +302,5 @@ module.exports = {
 
 // Direct execution (the slash command runs `node scripts/device-login.js`).
 if (require.main === module) {
-    cli().then((code) => process.exit(code));
+    run().then((code) => process.exit(code));
 }

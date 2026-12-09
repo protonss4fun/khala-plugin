@@ -5,6 +5,10 @@
 // timeout, non-2xx HTTP) and the Portuguese output. They mock fetch/fs/sleep: no real network or disk.
 
 const path = require("node:path");
+
+// No test opens a real browser: run() opens the link through child_process.spawn.
+jest.mock("node:child_process", () => ({ spawn: jest.fn(() => ({ on: jest.fn(), unref: jest.fn() })) }));
+
 const deviceLogin = require("../scripts/device-login");
 
 /** A stdout/stderr sink that accumulates the lines written (for assertions). */
@@ -169,6 +173,60 @@ describe("device-login — run() (device-flow completo)", () => {
         expect(fakeFs.files[CREDS]).toBe(
             "KHALA_API_KEY=p4f_live_secreta123\nKHALA_URL=http://localhost:5001\n"
         );
+    });
+
+    it("opens the link in the browser right after printing it and says so", async () => {
+        // Arrange
+        const uri = "http://localhost:5000/device?code=WXYZ-1234";
+        const fetchImpl = jest
+            .fn()
+            .mockResolvedValueOnce(jsonResponse({ deviceCode: "dc-1", userCode: "WXYZ-1234", verificationUriComplete: uri }))
+            .mockResolvedValueOnce(jsonResponse({ status: "approved", apiKey: "p4f_live_x" }));
+        const out = createSink();
+        const openImpl = jest.fn(() => {
+            out.write("<opened>");
+            return true;
+        });
+
+        // Act
+        const exitCode = await deviceLogin.run({ KHALA_URL: BASE_URL }, out, createSink(), {
+            fetchImpl,
+            fsImpl: createFakeFs(),
+            credentialsFile: CREDS,
+            sleepImpl: jest.fn().mockResolvedValue(undefined),
+            openImpl,
+        });
+
+        // Assert
+        expect(exitCode).toBe(0);
+        expect(openImpl).toHaveBeenCalledWith(uri);
+        expect(out.text().indexOf(`Open: ${uri}`)).toBeLessThan(out.text().indexOf("<opened>"));
+        expect(out.text()).toContain("The browser was opened on this link");
+    });
+
+    it("when the browser cannot be opened, keeps waiting with the link on screen", async () => {
+        // Arrange
+        const fetchImpl = jest
+            .fn()
+            .mockResolvedValueOnce(
+                jsonResponse({ deviceCode: "dc-1", userCode: "WXYZ-1234", verificationUriComplete: "http://localhost:5000/device?code=WXYZ-1234" })
+            )
+            .mockResolvedValueOnce(jsonResponse({ status: "approved", apiKey: "p4f_live_x" }));
+        const out = createSink();
+
+        // Act
+        const exitCode = await deviceLogin.run({ KHALA_URL: BASE_URL }, out, createSink(), {
+            fetchImpl,
+            fsImpl: createFakeFs(),
+            credentialsFile: CREDS,
+            sleepImpl: jest.fn().mockResolvedValue(undefined),
+            openImpl: () => false,
+        });
+
+        // Assert
+        expect(exitCode).toBe(0);
+        expect(out.text()).not.toContain("The browser was opened");
+        expect(out.text()).toContain("Waiting for approval in the browser...");
     });
 
     it("warns when this project's own .env has a key, which beats the machine credential here", async () => {
@@ -481,60 +539,61 @@ describe("device-login — Portuguese output (KHALA_LANG=pt-BR)", () => {
     });
 });
 
-describe("device-login — background login output", () => {
-    const fs = require("node:fs");
-    const os = require("node:os");
-    let home;
-    let env;
+describe("device-login — openBrowser", () => {
+    const URI = "https://console.khala.p4f.app/device?code=WXYZ-1234";
+    const fakeChild = () => ({ on: jest.fn(), unref: jest.fn() });
 
-    beforeEach(() => {
-        home = fs.mkdtempSync(path.join(os.tmpdir(), "khala-login-test-"));
-        env = { KHALA_CREDENTIALS_FILE: path.join(home, ".khala", "credentials") };
-    });
-
-    afterEach(() => fs.rmSync(home, { recursive: true, force: true }));
-
-    it("starts the login detached and writes to a private 0600 file under ~/.khala/tmp", () => {
+    it.each([
+        ["win32", "rundll32.exe", ["url.dll,FileProtocolHandler", URI]],
+        ["darwin", "open", [URI]],
+        ["linux", "xdg-open", [URI]],
+    ])("on %s opens the link with %s, hidden and detached", (platform, command, args) => {
         // Arrange
-        const child = { unref: jest.fn() };
+        const child = fakeChild();
         const spawnImpl = jest.fn(() => child);
 
         // Act
-        const file = deviceLogin.startBackground({ env, spawnImpl, script: "/x/device-login.js" });
+        const opened = deviceLogin.openBrowser(URI, { platform, spawnImpl });
 
         // Assert
-        expect(file.startsWith(path.join(home, ".khala", "tmp", "login-"))).toBe(true);
-        expect(fs.statSync(file).mode & 0o777).toBe(0o600);
-        expect(fs.statSync(path.dirname(file)).mode & 0o777).toBe(0o700);
-        expect(spawnImpl).toHaveBeenCalledWith(process.execPath, ["/x/device-login.js"], expect.objectContaining({ detached: true }));
+        expect(opened).toBe(true);
+        expect(spawnImpl).toHaveBeenCalledWith(command, args, { stdio: "ignore", detached: true, windowsHide: true });
+        expect(child.on).toHaveBeenCalledWith("error", expect.any(Function));
         expect(child.unref).toHaveBeenCalled();
     });
 
-    it("prints the output of a login file it created", () => {
+    it.each([["file:///etc/passwd"], ["javascript:alert(1)"], ["not a url"], [""]])("never opens %p", (uri) => {
         // Arrange
-        const file = deviceLogin.startBackground({ env, spawnImpl: () => ({ unref() {} }) });
-        fs.writeFileSync(file, "Open: https://example/device\n");
-        const out = { write: jest.fn() };
+        const spawnImpl = jest.fn(fakeChild);
 
         // Act
-        const code = deviceLogin.showOutput(file, { env, out });
+        const opened = deviceLogin.openBrowser(uri, { platform: "win32", spawnImpl });
 
         // Assert
-        expect(code).toBe(0);
-        expect(out.write).toHaveBeenCalledWith("Open: https://example/device\n");
+        expect(opened).toBe(false);
+        expect(spawnImpl).not.toHaveBeenCalled();
     });
 
-    it("refuses to read any file outside ~/.khala/tmp", () => {
+    it("returns false when the opener cannot start, without throwing", () => {
         // Arrange
-        const out = { write: jest.fn() };
+        const spawnImpl = jest.fn(() => {
+            throw new Error("spawn ENOENT");
+        });
 
         // Act
-        const code = deviceLogin.showOutput("/etc/passwd", { env, out });
-        const traversal = deviceLogin.showOutput(path.join(home, ".khala", "tmp", "..", "credentials"), { env, out });
+        const opened = deviceLogin.openBrowser(URI, { platform: "linux", spawnImpl });
 
         // Assert
-        expect(code).toBe(2);
-        expect(traversal).toBe(2);
-        expect(out.write).not.toHaveBeenCalledWith(expect.stringContaining("root"));
+        expect(opened).toBe(false);
+    });
+
+    it("an opener that fails later (no xdg-open on the machine) does not crash the login", () => {
+        // Arrange
+        const child = fakeChild();
+        deviceLogin.openBrowser(URI, { platform: "linux", spawnImpl: () => child });
+        const onError = child.on.mock.calls.find(([event]) => event === "error")[1];
+
+        // Act + Assert
+        expect(() => onError(new Error("spawn xdg-open ENOENT"))).not.toThrow();
     });
 });
