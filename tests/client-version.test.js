@@ -3,14 +3,41 @@
 // client-version tests (rule 05, AAA). Every API call names the plugin build that makes it
 // (`x-khala-client: khala-plugin/<version>`), from the manifest; never a guess.
 
-const { HEADER, pluginVersion, clientHeader } = require("../hooks/client-version");
+const { HEADER, AGENT_ENV, pluginVersion, clientHeader, agentOf } = require("../hooks/client-version");
 const manifest = require("../.claude-plugin/plugin.json");
 
 describe("client-version", () => {
-    it("names the build from the manifest the plugin ships with", () => {
+    it("names the build from the manifest and, in a Claude Code hook, the agent claude-code", () => {
         // Act / Assert
-        expect(clientHeader()).toEqual({ [HEADER]: `khala-plugin/${manifest.version}` });
+        expect(clientHeader({})).toEqual({ [HEADER]: `khala-plugin/${manifest.version} (claude-code)` });
         expect(HEADER).toBe("x-khala-client");
+    });
+
+    it.each([
+        ["antigravity", "antigravity"],
+        ["codex", "codex"],
+        ["copilot", "copilot"],
+        ["devin", "devin"],
+        ["grok", "grok-build"],
+        ["grok-tui", "grok-build"],
+        ["openclaw", "openclaw"],
+    ])("run by agent-hook.js --agent %s: the header names %s, the id the Connect page checks", (adapter, id) => {
+        // Act / Assert
+        expect(agentOf({ [AGENT_ENV]: adapter })).toBe(id);
+        expect(clientHeader({ [AGENT_ENV]: adapter })[HEADER]).toBe(`khala-plugin/${manifest.version} (${id})`);
+    });
+
+    it("every adapter the plugin ships has an agent id (a new one cannot go out unnamed)", () => {
+        // Act / Assert
+        for (const adapter of Object.keys(require("../hooks/agents"))) {
+            expect(agentOf({ [AGENT_ENV]: adapter })).toMatch(/^[a-z][a-z-]+$/);
+        }
+    });
+
+    it("an adapter it does not know: the build alone, never a guessed agent", () => {
+        // Act / Assert
+        expect(agentOf({ [AGENT_ENV]: "evil" })).toBeNull();
+        expect(clientHeader({ [AGENT_ENV]: "evil" })[HEADER]).toBe(`khala-plugin/${manifest.version}`);
     });
 
     it("reads an x.y.z version", () => {

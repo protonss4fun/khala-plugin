@@ -43,6 +43,11 @@ const ANSI_CODES = new RegExp(`${String.fromCharCode(27)}\\[[0-9;]*m`, "g");
 // A fake `stat` where every file predates any observation — everything cites a fresh file.
 const FRESH_STAT = () => ({ mtimeMs: 0 });
 
+// The client header names the agent from the environment: a shell that exported one must not change it.
+beforeEach(() => {
+    delete process.env.KHALA_CLIENT_AGENT;
+});
+
 describe("session-start hook — fails silently", () => {
     const OLD_ENV = process.env;
     let sink;
@@ -154,7 +159,7 @@ describe("session-start hook — fails silently", () => {
         expect(options.headers).toMatchObject({
             "x-api-key": "p4f_live_abc",
             "x-khala-source": "hook",
-            "x-khala-client": `khala-plugin/${require("../.claude-plugin/plugin.json").version}`,
+            "x-khala-client": `khala-plugin/${require("../.claude-plugin/plugin.json").version} (claude-code)`,
         });
     });
 

@@ -23,6 +23,7 @@ const capture = require("./session-capture");
 const agentIo = require("./agent-io");
 const agentCapture = require("./agent-capture");
 const agentUsage = require("./agent-usage");
+const { AGENT_ENV } = require("./client-version");
 const ADAPTERS = require("./agents");
 
 // Each hook, with the Claude Code event it answers when neither the command nor the payload says.
@@ -148,10 +149,22 @@ function runWorker(argv, env = process.env, deps = {}) {
     return (deps.capture || agentCapture.run)(event, adapter, env);
 }
 
-module.exports = { run, runWorker, parseArgs, adapterOf, lastJson, HOOKS };
+/**
+ * Names the agent for every API call of this run (client-version.js reads it), the hooks and the
+ * workers they start, which inherit the environment.
+ * @param {string[]} argv - the arguments after the script
+ * @param {object} [env=process.env]
+ */
+function exportAgent(argv, env = process.env) {
+    const { agent } = parseArgs(argv);
+    if (agent) env[AGENT_ENV] = agent;
+}
+
+module.exports = { run, runWorker, parseArgs, adapterOf, lastJson, exportAgent, HOOKS };
 
 if (require.main === module) {
     const argv = process.argv.slice(2);
+    exportAgent(argv);
     if (process.env[agentCapture.WORKER_ENV] === "1") {
         // The worker inherits the credential the hook already resolved.
         runWorker(argv).catch(() => undefined);

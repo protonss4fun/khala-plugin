@@ -198,6 +198,7 @@ How Khala handles this data: [Privacy Policy](https://console.khala.p4f.app/priv
 
 | Upload | Content | When | Default |
 | --- | --- | --- | --- |
+| Build and agent | `x-khala-client: khala-plugin/<version> (<agent>)`: the plugin version and which agent made the call (`claude-code`, `codex`, `antigravity`…), nothing about the machine | Every API call | Always |
 | Prompt | The text of each prompt of 12 characters or more, as you typed it | Every prompt, so memory can answer | On (your org may turn it off; `KHALA_MEMORY_ANSWER=0` turns it off on your machine) |
 | File path | The project-relative path of each file of 32 KB or more that Claude is about to read whole | Before the read (`Read`, or `cat`, `bat`, `less`, `more`, `nl` in `Bash`) | On (your org's setting; `KHALA_READ_GATE=0` turns it off) |
 | Prism savings | The same path, the file size and the size of the summary handed over instead, and the session id | After Prism replaced a read, so the console counts the tokens saved | On with Prism |
@@ -411,7 +412,7 @@ node ~/khala-plugin/scripts/device-login.js
 ```toml
 [mcp_servers.khala]
 url = "https://console.khala.p4f.app/api/mcp"
-http_headers_helper = 'node "$HOME/khala-plugin/hooks/mcp-headers.js"'
+http_headers_helper = 'node "$HOME/khala-plugin/hooks/mcp-headers.js" --agent codex'
 ```
 
 `http_headers_helper` needs a Codex version that has it (codex-cli 0.144.6 ignores it). On such a

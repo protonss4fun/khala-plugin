@@ -127,6 +127,9 @@ async function main(mode, deps = {}) {
 
 if (require.main === module) {
     capture.loadEnvFallback(process.env);
+    // The hooks run in this process (agentHook.run), not through agent-hook.js's command line: name
+    // the agent here, or every call would say claude-code.
+    agentHook.exportAgent(["--agent", AGENT]);
     main(process.argv[2]);
 }
 

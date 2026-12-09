@@ -192,3 +192,27 @@ describe("agent-hook — runWorker", () => {
         await expect(entry.runWorker(["capture", "--agent", "fake"], {}, { adapters: ADAPTERS })).resolves.toBe(false);
     });
 });
+
+describe("agent-hook: the agent in the client header", () => {
+    it("names the adapter for every API call of the run (hooks and the workers they start)", () => {
+        // Arrange
+        const env = {};
+
+        // Act
+        entry.exportAgent(["session-start", "--agent", "antigravity"], env);
+
+        // Assert
+        expect(env.KHALA_CLIENT_AGENT).toBe("antigravity");
+    });
+
+    it("no --agent: leaves the environment alone", () => {
+        // Arrange
+        const env = { KHALA_CLIENT_AGENT: "codex" };
+
+        // Act
+        entry.exportAgent(["session-start"], env);
+
+        // Assert
+        expect(env).toEqual({ KHALA_CLIENT_AGENT: "codex" });
+    });
+});
