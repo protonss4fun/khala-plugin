@@ -141,8 +141,10 @@ describe("mcp-freshness — get_context", () => {
 
         // Assert
         const seen = seenByModel(output);
-        expect(seen.sources.map((s) => s.id)).toEqual(["c1"]);
+        // the team document (teamdoc) cites no repository file, so nothing judges it: it stays
+        expect(seen.sources.map((s) => s.id)).toEqual(["c1", "t1"]);
         expect(seen.context).toContain("conta o hop da direita");
+        expect(seen.context).toContain("estorno parcial em até 7 dias");
         expect(seen.context).not.toContain("Cloud Run");
     });
 

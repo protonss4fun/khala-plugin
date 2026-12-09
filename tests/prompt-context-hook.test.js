@@ -71,6 +71,7 @@ describe("contract with the API — the mock cannot invent the response shape", 
         // Assert
         expect(text).toContain("conta o hop da direita");
         expect(text).toContain("api/utils/client-ip.js");
+        expect(text).toContain("estorno parcial em até 7 dias");
     });
 });
 
