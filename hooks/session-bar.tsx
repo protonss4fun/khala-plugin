@@ -128,10 +128,15 @@ async function projectEnvText($: EngineInterface, dir: string): Promise<string> 
   return typeof text === 'string' ? text : ''
 }
 
-/** The same directory as the hooks' `os.homedir()`: HOME, or USERPROFILE on Windows. */
+/**
+ * The same directory as the hooks' `os.homedir()`: USERPROFILE first on Windows (where HOME may
+ * be Git for Windows' or the person's own), HOME first elsewhere.
+ */
 async function homeDir($: EngineInterface): Promise<string | null> {
-  const home = (await settled($.env.get('HOME'))) || (await settled($.env.get('USERPROFILE')))
-  return home ? String(home) : null
+  const home = await settled($.env.get('HOME'))
+  const profile = await settled($.env.get('USERPROFILE'))
+  const first = (await onWindows($)) ? profile || home : home || profile
+  return first ? String(first) : null
 }
 
 /** Where the hooks write the bar state: `KHALA_BAR_DIR`, or `~/.khala/bar` (bar-state.js). */
@@ -584,6 +589,19 @@ async function connectedElsewhere($: EngineInterface): Promise<boolean> {
   return source !== null && !needsLogin(source)
 }
 
+/**
+ * Does `node` run here? The key is saved through it, so without it Connect stops before the code
+ * (an approval would make a key on the server that this machine cannot save) and says why.
+ */
+async function nodeRuns($: EngineInterface): Promise<boolean> {
+  const done = await $.process.run(['node', '--version'], { timeoutMs: SAVE_TIMEOUT_MS }).catch(() => null)
+  if (done && done.exitCode === 0) return true
+  const t = barText(await localeNow($))
+  await update($, login, (): Login => ({ stage: 'failed', why: t('whyNoNode') }))
+  $.ui.invalidate('ui.render')
+  return false
+}
+
 /** Connect button: asks the backend for a code and opens the browser on it. */
 async function startLogin($: EngineInterface, url: string) {
   const t = barText(await localeNow($))
@@ -819,7 +837,9 @@ function loginRow($: EngineInterface, ui: ElementTable, loginState: Login, local
     await update($, login, () => null)
     $.ui.invalidate('ui.render')
   }
-  const connect = async () => startLogin($, await khalaUrl($))
+  const connect = async () => {
+    if (await nodeRuns($)) await startLogin($, await khalaUrl($))
+  }
   return (
     <Box key="khala-bar" flexDirection="row" gap={1}>
       {waiting ? (

@@ -77,6 +77,37 @@ function validate({ apiKey, url }) {
 
 const PROBLEM_TEXT = Object.freeze({ invalid_api_key: "missing or invalid api-key", invalid_url: "invalid URL" });
 
+/** Codes Windows gives while another process (antivirus, indexer) holds the file for a moment. */
+const RENAME_BUSY = Object.freeze(["EPERM", "EBUSY", "EACCES"]);
+const RENAME_ATTEMPTS = 5;
+const RENAME_WAIT_MS = 50;
+
+/** Waits without an event loop: the bar calls this file as a short synchronous process. */
+function pause(ms) {
+    Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
+}
+
+/** Moves `tmp` over `file`, again on a busy file; on failure the tmp, which holds the key, is removed. */
+function replaceFile(fsImpl, tmp, file) {
+    for (let attempt = 1; ; attempt += 1) {
+        try {
+            fsImpl.renameSync(tmp, file);
+            return;
+        } catch (error) {
+            if (attempt < RENAME_ATTEMPTS && RENAME_BUSY.includes(error && error.code)) {
+                pause(RENAME_WAIT_MS * attempt);
+                continue;
+            }
+            try {
+                fsImpl.unlinkSync(tmp);
+            } catch {
+                // already gone
+            }
+            throw error;
+        }
+    }
+}
+
 /**
  * Writes the machine credential. Keeps the file's other lines.
  * @param {{ apiKey: string, url?: string }} entry
@@ -109,7 +140,7 @@ function writeCredentials({ apiKey, url }, opts = {}) {
         // there was no leftover
     }
     fsImpl.writeFileSync(tmp, content, { encoding: "utf8", mode: FILE_MODE, flag: "wx" });
-    fsImpl.renameSync(tmp, file);
+    replaceFile(fsImpl, tmp, file);
     // `mode` only applies on creation: an older, more open file is tightened here.
     fsImpl.chmodSync(file, FILE_MODE);
     return file;

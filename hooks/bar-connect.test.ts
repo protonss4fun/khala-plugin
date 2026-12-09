@@ -14,13 +14,14 @@ describe('Connect: the login without leaving the terminal', () => {
    * A fake backend for the device flow; returns what the module did. `saver` is the exit code
    * of `node machine-credentials.js`: 0 writes the machine credential; 1 fails.
    */
-  function deviceFlow(on: On, outcome: 'approved' | 'denied' | 'pending', saver = 0, projectEnv = { text: 'OTHER=1\n' }, link = 'http://localhost:5010/device?code=ABCD-EFGH', machine: { text: string | null } = { text: null }) {
+  function deviceFlow(on: On, outcome: 'approved' | 'denied' | 'pending', saver = 0, projectEnv = { text: 'OTHER=1\n' }, link = 'http://localhost:5010/device?code=ABCD-EFGH', machine: { text: string | null } = { text: null }, node = { runs: true }) {
     const seen = {
       fetched: [] as string[],
       opened: [] as string[],
       saved: [] as { argv: string; stdin: string }[],
       written: [] as { path: string; text: string }[],
       toasts: [] as string[],
+      nodeChecks: 0,
     }
     let polls = 0
     on('http.fetch', (_$, e) => {
@@ -34,6 +35,10 @@ describe('Connect: the login without leaving the terminal', () => {
       return { value: { ok: true, status: 200, headers: {}, text: JSON.stringify(body) } } as never
     })
     on('process.run', (_$, e) => {
+      if (e.argv[0] === 'node' && e.argv[1] === '--version') {
+        seen.nodeChecks++
+        return { value: { exitCode: node.runs ? 0 : 1, stdout: node.runs ? 'v20.0.0\n' : '', stderr: '' } } as never
+      }
       if (e.argv[0] === 'node') {
         seen.saved.push({ argv: e.argv.join(' '), stdin: String(e.init?.stdin ?? '') })
         return { value: { exitCode: saver, stdout: '', stderr: saver ? 'failed' : '' } } as never
@@ -162,6 +167,7 @@ describe('Connect: the login without leaving the terminal', () => {
     // Arrange
     engine(on, 30, [], {})
     on('http.fetch', () => new Promise(() => undefined) as never)
+    on('process.run', () => ({ value: { exitCode: 0, stdout: 'v20.0.0\n', stderr: '' } }) as never)
     on('session.root', () => ({ value: '/work/proj' }) as never)
     on('fs.read', () => {
       throw new Error('ENOENT')
@@ -271,6 +277,49 @@ describe('Connect: the login without leaving the terminal', () => {
     await bar.unmount()
   })
 
+  test('on Windows the machine credential is under USERPROFILE, like the scripts, even when HOME points elsewhere', async ($, on) => {
+    // Arrange: Git for Windows (or the person) set HOME to another folder; Node's os.homedir() uses USERPROFILE
+    engine(on, 30, [], { OS: 'Windows_NT', HOME: 'H:\\', USERPROFILE: 'C:\\Users\\ana' })
+    mock.clock(on)
+    on('session.root', () => ({ value: '/work/other' }) as never)
+    on('fs.read', (_$, e) => {
+      const path = String((e as { path?: string }).path ?? '')
+      // The engine under test runs on POSIX, where a Windows path is relative: it lands under the plugin root.
+      if (path.endsWith('C:\\Users\\ana/.khala/credentials')) return { value: 'KHALA_API_KEY=p4f_live_machine\nKHALA_URL=http://khala.local:5001\n' } as never
+      throw new Error('ENOENT')
+    })
+    on('http.fetch', () => ({ value: { ok: true, status: 200, headers: {}, text: '{"status":"UP"}' } }) as never)
+
+    // Act
+    await start($)
+    const bar = await $.ui.mount(BAND)
+
+    // Assert
+    expect(await drawn(bar)).not.toContain('not connected')
+    await bar.unmount()
+  })
+
+  test('without Node, Connect stops before asking for a code: no key is born on the server that could not be saved', async ($, on) => {
+    // Arrange
+    engine(on, 30, [], { HOME: '/home/dev' })
+    const seen = deviceFlow(on, 'approved', 0, { text: 'OTHER=1\n' }, 'http://localhost:5010/device?code=ABCD-EFGH', { text: null }, { runs: false })
+    mock.clock(on)
+    await start($)
+    const bar = await $.ui.mount(BAND)
+
+    // Act
+    await bar.press({ key: 'khala-connect' })
+    await bar.unmount()
+    const after = await $.ui.mount(BAND)
+
+    // Assert
+    expect(seen.nodeChecks).toBe(1)
+    expect(seen.fetched.filter((u) => u.endsWith('/device/code'))).toEqual([])
+    expect(seen.opened).toEqual([])
+    expect(await drawn(after)).toContain('Node did not run')
+    await after.unmount()
+  })
+
   /** A bar with no key at start; the machine credential's text can change while the session runs. */
   async function barWithMachineFile($: Engine, on: On, machine: { text: string | null }) {
     engine(on, 30, [], { HOME: '/home/dev' })
@@ -362,7 +411,7 @@ describe('Connect: the login without leaving the terminal', () => {
       }) as never
     })
     on('process.run', (_$, e) => {
-      if (e.argv[0] === 'node') saved.push(e.argv.join(' '))
+      if (e.argv[0] === 'node' && e.argv[1] !== '--version') saved.push(e.argv.join(' '))
       return { value: { exitCode: 0, stdout: '', stderr: '' } } as never
     })
     on('fs.read', () => {
@@ -408,7 +457,7 @@ describe('Connect: the login without leaving the terminal', () => {
     })
     const opened: string[] = []
     on('process.run', (_$, e) => {
-      opened.push(e.argv.join(' '))
+      if (e.argv[1] !== '--version') opened.push(e.argv.join(' '))
       return { value: { exitCode: 0, stdout: '', stderr: '' } } as never
     })
     on('session.root', () => ({ value: '/work/proj' }) as never)
@@ -456,7 +505,7 @@ describe('Connect: the login without leaving the terminal', () => {
       return { value: { ok: true, status: 200, headers: {}, text: '{"status":"UP"}' } } as never
     })
     on('process.run', (_$, e) => {
-      opened.push(e.argv.join(' '))
+      if (e.argv[1] !== '--version') opened.push(e.argv.join(' '))
       return { value: { exitCode: 0, stdout: '', stderr: '' } } as never
     })
     on('session.root', () => ({ value: '/work/proj' }) as never)

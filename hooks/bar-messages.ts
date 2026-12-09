@@ -66,6 +66,7 @@ const en = {
   whyExpired: 'the code expired before it was approved',
   whyDenied: 'the authorization was denied in the browser',
   whyNotSaved: 'could not write ~/.khala/credentials (Node did not run); run /khala:login',
+  whyNoNode: 'Node did not run, so the key could not be saved; install Node.js 20+ and try again',
   // Toasts
   compactFailed: 'Khala: could not compact ({error})',
   handoffNotWritten: 'Khala: the summary was not written; nothing was cleared.',
@@ -164,6 +165,7 @@ const ptBR: Record<BarKey, Message> = {
   whyExpired: 'o código expirou antes da aprovação',
   whyDenied: 'a autorização foi negada no navegador',
   whyNotSaved: 'não consegui gravar em ~/.khala/credentials (o Node não rodou); rode /khala:login',
+  whyNoNode: 'o Node não rodou, então a chave não seria gravada; instale o Node.js 20+ e tente de novo',
   compactFailed: 'Khala: não deu para compactar ({error})',
   handoffNotWritten: 'Khala: o resumo não foi escrito; nada foi limpo.',
   handoffFailed: 'Khala: não deu para recomeçar ({error})',
@@ -253,6 +255,7 @@ const es: Record<BarKey, Message> = {
   whyExpired: 'el código expiró antes de la aprobación',
   whyDenied: 'la autorización se rechazó en el navegador',
   whyNotSaved: 'no se pudo escribir ~/.khala/credentials (Node no se ejecutó); ejecuta /khala:login',
+  whyNoNode: 'Node no se ejecutó, así que la clave no se guardaría; instala Node.js 20+ e inténtalo de nuevo',
   compactFailed: 'Khala: no se pudo compactar ({error})',
   handoffNotWritten: 'Khala: el resumen no se escribió; no se borró nada.',
   handoffFailed: 'Khala: no se pudo reiniciar ({error})',

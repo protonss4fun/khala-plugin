@@ -77,6 +77,52 @@ describe("machine-credentials — writing", () => {
         expect(fs.readdirSync(path.dirname(file))).toEqual(["credentials"]); // no leftover .tmp
     });
 
+    it("retries a rename Windows refuses for a moment (file held by an antivirus) and writes the key", () => {
+        // Arrange
+        const busy = (code) => Object.assign(new Error(`${code}: operation not permitted, rename`), { code });
+        const renameSync = jest
+            .fn()
+            .mockImplementationOnce(() => {
+                throw busy("EPERM");
+            })
+            .mockImplementationOnce(() => {
+                throw busy("EBUSY");
+            })
+            .mockImplementation((from, to) => fs.renameSync(from, to));
+
+        // Act
+        creds.writeCredentials({ apiKey: "p4f_live_abc" }, { file, fsImpl: { ...fs, renameSync } });
+
+        // Assert
+        expect(renameSync).toHaveBeenCalledTimes(3);
+        expect(fs.readFileSync(file, "utf8")).toBe("KHALA_API_KEY=p4f_live_abc\n");
+        expect(fs.readdirSync(path.dirname(file))).toEqual(["credentials"]);
+    });
+
+    it("a rename that keeps failing throws and leaves no tmp file with the key behind", () => {
+        // Arrange
+        const renameSync = jest.fn(() => {
+            throw Object.assign(new Error("EBUSY: resource busy or locked, rename"), { code: "EBUSY" });
+        });
+
+        // Act + Assert
+        expect(() => creds.writeCredentials({ apiKey: "p4f_live_abc" }, { file, fsImpl: { ...fs, renameSync } })).toThrow("EBUSY");
+        expect(renameSync.mock.calls.length).toBeGreaterThan(1);
+        expect(fs.readdirSync(path.dirname(file))).toEqual([]);
+    });
+
+    it("does not retry a rename that fails for another reason", () => {
+        // Arrange
+        const renameSync = jest.fn(() => {
+            throw Object.assign(new Error("ENOENT: no such file or directory, rename"), { code: "ENOENT" });
+        });
+
+        // Act + Assert
+        expect(() => creds.writeCredentials({ apiKey: "p4f_live_abc" }, { file, fsImpl: { ...fs, renameSync } })).toThrow("ENOENT");
+        expect(renameSync).toHaveBeenCalledTimes(1);
+        expect(fs.readdirSync(path.dirname(file))).toEqual([]);
+    });
+
     it("replaces the key of an earlier login and keeps the other lines", () => {
         // Arrange
         fs.mkdirSync(path.dirname(file), { recursive: true });
