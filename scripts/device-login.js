@@ -123,22 +123,48 @@ function diskOf(env, deps) {
     };
 }
 
-/** How each OS opens a URL in the default browser. Windows: no `cmd /c start`, which splits on `&`. */
+/**
+ * How each OS opens a URL in the default browser. Windows: no `cmd /c start`, which splits on `&`,
+ * and an absolute rundll32 path, since a bare name is looked up in the project folder first.
+ */
 const BROWSER_OPENERS = Object.freeze({
-    win32: (uri) => ["rundll32.exe", ["url.dll,FileProtocolHandler", uri]],
+    win32: (uri, env) => [path.win32.join(env.SystemRoot || "C:\\Windows", "System32", "rundll32.exe"), ["url.dll,FileProtocolHandler", uri]],
     darwin: (uri) => ["open", [uri]],
 });
 const DEFAULT_OPENER = (uri) => ["xdg-open", [uri]];
+const LOOPBACK_HOSTS = Object.freeze(["localhost", "127.0.0.1", "[::1]"]);
+
+/**
+ * May the link open by itself? Only on Khala's own server (https, the default host) or a local
+ * dev server: a `KHALA_URL` planted in a project's settings must not open a site before the person
+ * reads the `Server:` line. Any other link is only printed.
+ * @param {string} link the server's `verificationUriComplete`
+ * @param {string} server the API in use
+ * @returns {boolean}
+ */
+function isTrustedLink(link, server) {
+    let linkUrl;
+    let serverUrl;
+    try {
+        linkUrl = new URL(link);
+        serverUrl = new URL(server);
+    } catch {
+        return false;
+    }
+    if (LOOPBACK_HOSTS.includes(serverUrl.hostname)) return LOOPBACK_HOSTS.includes(linkUrl.hostname);
+    const official = new URL(DEFAULT_URL);
+    return serverUrl.origin === official.origin && linkUrl.protocol === "https:" && linkUrl.hostname === official.hostname;
+}
 
 /**
  * Opens `uri` in the default browser, without a shell and without waiting. Only http(s) links are
  * opened: the link comes from the server, and any other scheme could start a local program.
  * Never throws: with no browser (SSH, CI) the person still has the link on screen.
  * @param {string} uri
- * @param {{ platform?: string, spawnImpl?: Function }} [deps]
- * @returns {boolean} whether an opener was started
+ * @param {{ platform?: string, spawnImpl?: Function, env?: object }} [deps]
+ * @returns {boolean} whether an opener was started (not that a browser showed up)
  */
-function openBrowser(uri, { platform = process.platform, spawnImpl = childProcess.spawn } = {}) {
+function openBrowser(uri, { platform = process.platform, spawnImpl = childProcess.spawn, env = process.env } = {}) {
     let url;
     try {
         url = new URL(uri);
@@ -146,7 +172,7 @@ function openBrowser(uri, { platform = process.platform, spawnImpl = childProces
         return false;
     }
     if (url.protocol !== "https:" && url.protocol !== "http:") return false;
-    const [command, args] = (BROWSER_OPENERS[platform] || DEFAULT_OPENER)(url.href);
+    const [command, args] = (BROWSER_OPENERS[platform] || DEFAULT_OPENER)(url.href, env);
     try {
         const child = spawnImpl(command, args, { stdio: "ignore", detached: true, windowsHide: true });
         // A missing opener (no xdg-open) fails here, after spawn returns: it must not end the login.
@@ -158,10 +184,10 @@ function openBrowser(uri, { platform = process.platform, spawnImpl = childProces
     }
 }
 
-/** Prints the link and the code, opens the link in the browser and says the login is waiting. */
-function showLink(out, t, { uri, code, openImpl }) {
+/** Prints the link and the code, opens a trusted link in the browser and says the login is waiting. */
+function showLink(out, t, { uri, code, server, openImpl }) {
     out.write(`\n${t("open", { uri, code })}\n`);
-    if (openImpl(uri)) out.write(`${t("browserOpened")}\n`);
+    if (isTrustedLink(uri, server) && openImpl(uri)) out.write(`${t("browserOpened")}\n`);
     out.write(`\n${t("waiting")}\n`);
 }
 
@@ -267,7 +293,7 @@ async function run(env = process.env, out = process.stdout, errOut = process.std
         const codeResponse = await requestDeviceCode({ url, fetchImpl, clientName: DEFAULT_CLIENT_NAME });
         const { deviceCode, userCode, verificationUriComplete, expiresIn, interval } = codeResponse;
 
-        showLink(out, t, { uri: verificationUriComplete, code: userCode, openImpl: deps.openImpl || openBrowser });
+        showLink(out, t, { uri: verificationUriComplete, code: userCode, server: url, openImpl: deps.openImpl || openBrowser });
 
         const approved = await pollUntilResolved({
             url,
@@ -291,6 +317,7 @@ async function run(env = process.env, out = process.stdout, errOut = process.std
 
 module.exports = {
     openBrowser,
+    isTrustedLink,
     maskToken,
     projectEnvHasKey,
     unwrapBody,
@@ -302,5 +329,8 @@ module.exports = {
 
 // Direct execution (the slash command runs `node scripts/device-login.js`).
 if (require.main === module) {
-    run().then((code) => process.exit(code));
+    // exitCode, not exit(): the output may still be in flight on a pipe (the background task).
+    run().then((code) => {
+        process.exitCode = code;
+    });
 }

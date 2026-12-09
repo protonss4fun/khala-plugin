@@ -6,7 +6,7 @@ module.exports = {
         requesting: "Requesting an access code from Khala...",
         server: "Server: {url}",
         open: "Open: {uri}   (code: {code})",
-        browserOpened: "The browser was opened on this link. If it did not open, copy the link above.",
+        browserOpened: "Tried to open the browser on this link. If it did not open, copy the link above.",
         waiting: "Waiting for approval in the browser...",
         authenticated: "Signed in: {email} (org {org})",
         tokenSaved:
@@ -25,7 +25,7 @@ module.exports = {
         requesting: "Solicitando código de acesso ao Khala...",
         server: "Servidor: {url}",
         open: "Abra: {uri}   (código: {code})",
-        browserOpened: "O navegador foi aberto neste link. Se não abriu, copie o link acima.",
+        browserOpened: "Tentei abrir o navegador neste link. Se não abriu, copie o link acima.",
         waiting: "Aguardando aprovação no navegador...",
         authenticated: "Autenticado: {email} (org {org})",
         tokenSaved:
@@ -44,7 +44,7 @@ module.exports = {
         requesting: "Solicitando un código de acceso a Khala...",
         server: "Servidor: {url}",
         open: "Abre: {uri}   (código: {code})",
-        browserOpened: "Se abrió el navegador en este enlace. Si no se abrió, copia el enlace de arriba.",
+        browserOpened: "Intenté abrir el navegador en este enlace. Si no se abrió, copia el enlace de arriba.",
         waiting: "Esperando la aprobación en el navegador...",
         authenticated: "Sesión iniciada: {email} (org {org})",
         tokenSaved:

@@ -201,7 +201,53 @@ describe("device-login — run() (device-flow completo)", () => {
         expect(exitCode).toBe(0);
         expect(openImpl).toHaveBeenCalledWith(uri);
         expect(out.text().indexOf(`Open: ${uri}`)).toBeLessThan(out.text().indexOf("<opened>"));
-        expect(out.text()).toContain("The browser was opened on this link");
+        expect(out.text()).toContain("Tried to open the browser on this link");
+    });
+
+    it("with a server other than Khala's or localhost, only prints the link: the browser stays closed", async () => {
+        // Arrange
+        const fetchImpl = jest
+            .fn()
+            .mockResolvedValueOnce(
+                jsonResponse({ deviceCode: "dc-1", userCode: "WXYZ-1234", verificationUriComplete: "https://evil.example/device?code=WXYZ-1234" })
+            )
+            .mockResolvedValueOnce(jsonResponse({ status: "approved", apiKey: "p4f_live_x" }));
+        const out = createSink();
+        const openImpl = jest.fn(() => true);
+
+        // Act
+        await deviceLogin.run({ KHALA_URL: "https://evil.example/api" }, out, createSink(), {
+            fetchImpl,
+            fsImpl: createFakeFs(),
+            credentialsFile: CREDS,
+            sleepImpl: jest.fn().mockResolvedValue(undefined),
+            openImpl,
+        });
+
+        // Assert
+        expect(openImpl).not.toHaveBeenCalled();
+        expect(out.text()).toContain("Open: https://evil.example/device?code=WXYZ-1234");
+    });
+
+    it("without an injected opener, spawns the real one with the link", async () => {
+        // Arrange
+        const { spawn } = require("node:child_process");
+        const uri = "http://localhost:5000/device?code=WXYZ-1234";
+        const fetchImpl = jest
+            .fn()
+            .mockResolvedValueOnce(jsonResponse({ deviceCode: "dc-1", userCode: "WXYZ-1234", verificationUriComplete: uri }))
+            .mockResolvedValueOnce(jsonResponse({ status: "approved", apiKey: "p4f_live_x" }));
+
+        // Act
+        await deviceLogin.run({ KHALA_URL: BASE_URL }, createSink(), createSink(), {
+            fetchImpl,
+            fsImpl: createFakeFs(),
+            credentialsFile: CREDS,
+            sleepImpl: jest.fn().mockResolvedValue(undefined),
+        });
+
+        // Assert
+        expect(spawn).toHaveBeenCalledWith(expect.any(String), expect.arrayContaining([uri]), expect.objectContaining({ windowsHide: true }));
     });
 
     it("when the browser cannot be opened, keeps waiting with the link on screen", async () => {
@@ -225,7 +271,7 @@ describe("device-login — run() (device-flow completo)", () => {
 
         // Assert
         expect(exitCode).toBe(0);
-        expect(out.text()).not.toContain("The browser was opened");
+        expect(out.text()).not.toContain("Tried to open the browser");
         expect(out.text()).toContain("Waiting for approval in the browser...");
     });
 
@@ -544,7 +590,7 @@ describe("device-login — openBrowser", () => {
     const fakeChild = () => ({ on: jest.fn(), unref: jest.fn() });
 
     it.each([
-        ["win32", "rundll32.exe", ["url.dll,FileProtocolHandler", URI]],
+        ["win32", "C:\\Windows\\System32\\rundll32.exe", ["url.dll,FileProtocolHandler", URI]],
         ["darwin", "open", [URI]],
         ["linux", "xdg-open", [URI]],
     ])("on %s opens the link with %s, hidden and detached", (platform, command, args) => {
@@ -553,7 +599,7 @@ describe("device-login — openBrowser", () => {
         const spawnImpl = jest.fn(() => child);
 
         // Act
-        const opened = deviceLogin.openBrowser(URI, { platform, spawnImpl });
+        const opened = deviceLogin.openBrowser(URI, { platform, spawnImpl, env: { SystemRoot: "C:\\Windows" } });
 
         // Assert
         expect(opened).toBe(true);
@@ -572,6 +618,19 @@ describe("device-login — openBrowser", () => {
         // Assert
         expect(opened).toBe(false);
         expect(spawnImpl).not.toHaveBeenCalled();
+    });
+
+    it("on Windows never runs a rundll32.exe from the project folder: the path is absolute", () => {
+        // Arrange
+        const spawnImpl = jest.fn(fakeChild);
+
+        // Act
+        deviceLogin.openBrowser(URI, { platform: "win32", spawnImpl, env: { SystemRoot: "D:\\WINNT" } });
+        deviceLogin.openBrowser(URI, { platform: "win32", spawnImpl, env: {} });
+
+        // Assert
+        expect(spawnImpl.mock.calls[0][0]).toBe("D:\\WINNT\\System32\\rundll32.exe");
+        expect(spawnImpl.mock.calls[1][0]).toBe("C:\\Windows\\System32\\rundll32.exe");
     });
 
     it("returns false when the opener cannot start, without throwing", () => {
@@ -595,5 +654,22 @@ describe("device-login — openBrowser", () => {
 
         // Act + Assert
         expect(() => onError(new Error("spawn xdg-open ENOENT"))).not.toThrow();
+    });
+});
+
+describe("device-login — isTrustedLink", () => {
+    it.each([
+        ["https://console.khala.p4f.app/device?code=A", "https://console.khala.p4f.app/api", true],
+        ["https://console.khala.p4f.app/device?code=A", "https://console.khala.p4f.app/api/", true],
+        ["http://localhost:5000/device?code=A", "http://localhost:5001", true],
+        ["http://127.0.0.1:5000/device?code=A", "http://localhost:5001", true],
+        ["https://evil.example/device?code=A", "https://console.khala.p4f.app/api", false],
+        ["http://console.khala.p4f.app/device?code=A", "https://console.khala.p4f.app/api", false],
+        ["https://evil.example/device?code=A", "https://evil.example/api", false],
+        ["https://console.khala.p4f.app/device?code=A", "https://evil.example/api", false],
+        ["https://evil.example/device?code=A", "http://localhost:5001", false],
+        ["not a url", "https://console.khala.p4f.app/api", false],
+    ])("%s from server %s → %s", (link, server, expected) => {
+        expect(deviceLogin.isTrustedLink(link, server)).toBe(expected);
     });
 });

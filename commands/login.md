@@ -20,10 +20,12 @@ user in the language they use.
    ```
 
 2. **Read the task's output** until the link shows up (it takes a second or two). The script opens
-   the link in the default browser by itself and says so.
+   the link in the default browser by itself (only on Khala's server or localhost) and says so.
 
 3. **Show the user, prominently and copyable**, the link and the **code** (`XXXX-XXXX`). Ask them to:
    - use the browser tab that opened (or open the link, if none did) signed in to the Khala console;
+   - **keep this session open until the `✓` line**: the login lives in this session, and closing it
+     before then loses the key;
    - **check that the code on the page is the same one**: this is the device-flow security check;
    - click **Authorize**.
 
