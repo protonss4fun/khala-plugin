@@ -1,5 +1,5 @@
 {
-    "context": "## [code] client-ip\napi/utils/client-ip.js:1-20 (score 0.92)\n\nconta o hop da direita\n\n---\n\n## [observation] IP do cliente\nobservation (score 0.88)\n\no proxy do Cloud Run soma um hop",
+    "context": "## [code] client-ip\napi/utils/client-ip.js:1-20 (score 0.92)\n\nconta o hop da direita\n\n---\n\n## [observation] IP do cliente\nobservation (score 0.88)\n\no proxy do Cloud Run soma um hop\n\n---\n\n## [teamdoc] manual-de-estorno.pdf > p. 3\nmanual-de-estorno.pdf (score 0.81)\n\nestorno parcial em até 7 dias",
     "sources": [
         {
             "id": "c1",
@@ -24,9 +24,22 @@
                 "api/server.js"
             ],
             "createdAt": "2026-11-30T12:00:00.000Z"
+        },
+        {
+            "id": "t1",
+            "kind": "teamdoc",
+            "projectId": "khala",
+            "path": "manual-de-estorno.pdf",
+            "title": "manual-de-estorno.pdf > p. 3",
+            "score": 0.81,
+            "documentId": "2f1c7a9e-4b4d-4f7a-9a51-0c3b8e6d1f20",
+            "version": 2,
+            "page": 3,
+            "author": "Ana Souza",
+            "createdAt": "2026-12-08T15:30:00.000Z"
         }
     ],
-    "count": 2,
-    "contextTokens": 45,
-    "baselineTokens": 14
+    "count": 3,
+    "contextTokens": 74,
+    "baselineTokens": 22
 }
