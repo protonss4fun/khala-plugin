@@ -46,7 +46,10 @@ describe("x-khala-client from the processes each agent runs", () => {
         };
     });
 
-    afterEach(() => stub.server.close());
+    afterEach(() => {
+        stub.server.close();
+        fs.rmSync(env.HOME, { recursive: true, force: true });
+    });
 
     it("Antigravity's in-process hooks (session start, each prompt) say antigravity", async () => {
         // Arrange
