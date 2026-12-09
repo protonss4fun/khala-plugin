@@ -224,7 +224,7 @@ describe("memory-settings — refresh from the server", () => {
         expect(options.headers).toMatchObject({
             "x-api-key": "p4f_live_abc",
             "x-khala-source": "hook",
-            "x-khala-client": `khala-plugin/${require("../.claude-plugin/plugin.json").version}`,
+            "x-khala-client": `khala-plugin/${require("../.claude-plugin/plugin.json").version} (claude-code)`,
         });
         expect(settings.isOn("contextOnPrompt", env, auth)).toBe(true);
     });

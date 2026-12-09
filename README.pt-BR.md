@@ -197,6 +197,7 @@ Como o Khala trata esses dados: [Política de Privacidade](https://console.khala
 
 | Envio | Conteúdo | Quando | Padrão |
 | --- | --- | --- | --- |
+| Versão e agente | `x-khala-client: khala-plugin/<versão> (<agente>)`: a versão do plugin e qual agente fez a chamada (`claude-code`, `codex`, `antigravity`…), nada sobre a máquina | Em toda chamada à API | Sempre |
 | Pedido | O texto de cada pedido com 12 caracteres ou mais, como você digitou | A cada pedido, para a memória responder | Ligado (a org pode desligar; `KHALA_MEMORY_ANSWER=0` desliga na sua máquina) |
 | Caminho de arquivo | O caminho relativo ao projeto de cada arquivo de 32 KB ou mais que o Claude vai ler inteiro | Antes da leitura (`Read`, ou `cat`, `bat`, `less`, `more`, `nl` no `Bash`) | Ligado (configuração da sua org; `KHALA_READ_GATE=0` desliga) |
 | Economia do Prisma | O mesmo caminho, o tamanho do arquivo, o tamanho do resumo entregue no lugar e o id da sessão | Depois que o Prisma trocou uma leitura, para o console contar os tokens poupados | Ligado junto com o Prisma |
@@ -411,7 +412,7 @@ passo 2:
 ```toml
 [mcp_servers.khala]
 url = "https://console.khala.p4f.app/api/mcp"
-http_headers_helper = 'node "$HOME/khala-plugin/hooks/mcp-headers.js"'
+http_headers_helper = 'node "$HOME/khala-plugin/hooks/mcp-headers.js" --agent codex'
 ```
 
 O `http_headers_helper` precisa de uma versão do Codex que o tenha (o codex-cli 0.144.6 o ignora).

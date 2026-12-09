@@ -605,7 +605,7 @@ describe("grok Terminal UI plugin (.grok-plugin/)", () => {
         expect(manifest.version).toBe(read(".claude-plugin/plugin.json").version);
         expect(manifest.hooks).toBe("./.grok-plugin/hooks.json");
         expect(manifest.mcpServers).toEqual({
-            khala: { type: "http", url: "https://console.khala.p4f.app/api/mcp", headersHelper: 'node "${GROK_PLUGIN_ROOT}/hooks/mcp-headers.js"' },
+            khala: { type: "http", url: "https://console.khala.p4f.app/api/mcp", headersHelper: 'node "${GROK_PLUGIN_ROOT}/hooks/mcp-headers.js" --agent grok' },
         });
         expect(JSON.stringify(manifest)).not.toMatch(/p4f_live_|Bearer/);
     });

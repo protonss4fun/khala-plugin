@@ -14,7 +14,7 @@ const { DEFAULT_URL } = require("../hooks/default-url");
 
 const KEY = "p4f_live_" + "a".repeat(64);
 // The plugin build the MCP helper names, from the manifest it ships with.
-const CLIENT = `khala-plugin/${require("../.claude-plugin/plugin.json").version}`;
+const CLIENT = `khala-plugin/${require("../.claude-plugin/plugin.json").version} (claude-code)`;
 const HELPER = path.join(__dirname, "..", "hooks", "mcp-headers.js");
 
 let dir;
@@ -51,6 +51,18 @@ describe("mcp-headers — which credential becomes a header", () => {
             if (previous === undefined) delete process.env.KHALA_CREDENTIALS_FILE;
             else process.env.KHALA_CREDENTIALS_FILE = previous;
         }
+    });
+
+    it("run as another agent's helper (--agent grok): the client header names that agent", () => {
+        // Arrange
+        fs.writeFileSync(file, `KHALA_API_KEY=${KEY}\nKHALA_URL=${DEFAULT_URL}\n`);
+        const out = sink();
+
+        // Act
+        main(out, { KHALA_CREDENTIALS_FILE: file }, ["--agent", "grok"]);
+
+        // Assert
+        expect(JSON.parse(out.text())["x-khala-client"]).toBe(CLIENT.replace("(claude-code)", "(grok-build)"));
     });
 
     it("sends the login's key as a bearer token when the login is for production", () => {

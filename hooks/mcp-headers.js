@@ -24,7 +24,7 @@ const fs = require("fs");
 const { parseEnvContent } = require("./env-fallback");
 const { credentialsPathFor } = require("./machine-credentials");
 const { DEFAULT_URL } = require("./default-url");
-const { clientHeader } = require("./client-version");
+const { clientHeader, AGENT_ENV } = require("./client-version");
 
 // What the API accepts as a bearer api-key: the plaintext prefix, then one ASCII token (a header
 // value outside ASCII would break the connection).
@@ -57,19 +57,22 @@ function headersFor(env = process.env) {
     const { KHALA_API_KEY: apiKey, KHALA_URL: url } = parseEnvContent(raw);
     if (!apiKey || !API_KEY.test(apiKey)) return {};
     if (url && !isProduction(url)) return {};
-    return { Authorization: `Bearer ${apiKey}`, ...clientHeader() };
+    return { Authorization: `Bearer ${apiKey}`, ...clientHeader(env) };
 }
 
 /**
  * The process Claude Code runs: prints the headers as JSON and exits 0.
  * @param {{ write: (text: string) => void }} [out] - where the JSON goes (stdout)
  * @param {Object<string, string>} [env] - the helper's environment
+ * @param {string[]} [argv] - `--agent <adapter>` when another agent runs the helper (Grok Build,
+ *   Codex): the client header then names that agent, not Claude Code
  * @returns {number} the exit code
  */
-function main(out = process.stdout, env = process.env) {
+function main(out = process.stdout, env = process.env, argv = process.argv.slice(2)) {
     let headers;
     try {
-        headers = headersFor(env);
+        const at = argv.indexOf("--agent");
+        headers = headersFor(at >= 0 && argv[at + 1] ? { ...env, [AGENT_ENV]: argv[at + 1] } : env);
     } catch {
         headers = {}; // never fail the MCP connection: Claude Code then connects without the header
     }

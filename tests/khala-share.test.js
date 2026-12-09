@@ -93,7 +93,7 @@ describe("khala-share — run()", () => {
         expect(url).toBe(`${BASE_URL}/me`);
         expect(init.method).toBe("GET");
         expect(init.headers["x-api-key"]).toBe("p4f_live_x");
-        expect(init.headers["x-khala-client"]).toBe(`khala-plugin/${require("../.claude-plugin/plugin.json").version}`);
+        expect(init.headers["x-khala-client"]).toBe(`khala-plugin/${require("../.claude-plugin/plugin.json").version} (claude-code)`);
         expect(out.text()).toContain("ON");
         expect(out.text()).not.toContain("p4f_live_x");
     });
@@ -119,7 +119,7 @@ describe("khala-share — run()", () => {
         const [url, init] = fetchImpl.mock.calls[0];
         expect(url).toBe(`${BASE_URL}/me`);
         expect(init.method).toBe("PATCH");
-        expect(init.headers["x-khala-client"]).toBe(`khala-plugin/${require("../.claude-plugin/plugin.json").version}`);
+        expect(init.headers["x-khala-client"]).toBe(`khala-plugin/${require("../.claude-plugin/plugin.json").version} (claude-code)`);
         expect(JSON.parse(init.body)).toEqual({ sharedConsciousness: true });
         expect(out.text()).toContain("ON");
     });

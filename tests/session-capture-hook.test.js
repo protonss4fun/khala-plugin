@@ -150,7 +150,7 @@ describe("session-capture hook — buildAuthHeaders", () => {
         expect(hook.buildAuthHeaders({ apiKey: "p4f_live_x" })).toEqual({
             "x-api-key": "p4f_live_x",
             "x-khala-source": "hook",
-            "x-khala-client": `khala-plugin/${version}`,
+            "x-khala-client": `khala-plugin/${version} (claude-code)`,
         });
     });
 });
