@@ -29,7 +29,7 @@ const fs = require("fs");
 const os = require("os");
 const path = require("path");
 const { tryLock, unlock, touch, withLock } = require("./file-lock");
-const { ACCESS_VALUES } = require("./access-values");
+const { ACCESS_VALUES, RESTRICTED } = require("./access-values");
 
 const DIR_MODE = 0o700;
 const FILE_MODE = 0o600;
@@ -435,16 +435,22 @@ function createLocalStore({ baseDir = defaultBaseDir(), legacyDir = null, now = 
     }
 
     /**
-     * Who may keep data in the project when `owner` forgets it: another account with an entry in
-     * `access.json`. An account without one (an old key of this machine) is stale and goes too.
-     * With `access.json` missing or unreadable there is no list to tell them apart: only `owner` goes.
+     * Who may keep data in the project when `owner` forgets it: another account whose entry in
+     * `access.json` still grants access (not "none"). An account without an entry (an old key of
+     * this machine) is stale, and one blocked too keeps nothing: both go. With `access.json` missing
+     * or unreadable there is no list to tell them apart: only `owner` goes.
      * @returns {(recordOwner: *) => boolean} true when the record of that owner stays
      */
     function keeperOf(dir, owner) {
         const { value } = readJson(path.join(dir, ACCESS_FILE));
         const owners = value && typeof value.owners === "object" && value.owners ? value.owners : null;
         if (!owners) return (recordOwner) => recordOwner !== owner;
-        return (recordOwner) => recordOwner !== owner && typeof recordOwner === "string" && Object.hasOwn(owners, recordOwner);
+        return (recordOwner) =>
+            recordOwner !== owner &&
+            typeof recordOwner === "string" &&
+            Object.hasOwn(owners, recordOwner) &&
+            Boolean(owners[recordOwner]) &&
+            owners[recordOwner].access !== RESTRICTED;
     }
 
     /** Deletes the digest copy unless it belongs to a keeper; a corrupt or ownerless copy always goes. */

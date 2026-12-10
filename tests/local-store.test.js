@@ -471,6 +471,24 @@ describe("access — what the API said about the project for this account", () =
         expect(fs.existsSync(mixed)).toBe(true);
     });
 
+    it("two blocked accounts: the mixed corrupt queue goes once either forgets the project", () => {
+        // Arrange — B's entry is "none": B keeps no data in the project, so B is no keeper
+        const { store, baseDir } = makeStore();
+        store.saveAccess("khala", "none", { owner: "A" });
+        store.saveAccess("khala", "none", { owner: "B" });
+        store.saveDigest("khala", [{ title: "B digest" }], { owner: "B" });
+        const mixed = path.join(baseDir, "khala", "queue.json.corrupt-1");
+        fs.writeFileSync(mixed, '[{"owner":"A","payload":{}},{"owner":"B","payload":{}}, broken');
+
+        // Act
+        store.forgetProject("khala", { owner: "A" });
+
+        // Assert
+        expect(fs.existsSync(mixed)).toBe(false);
+        expect(fs.existsSync(path.join(baseDir, "khala", "digest.json"))).toBe(false);
+        expect(store.loadAccess("khala", { owner: "B" })).toBe("none");
+    });
+
     it("forgetProject sweeps only the corrupt-* files: a file that only mentions the owner stays", () => {
         // Arrange
         const { store, baseDir } = makeStore();
