@@ -410,7 +410,7 @@ describe("session-usage — the report", () => {
     ])("%s: a 404 PROJECT_RESTRICTED is 'restricted'; a 404 without the code stays 'rejected'", async (_name, endpoint, pick) => {
         // Arrange
         const args = { url: "http://localhost:5001", apiKey: "p4f_live_x", projectId: "usage-restricted", sessionId: "s1", buckets, followups: [] };
-        global.fetch = jest.fn().mockResolvedValueOnce({ ok: false, status: 404, json: async () => ({ code: "PROJECT_RESTRICTED" }) }).mockResolvedValueOnce({ ok: false, status: 404, json: async () => ({ code: "NOT_FOUND" }) });
+        global.fetch = jest.fn().mockResolvedValueOnce({ ok: false, status: 404, json: async () => ({ name: "NotFoundError", cause: { errors: [{ error: "PROJECT_RESTRICTED", message: "x" }] }, requestId: "r1" }) }).mockResolvedValueOnce({ ok: false, status: 404, json: async () => ({ name: "NotFoundError", cause: { errors: [{ error: "NOT_FOUND", message: "x" }] }, requestId: "r1" }) });
 
         // Act
         const restricted = await pick()(args);

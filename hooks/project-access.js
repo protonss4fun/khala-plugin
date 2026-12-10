@@ -30,7 +30,7 @@ const RESTRICTED_CODE = "PROJECT_RESTRICTED";
 
 /**
  * A resposta é a recusa de gravação em projeto restrito? O servidor responde 404 com
- * `code: PROJECT_RESTRICTED`; um 404 sem esse código continua sendo uma recusa comum.
+ * `PROJECT_RESTRICTED` em `cause.errors[].error`; um 404 sem esse código continua sendo uma recusa comum.
  * @param {{ status?: number, json?: Function }} response
  * @returns {Promise<boolean>}
  */
@@ -38,7 +38,9 @@ async function isRestrictedResponse(response) {
     if (!response || response.status !== 404 || typeof response.json !== "function") return false;
     try {
         const body = await response.json();
-        return Boolean(body) && body.code === RESTRICTED_CODE;
+        // Envelope do heimdall: { name, cause: { errors: [{ error: "<CODE>", message }] }, requestId }.
+        const errors = body && body.cause && body.cause.errors;
+        return Array.isArray(errors) && errors.some((item) => item && item.error === RESTRICTED_CODE);
     } catch {
         return false;
     }

@@ -107,10 +107,13 @@ describe("session-distill — postIngest reads the status and the error code", (
     const send = () => hook.postIngest({ url: ENV.KHALA_URL, apiKey: ENV.KHALA_API_KEY, projectId: "khala", observations: [], sessionId: "s1" });
 
     it.each([
-        ["404 PROJECT_RESTRICTED", response(404, { code: "PROJECT_RESTRICTED" }), "restricted"],
-        ["404 without the code", response(404, { code: "NOT_FOUND" }), "rejected"],
+        ["404 PROJECT_RESTRICTED", response(404, { name: "NotFoundError", cause: { errors: [{ error: "PROJECT_RESTRICTED", message: "x" }] }, requestId: "r1" }), "restricted"],
+        ["404 with the exact production envelope", response(404, { name: "NotFoundError", cause: { errors: [{ error: "PROJECT_RESTRICTED", message: "Project not found." }] }, requestId: "abc-123" }), "restricted"],
+        ["404 with the code in a later item of errors", response(404, { cause: { errors: [{ error: "OTHER" }, { error: "PROJECT_RESTRICTED" }] } }), "restricted"],
+        ["404 with a top-level code only", response(404, { code: "PROJECT_RESTRICTED" }), "rejected"],
+        ["404 without the code", response(404, { name: "NotFoundError", cause: { errors: [{ error: "NOT_FOUND", message: "x" }] }, requestId: "r1" }), "rejected"],
         ["404 with an unreadable body", { ok: false, status: 404, json: async () => { throw new Error("no body"); } }, "rejected"],
-        ["403 stays retryable", response(403, { code: "PROJECT_RESTRICTED" }), "retry"],
+        ["403 stays retryable", response(403, { name: "NotFoundError", cause: { errors: [{ error: "PROJECT_RESTRICTED", message: "x" }] }, requestId: "r1" }), "retry"],
         ["500", response(500, {}), "retry"],
     ])("%s", async (_label, res, expected) => {
         // Arrange
@@ -149,7 +152,7 @@ describe("session-capture — blocked project and 404 PROJECT_RESTRICTED", () =>
     it("on a 404 PROJECT_RESTRICTED records access none and blocks the next run", async () => {
         // Arrange
         const { loadAccess } = require("../hooks/local-store");
-        global.fetch = jest.fn().mockResolvedValue(response(404, { code: "PROJECT_RESTRICTED" }));
+        global.fetch = jest.fn().mockResolvedValue(response(404, { name: "NotFoundError", cause: { errors: [{ error: "PROJECT_RESTRICTED", message: "x" }] }, requestId: "r1" }));
 
         // Act
         const first = await capture.run(env("capture-learns"), { input: event("capture-learns"), readFile: () => jsonl, audit: jest.fn() });
@@ -164,7 +167,7 @@ describe("session-capture — blocked project and 404 PROJECT_RESTRICTED", () =>
     it("a 404 without the code leaves the access alone", async () => {
         // Arrange
         const { loadAccess } = require("../hooks/local-store");
-        global.fetch = jest.fn().mockResolvedValue(response(404, { code: "NOT_FOUND" }));
+        global.fetch = jest.fn().mockResolvedValue(response(404, { name: "NotFoundError", cause: { errors: [{ error: "NOT_FOUND", message: "x" }] }, requestId: "r1" }));
 
         // Act
         await capture.run(env("capture-plain404"), { input: event("capture-plain404"), readFile: () => jsonl, audit: jest.fn() });
