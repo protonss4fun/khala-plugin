@@ -16,8 +16,8 @@
   (`queue.json.corrupt-*`) that mixes the account with another account that still has access stays
   on disk, since it cannot be split.
 - Forgetting a project for an account also deletes the project's digest and queue entries of
-  accounts with no entry in `access.json` (an old key, for example), and a corrupt or ownerless
-  digest.
+  accounts with no entry in `access.json` (an old key, for example) or with access `none`, and a
+  corrupt or ownerless digest.
 - A `404 PROJECT_RESTRICTED` from the API blocks the project the same way and is never retried. A
   `403` stays retryable.
 - With the API down, the last saved access still holds; a later session start that reports access,
