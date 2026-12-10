@@ -479,7 +479,8 @@ async function distillAndIngest({ env, deps, event, transcript, auth, groups, er
     const kept = await ingestBatches({ batches, auth, send, store, sessionId: event.session_id, trail });
     // Fallback only when NOTHING went in or was kept: if one repo accepted (or was queued),
     // resending the raw transcript to the cwd's project would duplicate what was already stored.
-    if (kept === 0) return handOff();
+    // Not when the session touched a blocked repo: the raw transcript carries it.
+    if (kept === 0) return blocked ? skipRestricted(groups, trail) : handOff();
     return undefined;
 }
 

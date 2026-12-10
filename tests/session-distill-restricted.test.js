@@ -268,6 +268,28 @@ describe("session-distill — a FOREIGN repo blocked for the account", () => {
         expect(fallback).not.toHaveBeenCalled();
     });
 
+    it.each([
+        ["every open batch is REJECTED", async () => hook.INGEST.REJECTED, () => undefined],
+        ["the RETRY cannot be queued", async () => hook.INGEST.RETRY, (store) => (store.enqueueIngest = () => false)],
+    ])("when %s, the transcript (with the blocked repo in it) is not handed to the server", async (_label, postIngest, breakStore) => {
+        // Arrange
+        const store = blockedStore();
+        breakStore(store);
+        const fallback = jest.fn();
+        const audit = jest.fn();
+        const observations = [
+            { type: "decision", title: "secret-b pricing", files: ["/repos/secret-b/src/pricing.js"] },
+            { type: "bugfix", title: "open-a fix", files: ["x.js"] },
+        ];
+
+        // Act
+        await run(store, { distill: () => observations, postIngest, fallback, audit });
+
+        // Assert
+        expect(fallback).not.toHaveBeenCalled();
+        expect(audit).toHaveBeenCalledWith(expect.objectContaining({ step: "skip", outcome: "restricted", project: "secret-b" }));
+    });
+
     it("does not drain the blocked repo's queue", async () => {
         // Arrange
         const store = blockedStore();
