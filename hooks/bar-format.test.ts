@@ -27,7 +27,7 @@ import {
   whoOf,
 } from './bar-format'
 import { format, interpolate, localeOf, placeholdersOf, resolveLocale } from './bar-i18n'
-import { barMessages } from './bar-messages'
+import { barMessages, barText } from './bar-messages'
 import { USAGE } from './bar-test-kit'
 
 /* The pure pieces of the bar (bar-format.ts) and its locale (bar-i18n.ts, bar-messages.ts). */
