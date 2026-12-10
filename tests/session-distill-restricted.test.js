@@ -151,6 +151,20 @@ describe("session-capture — blocked project and 404 PROJECT_RESTRICTED", () =>
         expect(audit).toHaveBeenCalledWith(expect.objectContaining({ outcome: "skipped", reason: "restricted" }));
     });
 
+    it("reads the access from the injected store (deps.store)", async () => {
+        // Arrange
+        global.fetch = jest.fn();
+        const store = { ownerOf: jest.fn(() => "o1"), loadAccess: jest.fn(() => "none") };
+
+        // Act
+        const delivered = await capture.run(env("capture-injected"), { input: event("capture-injected"), readFile: () => jsonl, audit: jest.fn(), store });
+
+        // Assert
+        expect(delivered).toBe(false);
+        expect(global.fetch).not.toHaveBeenCalled();
+        expect(store.loadAccess).toHaveBeenCalledWith("capture-injected", { owner: "o1" });
+    });
+
     it("on a 404 PROJECT_RESTRICTED records access none and blocks the next run", async () => {
         // Arrange
         const { loadAccess } = require("../hooks/local-store");

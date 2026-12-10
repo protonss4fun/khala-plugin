@@ -270,8 +270,8 @@ async function attemptInference(auth, env, deps) {
 
         const projectId = resolveProjectId(event.cwd, env);
         if (!projectId) return skipped("no project", session); // no project, nowhere to store it
-        // Sem acesso ao projeto restrito: nada da sessão sai da máquina.
-        if (isProjectBlocked(projectId, auth)) return skipped("restricted", session);
+        // No access to a restricted project: nothing of the session leaves the machine.
+        if (isProjectBlocked(projectId, { ...auth, store: deps.store })) return skipped("restricted", session);
 
         let result = {};
         const delivered = await postInference({ ...auth, projectId, transcript, sessionId: session, onResult: (seen) => (result = seen) });
