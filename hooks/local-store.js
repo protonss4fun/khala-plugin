@@ -434,14 +434,42 @@ function createLocalStore({ baseDir = defaultBaseDir(), legacyDir = null, now = 
         }
     }
 
-    /** Deletes the `queue.json.corrupt-*` files whose text names this owner (raw payloads of the account). */
-    function sweepCorruptQueues(dir, owner) {
+    /**
+     * Who may keep data in the project when `owner` forgets it: another account with an entry in
+     * `access.json`. An account without one (an old key of this machine) is stale and goes too.
+     * With `access.json` missing or unreadable there is no list to tell them apart: only `owner` goes.
+     * @returns {(recordOwner: *) => boolean} true when the record of that owner stays
+     */
+    function keeperOf(dir, owner) {
+        const { value } = readJson(path.join(dir, ACCESS_FILE));
+        const owners = value && typeof value.owners === "object" && value.owners ? value.owners : null;
+        if (!owners) return (recordOwner) => recordOwner !== owner;
+        return (recordOwner) => recordOwner !== owner && typeof recordOwner === "string" && Object.hasOwn(owners, recordOwner);
+    }
+
+    /** Deletes the digest copy unless it belongs to a keeper; a corrupt or ownerless copy always goes. */
+    function forgetDigest(dir, keep) {
+        const file = path.join(dir, DIGEST_FILE);
+        const read = readJson(file);
+        if (read.missing) return;
+        const digestOwner = read.value && typeof read.value === "object" ? read.value.owner : undefined;
+        const ownerless = typeof digestOwner !== "string" || !digestOwner;
+        if (read.corrupt || ownerless || !keep(digestOwner)) fs.rmSync(file, { force: true });
+    }
+
+    /**
+     * Deletes the `queue.json.corrupt-*` files that name this owner and no keeper (raw payloads of
+     * the account). A corrupt file cannot be split: one that also names a keeper stays whole, and
+     * one that does not name this owner is not this sweep's to delete.
+     */
+    function sweepCorruptQueues(dir, owner, keep) {
         if (typeof owner !== "string" || !owner) return;
         for (const name of fs.readdirSync(dir)) {
             if (!name.startsWith(`${QUEUE_FILE}.corrupt-`)) continue;
             try {
                 const file = path.join(dir, name);
-                if (fs.readFileSync(file, "utf8").includes(`"owner":"${owner}"`)) fs.rmSync(file, { force: true });
+                const named = [...fs.readFileSync(file, "utf8").matchAll(/"owner":"([^"]*)"/g)].map((match) => match[1]);
+                if (named.includes(owner) && !named.some(keep)) fs.rmSync(file, { force: true });
             } catch {
                 // unreadable or already gone: nothing to delete
             }
@@ -450,9 +478,10 @@ function createLocalStore({ baseDir = defaultBaseDir(), legacyDir = null, now = 
 
     /**
      * Deletes what the project keeps on this machine FOR THIS ACCOUNT: its digest copy and its
-     * retry-queue entries. Another account's digest and queue entries stay. `access.json` stays:
-     * it is what keeps the project blocked. A queue set aside as corrupt (`queue.json.corrupt-*`)
-     * is deleted when its text carries this account's `"owner"`; one with only other accounts stays.
+     * retry-queue entries. Data of a stale owner (no entry in `access.json`, e.g. an old key) and a
+     * corrupt or ownerless digest go too; another account WITH an entry keeps its digest and entries.
+     * `access.json` stays: it is what keeps the project blocked. A queue set aside as corrupt
+     * (`queue.json.corrupt-*`) goes when it names this account and no account that keeps its data.
      * @param {string} projectId
      * @param {{ owner?: string }} [options] - account fingerprint (`ownerOf`)
      * @returns {boolean} true when nothing of this account's data is left
@@ -463,11 +492,11 @@ function createLocalStore({ baseDir = defaultBaseDir(), legacyDir = null, now = 
             if (!dir) return false;
             if (!fs.existsSync(dir)) return true;
             withLock(path.join(dir, WRITE_LOCK), () => {
-                const digest = readJson(path.join(dir, DIGEST_FILE)).value;
-                if (digest && ownedBy(digest, owner)) fs.rmSync(path.join(dir, DIGEST_FILE), { force: true });
+                const keep = keeperOf(dir, owner);
+                forgetDigest(dir, keep);
                 const queue = readQueue(dir);
-                sweepCorruptQueues(dir, owner);
-                const rest = queue.filter((entry) => !ownedBy(entry, owner));
+                sweepCorruptQueues(dir, owner, keep);
+                const rest = queue.filter((entry) => entry && keep(entry.owner));
                 if (rest.length === queue.length) return;
                 if (rest.length === 0) fs.rmSync(path.join(dir, QUEUE_FILE), { force: true });
                 else writeJson(path.join(dir, QUEUE_FILE), rest);

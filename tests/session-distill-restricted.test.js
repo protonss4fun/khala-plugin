@@ -86,6 +86,8 @@ describe("session-distill — 404 PROJECT_RESTRICTED on an ingest", () => {
         const store = freshStore();
         [1, 2, 3].forEach((n) => store.enqueueIngest("khala", payload(n), { owner: OWNER }));
         store.enqueueIngest("khala", payload(9), { owner: OTHER_OWNER });
+        // the other account is live (it has an access entry), so its entries are not stale
+        store.saveAccess("khala", "open", { owner: OTHER_OWNER });
         const postIngest = jest.fn(async () => hook.INGEST.RESTRICTED);
 
         // Act
