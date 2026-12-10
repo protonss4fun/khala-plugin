@@ -38,7 +38,7 @@ const { cleanLine } = require("./sanitize");
 const memorySettings = require("./memory-settings");
 const { armOf, ARMS, GATE_SEEN_KIND, SIZES_KIND, WOULD_KIND } = require("./read-gate-arm");
 const audit = require("./audit-log");
-const { isProjectBlocked } = require("./project-access");
+const { isProjectBlocked, isRestrictedResponse, markRestricted } = require("./project-access");
 
 // The agent is idle waiting for the tool: a slow lookup is worse than none.
 // Read when used, not when the module loads: the `.env` fallback fills `process.env` only
@@ -430,6 +430,13 @@ async function reportOutcome(response) {
     return { outcome: "not recorded", ...(REPORT_REASONS.has(body.reason) ? { reason: body.reason } : {}) };
 }
 
+/** A refused report; a 404 PROJECT_RESTRICTED makes the account forget the project (as session-usage). */
+async function refusalOutcome(response, { url, apiKey, projectId }) {
+    if (!(await isRestrictedResponse(response))) return { outcome: "rejected" };
+    markRestricted(projectId, { url, apiKey });
+    return { outcome: "restricted" };
+}
+
 /**
  * Tells the server what this denial saved (`POST /metrics/read-gate`), so the console counts it
  * like every other delivery. `delivered` says what replaced the read: for `memory` the server
@@ -437,7 +444,7 @@ async function reportOutcome(response) {
  * The server turns both sizes into tokens itself. The path goes in the body, never in the URL. Never
  * throws: the answer says how it ended, for the audit trail (the bar counts it either way).
  * @param {{ url: string, apiKey: string, projectId: string, file: string, fileBytes: number, summaryChars: number, delivered: ("memory"|"map"), sessionId?: string }} params
- * @returns {Promise<{ outcome: "recorded"|"not recorded"|"unknown"|"rejected"|"failed", status?: number, count?: number, reason?: string, ms: number }>}
+ * @returns {Promise<{ outcome: "recorded"|"not recorded"|"unknown"|"rejected"|"restricted"|"failed", status?: number, count?: number, reason?: string, ms: number }>}
  */
 async function reportSaving({ url, apiKey, projectId, file, fileBytes, summaryChars, delivered, sessionId }) {
     const started = Date.now();
@@ -448,7 +455,7 @@ async function reportSaving({ url, apiKey, projectId, file, fileBytes, summaryCh
             body: JSON.stringify({ projectId, path: file, fileBytes, summaryChars, delivered, ...(sessionId ? { sessionId } : {}) }),
             signal: AbortSignal.timeout(REPORT_TIMEOUT_MS),
         });
-        const result = response.ok ? await reportOutcome(response) : { outcome: "rejected" };
+        const result = response.ok ? await reportOutcome(response) : await refusalOutcome(response, { url, apiKey, projectId });
         return { ...result, status: response.status, ms: Date.now() - started };
     } catch (error) {
         return { outcome: "failed", reason: audit.errorLabel(error), ms: Date.now() - started };
@@ -598,6 +605,9 @@ async function run(env = process.env, out = process.stdout, deps = {}) {
 
         const projectId = capture.resolveProjectId(root, env);
         if (!projectId) return;
+        // Restricted project without access: no lookup, no denial, no report (the path never
+        // leaves); the read goes through, as when no memory is found.
+        if (isProjectBlocked(projectId, { ...auth, store: deps.store })) return;
         const found = await (deps.fetchByFile || fetchByFile)({ ...auth, projectId, file: rel });
         // After the lookup, never during it: `mapOf` is synchronous and would eat the lookup's timeout.
         const symbols = mapOf(path.resolve(root, rel), rel, info.size, deps);
@@ -628,8 +638,6 @@ async function run(env = process.env, out = process.stdout, deps = {}) {
         recordForBar(event.session_id, projectId, savedTokens(info.size, reason), deps);
         // After the denial is written, under its own short cap (REPORT_TIMEOUT_MS): the process
         // exits only after this, and Claude Code waits for the exit.
-        // Projeto restrito sem acesso: o relatório (leva o caminho do arquivo) não sai.
-        if (isProjectBlocked(projectId, { ...auth, store: deps.store })) return;
         const report = await (deps.reportSaving || reportSaving)({
             ...auth,
             projectId,
