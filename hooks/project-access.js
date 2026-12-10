@@ -6,6 +6,7 @@
 // behavior), because the API still refuses what the person cannot write.
 
 const localStore = require("./local-store");
+const { RESTRICTED } = require("./access-values");
 
 /**
  * True when the last known access of THIS account on the project is "none".
@@ -19,7 +20,7 @@ function isProjectBlocked(projectId, deps = {}) {
         if (!projectId) return false;
         const store = deps.store || localStore;
         const owner = deps.owner !== undefined ? deps.owner : store.ownerOf({ url: deps.url, apiKey: deps.apiKey });
-        return store.loadAccess(projectId, { owner }) === "none";
+        return store.loadAccess(projectId, { owner }) === RESTRICTED;
     } catch {
         return false;
     }
@@ -57,7 +58,7 @@ function markRestricted(projectId, deps = {}) {
     try {
         const store = deps.store || localStore;
         const owner = deps.owner !== undefined ? deps.owner : store.ownerOf({ url: deps.url, apiKey: deps.apiKey });
-        store.saveAccess(projectId, "none", { owner });
+        store.saveAccess(projectId, RESTRICTED, { owner });
         store.forgetProject(projectId, { owner });
     } catch {
         // falha local não pode quebrar o hook: o servidor segue recusando a gravação

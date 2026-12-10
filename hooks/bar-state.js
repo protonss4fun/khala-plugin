@@ -26,14 +26,12 @@ const fs = require("fs");
 const os = require("os");
 const path = require("path");
 const { withLock } = require("./file-lock");
+const { RESTRICTED } = require("./access-values");
 
 const DIR_MODE = 0o700;
 const FILE_MODE = 0o600;
 const WEEK_MS = 7 * 24 * 60 * 60 * 1000;
 const MEMORY_KINDS = new Set(["fact", "hint", "none"]);
-// Only the restricted access matters to the bar (it warns); every other value clears it.
-const ACCESS_VALUES = new Set(["open", "member", "none"]);
-const RESTRICTED = "none";
 
 /** Default directory: `~/.khala/bar`; `KHALA_BAR_DIR` overrides it (the test suite points it at a temp dir). */
 function defaultDir() {
@@ -154,13 +152,12 @@ function recordProject(sessionId, projectId, opts = {}) {
 }
 
 /**
- * The project's access for this person, for the bar's warning: `"none"` (restricted) is kept,
- * `"open"`/`"member"` clear it.
+ * The project's access for this person, for the bar's warning: `"none"` (restricted) is kept;
+ * anything else (`"open"`, `"member"`, unknown, null) clears it.
  * @param {string} sessionId
- * @param {("open"|"member"|"none")} access
+ * @param {("open"|"member"|"none"|null)} access
  */
 function recordAccess(sessionId, access, opts = {}) {
-    if (!ACCESS_VALUES.has(access)) return false;
     return mutate(
         sessionId,
         (state) => {

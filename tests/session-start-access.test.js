@@ -9,8 +9,13 @@ jest.mock("../hooks/memory-settings", () => ({
     refreshSettings: jest.fn(async () => null),
 }));
 
+const fs = require("fs");
+const os = require("os");
+const path = require("path");
+
 const hook = require("../hooks/session-start");
 const { isProjectBlocked } = require("../hooks/project-access");
+const { createLocalStore, ownerOf } = require("../hooks/local-store");
 
 const OWNER = "owner-fp";
 const OBSERVATIONS = [{ id: "o1", type: "feature", title: "New route", projectId: "my-app", createdAt: "2026-07-17T12:00:00Z" }];
@@ -25,6 +30,7 @@ function makeDeps(overrides = {}) {
             clearDigest: jest.fn(() => true),
             saveAccess: jest.fn(() => true),
             loadAccess: jest.fn(() => null),
+            clearAccess: jest.fn(() => true),
             forgetProject: jest.fn(() => true),
         },
         barState: { prune: jest.fn(), recordProject: jest.fn(), recordAccess: jest.fn() },
@@ -128,6 +134,44 @@ describe("session-start — project access", () => {
         // Assert
         expect(deps.store.saveAccess).not.toHaveBeenCalled();
         expect(sink.write).toHaveBeenCalledTimes(1);
+    });
+
+    it.each([
+        ["without the field", { observations: OBSERVATIONS }],
+        ["with a value outside the three", { projectAccess: "admin", observations: OBSERVATIONS }],
+    ])("a digest %s clears a stored none: the account's entry goes and the bar warning clears", async (_label, body) => {
+        // Arrange
+        process.env.KHALA_URL = "http://localhost:5001";
+        // The hook asks its store for `ownerOf`, like the module's default store.
+        const store = { ...createLocalStore({ baseDir: fs.mkdtempSync(path.join(os.tmpdir(), "khala-start-clear-")) }), ownerOf };
+        const mine = ownerOf({ url: "http://localhost:5001", apiKey: "p4f_live_abc" });
+        store.saveAccess("my-app", "none", { owner: mine });
+        store.saveAccess("my-app", "none", { owner: "another-account" });
+        respond(body);
+        const deps = makeDeps({ store });
+
+        // Act
+        await hook.run(process.env, sink, deps);
+
+        // Assert
+        expect(store.loadAccess("my-app", { owner: mine })).toBeNull();
+        expect(isProjectBlocked("my-app", { store, owner: mine })).toBe(false);
+        expect(store.loadAccess("my-app", { owner: "another-account" })).toBe("none");
+        expect(deps.barState.recordAccess).toHaveBeenCalledWith("s1", null);
+        expect(sink.write).toHaveBeenCalledTimes(1);
+    });
+
+    it("an offline start with no known access leaves the bar alone", async () => {
+        // Arrange
+        global.fetch = jest.fn().mockRejectedValue(new Error("ECONNREFUSED"));
+        const deps = makeDeps();
+        deps.store.loadDigest.mockReturnValue({ observations: OBSERVATIONS, savedAt: "2026-07-17T12:00:00Z" });
+
+        // Act
+        await hook.run(process.env, sink, deps);
+
+        // Assert
+        expect(deps.barState.recordAccess).not.toHaveBeenCalled();
     });
 
     it("session-start failed and the last known access is none: same as none", async () => {

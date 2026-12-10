@@ -29,6 +29,7 @@ const fs = require("fs");
 const os = require("os");
 const path = require("path");
 const { tryLock, unlock, touch, withLock } = require("./file-lock");
+const { ACCESS_VALUES } = require("./access-values");
 
 const DIR_MODE = 0o700;
 const FILE_MODE = 0o600;
@@ -36,8 +37,6 @@ const DIGEST_FILE = "digest.json";
 const QUEUE_FILE = "queue.json";
 const ACCESS_FILE = "access.json";
 const ACCESS_LOCK = "access.lock";
-// What the API may say about a project for this account (`projectAccess`).
-const ACCESS_VALUES = new Set(["open", "member", "none"]);
 const DAY_MS = 24 * 60 * 60 * 1000;
 // Queue cap: a server down for weeks cannot fill the disk. The oldest entry is dropped.
 const MAX_QUEUE_ENTRIES = 200;
@@ -407,6 +406,34 @@ function createLocalStore({ baseDir = defaultBaseDir(), legacyDir = null, now = 
         }
     }
 
+    /**
+     * Deletes this account's entry in `access.json` (the API answered without a known access, so a
+     * stale "none" must not keep the project blocked). Other accounts' entries stay; with none
+     * left, the file goes.
+     * @param {string} projectId
+     * @param {{ owner?: string }} [options]
+     * @returns {boolean} true when no entry of this account is left
+     */
+    function clearAccess(projectId, { owner } = {}) {
+        try {
+            const dir = projectDir(projectId);
+            if (!dir) return false;
+            const file = path.join(dir, ACCESS_FILE);
+            if (!fs.existsSync(file)) return true;
+            withLock(path.join(dir, ACCESS_LOCK), () => {
+                const { value } = readJson(file);
+                const owners = value && typeof value.owners === "object" && value.owners ? value.owners : {};
+                if (!(ownerKey(owner) in owners)) return;
+                delete owners[ownerKey(owner)];
+                if (Object.keys(owners).length === 0) fs.rmSync(file, { force: true });
+                else writeJson(file, { owners });
+            });
+            return true;
+        } catch {
+            return false;
+        }
+    }
+
     /** Deletes the `queue.json.corrupt-*` files whose text names this owner (raw payloads of the account). */
     function sweepCorruptQueues(dir, owner) {
         if (typeof owner !== "string" || !owner) return;
@@ -451,7 +478,7 @@ function createLocalStore({ baseDir = defaultBaseDir(), legacyDir = null, now = 
         }
     }
 
-    return { saveDigest, loadDigest, clearDigest, saveAccess, loadAccess, forgetProject, enqueueIngest, drainQueue, queueSize, baseDir };
+    return { saveDigest, loadDigest, clearDigest, saveAccess, loadAccess, clearAccess, forgetProject, enqueueIngest, drainQueue, queueSize, baseDir };
 }
 
 // Default instance (`~/.khala/projects`, migrating folders left in `~/.khala` by older versions).
@@ -465,6 +492,7 @@ module.exports = {
     clearDigest: (...args) => defaultStore.clearDigest(...args),
     saveAccess: (...args) => defaultStore.saveAccess(...args),
     loadAccess: (...args) => defaultStore.loadAccess(...args),
+    clearAccess: (...args) => defaultStore.clearAccess(...args),
     forgetProject: (...args) => defaultStore.forgetProject(...args),
     ownerOf,
     enqueueIngest: (...args) => defaultStore.enqueueIngest(...args),

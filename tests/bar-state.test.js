@@ -162,7 +162,14 @@ describe("bar-state — project access", () => {
         expect(bar.load("s1", { dir }).access).toBeUndefined();
     });
 
-    it("ignores an unknown access", () => {
-        expect(bar.recordAccess("s1", "admin", { dir })).toBe(false);
+    it.each([[null], [undefined], ["admin"]])("an unknown access (%s) clears the warning a previous start left", (access) => {
+        // Arrange
+        bar.recordAccess("s1", "none", { dir });
+
+        // Act
+        bar.recordAccess("s1", access, { dir });
+
+        // Assert
+        expect(bar.load("s1", { dir }).access).toBeUndefined();
     });
 });

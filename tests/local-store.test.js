@@ -385,6 +385,34 @@ describe("access — what the API said about the project for this account", () =
         expect(store.loadAccess("khala", { owner: "o1" })).toBeNull();
     });
 
+    it("clearAccess deletes only this account's entry, and the file once no entry is left", () => {
+        // Arrange
+        const { store, baseDir } = makeStore();
+        store.saveAccess("khala", "none", { owner: "A" });
+        store.saveAccess("khala", "none", { owner: "B" });
+
+        // Act
+        const first = store.clearAccess("khala", { owner: "A" });
+
+        // Assert
+        expect(first).toBe(true);
+        expect(store.loadAccess("khala", { owner: "A" })).toBeNull();
+        expect(store.loadAccess("khala", { owner: "B" })).toBe("none");
+
+        // Act
+        store.clearAccess("khala", { owner: "B" });
+
+        // Assert
+        expect(fs.existsSync(path.join(baseDir, "khala", "access.json"))).toBe(false);
+    });
+
+    it("clearAccess with nothing saved, or on an invalid project, is harmless", () => {
+        const { store } = makeStore();
+
+        expect(store.clearAccess("never-seen", { owner: "A" })).toBe(true);
+        expect(store.clearAccess("", { owner: "A" })).toBe(false);
+    });
+
     it("writes with 0600", () => {
         const { store, baseDir } = makeStore();
         store.saveAccess("khala", "member", { owner: "o1" });

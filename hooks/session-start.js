@@ -28,6 +28,7 @@ const barState = require("./bar-state");
 const { projectRoot } = require("./session-files");
 const { classifyFreshness, FRESH } = require("./freshness");
 const localStore = require("./local-store");
+const { ACCESS_VALUES, RESTRICTED } = require("./access-values");
 const memorySettings = require("./memory-settings");
 const { DEFAULT_URL } = require("./default-url");
 const { cleanLine, cleanList } = require("./sanitize");
@@ -129,13 +130,9 @@ function isDigest(body) {
     );
 }
 
-// What the API says about the project for this person; anything else (old API, odd value) is "unknown".
-const ACCESS_VALUES = Object.freeze(["open", "member", "none"]);
-const RESTRICTED = "none";
-
 /** The `projectAccess` of a body, or null when it is missing or not one of the three values. */
 function accessOf(body) {
-    return ACCESS_VALUES.includes(body.projectAccess) ? body.projectAccess : null;
+    return ACCESS_VALUES.has(body.projectAccess) ? body.projectAccess : null;
 }
 
 /** Normalizes the response body (the gateway may or may not wrap it in `data`) to `{ observations, projectAccess }`. */
@@ -310,10 +307,14 @@ function loadKnownAccess(store, key, owner) {
     }
 }
 
-/** Saves the access without letting a store failure reach the session start. */
+/**
+ * Saves the access without letting a store failure reach the session start. Unknown (no field,
+ * odd value) deletes this account's entry: a "none" saved before must not outlive the answer.
+ */
 function saveAccessSafely(store, key, access, owner) {
     try {
-        store.saveAccess(key, access, { owner });
+        if (access) store.saveAccess(key, access, { owner });
+        else store.clearAccess(key, { owner });
     } catch {
         // the next start learns it again
     }
@@ -380,9 +381,9 @@ function onlineDigest(store, digest, { key, owner, projectId }) {
         blockProject(store, key, owner);
         return { restricted: true };
     }
-    if (projectId && digest.projectAccess) saveAccessSafely(store, key, digest.projectAccess, owner);
+    if (projectId) saveAccessSafely(store, key, digest.projectAccess || null, owner);
     store.saveDigest(key, digest.observations, { owner });
-    return { digest, offline: null, access: digest.projectAccess };
+    return { digest, offline: null, access: digest.projectAccess || null };
 }
 
 /** The Claude Code event; a missing or invalid input becomes `{}` (the project falls back to the environment). */
@@ -394,11 +395,16 @@ function parseEvent(raw) {
     }
 }
 
-/** Leaves the project's access (from what `loadDigest` returned) for the bar's warning. Never throws. */
+/**
+ * Leaves the project's access (from what `loadDigest` returned) for the bar's warning. An online
+ * answer without a known access clears a warning left by an earlier start of the session; an
+ * offline copy leaves it alone. Never throws.
+ */
 function recordAccessForBar(sessionId, loaded, deps) {
     try {
-        const access = loaded && (loaded.restricted ? RESTRICTED : loaded.access);
-        if (sessionId && access) (deps.barState || barState).recordAccess(sessionId, access);
+        if (!sessionId || !loaded) return;
+        if (loaded.restricted) (deps.barState || barState).recordAccess(sessionId, RESTRICTED);
+        else if (loaded.access || !loaded.offline) (deps.barState || barState).recordAccess(sessionId, loaded.access);
     } catch {
         // the bar goes without the warning; the session start carries on
     }
