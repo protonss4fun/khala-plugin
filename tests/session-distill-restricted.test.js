@@ -176,3 +176,133 @@ describe("session-capture — blocked project and 404 PROJECT_RESTRICTED", () =>
         expect(loadAccess("capture-plain404", { owner: OWNER })).toBeNull();
     });
 });
+
+describe("session-distill — a FOREIGN repo blocked for the account", () => {
+    const OPEN_ENV = { ...ENV, KHALA_PROJECT: "open-a" };
+    const FOREIGN_EVENT = JSON.stringify({ transcript_path: "/tmp/t.jsonl", cwd: "/repos/open-a", session_id: "s1" });
+    const FOREIGN_JSONL = [
+        JSON.stringify({ type: "user", message: { content: "fix the secret thing" } }),
+        JSON.stringify({ type: "assistant", message: { content: [{ type: "tool_use", name: "Edit", input: { file_path: "/repos/secret-b/src/pricing.js" } }] } }),
+        JSON.stringify({ type: "assistant", message: { content: [{ type: "tool_use", name: "Edit", input: { file_path: "/repos/open-a/x.js" } }] } }),
+    ].join("\n");
+    const run = (store, extra) =>
+        hook.run(OPEN_ENV, {
+            input: FOREIGN_EVENT,
+            readFile: () => FOREIGN_JSONL,
+            store,
+            fallback: jest.fn(),
+            rootOf: (p) => (p.startsWith("/repos/secret-b") ? "/repos/secret-b" : "/repos/open-a"),
+            projectIdOf: () => "secret-b",
+            ...extra,
+        });
+    const blockedStore = () => {
+        const store = freshStore();
+        store.saveAccess("secret-b", "none", { owner: OWNER });
+        return store;
+    };
+
+    it.each([
+        ["cites the blocked file (files)", { type: "decision", title: "secret-b pricing rule", files: ["/repos/secret-b/src/pricing.js"] }],
+        ["carries the absolute path through (filesModified)", { type: "decision", title: "secret-b pricing rule", filesModified: ["/repos/secret-b/src/pricing.js"] }],
+        ["cites the blocked file AND an open one", { type: "decision", title: "secret-b pricing rule", files: ["/repos/secret-b/src/pricing.js", "x.js"] }],
+    ])("an observation that %s is discarded, never reassigned to the session's project", async (_label, observation) => {
+        // Arrange
+        const store = blockedStore();
+        const sent = [];
+        const postIngest = jest.fn(async (p) => (sent.push(p), hook.INGEST.ACCEPTED));
+        const fallback = jest.fn();
+
+        // Act
+        await run(store, { distill: () => [observation, { type: "bugfix", title: "open-a fix", files: ["x.js"] }], postIngest, fallback });
+
+        // Assert — only the open observation goes out, to the open project
+        expect(sent.map((p) => p.projectId)).toEqual(["open-a"]);
+        expect(sent[0].observations.map((o) => o.title)).toEqual(["open-a fix"]);
+        expect(JSON.stringify(sent)).not.toContain("secret-b");
+        expect(fallback).not.toHaveBeenCalled();
+        expect(fs.existsSync(path.join(store.baseDir, "secret-b", "queue.json"))).toBe(false);
+    });
+
+    it("when every observation belonged to the blocked repo: nothing sent and no server fallback", async () => {
+        // Arrange
+        const store = blockedStore();
+        const postIngest = jest.fn();
+        const fallback = jest.fn();
+        const audit = jest.fn();
+
+        // Act
+        await run(store, { distill: () => [{ type: "decision", title: "secret-b pricing rule", files: ["/repos/secret-b/src/pricing.js"] }], postIngest, fallback, audit });
+
+        // Assert
+        expect(postIngest).not.toHaveBeenCalled();
+        expect(fallback).not.toHaveBeenCalled();
+        expect(audit).toHaveBeenCalledWith(expect.objectContaining({ step: "skip", outcome: "restricted" }));
+    });
+
+    it("a failed distillation does not hand the transcript (with the blocked repo in it) to the server", async () => {
+        // Arrange
+        const store = blockedStore();
+        const fallback = jest.fn();
+
+        // Act
+        await run(store, { distill: () => null, postIngest: jest.fn(), fallback });
+
+        // Assert
+        expect(fallback).not.toHaveBeenCalled();
+    });
+
+    it("does not drain the blocked repo's queue", async () => {
+        // Arrange
+        const store = blockedStore();
+        store.enqueueIngest("secret-b", { projectId: "secret-b", observations: [{ title: "old" }], sessionId: "q1" }, { owner: OWNER });
+        const postIngest = jest.fn(async () => hook.INGEST.ACCEPTED);
+
+        // Act
+        await run(store, { distill: () => [{ type: "bugfix", title: "open-a fix", files: ["x.js"] }], postIngest });
+
+        // Assert
+        expect(postIngest.mock.calls.map(([p]) => p.projectId)).toEqual(["open-a"]);
+    });
+});
+
+describe("session-distill — the project turns restricted while the distillation runs", () => {
+    it("a batch of a project blocked mid-flight is neither sent nor enqueued", async () => {
+        // Arrange
+        const store = freshStore();
+        const postIngest = jest.fn();
+        const fallback = jest.fn();
+        const distill = () => {
+            // another hook learned the restriction while `claude -p` was running
+            store.saveAccess("khala", "none", { owner: OWNER });
+            return [{ type: "bugfix", title: "Rate limit" }];
+        };
+
+        // Act
+        await hook.run(ENV, deps(store, { postIngest, fallback, distill }));
+
+        // Assert
+        expect(postIngest).not.toHaveBeenCalled();
+        expect(fallback).not.toHaveBeenCalled();
+        expect(store.queueSize("khala")).toBe(0);
+    });
+
+    it("a RETRY answered after the project was blocked does not write a queue file", async () => {
+        // Arrange
+        const store = freshStore();
+        const postIngest = jest.fn(async () => {
+            store.saveAccess("khala", "none", { owner: OWNER });
+            return hook.INGEST.RETRY;
+        });
+        const fallback = jest.fn();
+        const audit = jest.fn();
+
+        // Act
+        await hook.run(ENV, deps(store, { postIngest, fallback, audit }));
+
+        // Assert
+        expect(postIngest).toHaveBeenCalledTimes(1);
+        expect(fs.existsSync(path.join(store.baseDir, "khala", "queue.json"))).toBe(false);
+        expect(fallback).not.toHaveBeenCalled();
+        expect(audit).toHaveBeenCalledWith(expect.objectContaining({ step: "ingest", outcome: "restricted", project: "khala" }));
+    });
+});
