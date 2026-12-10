@@ -162,6 +162,18 @@ describe("read-gate — the map alone is enough", () => {
         expect(deps.reportSaving).toHaveBeenCalledWith(expect.objectContaining({ delivered: "map", summaryChars: reason.length }));
     });
 
+    it("still denies but does not report the saving when the project is blocked for the account", async () => {
+        // Arrange
+        const { out, deps } = harness({ items: FRESH });
+
+        // Act
+        await gate.run(ENV, out, { ...deps, store: { ownerOf: () => "o1", loadAccess: () => "none" }, input: event() });
+
+        // Assert
+        expect(JSON.parse(out.data).hookSpecificOutput.permissionDecision).toBe("deny");
+        expect(deps.reportSaving).not.toHaveBeenCalled();
+    });
+
     it("never shows stale memory: the file changed after it, so only the map goes", async () => {
         // Arrange
         const { out, deps } = harness({ mtimeMs: Date.parse("2026-10-17T00:00:00Z"), items: FRESH, source: SOURCE });

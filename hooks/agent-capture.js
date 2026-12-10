@@ -115,7 +115,11 @@ async function sendNew(event, adapter, auth, env, deps) {
     if (reason) return { outcome: "skipped", reason };
     const projectId = capture.resolveProjectId(event.cwd, env);
     if (!projectId) return { outcome: "skipped", reason: "no project" };
-    if (isProjectBlocked(projectId, { ...auth, store: deps.store })) return { outcome: "skipped", reason: "restricted" };
+    if (isProjectBlocked(projectId, { ...auth, store: deps.store })) {
+        // O trecho escrito sem acesso é descartado: liberado o acesso, o envio não parte do offset antigo.
+        recordDistilled(event.session_id, fresh.size, deps);
+        return { outcome: "skipped", reason: "restricted" };
+    }
     // Recorded before the request: a timeout that kills it still counts as an attempt.
     sessionSeen.bumpCount(event.session_id, ATTEMPT_KIND, "last", { offset, chars: fresh.conversation.length, at: now }, deps.seenOpts || {});
     let result = {};

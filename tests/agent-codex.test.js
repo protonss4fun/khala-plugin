@@ -416,6 +416,21 @@ describe("agent-usage — report (the worker)", () => {
     const seenOpts = () => ({ dir });
     const stop = () => agentIo.normalizeEvent(payload("Stop", turn), codex);
 
+    it("sends nothing when the project is blocked for the account", async () => {
+        // Arrange
+        agentUsage.record(agentIo.normalizeEvent(modelRequest(USAGE), codex), codex, { seenOpts: seenOpts(), now: Date.parse("2026-12-08T12:00:00Z") });
+        const postUsage = jest.fn();
+        const audit = jest.fn();
+
+        // Act
+        const sent = await agentUsage.report(stop(), codex, ENV, { seenOpts: seenOpts(), postUsage, audit, store: { ownerOf: () => "o1", loadAccess: () => "none" } });
+
+        // Assert
+        expect(sent).toBe(false);
+        expect(postUsage).not.toHaveBeenCalled();
+        expect(audit).toHaveBeenCalledWith(expect.objectContaining({ hook: "usage", outcome: "skipped", reason: "restricted" }));
+    });
+
     it("sends the session's totals to the usage endpoint and writes the outcome", async () => {
         // Arrange
         agentUsage.record(agentIo.normalizeEvent(modelRequest(USAGE), codex), codex, { seenOpts: seenOpts(), now: Date.parse("2026-12-08T12:00:00Z") });

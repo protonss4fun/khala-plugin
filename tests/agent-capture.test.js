@@ -53,6 +53,24 @@ describe("agent-capture — restricted project", () => {
         expect(trail).toEqual([expect.objectContaining({ outcome: "skipped", reason: "restricted" })]);
     });
 
+    it("blocked, then released: the text written while blocked is never sent", async () => {
+        // Arrange
+        fs.writeFileSync(transcript, `${"o".repeat(MIN_PART_CHARS)}\n`);
+        const { sent, post } = posting();
+        let access = "none";
+        const store = { ownerOf: () => "o1", loadAccess: () => access };
+        await agentCapture.run(event(), ADAPTER, ENV, deps({ postInference: post, store }));
+        access = "open";
+        fs.appendFileSync(transcript, `${"n".repeat(MIN_PART_CHARS)}\n`);
+
+        // Act
+        await agentCapture.run(event(), ADAPTER, ENV, deps({ postInference: post, store }));
+
+        // Assert
+        expect(sent).toHaveLength(1);
+        expect(sent[0].transcript).toBe("n".repeat(MIN_PART_CHARS));
+    });
+
     it("still sends when the stored access is not none", async () => {
         // Arrange
         fs.writeFileSync(transcript, `${"x".repeat(MIN_PART_CHARS)}\n`);
