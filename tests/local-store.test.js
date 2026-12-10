@@ -400,7 +400,7 @@ describe("access — what the API said about the project for this account", () =
         store.saveAccess("khala", "none", { owner: "o1" });
 
         // Act
-        const done = store.forgetProject("khala");
+        const done = store.forgetProject("khala", { owner: "o1" });
 
         // Assert
         expect(done).toBe(true);
@@ -413,7 +413,52 @@ describe("access — what the API said about the project for this account", () =
     it("forgetProject on an unknown or invalid project is harmless", () => {
         const { store } = makeStore();
 
-        expect(store.forgetProject("never-seen")).toBe(true);
-        expect(store.forgetProject("")).toBe(false);
+        expect(store.forgetProject("never-seen", { owner: "o1" })).toBe(true);
+        expect(store.forgetProject("", { owner: "o1" })).toBe(false);
+    });
+
+    it("two accounts on the same project: A none and B open keep their own access", () => {
+        // Arrange
+        const { store } = makeStore();
+
+        // Act
+        store.saveAccess("khala", "none", { owner: "A" });
+        store.saveAccess("khala", "open", { owner: "B" });
+
+        // Assert
+        expect(store.loadAccess("khala", { owner: "A" })).toBe("none");
+        expect(store.loadAccess("khala", { owner: "B" })).toBe("open");
+    });
+
+    it("forgetProject for A keeps B's queue entries and B's digest", async () => {
+        // Arrange
+        const { store } = makeStore();
+        store.enqueueIngest("khala", { n: "a" }, { owner: "A" });
+        store.enqueueIngest("khala", { n: "b" }, { owner: "B" });
+        store.saveDigest("khala", [{ title: "B digest" }], { owner: "B" });
+
+        // Act
+        store.forgetProject("khala", { owner: "A" });
+
+        // Assert
+        const sent = [];
+        await store.drainQueue("khala", async (payload) => (sent.push(payload), true), { owner: "B" });
+        expect(sent).toEqual([{ n: "b" }]);
+        expect(store.queueSize("khala")).toBe(0);
+        expect(store.loadDigest("khala", { owner: "B" }).observations).toEqual([{ title: "B digest" }]);
+    });
+
+    it("forgetProject for A removes A's queue entries and A's digest", () => {
+        // Arrange
+        const { store } = makeStore();
+        store.enqueueIngest("khala", { n: "a" }, { owner: "A" });
+        store.saveDigest("khala", [{ title: "A" }], { owner: "A" });
+
+        // Act
+        store.forgetProject("khala", { owner: "A" });
+
+        // Assert
+        expect(store.queueSize("khala")).toBe(0);
+        expect(store.loadDigest("khala", { owner: "A" })).toBeNull();
     });
 });

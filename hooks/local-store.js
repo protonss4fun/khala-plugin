@@ -9,7 +9,7 @@
 //
 //   digest.json → the latest copy of the digest (with its date), to show something when the API is down;
 //   queue.json  → the retry QUEUE of ingests that failed on network/5xx, in order;
-//   access.json → the last access the API reported for this account ("open" | "member" | "none"),
+//   access.json → the last access the API reported, per account (map by owner), ("open" | "member" | "none"),
 //                 so a project RESTRICTED to the person stays blocked while the API is down.
 //
 // Rules:
@@ -35,6 +35,7 @@ const FILE_MODE = 0o600;
 const DIGEST_FILE = "digest.json";
 const QUEUE_FILE = "queue.json";
 const ACCESS_FILE = "access.json";
+const ACCESS_LOCK = "access.lock";
 // What the API may say about a project for this account (`projectAccess`).
 const ACCESS_VALUES = new Set(["open", "member", "none"]);
 const DAY_MS = 24 * 60 * 60 * 1000;
@@ -100,6 +101,11 @@ function ownerOf({ url, apiKey }) {
  */
 function ownedBy(record, owner) {
     return Boolean(record) && record.owner === owner;
+}
+
+/** The key of an account in `access.json`; no owner is its own (fail-closed) key. */
+function ownerKey(owner) {
+    return typeof owner === "string" ? owner : "";
 }
 
 /**
@@ -357,7 +363,8 @@ function createLocalStore({ baseDir = defaultBaseDir(), legacyDir = null, now = 
     }
 
     /**
-     * Stores the access the API reported for this account on the project.
+     * Stores the access the API reported for this account on the project. `access.json` is a map
+     * by `owner`: two accounts on the same machine and project never overwrite each other.
      * @param {string} projectId
      * @param {("open"|"member"|"none")} access
      * @param {{ owner?: string }} [options] - account fingerprint (`ownerOf`)
@@ -368,7 +375,13 @@ function createLocalStore({ baseDir = defaultBaseDir(), legacyDir = null, now = 
             if (!ACCESS_VALUES.has(access)) return false;
             const dir = projectDir(projectId, { create: true });
             if (!dir) return false;
-            writeJson(path.join(dir, ACCESS_FILE), { savedAt: new Date(now()).toISOString(), owner, access });
+            const file = path.join(dir, ACCESS_FILE);
+            withLock(path.join(dir, ACCESS_LOCK), () => {
+                const { value } = readJson(file);
+                const owners = value && typeof value.owners === "object" && value.owners ? value.owners : {};
+                owners[ownerKey(owner)] = { access, savedAt: new Date(now()).toISOString() };
+                writeJson(file, { owners });
+            });
             return true;
         } catch {
             return false;
@@ -377,7 +390,7 @@ function createLocalStore({ baseDir = defaultBaseDir(), legacyDir = null, now = 
 
     /**
      * The last access saved for this account on the project. Missing, corrupt, invalid or
-     * written by another account → null (the caller keeps today's behavior).
+     * only known for another account → null (the caller keeps today's behavior).
      * @param {string} projectId
      * @param {{ owner?: string }} [options]
      * @returns {("open"|"member"|"none"|null)}
@@ -387,30 +400,35 @@ function createLocalStore({ baseDir = defaultBaseDir(), legacyDir = null, now = 
             const dir = projectDir(projectId);
             if (!dir) return null;
             const { value } = readJson(path.join(dir, ACCESS_FILE));
-            if (!value || !ownedBy(value, owner) || !ACCESS_VALUES.has(value.access)) return null;
-            return value.access;
+            const entry = value && value.owners ? value.owners[ownerKey(owner)] : null;
+            return entry && ACCESS_VALUES.has(entry.access) ? entry.access : null;
         } catch {
             return null;
         }
     }
 
     /**
-     * Deletes what the project keeps on this machine: the digest copy and the retry queue
-     * (including a queue set aside as corrupt, which still holds payloads). `access.json` stays:
-     * it is what keeps the project blocked. A restricted project must leave nothing behind.
+     * Deletes what the project keeps on this machine FOR THIS ACCOUNT: its digest copy and its
+     * retry-queue entries. Another account's digest and queue entries stay. `access.json` stays:
+     * it is what keeps the project blocked. (A queue set aside as corrupt is unreadable, so it
+     * cannot be told apart by account and is left alone.)
      * @param {string} projectId
-     * @returns {boolean} true when nothing of the project's data is left
+     * @param {{ owner?: string }} [options] - account fingerprint (`ownerOf`)
+     * @returns {boolean} true when nothing of this account's data is left
      */
-    function forgetProject(projectId) {
+    function forgetProject(projectId, { owner } = {}) {
         try {
             const dir = projectDir(projectId);
             if (!dir) return false;
             if (!fs.existsSync(dir)) return true;
             withLock(path.join(dir, WRITE_LOCK), () => {
-                fs.rmSync(path.join(dir, DIGEST_FILE), { force: true });
-                for (const name of fs.readdirSync(dir)) {
-                    if (name === QUEUE_FILE || name.startsWith(`${QUEUE_FILE}.`)) fs.rmSync(path.join(dir, name), { force: true });
-                }
+                const digest = readJson(path.join(dir, DIGEST_FILE)).value;
+                if (digest && ownedBy(digest, owner)) fs.rmSync(path.join(dir, DIGEST_FILE), { force: true });
+                const queue = readQueue(dir);
+                const rest = queue.filter((entry) => !ownedBy(entry, owner));
+                if (rest.length === queue.length) return;
+                if (rest.length === 0) fs.rmSync(path.join(dir, QUEUE_FILE), { force: true });
+                else writeJson(path.join(dir, QUEUE_FILE), rest);
             });
             return true;
         } catch {

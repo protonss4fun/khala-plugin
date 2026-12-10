@@ -66,7 +66,7 @@ describe("session-start — project access", () => {
 
         // Assert
         expect(deps.store.saveAccess).toHaveBeenCalledWith("my-app", "none", { owner: OWNER });
-        expect(deps.store.forgetProject).toHaveBeenCalledWith("my-app");
+        expect(deps.store.forgetProject).toHaveBeenCalledWith("my-app", { owner: OWNER });
         expect(deps.store.saveDigest).not.toHaveBeenCalled();
         expect(sink.write).not.toHaveBeenCalled();
         expect(deps.contextStore.saveSessionContext).toHaveBeenCalledWith("s1", "");
@@ -142,7 +142,7 @@ describe("session-start — project access", () => {
 
         // Assert
         expect(deps.store.loadAccess).toHaveBeenCalledWith("my-app", { owner: OWNER });
-        expect(deps.store.forgetProject).toHaveBeenCalledWith("my-app");
+        expect(deps.store.forgetProject).toHaveBeenCalledWith("my-app", { owner: OWNER });
         expect(sink.write).not.toHaveBeenCalled();
         expect(deps.barState.recordAccess).toHaveBeenCalledWith("s1", "none");
     });

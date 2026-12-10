@@ -330,7 +330,7 @@ function blockProject(store, key, owner) {
         // the bar still warns; the next start learns it again
     }
     try {
-        store.forgetProject(key);
+        store.forgetProject(key, { owner });
     } catch {
         // idem
     }
