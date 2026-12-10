@@ -146,3 +146,23 @@ describe("bar-state — cleanup", () => {
         expect(bar.prune({ dir: path.join(dir, "nao-existe") })).toBe(0);
     });
 });
+
+describe("bar-state — project access", () => {
+    it("records the restricted access for the bar, and a later open access clears it", () => {
+        // Act
+        bar.recordAccess("s1", "none", { dir });
+
+        // Assert
+        expect(bar.load("s1", { dir }).access).toBe("none");
+
+        // Act
+        bar.recordAccess("s1", "open", { dir });
+
+        // Assert
+        expect(bar.load("s1", { dir }).access).toBeUndefined();
+    });
+
+    it("ignores an unknown access", () => {
+        expect(bar.recordAccess("s1", "admin", { dir })).toBe(false);
+    });
+});

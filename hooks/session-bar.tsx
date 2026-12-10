@@ -768,6 +768,7 @@ async function barNow($: EngineInterface, columns: number, locale: Locale, withF
     folder: here?.folder ?? null,
     branch: here?.branch ?? null,
     projectId: bar?.projectId ?? null,
+    restricted: bar?.access === 'none',
     up,
     cacheMinutes: cacheMinutesLeft(expires, now),
     costUsd: nextTurnCost(m?.tokens, m?.model, cold, ttl),
@@ -784,7 +785,7 @@ async function barNow($: EngineInterface, columns: number, locale: Locale, withF
   const { styled, showFork } = buttons
     ? styledWithButtons(style, facts, columns, locale, buttons.busy)
     : { styled: styledBar(style, facts, columns, locale), showFork: false }
-  return { styled, cold, lit, up, bottom: layout.bottom, showFork }
+  return { styled, cold, lit, up, bottom: layout.bottom, showFork, restricted: facts.restricted }
 }
 
 /** What the bar says while a button works. */

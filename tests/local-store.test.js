@@ -351,3 +351,69 @@ describe("a missing owner never sees what belongs to an account (fail-closed)", 
         expect(sent).toEqual([]);
     });
 });
+
+describe("access — what the API said about the project for this account", () => {
+    it("saves and loads the access of the account", () => {
+        // Arrange
+        const { store } = makeStore();
+
+        // Act
+        const saved = store.saveAccess("khala", "none", { owner: "o1" });
+
+        // Assert
+        expect(saved).toBe(true);
+        expect(store.loadAccess("khala", { owner: "o1" })).toBe("none");
+    });
+
+    it("never shows another account's access (fail-closed)", () => {
+        const { store } = makeStore();
+        store.saveAccess("khala", "none", { owner: "o1" });
+
+        expect(store.loadAccess("khala", { owner: "o2" })).toBeNull();
+        expect(store.loadAccess("khala")).toBeNull();
+    });
+
+    it("rejects an unknown value and answers null for missing or corrupt files", () => {
+        // Arrange
+        const { store, baseDir } = makeStore();
+
+        // Act + Assert
+        expect(store.saveAccess("khala", "admin", { owner: "o1" })).toBe(false);
+        expect(store.loadAccess("khala", { owner: "o1" })).toBeNull();
+        fs.mkdirSync(path.join(baseDir, "khala"), { recursive: true });
+        fs.writeFileSync(path.join(baseDir, "khala", "access.json"), "{not json");
+        expect(store.loadAccess("khala", { owner: "o1" })).toBeNull();
+    });
+
+    it("writes with 0600", () => {
+        const { store, baseDir } = makeStore();
+        store.saveAccess("khala", "member", { owner: "o1" });
+
+        expect(modeOf(path.join(baseDir, "khala", "access.json"))).toBe(0o600);
+    });
+
+    it("forgetProject deletes the digest and the queue but keeps the access", () => {
+        // Arrange
+        const { store, baseDir } = makeStore();
+        store.saveDigest("khala", [{ title: "A" }], { owner: "o1" });
+        store.enqueueIngest("khala", { projectId: "khala", observations: [] }, { owner: "o1" });
+        store.saveAccess("khala", "none", { owner: "o1" });
+
+        // Act
+        const done = store.forgetProject("khala");
+
+        // Assert
+        expect(done).toBe(true);
+        expect(store.loadDigest("khala", { owner: "o1" })).toBeNull();
+        expect(store.queueSize("khala")).toBe(0);
+        expect(fs.existsSync(path.join(baseDir, "khala", "queue.json"))).toBe(false);
+        expect(store.loadAccess("khala", { owner: "o1" })).toBe("none");
+    });
+
+    it("forgetProject on an unknown or invalid project is harmless", () => {
+        const { store } = makeStore();
+
+        expect(store.forgetProject("never-seen")).toBe(true);
+        expect(store.forgetProject("")).toBe(false);
+    });
+});

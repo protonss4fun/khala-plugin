@@ -146,6 +146,8 @@ export function costLabel(usd: number | null, locale: Locale): string | null {
 export type SessionBar = {
   projectId: string | null
   saved: { tokens: number; reads: number }
+  /** "none": the project is restricted for this person (the bar warns). Absent otherwise. */
+  access?: 'none'
 }
 
 /** Reads the session state JSON; anything odd becomes null (the bar just leaves those parts out). */
@@ -157,11 +159,12 @@ export function parseSessionBar(text: unknown): SessionBar | null {
     return null
   }
   if (!raw || typeof raw !== 'object') return null
-  const r = raw as { projectId?: unknown; saved?: { tokens?: unknown; reads?: unknown } }
+  const r = raw as { projectId?: unknown; saved?: { tokens?: unknown; reads?: unknown }; access?: unknown }
   const n = (v: unknown) => (typeof v === 'number' && Number.isFinite(v) && v > 0 ? Math.floor(v) : 0)
   return {
     projectId: typeof r.projectId === 'string' && r.projectId ? r.projectId : null,
     saved: { tokens: n(r.saved?.tokens), reads: n(r.saved?.reads) },
+    ...(r.access === 'none' ? { access: 'none' as const } : {}),
   }
 }
 
@@ -319,10 +322,10 @@ export function parseRank(text: unknown): number | null {
  * Does the line under the prompt show now? `alerts` only with something to do: cold cache,
  * heavy chat (the Handoff lit) or Khala down.
  */
-export function bottomShown(mode: BarBottom, alert: { cold: boolean; lit: boolean; up: boolean | null }): boolean {
+export function bottomShown(mode: BarBottom, alert: { cold: boolean; lit: boolean; up: boolean | null; restricted?: boolean }): boolean {
   if (mode === 'never') return false
   if (mode === 'always') return true
-  return alert.cold || alert.lit || alert.up === false
+  return alert.cold || alert.lit || alert.up === false || alert.restricted === true
 }
 
 // ── Where the session is ──────────────────────────────────────────────────────

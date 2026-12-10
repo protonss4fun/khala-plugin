@@ -8,7 +8,9 @@
 // named `bar`, `tmp` or `credentials` never lands on the plugin's own files):
 //
 //   digest.json → the latest copy of the digest (with its date), to show something when the API is down;
-//   queue.json  → the retry QUEUE of ingests that failed on network/5xx, in order.
+//   queue.json  → the retry QUEUE of ingests that failed on network/5xx, in order;
+//   access.json → the last access the API reported for this account ("open" | "member" | "none"),
+//                 so a project RESTRICTED to the person stays blocked while the API is down.
 //
 // Rules:
 //   · dir 0700, files 0600 — it is engineering memory, not for another user to read;
@@ -32,6 +34,9 @@ const DIR_MODE = 0o700;
 const FILE_MODE = 0o600;
 const DIGEST_FILE = "digest.json";
 const QUEUE_FILE = "queue.json";
+const ACCESS_FILE = "access.json";
+// What the API may say about a project for this account (`projectAccess`).
+const ACCESS_VALUES = new Set(["open", "member", "none"]);
 const DAY_MS = 24 * 60 * 60 * 1000;
 // Queue cap: a server down for weeks cannot fill the disk. The oldest entry is dropped.
 const MAX_QUEUE_ENTRIES = 200;
@@ -351,7 +356,69 @@ function createLocalStore({ baseDir = defaultBaseDir(), legacyDir = null, now = 
         }
     }
 
-    return { saveDigest, loadDigest, clearDigest, enqueueIngest, drainQueue, queueSize, baseDir };
+    /**
+     * Stores the access the API reported for this account on the project.
+     * @param {string} projectId
+     * @param {("open"|"member"|"none")} access
+     * @param {{ owner?: string }} [options] - account fingerprint (`ownerOf`)
+     * @returns {boolean} true when it wrote
+     */
+    function saveAccess(projectId, access, { owner } = {}) {
+        try {
+            if (!ACCESS_VALUES.has(access)) return false;
+            const dir = projectDir(projectId, { create: true });
+            if (!dir) return false;
+            writeJson(path.join(dir, ACCESS_FILE), { savedAt: new Date(now()).toISOString(), owner, access });
+            return true;
+        } catch {
+            return false;
+        }
+    }
+
+    /**
+     * The last access saved for this account on the project. Missing, corrupt, invalid or
+     * written by another account → null (the caller keeps today's behavior).
+     * @param {string} projectId
+     * @param {{ owner?: string }} [options]
+     * @returns {("open"|"member"|"none"|null)}
+     */
+    function loadAccess(projectId, { owner } = {}) {
+        try {
+            const dir = projectDir(projectId);
+            if (!dir) return null;
+            const { value } = readJson(path.join(dir, ACCESS_FILE));
+            if (!value || !ownedBy(value, owner) || !ACCESS_VALUES.has(value.access)) return null;
+            return value.access;
+        } catch {
+            return null;
+        }
+    }
+
+    /**
+     * Deletes what the project keeps on this machine: the digest copy and the retry queue
+     * (including a queue set aside as corrupt, which still holds payloads). `access.json` stays:
+     * it is what keeps the project blocked. A restricted project must leave nothing behind.
+     * @param {string} projectId
+     * @returns {boolean} true when nothing of the project's data is left
+     */
+    function forgetProject(projectId) {
+        try {
+            const dir = projectDir(projectId);
+            if (!dir) return false;
+            if (!fs.existsSync(dir)) return true;
+            withLock(path.join(dir, WRITE_LOCK), () => {
+                fs.rmSync(path.join(dir, DIGEST_FILE), { force: true });
+                for (const name of fs.readdirSync(dir)) {
+                    if (name === QUEUE_FILE || name.startsWith(`${QUEUE_FILE}.`)) fs.rmSync(path.join(dir, name), { force: true });
+                }
+            });
+            return true;
+        } catch {
+            return false;
+        }
+    }
+
+    return { saveDigest, loadDigest, clearDigest, saveAccess, loadAccess, forgetProject, enqueueIngest, drainQueue, queueSize, baseDir };
 }
 
 // Default instance (`~/.khala/projects`, migrating folders left in `~/.khala` by older versions).
@@ -363,6 +430,9 @@ module.exports = {
     saveDigest: (...args) => defaultStore.saveDigest(...args),
     loadDigest: (...args) => defaultStore.loadDigest(...args),
     clearDigest: (...args) => defaultStore.clearDigest(...args),
+    saveAccess: (...args) => defaultStore.saveAccess(...args),
+    loadAccess: (...args) => defaultStore.loadAccess(...args),
+    forgetProject: (...args) => defaultStore.forgetProject(...args),
     ownerOf,
     enqueueIngest: (...args) => defaultStore.enqueueIngest(...args),
     drainQueue: (...args) => defaultStore.drainQueue(...args),

@@ -246,10 +246,12 @@ export function styledWithButtons(
  */
 export function styledBar(style: BarStyle | null | undefined, facts: BarFacts, columns: number, locale: Locale): StyledBar {
   const bar = barOf(style, facts, columns, locale)
+  // A restricted project: the warning replaces the line, so it cannot be dropped to fit.
+  const segments = facts.restricted ? [{ text: barText(locale)('restricted') }] : bar.segments
   return {
     ...bar,
     // Path and branch are data (like the login code): they stay as they came.
-    segments: bar.segments.map(seg => (seg.verbatim ? seg : { ...seg, text: seg.text.toLowerCase() })),
+    segments: segments.map(seg => (seg.verbatim ? seg : { ...seg, text: seg.text.toLowerCase() })),
     compact: bar.compact.toLowerCase(),
     handoff: bar.handoff.toLowerCase(),
     fork: bar.fork.toLowerCase(),
