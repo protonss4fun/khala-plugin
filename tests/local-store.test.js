@@ -410,6 +410,38 @@ describe("access — what the API said about the project for this account", () =
         expect(store.loadAccess("khala", { owner: "o1" })).toBe("none");
     });
 
+    it("forgetProject deletes the corrupt queues that carry this account's owner and keeps the others", () => {
+        // Arrange
+        const { store, baseDir } = makeStore();
+        store.saveAccess("khala", "none", { owner: "A" });
+        const dir = path.join(baseDir, "khala");
+        const mine = path.join(dir, "queue.json.corrupt-1");
+        const theirs = path.join(dir, "queue.json.corrupt-2");
+        fs.writeFileSync(mine, '[{"owner":"A","payload":{"observations":[SECRET]}, broken');
+        fs.writeFileSync(theirs, '[{"owner":"B","payload":{}}, broken');
+
+        // Act
+        store.forgetProject("khala", { owner: "A" });
+
+        // Assert
+        expect(fs.existsSync(mine)).toBe(false);
+        expect(fs.existsSync(theirs)).toBe(true);
+    });
+
+    it("forgetProject without an owner sweeps no corrupt queue", () => {
+        // Arrange
+        const { store, baseDir } = makeStore();
+        store.saveAccess("khala", "none", { owner: "A" });
+        const file = path.join(baseDir, "khala", "queue.json.corrupt-1");
+        fs.writeFileSync(file, '[{"owner":"A"}, broken');
+
+        // Act
+        store.forgetProject("khala", {});
+
+        // Assert
+        expect(fs.existsSync(file)).toBe(true);
+    });
+
     it("forgetProject on an unknown or invalid project is harmless", () => {
         const { store } = makeStore();
 

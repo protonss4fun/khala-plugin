@@ -407,11 +407,25 @@ function createLocalStore({ baseDir = defaultBaseDir(), legacyDir = null, now = 
         }
     }
 
+    /** Deletes the `queue.json.corrupt-*` files whose text names this owner (raw payloads of the account). */
+    function sweepCorruptQueues(dir, owner) {
+        if (typeof owner !== "string" || !owner) return;
+        for (const name of fs.readdirSync(dir)) {
+            if (!name.startsWith(`${QUEUE_FILE}.corrupt-`)) continue;
+            try {
+                const file = path.join(dir, name);
+                if (fs.readFileSync(file, "utf8").includes(`"owner":"${owner}"`)) fs.rmSync(file, { force: true });
+            } catch {
+                // unreadable or already gone: nothing to delete
+            }
+        }
+    }
+
     /**
      * Deletes what the project keeps on this machine FOR THIS ACCOUNT: its digest copy and its
      * retry-queue entries. Another account's digest and queue entries stay. `access.json` stays:
-     * it is what keeps the project blocked. (A queue set aside as corrupt is unreadable, so it
-     * cannot be told apart by account and is left alone.)
+     * it is what keeps the project blocked. A queue set aside as corrupt (`queue.json.corrupt-*`)
+     * is deleted when its text carries this account's `"owner"`; one with only other accounts stays.
      * @param {string} projectId
      * @param {{ owner?: string }} [options] - account fingerprint (`ownerOf`)
      * @returns {boolean} true when nothing of this account's data is left
@@ -425,6 +439,7 @@ function createLocalStore({ baseDir = defaultBaseDir(), legacyDir = null, now = 
                 const digest = readJson(path.join(dir, DIGEST_FILE)).value;
                 if (digest && ownedBy(digest, owner)) fs.rmSync(path.join(dir, DIGEST_FILE), { force: true });
                 const queue = readQueue(dir);
+                sweepCorruptQueues(dir, owner);
                 const rest = queue.filter((entry) => !ownedBy(entry, owner));
                 if (rest.length === queue.length) return;
                 if (rest.length === 0) fs.rmSync(path.join(dir, QUEUE_FILE), { force: true });
