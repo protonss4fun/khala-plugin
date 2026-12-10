@@ -1,0 +1,19 @@
+# Changelog
+
+## Unreleased
+
+### Restricted projects
+
+- The session start learns your access to the session's project (`open`, `member` or `none`) from
+  `GET /context/session-start` and keeps it per account in `~/.khala/projects/<project>/access.json`
+  (file `0600`, keyed by a fingerprint of the account, never the key).
+- Without access (`none`), the session bar shows `restricted · no access: ask an admin · nothing
+  from this session is saved` (also in Portuguese and Spanish).
+- Without access, nothing of the session is sent or stored: no capture, distillation, transcript,
+  usage report, prompt, error or file lookup for the project; observations about a restricted
+  repository touched from another project are dropped, never moved to the session's project; the
+  account's digest copy and retry queue for the project are deleted.
+- A `404 PROJECT_RESTRICTED` from the API blocks the project the same way and is never retried. A
+  `403` stays retryable.
+- With the API down, the last saved access still holds; a later session start that reports access,
+  or answers without the field, lifts the block.

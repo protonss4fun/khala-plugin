@@ -229,6 +229,25 @@ organization's content filter before storing them.
 > console can see it. Run `/khala:share` to check or turn off sharing for your user. When it is
 > off, the server discards what the capture sends; the upload itself still leaves the machine.
 
+### Restricted projects
+
+An admin can mark a project as restricted in the console: only the owner, the admins and the
+project's list then read and write it. Your session start learns your access to the session's
+project (`open`, `member` or `none`) and keeps it per account in `~/.khala/projects/<project>/access.json`.
+
+Without access (`none`):
+
+- the session bar shows `restricted · no access: ask an admin · nothing from this session is saved`;
+- nothing of the session leaves the machine: no capture, distillation, transcript, usage report,
+  prompt, error or file path for that project, and observations about a restricted repository
+  touched from another project are dropped, never moved to that project;
+- nothing is kept locally: the project's digest copy and retry queue of your account are deleted,
+  and the session gets no memory.
+
+With the API down, the last access saved still holds; with none saved, the project counts as open
+and the API refuses the write (`404 PROJECT_RESTRICTED`), which the plugin then saves as `none`.
+A later session start that reports access (or no access field) lifts the block.
+
 ## Local state
 
 The plugin keeps its state under `~/.khala/` (directory `0700`, files `0600`):
@@ -238,6 +257,7 @@ The plugin keeps its state under `~/.khala/` (directory `0700`, files `0600`):
 | `credentials` | The machine credential (`KHALA_API_KEY` and `KHALA_URL`) written by `/khala:login` and the **connect** button. |
 | `projects/<project>/digest.json` | The last session-start summary of each project, shown for up to 7 days when the API is down. |
 | `projects/<project>/queue.json` | Up to 200 uploads that did not reach the API, sent again at the next distillation by the same account. Never holds the key or the URL. |
+| `projects/<project>/access.json` | The last access the API reported for each account on the project (`open`, `member` or `none`), keyed by a fingerprint of the account, never the key. Keeps a restricted project blocked while the API is down. |
 | `bar/<session>.json` | Session bar state (project, memory hits, tokens saved). No secret and no text you wrote; removed after 7 days. |
 | `audit.log` | One line per step of the capture (local distillation, upload, server fallback) and per Prism report, with how it ended and why: no transcript, observation, key or URL. Written before you sign in too, so a missing login shows up. Rotates to `audit.log.1` at 256 KB. Read it with `/khala:audit`. |
 | `memory-settings.json` | Your org's memory settings (which hooks act in a session), fetched at session start and kept for the account that fetched them. No secret: a fingerprint of the account, never the key. |
