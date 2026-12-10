@@ -26,12 +26,12 @@ function isProjectBlocked(projectId, deps = {}) {
     }
 }
 
-/** Código de erro (corpo do envelope do heimdall) da gravação recusada por falta de acesso. */
+/** Error code (in the heimdall error envelope) of a write refused for lack of access. */
 const RESTRICTED_CODE = "PROJECT_RESTRICTED";
 
 /**
- * A resposta é a recusa de gravação em projeto restrito? O servidor responde 404 com
- * `PROJECT_RESTRICTED` em `cause.errors[].error`; um 404 sem esse código continua sendo uma recusa comum.
+ * Is the response the refusal of a write to a restricted project? The server answers 404 with
+ * `PROJECT_RESTRICTED` in `cause.errors[].error`; a 404 without that code is still a plain refusal.
  * @param {{ status?: number, json?: Function }} response
  * @returns {Promise<boolean>}
  */
@@ -39,7 +39,7 @@ async function isRestrictedResponse(response) {
     if (!response || response.status !== 404 || typeof response.json !== "function") return false;
     try {
         const body = await response.json();
-        // Envelope do heimdall: { name, cause: { errors: [{ error: "<CODE>", message }] }, requestId }.
+        // heimdall envelope: { name, cause: { errors: [{ error: "<CODE>", message }] }, requestId }.
         const errors = body && body.cause && body.cause.errors;
         return Array.isArray(errors) && errors.some((item) => item && item.error === RESTRICTED_CODE);
     } catch {
@@ -48,8 +48,8 @@ async function isRestrictedResponse(response) {
 }
 
 /**
- * Grava que esta conta ficou sem acesso ao projeto e apaga o que a máquina guardava dela
- * (cópia do digest e fila de reenvio). Nunca lança.
+ * Records that this account lost access to the project and deletes what the machine kept for it
+ * (digest copy and retry queue). Never throws.
  * @param {string} projectId
  * @param {{ store?: object, owner?: string, url?: string, apiKey?: string }} [deps]
  * @returns {void}
@@ -61,7 +61,7 @@ function markRestricted(projectId, deps = {}) {
         store.saveAccess(projectId, RESTRICTED, { owner });
         store.forgetProject(projectId, { owner });
     } catch {
-        // falha local não pode quebrar o hook: o servidor segue recusando a gravação
+        // a local failure must not break the hook: the server keeps refusing the write
     }
 }
 

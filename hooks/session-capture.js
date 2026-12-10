@@ -164,7 +164,7 @@ async function postInference({ url, apiKey, projectId, transcript, sessionId, on
     // The body does not matter for the outcome (collection is best-effort); it is drained to free
     // the socket, and its count goes to the audit trail.
     if (!response.ok) {
-        // 404 PROJECT_RESTRICTED: a conta perdeu o acesso; não guarda mais nada desse projeto aqui.
+        // 404 PROJECT_RESTRICTED: the account lost access; nothing of this project is kept here anymore.
         const restricted = await isRestrictedResponse(response);
         if (restricted) markRestricted(projectId, { url, apiKey });
         onResult({ status: response.status, ...(restricted ? { restricted: true } : {}) });

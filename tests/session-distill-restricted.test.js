@@ -1,8 +1,9 @@
 "use strict";
 
-// Projeto restrito sem acesso (rule 05, AAA): com o acesso "none" gravado, captura e destilação não
-// chamam a API nem escrevem em ~/.khala/projects/<p>/; um 404 PROJECT_RESTRICTED vira
-// INGEST.RESTRICTED, não enfileira nada e apaga o que a máquina guardava da conta.
+// Restricted project without access (rule 05, AAA): with access "none" saved, capture and
+// distillation neither call the API nor write under ~/.khala/projects/<p>/; a 404
+// PROJECT_RESTRICTED becomes INGEST.RESTRICTED, queues nothing and deletes what the machine kept
+// for the account.
 
 const fs = require("fs");
 const os = require("os");

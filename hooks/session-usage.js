@@ -291,7 +291,7 @@ async function report(raw, env = process.env, deps = {}) {
             record({ hook: "usage", step: "report", session: event && event.session_id, outcome: "skipped", reason: "no project" });
             return;
         }
-        // Sem acesso ao projeto restrito: nenhuma chamada e nada gravado.
+        // No access to a restricted project: no request and nothing written.
         if (isProjectBlocked(target.projectId, { ...target.auth, store: deps.store })) {
             record({ hook: "usage", step: "report", session: event.session_id, project: target.projectId, outcome: "skipped", reason: "restricted" });
             return;
