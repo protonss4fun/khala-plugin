@@ -242,7 +242,9 @@ Sem acesso (`none`):
   erro ou caminho de arquivo daquele projeto; observações sobre um repositório restrito tocado a
   partir de outro projeto são descartadas, nunca movidas para esse projeto;
 - nada fica guardado localmente: a cópia do resumo e a fila de reenvio da sua conta no projeto
-  são apagadas, e a sessão não recebe memória.
+  são apagadas, e a sessão não recebe memória. A única exceção: um arquivo de fila separado como
+  corrompido (`queue.json.corrupt-*`) que mistura a sua conta com outra conta que ainda tem acesso
+  fica no disco, porque um arquivo corrompido não dá para dividir.
 
 Com a API fora do ar, vale o último acesso guardado; sem nenhum, o projeto conta como aberto e a
 API recusa a gravação (`404 PROJECT_RESTRICTED`), que o plugin passa a guardar como `none`. Um
@@ -257,7 +259,7 @@ O plugin guarda o seu estado em `~/.khala/` (diretório `0700`, arquivos `0600`)
 | `credentials` | A credencial da máquina (`KHALA_API_KEY` e `KHALA_URL`), gravada pelo `/khala:login` e pelo botão **conectar**. |
 | `projects/<projeto>/digest.json` | O último resumo de início de sessão de cada projeto, mostrado por até 7 dias quando a API está fora do ar. |
 | `projects/<projeto>/queue.json` | Até 200 envios que não chegaram à API, reenviados na próxima destilação pela mesma conta. Nunca guarda a chave nem a URL. |
-| `projects/<projeto>/access.json` | O último acesso que a API informou para cada conta no projeto (`open`, `member` ou `none`), indexado por uma impressão digital da conta, nunca a chave. Mantém um projeto restrito bloqueado com a API fora do ar. |
+| `projects/<projeto>/access.json` | O último acesso que a API informou para cada conta no projeto (`open`, `member` ou `none`), indexado por uma impressão digital da conta, nunca a chave. Mantém um projeto restrito bloqueado com a API fora do ar. Quando o projeto é esquecido para a sua conta, o resumo e as entradas de fila de contas sem entrada aqui (uma chave antiga, por exemplo) também são apagados. |
 | `bar/<sessão>.json` | O estado da barra da sessão (projeto, acertos da memória, tokens poupados). Sem segredo e sem texto seu; apagado depois de 7 dias. |
 | `audit.log` | Uma linha por passo da captura (destilação local, envio, fallback no servidor) e por envio do Prisma, com como terminou e por quê: sem transcrição, observação, chave ou URL. Grava também antes do login, para a falta dele aparecer. Roda para `audit.log.1` em 256 KB. Leia com `/khala:audit`. |
 | `memory-settings.json` | As configurações de memória da sua org (quais hooks agem na sessão), buscadas no início da sessão e guardadas para a conta que as buscou. Sem segredo: uma impressão digital da conta, nunca a chave. |
