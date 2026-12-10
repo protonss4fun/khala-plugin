@@ -384,6 +384,44 @@ describe("session-usage — the report", () => {
         expect(deps.audit).toHaveBeenCalledWith({ hook: "usage", step: "report", session: "s1", project: "khala", outcome: "recorded", status: 200, ms: 12, count: 1 });
     });
 
+    it("sends nothing and reads no transcript when the project is blocked for the account", async () => {
+        // Arrange
+        const deps = {
+            store: { ownerOf: jest.fn(() => "o1"), loadAccess: jest.fn(() => "none") },
+            readUsage: jest.fn(async () => ({ buckets, branches: null })),
+            postUsage: jest.fn(),
+            postFollowups: jest.fn(),
+            audit: jest.fn(),
+        };
+
+        // Act
+        await usage.report(raw, ENV, deps);
+
+        // Assert
+        expect(deps.readUsage).not.toHaveBeenCalled();
+        expect(deps.postUsage).not.toHaveBeenCalled();
+        expect(deps.postFollowups).not.toHaveBeenCalled();
+        expect(deps.audit).toHaveBeenCalledWith({ hook: "usage", step: "report", session: "s1", project: "khala", outcome: "skipped", reason: "restricted" });
+    });
+
+    it.each([
+        ["postUsage", "/metrics/session-usage", () => usage.postUsage],
+        ["postFollowups", "/metrics/read-gate/followups", () => usage.postFollowups],
+    ])("%s: a 404 PROJECT_RESTRICTED is 'restricted'; a 404 without the code stays 'rejected'", async (_name, endpoint, pick) => {
+        // Arrange
+        const args = { url: "http://localhost:5001", apiKey: "p4f_live_x", projectId: "usage-restricted", sessionId: "s1", buckets, followups: [] };
+        global.fetch = jest.fn().mockResolvedValueOnce({ ok: false, status: 404, json: async () => ({ code: "PROJECT_RESTRICTED" }) }).mockResolvedValueOnce({ ok: false, status: 404, json: async () => ({ code: "NOT_FOUND" }) });
+
+        // Act
+        const restricted = await pick()(args);
+        const plain = await pick()(args);
+
+        // Assert
+        expect(global.fetch.mock.calls[0][0]).toContain(endpoint);
+        expect(restricted).toMatchObject({ outcome: "restricted", status: 404 });
+        expect(plain).toMatchObject({ outcome: "rejected", status: 404 });
+    });
+
     it("sends more rows than one report takes in several reports, oldest first", async () => {
         // Arrange
         const many = Array.from({ length: 450 }, (_, i) => ({ ...buckets[0], model: `m-${String(i).padStart(3, "0")}` }));

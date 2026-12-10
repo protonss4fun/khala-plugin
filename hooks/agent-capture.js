@@ -26,6 +26,7 @@ const { spawn } = require("child_process");
 
 const capture = require("./session-capture");
 const audit = require("./audit-log");
+const { isProjectBlocked } = require("./project-access");
 const sessionSeen = require("./session-seen");
 const { distilledOffset, distilledAt, recordDistilled, readTranscriptFrom } = require("./distill-transcript");
 const { settingsOf, dueReason, MIN_PART_CHARS } = require("./capture-parts");
@@ -114,6 +115,7 @@ async function sendNew(event, adapter, auth, env, deps) {
     if (reason) return { outcome: "skipped", reason };
     const projectId = capture.resolveProjectId(event.cwd, env);
     if (!projectId) return { outcome: "skipped", reason: "no project" };
+    if (isProjectBlocked(projectId, { ...auth, store: deps.store })) return { outcome: "skipped", reason: "restricted" };
     // Recorded before the request: a timeout that kills it still counts as an attempt.
     sessionSeen.bumpCount(event.session_id, ATTEMPT_KIND, "last", { offset, chars: fresh.conversation.length, at: now }, deps.seenOpts || {});
     let result = {};

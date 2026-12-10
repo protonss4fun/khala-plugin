@@ -35,6 +35,39 @@ const posting = (ok = true) => {
     return { sent, post };
 };
 
+describe("agent-capture — restricted project", () => {
+    it("sends nothing and does not move the offset when the project is blocked for the account", async () => {
+        // Arrange
+        fs.writeFileSync(transcript, `${"x".repeat(MIN_PART_CHARS)}\n`);
+        const { sent, post } = posting();
+        const trail = [];
+        const store = { ownerOf: jest.fn(() => "o1"), loadAccess: jest.fn(() => "none") };
+
+        // Act
+        const result = await agentCapture.run(event(), ADAPTER, ENV, deps({ postInference: post, store, audit: (e) => trail.push(e) }));
+
+        // Assert
+        expect(result).toBe(false);
+        expect(sent).toHaveLength(0);
+        expect(store.loadAccess).toHaveBeenCalledWith("proj", { owner: "o1" });
+        expect(trail).toEqual([expect.objectContaining({ outcome: "skipped", reason: "restricted" })]);
+    });
+
+    it("still sends when the stored access is not none", async () => {
+        // Arrange
+        fs.writeFileSync(transcript, `${"x".repeat(MIN_PART_CHARS)}\n`);
+        const { sent, post } = posting();
+        const store = { ownerOf: jest.fn(() => "o1"), loadAccess: jest.fn(() => "member") };
+
+        // Act
+        const result = await agentCapture.run(event(), ADAPTER, ENV, deps({ postInference: post, store }));
+
+        // Assert
+        expect(result).toBe(true);
+        expect(sent).toHaveLength(1);
+    });
+});
+
 describe("agent-capture — isDue", () => {
     it("sends what is left at SessionEnd and PreCompact from the minimum on", () => {
         // Act / Assert
