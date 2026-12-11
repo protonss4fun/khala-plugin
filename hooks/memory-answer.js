@@ -25,6 +25,7 @@ const fs = require("fs");
 const path = require("path");
 const { positiveIntEnv } = require("./env-int");
 const capture = require("./session-capture");
+const { isProjectBlocked } = require("./project-access");
 const memorySettings = require("./memory-settings");
 const files = require("./session-files");
 const sessionSeen = require("./session-seen");
@@ -181,6 +182,8 @@ async function run(env = process.env, out = process.stdout, deps = {}) {
         const root = path.resolve(files.projectRoot(event, env));
         const projectId = capture.resolveProjectId(root, env);
         if (!projectId) return;
+        // Restricted project without access: the prompt never leaves, as when no memory is found.
+        if (isProjectBlocked(projectId, { ...auth, store: deps.store })) return;
 
         const thresholds = gate.readThresholds(env, "KHALA_MEMORY_ANSWER", THRESHOLD_DEFAULTS);
         const hits = await (deps.search || search)({ ...auth, query: prompt, projectId, minScore: thresholds.split, sessionId: event.session_id });

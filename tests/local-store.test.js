@@ -351,3 +351,288 @@ describe("a missing owner never sees what belongs to an account (fail-closed)", 
         expect(sent).toEqual([]);
     });
 });
+
+describe("access — what the API said about the project for this account", () => {
+    it("saves and loads the access of the account", () => {
+        // Arrange
+        const { store } = makeStore();
+
+        // Act
+        const saved = store.saveAccess("khala", "none", { owner: "o1" });
+
+        // Assert
+        expect(saved).toBe(true);
+        expect(store.loadAccess("khala", { owner: "o1" })).toBe("none");
+    });
+
+    it("never shows another account's access (fail-closed)", () => {
+        const { store } = makeStore();
+        store.saveAccess("khala", "none", { owner: "o1" });
+
+        expect(store.loadAccess("khala", { owner: "o2" })).toBeNull();
+        expect(store.loadAccess("khala")).toBeNull();
+    });
+
+    it("rejects an unknown value and answers null for missing or corrupt files", () => {
+        // Arrange
+        const { store, baseDir } = makeStore();
+
+        // Act + Assert
+        expect(store.saveAccess("khala", "admin", { owner: "o1" })).toBe(false);
+        expect(store.loadAccess("khala", { owner: "o1" })).toBeNull();
+        fs.mkdirSync(path.join(baseDir, "khala"), { recursive: true });
+        fs.writeFileSync(path.join(baseDir, "khala", "access.json"), "{not json");
+        expect(store.loadAccess("khala", { owner: "o1" })).toBeNull();
+    });
+
+    it("clearAccess deletes only this account's entry, and the file once no entry is left", () => {
+        // Arrange
+        const { store, baseDir } = makeStore();
+        store.saveAccess("khala", "none", { owner: "A" });
+        store.saveAccess("khala", "none", { owner: "B" });
+
+        // Act
+        const first = store.clearAccess("khala", { owner: "A" });
+
+        // Assert
+        expect(first).toBe(true);
+        expect(store.loadAccess("khala", { owner: "A" })).toBeNull();
+        expect(store.loadAccess("khala", { owner: "B" })).toBe("none");
+
+        // Act
+        store.clearAccess("khala", { owner: "B" });
+
+        // Assert
+        expect(fs.existsSync(path.join(baseDir, "khala", "access.json"))).toBe(false);
+    });
+
+    it("clearAccess with nothing saved, or on an invalid project, is harmless", () => {
+        const { store } = makeStore();
+
+        expect(store.clearAccess("never-seen", { owner: "A" })).toBe(true);
+        expect(store.clearAccess("", { owner: "A" })).toBe(false);
+    });
+
+    it("writes with 0600", () => {
+        const { store, baseDir } = makeStore();
+        store.saveAccess("khala", "member", { owner: "o1" });
+
+        expect(modeOf(path.join(baseDir, "khala", "access.json"))).toBe(0o600);
+    });
+
+    it("forgetProject deletes the digest and the queue but keeps the access", () => {
+        // Arrange
+        const { store, baseDir } = makeStore();
+        store.saveDigest("khala", [{ title: "A" }], { owner: "o1" });
+        store.enqueueIngest("khala", { projectId: "khala", observations: [] }, { owner: "o1" });
+        store.saveAccess("khala", "none", { owner: "o1" });
+
+        // Act
+        const done = store.forgetProject("khala", { owner: "o1" });
+
+        // Assert
+        expect(done).toBe(true);
+        expect(store.loadDigest("khala", { owner: "o1" })).toBeNull();
+        expect(store.queueSize("khala")).toBe(0);
+        expect(fs.existsSync(path.join(baseDir, "khala", "queue.json"))).toBe(false);
+        expect(store.loadAccess("khala", { owner: "o1" })).toBe("none");
+    });
+
+    it("forgetProject deletes the corrupt queues that carry this account's owner and keeps the others", () => {
+        // Arrange
+        const { store, baseDir } = makeStore();
+        store.saveAccess("khala", "none", { owner: "A" });
+        const dir = path.join(baseDir, "khala");
+        const mine = path.join(dir, "queue.json.corrupt-1");
+        const theirs = path.join(dir, "queue.json.corrupt-2");
+        fs.writeFileSync(mine, '[{"owner":"A","payload":{"observations":[SECRET]}, broken');
+        fs.writeFileSync(theirs, '[{"owner":"B","payload":{}}, broken');
+
+        // Act
+        store.forgetProject("khala", { owner: "A" });
+
+        // Assert
+        expect(fs.existsSync(mine)).toBe(false);
+        expect(fs.existsSync(theirs)).toBe(true);
+    });
+
+    it("forgetProject keeps a corrupt queue that also names an account with an access entry (mixed)", () => {
+        // Arrange
+        const { store, baseDir } = makeStore();
+        store.saveAccess("khala", "none", { owner: "A" });
+        store.saveAccess("khala", "open", { owner: "B" });
+        const mixed = path.join(baseDir, "khala", "queue.json.corrupt-1");
+        fs.writeFileSync(mixed, '[{"owner":"A","payload":{}},{"owner":"B","payload":{}}, broken');
+
+        // Act
+        store.forgetProject("khala", { owner: "A" });
+
+        // Assert — a corrupt file cannot be split: B's entries are not deleted along with A's
+        expect(fs.existsSync(mixed)).toBe(true);
+    });
+
+    it("two blocked accounts: the mixed corrupt queue goes once either forgets the project", () => {
+        // Arrange — B's entry is "none": B keeps no data in the project, so B is no keeper
+        const { store, baseDir } = makeStore();
+        store.saveAccess("khala", "none", { owner: "A" });
+        store.saveAccess("khala", "none", { owner: "B" });
+        store.saveDigest("khala", [{ title: "B digest" }], { owner: "B" });
+        const mixed = path.join(baseDir, "khala", "queue.json.corrupt-1");
+        fs.writeFileSync(mixed, '[{"owner":"A","payload":{}},{"owner":"B","payload":{}}, broken');
+
+        // Act
+        store.forgetProject("khala", { owner: "A" });
+
+        // Assert
+        expect(fs.existsSync(mixed)).toBe(false);
+        expect(fs.existsSync(path.join(baseDir, "khala", "digest.json"))).toBe(false);
+        expect(store.loadAccess("khala", { owner: "B" })).toBe("none");
+    });
+
+    it("forgetProject sweeps only the corrupt-* files: a file that only mentions the owner stays", () => {
+        // Arrange
+        const { store, baseDir } = makeStore();
+        store.saveAccess("khala", "none", { owner: "A" });
+        const other = path.join(baseDir, "khala", "notes.json");
+        fs.writeFileSync(other, '{"owner":"A"}');
+
+        // Act
+        store.forgetProject("khala", { owner: "A" });
+
+        // Assert
+        expect(fs.existsSync(other)).toBe(true);
+    });
+
+    it("forgetProject also deletes the digest and queue entries of a stale owner (no access entry)", () => {
+        // Arrange — S is an old key of the same machine: it has data, but no entry in access.json
+        const { store, baseDir } = makeStore();
+        store.enqueueIngest("khala", { n: "s" }, { owner: "S" });
+        store.enqueueIngest("khala", { n: "b" }, { owner: "B" });
+        store.saveDigest("khala", [{ title: "S digest" }], { owner: "S" });
+        const staleCorrupt = path.join(baseDir, "khala", "queue.json.corrupt-1");
+        fs.writeFileSync(staleCorrupt, '[{"owner":"S","payload":{}}, broken');
+        store.saveAccess("khala", "open", { owner: "B" });
+        store.saveAccess("khala", "none", { owner: "A" });
+
+        // Act
+        store.forgetProject("khala", { owner: "A" });
+
+        // Assert
+        expect(fs.existsSync(path.join(baseDir, "khala", "digest.json"))).toBe(false);
+        const left = JSON.parse(fs.readFileSync(path.join(baseDir, "khala", "queue.json"), "utf8"));
+        expect(left.map((entry) => entry.owner)).toEqual(["B"]);
+        expect(fs.existsSync(staleCorrupt)).toBe(true); // it does not name A: not this sweep's to delete
+    });
+
+    it("forgetProject keeps the digest of another owner that HAS an access entry", () => {
+        // Arrange
+        const { store } = makeStore();
+        store.saveDigest("khala", [{ title: "B digest" }], { owner: "B" });
+        store.saveAccess("khala", "member", { owner: "B" });
+        store.saveAccess("khala", "none", { owner: "A" });
+
+        // Act
+        store.forgetProject("khala", { owner: "A" });
+
+        // Assert
+        expect(store.loadDigest("khala", { owner: "B" }).observations).toEqual([{ title: "B digest" }]);
+    });
+
+    it.each([
+        ["corrupt", "{not json"],
+        ["without an owner", JSON.stringify({ savedAt: "2026-10-20T12:00:00.000Z", observations: [{ title: "legacy" }] })],
+    ])("forgetProject deletes a digest that is %s", (_label, text) => {
+        // Arrange
+        const { store, baseDir } = makeStore();
+        store.saveAccess("khala", "none", { owner: "A" });
+        const file = path.join(baseDir, "khala", "digest.json");
+        fs.writeFileSync(file, text);
+
+        // Act
+        store.forgetProject("khala", { owner: "A" });
+
+        // Assert
+        expect(fs.existsSync(file)).toBe(false);
+    });
+
+    it("forgetProject with an unreadable access.json deletes only this account's data", () => {
+        // Arrange
+        const { store, baseDir } = makeStore();
+        store.enqueueIngest("khala", { n: "s" }, { owner: "S" });
+        store.saveDigest("khala", [{ title: "S digest" }], { owner: "S" });
+        fs.writeFileSync(path.join(baseDir, "khala", "access.json"), "{not json");
+
+        // Act
+        store.forgetProject("khala", { owner: "A" });
+
+        // Assert — no list of accounts to tell a stale owner from a live one: S stays
+        expect(store.loadDigest("khala", { owner: "S" })).not.toBeNull();
+        expect(store.queueSize("khala")).toBe(1);
+    });
+
+    it("forgetProject without an owner sweeps no corrupt queue", () => {
+        // Arrange
+        const { store, baseDir } = makeStore();
+        store.saveAccess("khala", "none", { owner: "A" });
+        const file = path.join(baseDir, "khala", "queue.json.corrupt-1");
+        fs.writeFileSync(file, '[{"owner":"A"}, broken');
+
+        // Act
+        store.forgetProject("khala", {});
+
+        // Assert
+        expect(fs.existsSync(file)).toBe(true);
+    });
+
+    it("forgetProject on an unknown or invalid project is harmless", () => {
+        const { store } = makeStore();
+
+        expect(store.forgetProject("never-seen", { owner: "o1" })).toBe(true);
+        expect(store.forgetProject("", { owner: "o1" })).toBe(false);
+    });
+
+    it("two accounts on the same project: A none and B open keep their own access", () => {
+        // Arrange
+        const { store } = makeStore();
+
+        // Act
+        store.saveAccess("khala", "none", { owner: "A" });
+        store.saveAccess("khala", "open", { owner: "B" });
+
+        // Assert
+        expect(store.loadAccess("khala", { owner: "A" })).toBe("none");
+        expect(store.loadAccess("khala", { owner: "B" })).toBe("open");
+    });
+
+    it("forgetProject for A keeps B's queue entries and B's digest", async () => {
+        // Arrange
+        const { store } = makeStore();
+        store.enqueueIngest("khala", { n: "a" }, { owner: "A" });
+        store.enqueueIngest("khala", { n: "b" }, { owner: "B" });
+        store.saveDigest("khala", [{ title: "B digest" }], { owner: "B" });
+
+        // Act
+        store.forgetProject("khala", { owner: "A" });
+
+        // Assert
+        const sent = [];
+        await store.drainQueue("khala", async (payload) => (sent.push(payload), true), { owner: "B" });
+        expect(sent).toEqual([{ n: "b" }]);
+        expect(store.queueSize("khala")).toBe(0);
+        expect(store.loadDigest("khala", { owner: "B" }).observations).toEqual([{ title: "B digest" }]);
+    });
+
+    it("forgetProject for A removes A's queue entries and A's digest", () => {
+        // Arrange
+        const { store } = makeStore();
+        store.enqueueIngest("khala", { n: "a" }, { owner: "A" });
+        store.saveDigest("khala", [{ title: "A" }], { owner: "A" });
+
+        // Act
+        store.forgetProject("khala", { owner: "A" });
+
+        // Assert
+        expect(store.queueSize("khala")).toBe(0);
+        expect(store.loadDigest("khala", { owner: "A" })).toBeNull();
+    });
+});

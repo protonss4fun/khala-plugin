@@ -8,7 +8,9 @@
 // named `bar`, `tmp` or `credentials` never lands on the plugin's own files):
 //
 //   digest.json → the latest copy of the digest (with its date), to show something when the API is down;
-//   queue.json  → the retry QUEUE of ingests that failed on network/5xx, in order.
+//   queue.json  → the retry QUEUE of ingests that failed on network/5xx, in order;
+//   access.json → the last access the API reported, per account (map by owner), ("open" | "member" | "none"),
+//                 so a project RESTRICTED to the person stays blocked while the API is down.
 //
 // Rules:
 //   · dir 0700, files 0600 — it is engineering memory, not for another user to read;
@@ -27,11 +29,14 @@ const fs = require("fs");
 const os = require("os");
 const path = require("path");
 const { tryLock, unlock, touch, withLock } = require("./file-lock");
+const { ACCESS_VALUES, RESTRICTED } = require("./access-values");
 
 const DIR_MODE = 0o700;
 const FILE_MODE = 0o600;
 const DIGEST_FILE = "digest.json";
 const QUEUE_FILE = "queue.json";
+const ACCESS_FILE = "access.json";
+const ACCESS_LOCK = "access.lock";
 const DAY_MS = 24 * 60 * 60 * 1000;
 // Queue cap: a server down for weeks cannot fill the disk. The oldest entry is dropped.
 const MAX_QUEUE_ENTRIES = 200;
@@ -95,6 +100,11 @@ function ownerOf({ url, apiKey }) {
  */
 function ownedBy(record, owner) {
     return Boolean(record) && record.owner === owner;
+}
+
+/** The key of an account in `access.json`; no owner is its own (fail-closed) key. */
+function ownerKey(owner) {
+    return typeof owner === "string" ? owner : "";
 }
 
 /**
@@ -351,7 +361,159 @@ function createLocalStore({ baseDir = defaultBaseDir(), legacyDir = null, now = 
         }
     }
 
-    return { saveDigest, loadDigest, clearDigest, enqueueIngest, drainQueue, queueSize, baseDir };
+    /**
+     * Stores the access the API reported for this account on the project. `access.json` is a map
+     * by `owner`: two accounts on the same machine and project never overwrite each other.
+     * @param {string} projectId
+     * @param {("open"|"member"|"none")} access
+     * @param {{ owner?: string }} [options] - account fingerprint (`ownerOf`)
+     * @returns {boolean} true when it wrote
+     */
+    function saveAccess(projectId, access, { owner } = {}) {
+        try {
+            if (!ACCESS_VALUES.has(access)) return false;
+            const dir = projectDir(projectId, { create: true });
+            if (!dir) return false;
+            const file = path.join(dir, ACCESS_FILE);
+            withLock(path.join(dir, ACCESS_LOCK), () => {
+                const { value } = readJson(file);
+                const owners = value && typeof value.owners === "object" && value.owners ? value.owners : {};
+                owners[ownerKey(owner)] = { access, savedAt: new Date(now()).toISOString() };
+                writeJson(file, { owners });
+            });
+            return true;
+        } catch {
+            return false;
+        }
+    }
+
+    /**
+     * The last access saved for this account on the project. Missing, corrupt, invalid or
+     * only known for another account → null (the caller keeps today's behavior).
+     * @param {string} projectId
+     * @param {{ owner?: string }} [options]
+     * @returns {("open"|"member"|"none"|null)}
+     */
+    function loadAccess(projectId, { owner } = {}) {
+        try {
+            const dir = projectDir(projectId);
+            if (!dir) return null;
+            const { value } = readJson(path.join(dir, ACCESS_FILE));
+            const entry = value && value.owners ? value.owners[ownerKey(owner)] : null;
+            return entry && ACCESS_VALUES.has(entry.access) ? entry.access : null;
+        } catch {
+            return null;
+        }
+    }
+
+    /**
+     * Deletes this account's entry in `access.json` (the API answered without a known access, so a
+     * stale "none" must not keep the project blocked). Other accounts' entries stay; with none
+     * left, the file goes.
+     * @param {string} projectId
+     * @param {{ owner?: string }} [options]
+     * @returns {boolean} true when no entry of this account is left
+     */
+    function clearAccess(projectId, { owner } = {}) {
+        try {
+            const dir = projectDir(projectId);
+            if (!dir) return false;
+            const file = path.join(dir, ACCESS_FILE);
+            if (!fs.existsSync(file)) return true;
+            withLock(path.join(dir, ACCESS_LOCK), () => {
+                const { value } = readJson(file);
+                const owners = value && typeof value.owners === "object" && value.owners ? value.owners : {};
+                if (!(ownerKey(owner) in owners)) return;
+                delete owners[ownerKey(owner)];
+                if (Object.keys(owners).length === 0) fs.rmSync(file, { force: true });
+                else writeJson(file, { owners });
+            });
+            return true;
+        } catch {
+            return false;
+        }
+    }
+
+    /**
+     * Who may keep data in the project when `owner` forgets it: another account whose entry in
+     * `access.json` still grants access (not "none"). An account without an entry (an old key of
+     * this machine) is stale, and one blocked too keeps nothing: both go. With `access.json` missing
+     * or unreadable there is no list to tell them apart: only `owner` goes.
+     * @returns {(recordOwner: *) => boolean} true when the record of that owner stays
+     */
+    function keeperOf(dir, owner) {
+        const { value } = readJson(path.join(dir, ACCESS_FILE));
+        const owners = value && typeof value.owners === "object" && value.owners ? value.owners : null;
+        if (!owners) return (recordOwner) => recordOwner !== owner;
+        return (recordOwner) =>
+            recordOwner !== owner &&
+            typeof recordOwner === "string" &&
+            Object.hasOwn(owners, recordOwner) &&
+            Boolean(owners[recordOwner]) &&
+            owners[recordOwner].access !== RESTRICTED;
+    }
+
+    /** Deletes the digest copy unless it belongs to a keeper; a corrupt or ownerless copy always goes. */
+    function forgetDigest(dir, keep) {
+        const file = path.join(dir, DIGEST_FILE);
+        const read = readJson(file);
+        if (read.missing) return;
+        const digestOwner = read.value && typeof read.value === "object" ? read.value.owner : undefined;
+        const ownerless = typeof digestOwner !== "string" || !digestOwner;
+        if (read.corrupt || ownerless || !keep(digestOwner)) fs.rmSync(file, { force: true });
+    }
+
+    /**
+     * Deletes the `queue.json.corrupt-*` files that name this owner and no keeper (raw payloads of
+     * the account). A corrupt file cannot be split: one that also names a keeper stays whole, and
+     * one that does not name this owner is not this sweep's to delete.
+     */
+    function sweepCorruptQueues(dir, owner, keep) {
+        if (typeof owner !== "string" || !owner) return;
+        for (const name of fs.readdirSync(dir)) {
+            if (!name.startsWith(`${QUEUE_FILE}.corrupt-`)) continue;
+            try {
+                const file = path.join(dir, name);
+                const named = [...fs.readFileSync(file, "utf8").matchAll(/"owner":"([^"]*)"/g)].map((match) => match[1]);
+                if (named.includes(owner) && !named.some(keep)) fs.rmSync(file, { force: true });
+            } catch {
+                // unreadable or already gone: nothing to delete
+            }
+        }
+    }
+
+    /**
+     * Deletes what the project keeps on this machine FOR THIS ACCOUNT: its digest copy and its
+     * retry-queue entries. Data of a stale owner (no entry in `access.json`, e.g. an old key) and a
+     * corrupt or ownerless digest go too; another account WITH an entry keeps its digest and entries.
+     * `access.json` stays: it is what keeps the project blocked. A queue set aside as corrupt
+     * (`queue.json.corrupt-*`) goes when it names this account and no account that keeps its data.
+     * @param {string} projectId
+     * @param {{ owner?: string }} [options] - account fingerprint (`ownerOf`)
+     * @returns {boolean} true when nothing of this account's data is left
+     */
+    function forgetProject(projectId, { owner } = {}) {
+        try {
+            const dir = projectDir(projectId);
+            if (!dir) return false;
+            if (!fs.existsSync(dir)) return true;
+            withLock(path.join(dir, WRITE_LOCK), () => {
+                const keep = keeperOf(dir, owner);
+                forgetDigest(dir, keep);
+                const queue = readQueue(dir);
+                sweepCorruptQueues(dir, owner, keep);
+                const rest = queue.filter((entry) => entry && keep(entry.owner));
+                if (rest.length === queue.length) return;
+                if (rest.length === 0) fs.rmSync(path.join(dir, QUEUE_FILE), { force: true });
+                else writeJson(path.join(dir, QUEUE_FILE), rest);
+            });
+            return true;
+        } catch {
+            return false;
+        }
+    }
+
+    return { saveDigest, loadDigest, clearDigest, saveAccess, loadAccess, clearAccess, forgetProject, enqueueIngest, drainQueue, queueSize, baseDir };
 }
 
 // Default instance (`~/.khala/projects`, migrating folders left in `~/.khala` by older versions).
@@ -363,6 +525,10 @@ module.exports = {
     saveDigest: (...args) => defaultStore.saveDigest(...args),
     loadDigest: (...args) => defaultStore.loadDigest(...args),
     clearDigest: (...args) => defaultStore.clearDigest(...args),
+    saveAccess: (...args) => defaultStore.saveAccess(...args),
+    loadAccess: (...args) => defaultStore.loadAccess(...args),
+    clearAccess: (...args) => defaultStore.clearAccess(...args),
+    forgetProject: (...args) => defaultStore.forgetProject(...args),
     ownerOf,
     enqueueIngest: (...args) => defaultStore.enqueueIngest(...args),
     drainQueue: (...args) => defaultStore.drainQueue(...args),

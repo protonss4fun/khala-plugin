@@ -26,6 +26,7 @@ const { spawn } = require("child_process");
 
 const capture = require("./session-capture");
 const audit = require("./audit-log");
+const { isProjectBlocked } = require("./project-access");
 const sessionSeen = require("./session-seen");
 const { distilledOffset, distilledAt, recordDistilled, readTranscriptFrom } = require("./distill-transcript");
 const { settingsOf, dueReason, MIN_PART_CHARS } = require("./capture-parts");
@@ -109,10 +110,11 @@ async function sendNew(event, adapter, auth, env, deps) {
     if (distilledAt(event.session_id, deps) === undefined) recordDistilled(event.session_id, 0, deps);
     const offset = distilledOffset(event.session_id, deps);
     const now = (deps.now || Date.now)();
+    const projectId = capture.resolveProjectId(event.cwd, env);
+    if (skipBlocked(event, projectId, offset, auth, deps)) return { outcome: "skipped", reason: "restricted" };
     const fresh = readNew(event, adapter, offset, deps);
     const reason = skipReason(event, fresh, { offset, now, env, deps });
     if (reason) return { outcome: "skipped", reason };
-    const projectId = capture.resolveProjectId(event.cwd, env);
     if (!projectId) return { outcome: "skipped", reason: "no project" };
     // Recorded before the request: a timeout that kills it still counts as an attempt.
     sessionSeen.bumpCount(event.session_id, ATTEMPT_KIND, "last", { offset, chars: fresh.conversation.length, at: now }, deps.seenOpts || {});
@@ -135,6 +137,27 @@ function readNew(event, adapter, offset, deps) {
     // After SessionEnd or PreCompact no later capture may come: the last line goes as it is.
     const { text, size } = FINAL_EVENTS.has(event.hook_event_name) ? read : completeLines(read.text, read.size);
     return { conversation: adapter.transcriptText(text), size };
+}
+
+/**
+ * Restricted project without access? Checked before anything is turned into conversation or
+ * judged due: on EVERY capture while blocked, the text written so far is skipped, so none of it
+ * goes out once the access is released.
+ * @returns {boolean} true when blocked (the offset already moved past that text)
+ */
+function skipBlocked(event, projectId, offset, auth, deps) {
+    if (!projectId || !isProjectBlocked(projectId, { ...auth, store: deps.store })) return false;
+    recordDistilled(event.session_id, endOfCompleteLines(event, offset, deps), deps);
+    return true;
+}
+
+/**
+ * The byte where the transcript's complete lines end (after SessionEnd or PreCompact, its end), the
+ * same boundary `readNew` keeps. The text is not parsed: only the position matters.
+ */
+function endOfCompleteLines(event, offset, deps) {
+    const read = readTranscriptFrom(event.transcript_path, offset, deps.fsImpl ? { fsImpl: deps.fsImpl } : {});
+    return FINAL_EVENTS.has(event.hook_event_name) ? read.size : completeLines(read.text, read.size).size;
 }
 
 /** Why this capture is not sent now, or "" when it is. */

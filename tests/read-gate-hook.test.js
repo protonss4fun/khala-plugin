@@ -162,6 +162,22 @@ describe("read-gate — the map alone is enough", () => {
         expect(deps.reportSaving).toHaveBeenCalledWith(expect.objectContaining({ delivered: "map", summaryChars: reason.length }));
     });
 
+    it("lets the read through with no lookup, no output and no report when the project is blocked for the account", async () => {
+        // Arrange
+        const { out, deps, store } = harness({ items: FRESH, source: SOURCE });
+        global.fetch = jest.fn();
+
+        // Act
+        await gate.run(ENV, out, { ...deps, fetchByFile: undefined, store: { ownerOf: () => "o1", loadAccess: () => "none" }, input: event() });
+
+        // Assert — behaves as "no memory found" and nothing about the file reaches the API
+        expect(out.data).toBe("");
+        expect(global.fetch).not.toHaveBeenCalled();
+        expect(deps.reportSaving).not.toHaveBeenCalled();
+        // the session state never gets the file (only the session's arm, which is not about the project)
+        expect(JSON.stringify(store)).not.toContain("big.js");
+    });
+
     it("never shows stale memory: the file changed after it, so only the map goes", async () => {
         // Arrange
         const { out, deps } = harness({ mtimeMs: Date.parse("2026-10-17T00:00:00Z"), items: FRESH, source: SOURCE });
@@ -727,6 +743,37 @@ describe("read-gate — reports what it saved to the console", () => {
 
         // Assert
         expect(result).toMatchObject({ outcome: "failed", reason: "UND_ERR_SOCKET" });
+    });
+
+    it("reportSaving answers restricted and blocks the project on a 404 PROJECT_RESTRICTED", async () => {
+        // Arrange
+        const { loadAccess, ownerOf } = require("../hooks/local-store");
+        const realFetch = global.fetch;
+        const body = { name: "NotFoundError", cause: { errors: [{ error: "PROJECT_RESTRICTED", message: "Project not found." }] }, requestId: "r1" };
+        global.fetch = jest.fn().mockResolvedValue({ ok: false, status: 404, json: async () => body });
+
+        // Act
+        const result = await gate.reportSaving({ url: "http://k", apiKey: "p4f_live_x", projectId: "rg-restricted", file: "a.js", fileBytes: 1, summaryChars: 1 });
+        global.fetch = realFetch;
+
+        // Assert
+        expect(result).toMatchObject({ outcome: "restricted", status: 404 });
+        expect(loadAccess("rg-restricted", { owner: ownerOf({ url: "http://k", apiKey: "p4f_live_x" }) })).toBe("none");
+    });
+
+    it("reportSaving keeps a plain 404 as rejected and leaves the access alone", async () => {
+        // Arrange
+        const { loadAccess, ownerOf } = require("../hooks/local-store");
+        const realFetch = global.fetch;
+        global.fetch = jest.fn().mockResolvedValue({ ok: false, status: 404, json: async () => ({ cause: { errors: [{ error: "NOT_FOUND" }] } }) });
+
+        // Act
+        const result = await gate.reportSaving({ url: "http://k", apiKey: "p4f_live_x", projectId: "rg-plain404", file: "a.js", fileBytes: 1, summaryChars: 1 });
+        global.fetch = realFetch;
+
+        // Assert
+        expect(result).toMatchObject({ outcome: "rejected", status: 404 });
+        expect(loadAccess("rg-plain404", { owner: ownerOf({ url: "http://k", apiKey: "p4f_live_x" }) })).toBeNull();
     });
 
     it("reportSaving answers failed with the error class instead of throwing when the server is unreachable", async () => {

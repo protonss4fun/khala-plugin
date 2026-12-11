@@ -1,0 +1,29 @@
+{
+    "projectAccess": "open",
+    "observations": [
+        {
+            "id": "o1",
+            "type": "decision",
+            "title": "IP do cliente",
+            "projectId": "khala",
+            "createdAt": "2026-11-30T12:00:00.000Z",
+            "tokens": 120,
+            "files": ["api/server.js", "api/utils/client-ip.js"],
+            "sessionId": "s1",
+            "request": "Corrigir o IP do cliente atrás do proxy"
+        }
+    ],
+    "observacoes": [
+        {
+            "id": "o1",
+            "tipo": "decision",
+            "titulo": "IP do cliente",
+            "projeto": "khala",
+            "createdAt": "2026-11-30T12:00:00.000Z",
+            "tokens": 120,
+            "arquivos": ["api/server.js", "api/utils/client-ip.js"],
+            "sessao": "s1",
+            "pedido": "Corrigir o IP do cliente atrás do proxy"
+        }
+    ]
+}

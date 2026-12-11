@@ -27,7 +27,7 @@ import {
   whoOf,
 } from './bar-format'
 import { format, interpolate, localeOf, placeholdersOf, resolveLocale } from './bar-i18n'
-import { barMessages } from './bar-messages'
+import { barMessages, barText } from './bar-messages'
 import { USAGE } from './bar-test-kit'
 
 /* The pure pieces of the bar (bar-format.ts) and its locale (bar-i18n.ts, bar-messages.ts). */
@@ -116,6 +116,8 @@ describe('the parts, piece by piece', () => {
       saved: { tokens: 10, reads: 1 },
     })
     expect(parseSessionBar('{"memory":{"kind":"secret"},"saved":{"tokens":-3}}')).toEqual({ projectId: null, saved: { tokens: 0, reads: 0 } })
+    expect(parseSessionBar('{"projectId":"khala","access":"none"}')).toEqual({ projectId: 'khala', saved: { tokens: 0, reads: 0 }, access: 'none' })
+    expect(parseSessionBar('{"projectId":"khala","access":"open"}')).toEqual({ projectId: 'khala', saved: { tokens: 0, reads: 0 } })
     expect(parseSessionBar('not json')).toBeNull()
     expect(parseSessionBar('null')).toBeNull()
     expect(sessionBarFile('/h/.khala/bar/', '../x y')).toBe('/h/.khala/bar/___x_y.json')
@@ -363,5 +365,17 @@ describe('the bar catalog', () => {
       const empty = Object.entries(barMessages[locale]).filter(([, message]) => typeof message === 'string' && !message.trim())
       expect(empty).toEqual([])
     }
+  })
+})
+
+describe('the restricted project warning', () => {
+  test('says it in the three locales and shows it even on the alerts-only bottom line', () => {
+    // Arrange / Act / Assert
+    expect(barText('pt-BR')('restricted')).toBe('restrito · sem acesso: peça a um admin · nada desta sessão é guardado')
+    expect(barText('en')('restricted')).toBe('restricted · no access: ask an admin · nothing from this session is saved')
+    expect(barText('es')('restricted')).toBe('restringido · sin acceso: pide a un admin · nada de esta sesión se guarda')
+    expect(bottomShown('alerts', { cold: false, lit: false, up: true, restricted: true })).toBe(true)
+    expect(bottomShown('never', { cold: false, lit: false, up: true, restricted: true })).toBe(false)
+    expect(bottomShown('alerts', { cold: false, lit: false, up: true })).toBe(false)
   })
 })

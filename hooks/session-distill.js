@@ -37,6 +37,7 @@ const audit = require("./audit-log");
 const sessionSeen = require("./session-seen");
 const { tryLock, unlock, touch } = require("./file-lock");
 const captureParts = require("./capture-parts");
+const { isProjectBlocked, isRestrictedResponse, markRestricted } = require("./project-access");
 
 const { distillLocally, distillTimeoutMs } = distillLocal;
 const { readTail, readTranscriptFrom, distilledOffset, recordDistilled, subagentTranscripts } = distillTranscript;
@@ -59,8 +60,10 @@ const LOCK_WAIT_HOLDERS = 3;
 // Outcome of a send to `/observations/ingest`:
 //   ACCEPTED → 2xx, stored;
 //   RETRY    → network down, timeout, 5xx, 408/429, 401/403 (the server or the key come back): queued;
-//   REJECTED → any other 4xx: the server said the PAYLOAD is no good, and resending does not change that.
-const INGEST = Object.freeze({ ACCEPTED: "accepted", RETRY: "retry", REJECTED: "rejected" });
+//   REJECTED → any other 4xx: the server said the PAYLOAD is no good, and resending does not change that;
+//   RESTRICTED → 404 PROJECT_RESTRICTED: the account has no access to the project; nothing is queued
+//                and what the machine kept for it is deleted.
+const INGEST = Object.freeze({ ACCEPTED: "accepted", RETRY: "retry", REJECTED: "rejected", RESTRICTED: "restricted" });
 const RETRYABLE_STATUS = new Set([401, 403, 408, 429]);
 
 /**
@@ -86,7 +89,7 @@ function outcomeOfStatus(status) {
  */
 function outcomeOf(result) {
     if (result === true) return INGEST.ACCEPTED;
-    if (result === INGEST.ACCEPTED || result === INGEST.RETRY) return result;
+    if (result === INGEST.ACCEPTED || result === INGEST.RETRY || result === INGEST.RESTRICTED) return result;
     return INGEST.REJECTED;
 }
 
@@ -106,6 +109,7 @@ async function postIngest({ url, apiKey, projectId, observations, sessionId, onR
             signal: AbortSignal.timeout(15000),
         });
         onResult({ status: response.status });
+        if (await isRestrictedResponse(response)) return INGEST.RESTRICTED;
         return outcomeOfStatus(response.status);
     } catch (error) {
         // Network down, DNS, timeout: the API (or the OpenSearch behind it) comes back, so keep it for later.
@@ -123,17 +127,20 @@ async function drainPending({ store, projectIds: ids, auth, send, trail = () => 
     // Only resends what THIS account queued (fingerprint of url + key, never the key).
     const owner = localStore.ownerOf(auth);
     const resend = async (payload) => {
+        // Turned restricted during this drain (an earlier item got the 404): the rest is not resent.
+        if (isProjectBlocked(payload.projectId, { store, owner })) return true;
         let result = {};
         const outcome = outcomeOf(await send({ ...auth, ...payload, onResult: (seen) => (result = seen) }));
+        if (outcome === INGEST.RESTRICTED) markRestricted(payload.projectId, { store, owner });
         // A REJECTED item leaves the queue for good: this line is the only trace of it.
         // Tagged with the session that QUEUED it: that is the session someone investigates.
         const how = { outcome: outcome === INGEST.RETRY ? "still queued" : outcome, project: payload.projectId, count: (payload.observations || []).length };
         trail("drain", { ...how, ...result, session: payload.sessionId });
         return outcome !== INGEST.RETRY;
     };
-    for (const id of [...new Set(ids)]) {
+    for (const projectId of [...new Set(ids)]) {
         try {
-            await store.drainQueue(id, resend, { owner });
+            await store.drainQueue(projectId, resend, { owner });
         } catch {
             // unreadable queue: carry on, this session's distillation matters more
         }
@@ -222,7 +229,9 @@ function mergeFiles(a, b) {
 /**
  * Spreads the distilled observations over the projects. Groups with the SAME projectId (two
  * worktrees of the same repo, for instance) become a single send, or the observation would go in twice.
- * @returns {Array<{ projectId: string, observations: Array<object> }>} only projects with an observation
+ * An observation that cites a file of a BLOCKED group (`group.blocked`) goes to that group only:
+ * it is never reassigned to another project, and its batch comes back marked `blocked`.
+ * @returns {Array<{ projectId: string, observations: Array<object>, blocked?: true }>} only projects with an observation
  */
 function assignToRepos(distilled, groups) {
     const list = Array.isArray(distilled) ? distilled : [];
@@ -230,15 +239,17 @@ function assignToRepos(distilled, groups) {
     const buckets = new Map(groups.map((group) => [group.projectId, new Map()]));
     list.forEach((_, i) => {
         const owners = groups.map((_group, k) => k).filter((k) => hasFiles(attached[k][i]));
-        // No file at all → the cwd's project (the usual behaviour).
-        for (const k of owners.length ? owners : [0]) {
+        const blocked = owners.filter((k) => groups[k].blocked);
+        // No file at all → the cwd's project (the usual behaviour). About a blocked repo → only there.
+        for (const k of blocked.length ? blocked : owners.length ? owners : [0]) {
             const bucket = buckets.get(groups[k].projectId);
             bucket.set(i, bucket.has(i) ? mergeFiles(bucket.get(i), attached[k][i]) : attached[k][i]);
         }
     });
+    const blockedIds = new Set(groups.filter((group) => group.blocked).map((group) => group.projectId));
     return [...buckets]
         .filter(([, byIndex]) => byIndex.size > 0)
-        .map(([id, byIndex]) => ({ projectId: id, observations: [...byIndex.values()] }));
+        .map(([id, byIndex]) => ({ projectId: id, observations: [...byIndex.values()], ...(blockedIds.has(id) ? { blocked: true } : {}) }));
 }
 
 /**
@@ -247,16 +258,34 @@ function assignToRepos(distilled, groups) {
  * @returns {Promise<number>} how many batches went in or were kept
  */
 async function ingestBatches({ batches, auth, send, store, sessionId, trail = () => undefined }) {
+    const owner = localStore.ownerOf(auth);
     let kept = 0;
     for (const batch of batches) {
-        const payload = { ...batch, sessionId };
-        let result = {};
-        const outcome = outcomeOf(await send({ ...auth, ...payload, onResult: (seen) => (result = seen) }));
-        const queued = outcome === INGEST.RETRY && store.enqueueIngest(batch.projectId, payload, { owner: localStore.ownerOf(auth) });
-        if (outcome === INGEST.ACCEPTED || queued) kept += 1;
-        trail("ingest", { outcome: queued ? "queued" : outcome, project: batch.projectId, count: batch.observations.length, ...result });
+        const { resolved, outcome, result } = await sendBatch({ batch, auth, send, store, owner, sessionId });
+        if (resolved) kept += 1;
+        trail("ingest", { outcome, project: batch.projectId, count: batch.observations.length, ...result });
     }
     return kept;
+}
+
+/**
+ * Sends one batch, or queues it on RETRY. `resolved` is true when it went in, was kept, or the
+ * project is restricted (nothing to resend, and no server fallback).
+ * @returns {Promise<{ resolved: boolean, outcome: string, result: object }>}
+ */
+async function sendBatch({ batch, auth, send, store, owner, sessionId }) {
+    // Restricted while the distillation ran (another hook learned it): the batch never leaves.
+    if (isProjectBlocked(batch.projectId, { store, owner })) return { resolved: true, outcome: INGEST.RESTRICTED, result: {} };
+    const payload = { ...batch, sessionId };
+    let result = {};
+    const outcome = outcomeOf(await send({ ...auth, ...payload, onResult: (seen) => (result = seen) }));
+    if (outcome === INGEST.RESTRICTED) markRestricted(batch.projectId, { store, owner });
+    if (outcome !== INGEST.RETRY) return { resolved: outcome !== INGEST.REJECTED, outcome, result };
+    // Checked again right before enqueueing: another hook may have marked the project
+    // restricted while this request was in flight, and the queue must not get its file.
+    if (isProjectBlocked(batch.projectId, { store, owner })) return { resolved: true, outcome: INGEST.RESTRICTED, result };
+    const queued = store.enqueueIngest(batch.projectId, payload, { owner });
+    return { resolved: Boolean(queued), outcome: queued ? "queued" : outcome, result };
 }
 
 // ── A session WITHOUT files: distill only when the person recorded something ───────────
@@ -341,6 +370,33 @@ function sessionWorthDistilling(groups, jsonl) {
 }
 
 /**
+ * Marks the groups whose project is blocked for the account (`blocked: true`). They stay in the
+ * list: attribution needs them, so an observation about a blocked repo lands there (and is
+ * discarded) instead of falling back to the session's project.
+ */
+function markBlocked(groups, { store, owner }) {
+    return groups.map((group) => (isProjectBlocked(group.projectId, { store, owner }) ? { ...group, blocked: true } : group));
+}
+
+/**
+ * Resends the queue of the open projects before the session (the queue keeps the order of the
+ * sessions). Returns true when the session's project is blocked, from the start or because the
+ * drain got a 404 PROJECT_RESTRICTED.
+ */
+async function drainOrSkip({ store, owner, projectId, groups, auth, send, trail }) {
+    const open = groups.filter((group) => !group.blocked);
+    if (!groups[0].blocked) await drainPending({ store, projectIds: open.map((group) => group.projectId), auth, send, trail });
+    return skipIfBlocked(projectId, { store, owner, trail });
+}
+
+/** Is the project blocked for the account? Then the trail gets the reason and the caller stops. */
+function skipIfBlocked(projectId, { store, owner, trail }) {
+    if (!isProjectBlocked(projectId, { store, owner })) return false;
+    trail("skip", { outcome: "restricted", project: projectId });
+    return true;
+}
+
+/**
  * Distills the new part of the transcript once and ingests the result per repository. Every
  * path that cannot deliver ends in `handOff` (the server fallback).
  * @returns {Promise<void>}
@@ -353,14 +409,16 @@ async function distillSession({ env, deps, event, jsonl, transcript, auth, readF
         return handOff();
     }
 
+    // No access to a restricted project: no distillation, no queue, no server fallback.
+    const store = deps.store || localStore;
+    const owner = localStore.ownerOf(auth);
+
     // The files the session touched, PER REPOSITORY: the model attributes each observation to
     // some of them, and `attachFiles` drops any path outside the list (it is the read gate's key).
     const withSubagents = [jsonl, ...subagentTranscripts(event.transcript_path, { readdir: deps.readdir, readFile, stat: deps.stat })].join("\n");
-    const groups = repoGroups({ jsonl: withSubagents, cwd, projectId, env, deps });
+    const groups = markBlocked(repoGroups({ jsonl: withSubagents, cwd, projectId, env, deps }), { store, owner });
     const send = deps.postIngest || postIngest;
-    const store = deps.store || localStore;
-    // What the API did not take last time goes FIRST: the queue keeps the order of the sessions.
-    await drainPending({ store, projectIds: groups.map((group) => group.projectId), auth, send, trail });
+    if (await drainOrSkip({ store, owner, projectId, groups, auth, send, trail })) return undefined;
     const keepAlive = part.keepAlive || (() => undefined);
     keepAlive();
     // A session that read or edited no file (a question answered by grep) does not become memory:
@@ -403,12 +461,17 @@ async function distillAndIngest({ env, deps, event, transcript, auth, groups, er
     const report = (how) => trail("local", { project: groups[0].projectId, ...how });
     const distilled = (deps.distill || distillLocally)({ transcript, env, exec: deps.exec, filesBlock, errorsBlock, report });
     keepAlive();
+    const blocked = groups.some((group) => group.blocked);
     // The distillation failed (no CLI, no subscription, timeout) → old path (the server's LLM).
-    if (!Array.isArray(distilled)) return handOff();
+    // Not when the session touched a blocked repo: the raw transcript carries it.
+    if (!Array.isArray(distilled)) return blocked ? skipRestricted(groups, trail) : handOff();
     // It ran and found nothing durable: the transcript does not leave the machine.
     if (distilled.length === 0) return undefined;
-    const batches = assignToRepos(keepKnownConcepts(distilled, errors), groups);
+    const assigned = assignToRepos(keepKnownConcepts(distilled, errors), groups);
+    // A blocked repo's batch is dropped here: never sent, never queued.
+    const batches = assigned.filter((batch) => !batch.blocked);
     if (batches.length === 0) {
+        if (assigned.length > 0) return skipRestricted(groups, trail);
         trail("assign", { outcome: "handoff", reason: "no observation kept" });
         return handOff();
     }
@@ -416,7 +479,15 @@ async function distillAndIngest({ env, deps, event, transcript, auth, groups, er
     const kept = await ingestBatches({ batches, auth, send, store, sessionId: event.session_id, trail });
     // Fallback only when NOTHING went in or was kept: if one repo accepted (or was queued),
     // resending the raw transcript to the cwd's project would duplicate what was already stored.
-    if (kept === 0) return handOff();
+    // Not when the session touched a blocked repo: the raw transcript carries it.
+    if (kept === 0) return blocked ? skipRestricted(groups, trail) : handOff();
+    return undefined;
+}
+
+/** Everything distilled was about blocked repos: nothing goes out, not even the server fallback. */
+function skipRestricted(groups, trail) {
+    const first = groups.find((group) => group.blocked);
+    trail("skip", { outcome: INGEST.RESTRICTED, project: first && first.projectId });
     return undefined;
 }
 

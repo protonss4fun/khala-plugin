@@ -239,3 +239,35 @@ describe("prompt-context — follows the org's setting", () => {
         expect(isEnabled({ KHALA_CONTEXT_ON_PROMPT: "0" }, auth)).toBe(false);
     });
 });
+
+describe("prompt-context — restricted project without access", () => {
+    const SUITE_FETCH = global.fetch;
+    afterEach(() => {
+        global.fetch = SUITE_FETCH;
+    });
+
+    it("does not send the prompt and injects nothing, as when no memory is found", async () => {
+        // Arrange
+        const out = fakeOut();
+        global.fetch = jest.fn();
+
+        // Act
+        await hook.run(ENV, out, { input: EVENT, store: { ownerOf: () => "o1", loadAccess: () => "none" } });
+
+        // Assert
+        expect(global.fetch).not.toHaveBeenCalled();
+        expect(out.data).toBe("");
+    });
+
+    it("still fetches when the access is known and open", async () => {
+        // Arrange
+        const out = fakeOut();
+        const fetchContext = jest.fn(async () => apiResponse());
+
+        // Act
+        await hook.run(ENV, out, { input: EVENT, fetchContext, store: { ownerOf: () => "o1", loadAccess: () => "open" } });
+
+        // Assert
+        expect(fetchContext).toHaveBeenCalledTimes(1);
+    });
+});

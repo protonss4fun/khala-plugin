@@ -28,6 +28,7 @@ const barState = require("./bar-state");
 const { projectRoot } = require("./session-files");
 const { classifyFreshness, FRESH } = require("./freshness");
 const localStore = require("./local-store");
+const { ACCESS_VALUES, RESTRICTED } = require("./access-values");
 const memorySettings = require("./memory-settings");
 const { DEFAULT_URL } = require("./default-url");
 const { cleanLine, cleanList } = require("./sanitize");
@@ -129,13 +130,19 @@ function isDigest(body) {
     );
 }
 
-/** Normalizes the response body (the gateway may or may not wrap it in `data`) to `{ observations }`. */
+/** The `projectAccess` of a body, or null when it is missing or not one of the three values. */
+function accessOf(body) {
+    return ACCESS_VALUES.has(body.projectAccess) ? body.projectAccess : null;
+}
+
+/** Normalizes the response body (the gateway may or may not wrap it in `data`) to `{ observations, projectAccess }`. */
 function unwrapDigest(payload) {
     if (!payload || typeof payload !== "object") return null;
     const body = isDigest(payload) ? payload : isDigest(payload.data) ? payload.data : null;
     if (!body) return null;
     const list = Array.isArray(body.observations) ? body.observations : body[LEGACY_DIGEST_KEY];
-    return { observations: toObservations(list) };
+    const projectAccess = accessOf(body);
+    return { observations: toObservations(list), ...(projectAccess ? { projectAccess } : {}) };
 }
 
 // How much of the memory goes to the MODEL (`KHALA_SESSION_CONTEXT`). The default is `compact`:
@@ -291,11 +298,52 @@ async function fetchDigest({ url, apiKey, projectId, sessionId }) {
     return response.json();
 }
 
+/** The last access saved for the project; a failing store means "unknown". */
+function loadKnownAccess(store, key, owner) {
+    try {
+        return store.loadAccess(key, { owner });
+    } catch {
+        return null;
+    }
+}
+
+/**
+ * Saves the access without letting a store failure reach the session start. Unknown (no field,
+ * odd value) deletes this account's entry: a "none" saved before must not outlive the answer.
+ */
+function saveAccessSafely(store, key, access, owner) {
+    try {
+        if (access) store.saveAccess(key, access, { owner });
+        else store.clearAccess(key, { owner });
+    } catch {
+        // the next start learns it again
+    }
+}
+
+/**
+ * A project RESTRICTED for this person: forgets what the machine kept of it (digest copy and
+ * queue) and remembers the access, so the writers stay blocked even with the API down. Never throws.
+ */
+function blockProject(store, key, owner) {
+    try {
+        store.saveAccess(key, RESTRICTED, { owner });
+    } catch {
+        // the bar still warns; the next start learns it again
+    }
+    try {
+        store.forgetProject(key, { owner });
+    } catch {
+        // idem
+    }
+}
+
 /**
  * The backend's digest; with the API unreachable (network, timeout, 5xx), the latest local copy
  * of THIS account (up to 7 days, `local-store`). 401/403 deletes the copy. Nothing → `null`.
+ * Access `"none"` (restricted project, from the API or from the last one saved when the API is
+ * down) → `{ restricted: true }`: no digest, and the local data of the project is forgotten.
  * @param {{ url: string, apiKey: string, projectId?: string, sessionId?: string, store: object }} params
- * @returns {Promise<({ digest: object, offline: (object|null) }|null)>}
+ * @returns {Promise<({ digest: object, offline: (object|null), access: (string|null) }|{ restricted: true }|null)>}
  */
 async function loadDigest({ url, apiKey, projectId, sessionId, store }) {
     const key = projectId || TEAM_STORE_KEY;
@@ -310,14 +358,32 @@ async function loadDigest({ url, apiKey, projectId, sessionId, store }) {
             store.clearDigest(key, { owner });
             return null;
         }
-        const copy = store.loadDigest(key, { owner });
-        if (!copy) return null;
-        return { digest: { observations: toObservations(copy.observations) }, offline: { savedAt: copy.savedAt } };
+        return offlineDigest(store, { key, owner, projectId });
     }
-    const digest = unwrapDigest(payload);
+    return onlineDigest(store, unwrapDigest(payload), { key, owner, projectId });
+}
+
+/** The API is down: the last access it reported still holds (a restricted project stays so), else the local copy. */
+function offlineDigest(store, { key, owner, projectId }) {
+    if (projectId && loadKnownAccess(store, key, owner) === RESTRICTED) {
+        blockProject(store, key, owner);
+        return { restricted: true };
+    }
+    const copy = store.loadDigest(key, { owner });
+    if (!copy) return null;
+    return { digest: { observations: toObservations(copy.observations) }, offline: { savedAt: copy.savedAt }, access: null };
+}
+
+/** The API answered: a restricted project is blocked; any other access is remembered before the digest is saved. */
+function onlineDigest(store, digest, { key, owner, projectId }) {
     if (!digest) return null;
+    if (projectId && digest.projectAccess === RESTRICTED) {
+        blockProject(store, key, owner);
+        return { restricted: true };
+    }
+    if (projectId) saveAccessSafely(store, key, digest.projectAccess || null, owner);
     store.saveDigest(key, digest.observations, { owner });
-    return { digest, offline: null };
+    return { digest, offline: null, access: digest.projectAccess || null };
 }
 
 /** The Claude Code event; a missing or invalid input becomes `{}` (the project falls back to the environment). */
@@ -326,6 +392,21 @@ function parseEvent(raw) {
         return JSON.parse(raw || "{}") || {};
     } catch {
         return {};
+    }
+}
+
+/**
+ * Leaves the project's access (from what `loadDigest` returned) for the bar's warning. An online
+ * answer without a known access clears a warning left by an earlier start of the session; an
+ * offline copy leaves it alone. Never throws.
+ */
+function recordAccessForBar(sessionId, loaded, deps) {
+    try {
+        if (!sessionId || !loaded) return;
+        if (loaded.restricted) (deps.barState || barState).recordAccess(sessionId, RESTRICTED);
+        else if (loaded.access || !loaded.offline) (deps.barState || barState).recordAccess(sessionId, loaded.access);
+    } catch {
+        // the bar goes without the warning; the session start carries on
     }
 }
 
@@ -416,7 +497,9 @@ async function run(env = process.env, out = process.stdout, deps = {}) {
                 .catch(() => null),
         ]);
         const contextStore = deps.contextStore || sessionContext;
-        if (!loaded) {
+        // Restricted for this person: nothing for the model, nothing printed; the bar warns.
+        recordAccessForBar(event.session_id, loaded, deps);
+        if (!loaded?.digest) {
             // down with no copy / not authorized / unexpected body: the model got nothing, and
             // neither do this session's subagents (a resumed session drops what it recorded before)
             contextStore.saveSessionContext(event.session_id, "");

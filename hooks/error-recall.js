@@ -31,6 +31,7 @@
 const path = require("path");
 const { positiveIntEnv } = require("./env-int");
 const capture = require("./session-capture");
+const { isProjectBlocked } = require("./project-access");
 const { runNoting } = require("./usage-deliveries");
 const files = require("./session-files");
 const sessionSeen = require("./session-seen");
@@ -161,6 +162,8 @@ async function findFix({ event, env, auth, failure, deps }) {
     const root = path.resolve(files.projectRoot(event, env));
     const projectId = capture.resolveProjectId(root, env);
     if (!projectId) return null;
+    // Restricted project without access: the error never leaves, as when no memory is found.
+    if (isProjectBlocked(projectId, { ...auth, store: deps.store })) return null;
     const thresholds = gate.readThresholds(env, "KHALA_ERROR_RECALL", THRESHOLD_DEFAULTS);
     const query = `${failure.tool}: ${failure.normalized}`;
     const hits = (await (deps.search || searchFixes)({ ...auth, query, projectId, minScore: thresholds.split, sessionId: event.session_id })) || [];

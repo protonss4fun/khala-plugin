@@ -554,3 +554,20 @@ describe("the bar's sentences", () => {
     expect(connectedNote(true, 'pt-BR')).toContain('o .env deste projeto tem outra KHALA_API_KEY, que vence aqui')
   })
 })
+
+describe('the bar of a restricted project', () => {
+  test('replaces the line in every style and locale with the warning', () => {
+    // Arrange
+    const facts: BarFacts = { ...FACTS, restricted: true }
+
+    // Act / Assert
+    for (const style of BAR_STYLES) {
+      expect(line(style, facts, 200, 'pt-BR')).toBe('restrito · sem acesso: peça a um admin · nada desta sessão é guardado')
+      expect(line(style, facts, 200, 'en')).toBe('restricted · no access: ask an admin · nothing from this session is saved')
+    }
+  })
+
+  test('without the flag the bar stays as it was', () => {
+    expect(line('classic')).toContain('saved')
+  })
+})

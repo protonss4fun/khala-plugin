@@ -24,6 +24,7 @@ const fs = require("node:fs");
 const envFallback = require("./env-fallback");
 const audit = require("./audit-log");
 const { projectIdForPath } = require("./project-id");
+const { isProjectBlocked, isRestrictedResponse, markRestricted } = require("./project-access");
 
 const { DEFAULT_URL } = require("./default-url");
 const { clientHeader } = require("./client-version");
@@ -163,7 +164,10 @@ async function postInference({ url, apiKey, projectId, transcript, sessionId, on
     // The body does not matter for the outcome (collection is best-effort); it is drained to free
     // the socket, and its count goes to the audit trail.
     if (!response.ok) {
-        onResult({ status: response.status });
+        // 404 PROJECT_RESTRICTED: the account lost access; nothing of this project is kept here anymore.
+        const restricted = await isRestrictedResponse(response);
+        if (restricted) markRestricted(projectId, { url, apiKey });
+        onResult({ status: response.status, ...(restricted ? { restricted: true } : {}) });
         return false;
     }
     let body;
@@ -266,6 +270,8 @@ async function attemptInference(auth, env, deps) {
 
         const projectId = resolveProjectId(event.cwd, env);
         if (!projectId) return skipped("no project", session); // no project, nowhere to store it
+        // No access to a restricted project: nothing of the session leaves the machine.
+        if (isProjectBlocked(projectId, { ...auth, store: deps.store })) return skipped("restricted", session);
 
         let result = {};
         const delivered = await postInference({ ...auth, projectId, transcript, sessionId: session, onResult: (seen) => (result = seen) });

@@ -32,6 +32,8 @@ export type BarFacts = {
   rank?: number | null
   /** Who is signed in (GET /me); null/absent = the part disappears. */
   who?: Who | null
+  /** The project is restricted for this person: the line is the warning, in every style. */
+  restricted?: boolean
 }
 
 /** One piece of the line, in the style's colour. */

@@ -455,3 +455,35 @@ describe("error-recall — follows the org's setting", () => {
         expect(isEnabled({ KHALA_ERROR_RECALL: "0" }, auth)).toBe(false);
     });
 });
+
+describe("error-recall — restricted project without access", () => {
+    const SUITE_FETCH = global.fetch;
+    afterEach(() => {
+        global.fetch = SUITE_FETCH;
+    });
+
+    it("does not send the error and injects nothing, as when no memory is found", async () => {
+        // Arrange
+        const h = harness();
+        global.fetch = jest.fn();
+
+        // Act
+        await hook.run(ENV, h.out, { ...h.deps, search: undefined, input: failure(), store: { ownerOf: () => "o1", loadAccess: () => "none" } });
+
+        // Assert
+        expect(global.fetch).not.toHaveBeenCalled();
+        expect(h.out.data).toBe("");
+    });
+
+    it("never throws when the access store fails (a doubt is not a block)", async () => {
+        // Arrange
+        const h = harness();
+        const store = { ownerOf: () => "o1", loadAccess: () => { throw new Error("EACCES"); } };
+
+        // Act
+        await hook.run(ENV, h.out, { ...h.deps, input: failure(), store });
+
+        // Assert
+        expect(h.deps.search).toHaveBeenCalledTimes(1);
+    });
+});

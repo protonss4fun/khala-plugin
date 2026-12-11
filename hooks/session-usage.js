@@ -47,6 +47,7 @@ const { SEEN_KIND: READ_GATE_SEEN_KIND, SIZES_KIND: READ_GATE_SIZES_KIND } = req
 const sessionSeen = require("./session-seen");
 const { armOf, keepDecision, ARMS, WOULD_KIND } = require("./read-gate-arm");
 const audit = require("./audit-log");
+const { isProjectBlocked, isRestrictedResponse, markRestricted } = require("./project-access");
 
 const EVENT_PREFIX = "khala-usage-";
 const MARK_PREFIX = "khala-usage-last-";
@@ -93,6 +94,17 @@ function shouldReport(event, opts = {}) {
     return !reportedRecently(event.session_id, opts);
 }
 
+/** How a usage post ended; a 404 PROJECT_RESTRICTED makes the account forget the project. */
+async function outcomeOfResponse(response, { projectId, url, apiKey }, started) {
+    const ms = Date.now() - started;
+    if (response.ok) return { outcome: "recorded", status: response.status, ms };
+    if (await isRestrictedResponse(response)) {
+        markRestricted(projectId, { url, apiKey });
+        return { outcome: "restricted", status: response.status, ms };
+    }
+    return { outcome: "rejected", status: response.status, ms };
+}
+
 /**
  * Sends the totals. Never throws: the answer says how it ended, for the audit trail.
  * @returns {Promise<{ outcome: "recorded"|"rejected"|"failed", status?: number, reason?: string, ms: number }>}
@@ -106,7 +118,7 @@ async function postUsage({ url, apiKey, projectId, sessionId, arm, gateFiles, br
             body: JSON.stringify({ projectId, sessionId, ...(arm ? { arm, gateFiles } : {}), buckets, ...(branches ? { branches } : {}) }),
             signal: AbortSignal.timeout(REPORT_TIMEOUT_MS),
         });
-        return { outcome: response.ok ? "recorded" : "rejected", status: response.status, ms: Date.now() - started };
+        return await outcomeOfResponse(response, { projectId, url, apiKey }, started);
     } catch (error) {
         return { outcome: "failed", reason: audit.errorLabel(error), ms: Date.now() - started };
     }
@@ -125,7 +137,7 @@ async function postFollowups({ url, apiKey, projectId, sessionId, followups }) {
             body: JSON.stringify({ projectId, sessionId, followups }),
             signal: AbortSignal.timeout(REPORT_TIMEOUT_MS),
         });
-        return { outcome: response.ok ? "recorded" : "rejected", status: response.status, ms: Date.now() - started };
+        return await outcomeOfResponse(response, { projectId, url, apiKey }, started);
     } catch (error) {
         return { outcome: "failed", reason: audit.errorLabel(error), ms: Date.now() - started };
     }
@@ -277,6 +289,11 @@ async function report(raw, env = process.env, deps = {}) {
             // In practice: no project (the hook already checked the credential and the session). Said
             // in the trail, since the session is already marked as reported for the next 10 minutes.
             record({ hook: "usage", step: "report", session: event && event.session_id, outcome: "skipped", reason: "no project" });
+            return;
+        }
+        // No access to a restricted project: no request and nothing written.
+        if (isProjectBlocked(target.projectId, { ...target.auth, store: deps.store })) {
+            record({ hook: "usage", step: "report", session: event.session_id, project: target.projectId, outcome: "skipped", reason: "restricted" });
             return;
         }
         for (const step of [() => reportUsage(target, env, record, deps), () => reportFollowups(target, event, env, record, deps)]) {

@@ -8,10 +8,11 @@
 //
 // One JSON per session at `~/.khala/bar/<session>.json` (same root as `local-store.js`):
 //
-//   { projectId, memory: { kind, at }, saved: { tokens, reads } }
+//   { projectId, memory: { kind, at }, saved: { tokens, reads }, access? }
 //
 //   memory.kind → "fact" (a verified fact came in), "hint" (only the possible-memory notice),
 //                 "none" (the search ran and nothing was relevant). Only the LAST request counts.
+//   access      → "none" only: the project is restricted for this person (the bar warns).
 //   saved       → session total: tokens the read gate avoided (file − summary) and how many reads
 //                 it swapped for a summary. It is an ESTIMATE (chars / 3.5).
 //
@@ -25,6 +26,7 @@ const fs = require("fs");
 const os = require("os");
 const path = require("path");
 const { withLock } = require("./file-lock");
+const { RESTRICTED } = require("./access-values");
 
 const DIR_MODE = 0o700;
 const FILE_MODE = 0o600;
@@ -76,6 +78,7 @@ function normalize(raw) {
     if (typeof raw.projectId === "string" && raw.projectId) state.projectId = raw.projectId;
     const memory = raw.memory;
     if (memory && MEMORY_KINDS.has(memory.kind)) state.memory = { kind: memory.kind, at: count(memory.at) };
+    if (raw.access === RESTRICTED) state.access = RESTRICTED;
     if (raw.saved && typeof raw.saved === "object") state.saved = { tokens: count(raw.saved.tokens), reads: count(raw.saved.reads) };
     return state;
 }
@@ -149,6 +152,25 @@ function recordProject(sessionId, projectId, opts = {}) {
 }
 
 /**
+ * The project's access for this person, for the bar's warning: `"none"` (restricted) is kept;
+ * anything else (`"open"`, `"member"`, unknown, null) clears it.
+ * @param {string} sessionId
+ * @param {("open"|"member"|"none"|null)} access
+ */
+function recordAccess(sessionId, access, opts = {}) {
+    return mutate(
+        sessionId,
+        (state) => {
+            const next = { ...state };
+            delete next.access;
+            if (access === RESTRICTED) next.access = RESTRICTED;
+            return next;
+        },
+        opts
+    );
+}
+
+/**
  * Deletes session states older than 7 days. Never throws.
  * @returns {number} how many it deleted
  */
@@ -177,4 +199,4 @@ function prune(opts = {}) {
     return removed;
 }
 
-module.exports = { statePath, load, recordMemory, recordSaved, recordProject, prune };
+module.exports = { statePath, load, recordMemory, recordSaved, recordProject, recordAccess, prune };

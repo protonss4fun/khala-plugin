@@ -21,6 +21,7 @@ const fs = require("fs");
 
 const capture = require("./session-capture");
 const audit = require("./audit-log");
+const { isProjectBlocked } = require("./project-access");
 const sessionSeen = require("./session-seen");
 const sessionUsage = require("./session-usage");
 const agentCapture = require("./agent-capture");
@@ -174,6 +175,7 @@ async function sendTotals(event, env, deps) {
     if (!auth) return { outcome: "skipped", reason: "no credential" };
     const projectId = capture.resolveProjectId(event.cwd, env);
     if (!projectId) return { outcome: "skipped", reason: "no project" };
+    if (isProjectBlocked(projectId, { ...auth, store: deps.store })) return { project: projectId, outcome: "skipped", reason: "restricted" };
     const buckets = bucketsOf(event.session_id, deps.seenOpts);
     if (buckets.length === 0) return { project: projectId, outcome: "empty", count: 0 };
     const result = await (deps.postUsage || sessionUsage.postUsage)({ ...auth, projectId, sessionId: event.session_id, buckets });

@@ -450,3 +450,37 @@ describe("memory-answer — what is left for the session bar", () => {
         expect(hook.memoryKind({ key: "hint:o1" })).toBe("hint");
     });
 });
+
+describe("memory-answer — restricted project without access", () => {
+    const SUITE_FETCH = global.fetch;
+    afterEach(() => {
+        global.fetch = SUITE_FETCH;
+    });
+
+    it("sends nothing and writes nothing, as when no memory is found", async () => {
+        // Arrange
+        const { out, deps, store } = harness();
+        global.fetch = jest.fn();
+        const barState = { recordMemory: jest.fn() };
+
+        // Act
+        await hook.run(ENV, out, { ...deps, search: undefined, barState, store: { ownerOf: () => "o1", loadAccess: () => "none" } });
+
+        // Assert
+        expect(global.fetch).not.toHaveBeenCalled();
+        expect(out.data).toBe("");
+        expect(store).toEqual({});
+        expect(barState.recordMemory).not.toHaveBeenCalled();
+    });
+
+    it("still searches when the access is known and open", async () => {
+        // Arrange
+        const { out, deps } = harness();
+
+        // Act
+        await hook.run(ENV, out, { ...deps, store: { ownerOf: () => "o1", loadAccess: () => "member" } });
+
+        // Assert
+        expect(deps.search).toHaveBeenCalledTimes(1);
+    });
+});

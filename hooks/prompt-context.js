@@ -29,6 +29,7 @@
 
 const { positiveIntEnv } = require("./env-int");
 const capture = require("./session-capture");
+const { isProjectBlocked } = require("./project-access");
 const { cleanBlock } = require("./sanitize");
 const memorySettings = require("./memory-settings");
 
@@ -133,6 +134,8 @@ async function run(env = process.env, out = process.stdout, deps = {}) {
 
         const projectId = capture.resolveProjectId(event.cwd, env);
         if (!projectId) return;
+        // Restricted project without access: the prompt never leaves, as when no memory is found.
+        if (isProjectBlocked(projectId, { ...auth, store: deps.store })) return;
 
         const minScore = minScoreOf(env);
         const payload = await (deps.fetchContext || fetchContext)({ ...auth, prompt, projectId, minScore, sessionId: event.session_id });

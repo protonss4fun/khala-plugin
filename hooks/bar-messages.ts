@@ -22,6 +22,7 @@ const en = {
   projectDown: '{name} ○ offline',
   team: '∞ team',
   alone: '⊘ solo',
+  restricted: 'restricted · no access: ask an admin · nothing from this session is saved',
   // The three actions: /compact in place, a clean chat with a summary, a new session with one
   compactButton: 'summarize',
   restartButton: 'restart',
@@ -125,6 +126,7 @@ const ptBR: Record<BarKey, Message> = {
   projectDown: '{name} ○ fora',
   team: '∞ time',
   alone: '⊘ isolado',
+  restricted: 'restrito · sem acesso: peça a um admin · nada desta sessão é guardado',
   compactButton: 'resumir',
   restartButton: 'recomeçar',
   forkButton: 'bifurcar',
@@ -215,6 +217,7 @@ const es: Record<BarKey, Message> = {
   projectDown: '{name} ○ caído',
   team: '∞ equipo',
   alone: '⊘ aislado',
+  restricted: 'restringido · sin acceso: pide a un admin · nada de esta sesión se guarda',
   compactButton: 'resumir',
   restartButton: 'reiniciar',
   forkButton: 'bifurcar',
