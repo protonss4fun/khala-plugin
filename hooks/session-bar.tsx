@@ -28,7 +28,7 @@ import type { BarLayout, BarStyle, CacheTtl, SessionBar } from './bar-format'
 import { DEFAULT_LOCALE, resolveLocale } from './bar-i18n'
 import type { Locale } from './bar-i18n'
 import { barText } from './bar-messages'
-import { styledBar, styledWithButtons } from './bar-styles'
+import { buttonChrome, styledBar, styledWithButtons } from './bar-styles'
 import { connectedNote, debugLine, forkCommand, forkMessage, HANDOFF_PROMPT, handoffMessage } from './bar-text'
 import type { HandoffOutcome } from './bar-text'
 
@@ -753,7 +753,7 @@ function startTimers($: EngineInterface) {
  * folder: under the prompt the terminal status line already shows it.
  */
 /** `buttons`: fit the line next to the three buttons, or next to the busy text while one works. */
-async function barNow($: EngineInterface, columns: number, locale: Locale, withFolder = true, buttons: { busy: string | null } | null = null) {
+async function barNow($: EngineInterface, columns: number, locale: Locale, withFolder = true, buttons: { busy: string | null; chrome: number } | null = null) {
   const percent = await read($, contextPercent)
   const now = await $.clock.now()
   const expires = await read($, cacheExpires)
@@ -783,7 +783,7 @@ async function barNow($: EngineInterface, columns: number, locale: Locale, withF
   // The buttons' labels change with the style, the language and the lit state: measure them on
   // the same facts, then fit the line in what is left.
   const { styled, showFork } = buttons
-    ? styledWithButtons(style, facts, columns, locale, buttons.busy)
+    ? styledWithButtons(style, facts, columns, locale, buttons.busy, buttons.chrome)
     : { styled: styledBar(style, facts, columns, locale), showFork: false }
   return { styled, cold, lit, up, bottom: layout.bottom, showFork, restricted: facts.restricted }
 }
@@ -913,7 +913,9 @@ export const register: Register = on => {
       pinStatus($, undefined)
       return loginRow($, ui, loginState, locale)
     }
-    const { styled, cold, lit, showFork } = await barNow($, columns, locale, true, { busy: state ? busyLabel(state, t) : null })
+    // Terminal buttons carry a border; the desktop app's are narrow pills (`buttonChrome`).
+    const chrome = buttonChrome(await settled($.env.get('CLAUDE_CODE_ENTRYPOINT')))
+    const { styled, cold, lit, showFork } = await barNow($, columns, locale, true, { busy: state ? busyLabel(state, t) : null, chrome })
     await pushStatus($, locale).catch(() => undefined)
     const buttons = state ? (
       <Text key="khala-busy" dimColor>{busyLabel(state, t)}</Text>

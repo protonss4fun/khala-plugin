@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.10.1
+
+- In the desktop app (and the editors) the session bar no longer cuts the path, the project and
+  the ranking with room to spare: it reserved 8 columns per button, as in the terminal, but there
+  the buttons are narrow pills. Outside the terminal (`CLAUDE_CODE_ENTRYPOINT` not `cli`) each
+  button now takes its label plus 2 columns; the terminal keeps 8.
+
 ## 0.10.0
 
 ### Restricted projects

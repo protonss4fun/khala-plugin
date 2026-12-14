@@ -212,16 +212,29 @@ function barOf(style: BarStyle | null | undefined, facts: BarFacts, columns: num
 // What a button takes besides its label (border, padding and the gap), in columns: a premise,
 // not a measurement (two buttons with 14 columns of labels used to fit in 28 + a margin).
 export const BUTTON_CHROME_COLUMNS = 8
+// Outside the terminal (desktop app, editors) the buttons are narrow pills in a proportional
+// font: in the desktop app a 13-letter label took about 13 columns, plus the gap. Reserving the
+// terminal's 8 there cut the path, the project and the ranking with a third of the row empty.
+export const PILL_CHROME_COLUMNS = 2
+// The terminal entrypoints, as `session-summary.js` reads them (unset = the plain CLI).
+const TERMINAL_ENTRYPOINTS = new Set(['', 'cli'])
+
+/** What a button takes besides its label, by `CLAUDE_CODE_ENTRYPOINT`: the terminal's, or a pill's. */
+export function buttonChrome(entrypoint: string | null | undefined): number {
+  return TERMINAL_ENTRYPOINTS.has(String(entrypoint ?? '').trim()) ? BUTTON_CHROME_COLUMNS : PILL_CHROME_COLUMNS
+}
+
 // The least the line keeps for its own text when nothing else fits.
 const MIN_TEXT_COLUMNS = 20
 
 const lineWidth = (bar: StyledBar) => bar.segments.reduce((n, seg) => n + seg.text.length, 0)
-const roomOf = (labels: string[]) => labels.reduce((n, label) => n + label.length + BUTTON_CHROME_COLUMNS, 0)
+const roomOf = (labels: string[], chrome: number) => labels.reduce((n, label) => n + label.length + chrome, 0)
 
 /**
  * The bar fitted next to its buttons. While a button works, its busy text takes their place.
  * Otherwise the line is cut to leave room for the three buttons; when even the shortest line of
  * the style and the three do not fit, fork (the newest button) leaves before the bar breaks in two.
+ * `chrome`: what each button takes besides its label (`buttonChrome`).
  */
 export function styledWithButtons(
   style: BarStyle | null | undefined,
@@ -229,11 +242,12 @@ export function styledWithButtons(
   columns: number,
   locale: Locale,
   busy: string | null = null,
+  chrome: number = BUTTON_CHROME_COLUMNS,
 ): { styled: StyledBar; showFork: boolean } {
   if (busy) return { styled: styledBar(style, facts, Math.max(MIN_TEXT_COLUMNS, columns - busy.length - 1), locale), showFork: false }
   const labels = styledBar(style, facts, columns, locale)
-  const both = roomOf([labels.compact, labels.handoff])
-  const all = both + roomOf([labels.fork])
+  const both = roomOf([labels.compact, labels.handoff], chrome)
+  const all = both + roomOf([labels.fork], chrome)
   const withFork = styledBar(style, facts, Math.max(MIN_TEXT_COLUMNS, columns - all), locale)
   if (lineWidth(withFork) + all <= columns) return { styled: withFork, showFork: true }
   return { styled: styledBar(style, facts, Math.max(MIN_TEXT_COLUMNS, columns - both), locale), showFork: false }

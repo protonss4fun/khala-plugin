@@ -2,7 +2,7 @@ import { describe, expect, test } from 'claude-code/testing'
 import { credentialPair, envFileValue, needsLogin, projectEnvAllowed } from './bar-credentials'
 import { BAR_PARTS, BAR_STYLES, LEGACY_PARTS, parseBarStyle } from './bar-format'
 import { barText } from './bar-messages'
-import { BUTTON_CHROME_COLUMNS, leet, shortName, styledBar, styledWithButtons } from './bar-styles'
+import { BUTTON_CHROME_COLUMNS, buttonChrome, leet, PILL_CHROME_COLUMNS, shortName, styledBar, styledWithButtons } from './bar-styles'
 import type { BarFacts } from './bar-styles'
 import { connectedNote, debugLine, forkCommand, forkMessage, handoffMessage } from './bar-text'
 import { loginStep, maskKey, unwrap } from './connect'
@@ -474,6 +474,43 @@ describe('the bar next to its buttons', () => {
         }
       }
     }
+  })
+
+  test('in the desktop app (pills), every style still fits from 72 columns up', () => {
+    for (const style of BAR_STYLES) {
+      for (const locale of ['en', 'pt-BR'] as const) {
+        for (const columns of [72, 80, 90, 100, 120, 160]) {
+          // Arrange / Act
+          const { styled, showFork } = styledWithButtons(style, FULL, columns, locale, null, PILL_CHROME_COLUMNS)
+          const buttons = [styled.compact, styled.handoff, ...(showFork ? [styled.fork] : [])]
+
+          // Assert
+          const used = width(styled.segments.map(seg => seg.text)) + width(buttons) + buttons.length * PILL_CHROME_COLUMNS
+          expect({ style, locale, columns, used: used <= columns }).toEqual({ style, locale, columns, used: true })
+        }
+      }
+    }
+  })
+
+  test('the desktop app keeps the project and the path that the terminal premise cut', () => {
+    // Arrange: the widths the desktop app reported in a narrow and in a wide window.
+    const text = (columns: number, chrome: number) =>
+      styledWithButtons('mainframe', FULL, columns, 'en', null, chrome).styled.segments.map(seg => seg.text).join('')
+
+    // Act / Assert: narrow, the project comes back; wide, the path too.
+    expect(text(88, BUTTON_CHROME_COLUMNS)).not.toContain('khala ●')
+    expect(text(88, PILL_CHROME_COLUMNS)).toContain('khala ●')
+    expect(text(130, BUTTON_CHROME_COLUMNS)).not.toContain('~/…/p4f/khala')
+    expect(text(130, PILL_CHROME_COLUMNS)).toContain('~/…/p4f/khala')
+  })
+
+  test('the chrome follows CLAUDE_CODE_ENTRYPOINT: border in the terminal, pill elsewhere', () => {
+    // Arrange / Act / Assert
+    expect(buttonChrome(undefined)).toBe(BUTTON_CHROME_COLUMNS)
+    expect(buttonChrome('cli')).toBe(BUTTON_CHROME_COLUMNS)
+    expect(buttonChrome(' ')).toBe(BUTTON_CHROME_COLUMNS)
+    expect(buttonChrome('claude-desktop')).toBe(PILL_CHROME_COLUMNS)
+    expect(buttonChrome('claude-vscode')).toBe(PILL_CHROME_COLUMNS)
   })
 
   test('fork shows when there is room and leaves first when there is not', () => {
