@@ -57,6 +57,12 @@ describe("server fallback — time limit", () => {
         expect(timeout.mock.calls).toEqual([[45000]]);
     });
 
+    it("gives the same time to an event with no transcript path", async () => {
+        const fallback = jest.fn(async () => true);
+        await distill.run(env, { input: JSON.stringify({ session_id: "s-1" }), fallback, audit: jest.fn() });
+        expect(fallback.mock.calls[0][1].timeoutMs).toBe(45000);
+    });
+
     it("keeps 8 s where the capture runs inside a hook of the agent", async () => {
         // Arrange
         answered();
@@ -95,17 +101,50 @@ describe("localFailureNotice", () => {
         expect(localFailureNotice({ ...env, CLAUDE_CODE_PATH: __filename })).toBe("");
     });
 
-    it("speaks the person's language", () => {
+    it.each([
+        ["pt-BR", "sem login"],
+        ["es", "sin sesión iniciada"],
+    ])("speaks the person's language: %s", (locale, expected) => {
         trail(LOGGED_OUT);
-        expect(localFailureNotice({ ...env, KHALA_LANG: "pt-BR" })).toContain("sem login");
-        expect(localFailureNotice({ ...env, KHALA_LANG: "es" })).toContain("sin sesión iniciada");
+        expect(localFailureNotice({ ...env, KHALA_LANG: locale })).toContain(expected);
+    });
+
+    it("is shown once per failure, and at most once a day", () => {
+        // Arrange
+        const day = 24 * 60 * 60 * 1000;
+        const now = Date.now();
+        trail(LOGGED_OUT);
+
+        // Act / Assert — the same failure is never repeated, not even days later (the login may be done)
+        expect(localFailureNotice(env, now + 1000)).not.toBe("");
+        expect(localFailureNotice(env, now + 2000)).toBe("");
+        expect(localFailureNotice(env, now + 3 * day)).toBe("");
+
+        // A new failure waits for the next day
+        jest.spyOn(Date.prototype, "toISOString").mockReturnValueOnce("2100-01-01T00:00:00.000Z");
+        trail(LOGGED_OUT);
+        expect(localFailureNotice(env, now + day / 2)).toBe("");
+        expect(localFailureNotice(env, now + 2 * day)).not.toBe("");
+    });
+
+    it("KHALA_AUDIT=0 turns it off, whatever the trail still holds", () => {
+        trail(LOGGED_OUT);
+        expect(localFailureNotice({ ...env, KHALA_AUDIT: "0" })).toBe("");
+    });
+
+    it("says nothing about an invalid API key: a login does not fix it", () => {
+        const error = Object.assign(new Error("x"), { status: 1, stderr: "Invalid API key · Fix external API key", stdout: "" });
+        const reason = distill.failureReason(error, 1000);
+        trail({ ...LOGGED_OUT, reason });
+        expect(reason).toBe("exit 1: invalid api key");
+        expect(localFailureNotice(env)).toBe("");
     });
 });
 
 describe("session start — the notice", () => {
-    async function start(extra = {}) {
+    async function start(extra = {}, answer = null) {
         const digest = { observations: [{ id: "o", type: "decision", title: "Retry three times", files: [], createdAt: "2026-12-15T10:00:00Z" }] };
-        jest.spyOn(global, "fetch").mockResolvedValue({ ok: true, status: 200, json: async () => digest });
+        jest.spyOn(global, "fetch").mockImplementation(answer || (async () => ({ ok: true, status: 200, json: async () => digest })));
         let text = "";
         await sessionStart.run({ ...env, ...extra }, { write: (chunk) => (text += chunk) }, {
             input: JSON.stringify({ session_id: "s-1", cwd: dir }),
@@ -115,8 +154,20 @@ describe("session start — the notice", () => {
             contextStore: { saveSessionContext: jest.fn() },
             privateTmp: { pruneOld: jest.fn() },
         });
-        return JSON.parse(text);
+        return text ? JSON.parse(text) : null;
     }
+
+    it("is shown alone when Khala does not answer and there is no local copy", async () => {
+        // Arrange
+        const down = async () => {
+            throw new Error("down");
+        };
+
+        // Act / Assert
+        expect(await start({}, down)).toBeNull();
+        trail(LOGGED_OUT);
+        expect(await start({}, down)).toEqual({ systemMessage: expect.stringContaining("not logged in") });
+    });
 
     it("goes to the person only, never to the model", async () => {
         // Arrange
@@ -128,6 +179,12 @@ describe("session start — the notice", () => {
         // Assert
         expect(output.systemMessage).toContain("not logged in");
         expect(JSON.stringify(output.hookSpecificOutput || {})).not.toContain("logged in");
+    });
+
+    it("a restricted project still prints nothing at all", async () => {
+        trail(LOGGED_OUT);
+        const restricted = async () => ({ ok: true, status: 200, json: async () => ({ observations: [], projectAccess: "none" }) });
+        expect(await start({}, restricted)).toBeNull();
     });
 
     it("leaves the summary as it was when the last distillation worked", async () => {

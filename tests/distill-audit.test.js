@@ -280,7 +280,7 @@ describe("distill audit — why the local claude -p failed", () => {
         ["\r\u001b[K", "exit 1"],
         ["\r\u001b[K\nTypeError: x", "exit 1: TypeError"],
         ["\r \r\u001b[K", "exit 1"],
-        ["\u001b]0;claude\u0007Invalid API key", "exit 1: not logged in"],
+        ["\u001b]0;claude\u0007Invalid API key", "exit 1: invalid api key"],
         ["MarcioRosaAcmeBankError: x", "exit 1: unrecognized error"],
         ["HunterpasswordError: x", "exit 1: unrecognized error"],
     ])("never copies stderr text: %p", (stderr, reason) => {

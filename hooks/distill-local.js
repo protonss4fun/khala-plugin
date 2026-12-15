@@ -246,6 +246,8 @@ const PREFIX = "^(?:error:\\s*)?(?:claude(?: ai)? )?";
 const CLI_FAILURES = [
     [new RegExp(`${PREFIX}(?:(?:you['’]?ve |you have )?hit your (?:\\w+ )?limit|(?:opus |sonnet |haiku |fable )?(?:usage|rate|weekly|daily|session|\\d+-hour) limit (?:reached|exceeded))${LINE_END}`, "i"), "usage limit reached"],
     [new RegExp(`${PREFIX}credit balance is too low${LINE_END}`, "i"), "credit balance too low"],
+    // A key from the environment (`ANTHROPIC_API_KEY`): a login does not fix it.
+    [new RegExp(`${PREFIX}invalid api key(?!.*/login)${LINE_END}`, "i"), "invalid api key"],
     [new RegExp(`${PREFIX}(?:not logged in|please run /login|invalid api key|oauth token has expired)${LINE_END}`, "i"), NOT_LOGGED_IN],
     [new RegExp(`${PREFIX}(?:api error: (?:repeated )?5\\d\\d\\b.*overloaded|api error: 5\\d\\d${LINE_END}|overloaded(?:_error)?\\s*$)`, "i"), "service unavailable"],
 ];

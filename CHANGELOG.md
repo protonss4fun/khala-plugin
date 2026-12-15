@@ -10,8 +10,10 @@
   slow answers were cut and the same stretch was sent again later. It runs in the detached worker:
   the end of the session does not wait. The other agents' hooks keep 8 s.
 - When the last local distillation failed because the `claude` command is missing or logged out, the
-  session start says so and how to fix it. Only you see the line; the model does not. It reads
-  `~/.khala/audit.log`, so `KHALA_AUDIT=0` also turns it off.
+  session start says so and how to fix it: once per failure, and at most once a day. Only you see
+  the line; the model does not. It reads `~/.khala/audit.log`, so `KHALA_AUDIT=0` also turns it off.
+  Sessions of the memory control group and of restricted projects do not show it.
+- The audit trail tells an invalid API key (`invalid api key`) from a missing login.
 
 ## 0.12.1
 

@@ -336,7 +336,8 @@ sequenceDiagram
   to `POST /observations/infer`, and the server distills it. The worker waits up to 45 s for it.
 - **Notice.** When the last local distillation failed because the `claude` command is missing or
   logged out, the next session start tells the person how to fix it (`distill-notice.js`), from the
-  audit trail. The model never sees the line.
+  audit trail: once per failure, at most once a day. The model never sees the line, and sessions of
+  the memory control group and of restricted projects do not show it.
 - **Queue.** An upload that does not reach the API waits in `~/.khala/projects/<project>/queue.json`
   (up to 200 entries, never the key or the URL) and goes first at the next distillation.
 - **Audit trail.** Every step above writes one line to `~/.khala/audit.log` (`audit-log.js`): the

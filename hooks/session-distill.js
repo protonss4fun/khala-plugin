@@ -50,7 +50,7 @@ const DISTILL_EVENT_PREFIX = "khala-distill-";
 // the end of a turn, and PreCompact or SessionEnd can start another while it still runs: both
 // would read from the same offset and ingest the same stretch twice. The lock is a directory per
 // session; a holder that died leaves it stale after the distillation timeout plus this margin
-// (the ingest sends and the server fallback run after the distillation). The holder touches the
+// (the ingest sends and the server fallback, up to 45 s, run after the distillation). The holder touches the
 // lock between its steps, so a slow one that is alive keeps it.
 const LOCK_MARGIN_MS = 120 * 1000;
 const LOCK_POLL_MS = 500;
@@ -599,7 +599,7 @@ async function distillEvent(env, deps, progress) {
     const event = raw ? JSON.parse(raw) : null;
     if (!event || !event.transcript_path) {
         progress.trail("start", { outcome: "handoff", reason: "no transcript path" });
-        return fallback(env, { input: raw, readFile });
+        return fallback(env, { input: raw, readFile, timeoutMs: SERVER_INFERENCE_TIMEOUT_MS });
     }
     progress.sessionId = event.session_id;
     progress.trail = trailOf(env, deps, event.session_id);
