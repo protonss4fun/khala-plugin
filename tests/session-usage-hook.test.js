@@ -691,26 +691,68 @@ describe("session-usage — the memory control group and the injected observatio
         expect(deps.audit).toHaveBeenCalledWith(expect.objectContaining({ outcome: "recorded", reason: "sent without the memory group" }));
     });
 
-    it("drops the memory fields, then the read gate's experiment, newest first, while the server refuses the shape", async () => {
-        // Arrange
+    it("keeps the memory group when another part is what the server refuses: only that part goes", async () => {
+        // Arrange: the server refuses Prism's experiment, not the memory fields
         const session = sessionIn("treatment");
         const refused = { outcome: "rejected", status: 400, ms: 1 };
+        const audit = jest.fn();
         const deps = base({
+            audit,
             armOf: jest.fn(() => "control"),
             gateFiles: jest.fn(() => 2),
-            postUsage: jest.fn().mockResolvedValueOnce(refused).mockResolvedValueOnce(refused).mockResolvedValueOnce({ outcome: "recorded", status: 200, ms: 1 }),
+            postUsage: jest.fn(async (body) => (body.arm ? refused : { outcome: "recorded", status: 200, ms: 1 })),
+        });
+
+        // Act
+        await usage.report(event(session), ENV, deps);
+
+        // Assert: the memory fields alone first, then back with them, without the experiment
+        expect(deps.postUsage.mock.calls.map(([body]) => body)).toEqual([
+            { ...common(session), arm: "control", gateFiles: 2, memoryArm: "treatment" },
+            { ...common(session), arm: "control", gateFiles: 2 },
+            { ...common(session), memoryArm: "treatment" },
+        ]);
+        expect(audit).toHaveBeenCalledWith(expect.objectContaining({ hook: "usage", step: "report", outcome: "recorded", reason: "sent without the experiment" }));
+    });
+
+    it("keeps the memory group when the split by branch is what the server refuses", async () => {
+        // Arrange
+        const session = sessionIn("control");
+        sessionSeen.markAllSeen(session, memoryArm.INJECTED_KIND, ["obs-1"]);
+        const branches = [{ scope: "branch", branch: "feat/x", buckets }];
+        const refused = { outcome: "rejected", status: 400, ms: 1 };
+        const deps = base({
+            isOn: jest.fn(() => true),
+            readUsage: jest.fn(async () => ({ buckets, branches })),
+            postUsage: jest.fn(async (body) => (body.branches ? refused : { outcome: "recorded", status: 200, ms: 1 })),
         });
 
         // Act
         await usage.report(event(session), ENV, deps);
 
         // Assert
-        expect(deps.postUsage.mock.calls.map(([body]) => body)).toEqual([
-            { ...common(session), arm: "control", gateFiles: 2, memoryArm: "treatment" },
-            { ...common(session), arm: "control", gateFiles: 2 },
-            common(session),
-        ]);
-        expect(deps.audit).toHaveBeenCalledWith(expect.objectContaining({ reason: "sent without the memory group and the experiment" }));
+        const last = deps.postUsage.mock.calls.at(-1)[0];
+        expect(last).toEqual({ ...common(session), memoryArm: "control", injectedObservationIds: ["obs-1"] });
+        expect(deps.audit).toHaveBeenCalledWith(expect.objectContaining({ outcome: "recorded", reason: "sent without the branches" }));
+    });
+
+    it("sends the usage alone as a last resort when the memory fields and another part are both refused", async () => {
+        // Arrange: an old server that knows neither the experiment nor the memory fields
+        const session = sessionIn("treatment");
+        const refused = { outcome: "rejected", status: 400, ms: 1 };
+        const deps = base({
+            armOf: jest.fn(() => "control"),
+            gateFiles: jest.fn(() => 2),
+            postUsage: jest.fn(async (body) => (body.arm || body.memoryArm ? refused : { outcome: "recorded", status: 200, ms: 1 })),
+        });
+
+        // Act
+        await usage.report(event(session), ENV, deps);
+
+        // Assert
+        expect(deps.postUsage.mock.calls.at(-1)[0]).toEqual(common(session));
+        expect(deps.postUsage).toHaveBeenCalledTimes(4);
+        expect(deps.audit).toHaveBeenCalledWith(expect.objectContaining({ outcome: "recorded", reason: "sent without the memory group and the experiment" }));
     });
 
     it("still reports the usage when working out the memory fields fails", async () => {

@@ -377,7 +377,7 @@ sempre e não nega.
 | na sessão de controle o Prisma faz tudo menos negar: consulta o arquivo, monta o mapa e anota o arquivo | o console compara as sessões em que o Prisma age num arquivo; sem a anotação, as sessões que nunca leem arquivo grande esconderiam o efeito |
 | o relato de uso da sessão leva o grupo e o número de arquivos em que o Prisma agiu (negados, ou anotados) | o console compara o custo real dos dois grupos; com o grupo de controle desligado o relato não leva nenhum dos dois. O número só é comparável entre os grupos como "nenhum ou algum": depois da primeira negação o agente se comporta de outro jeito |
 | sessão de tratamento em que o Prisma é desligado depois continua contando como tratamento | limite conhecido: só pode deixar o efeito medido menor |
-| se o servidor recusa a forma do relato (400), o uso vai de novo sem os extras, um de cada vez, o mais novo primeiro (o grupo de memória e os ids, depois a separação por branch, depois esses dois), e a linha de auditoria diz qual ficou de fora | um servidor que não conhece o experimento não pode perder o uso |
+| se o servidor recusa a forma do relato (400), o uso vai de novo sem o grupo de memória e os ids, só eles; se ainda for recusado, eles voltam e os outros extras saem um de cada vez (a separação por branch, depois esses dois), para um 400 causado por outra parte nunca custar o grupo de memória; só se tudo isso for recusado o uso vai sozinho. A linha de auditoria diz qual ficou de fora | um servidor que não conhece o experimento não pode perder o uso |
 
 ### O grupo de controle de memória — `memory-arm.js`
 

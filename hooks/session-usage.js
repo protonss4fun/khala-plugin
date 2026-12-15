@@ -230,17 +230,25 @@ function wantsBranches(env, auth, deps) {
 /** Was the report refused for its shape (a server that does not know the experiment yet)? */
 const refusedShape = (result) => result.outcome === "rejected" && result.status === 400;
 
-// The optional parts of a report, the newest first: the order they are left out in.
-const OPTIONAL_PARTS = Object.freeze([
-    ["memory", "the memory group"],
+// The optional parts of a report other than the memory fields, the newest first: the order they
+// are left out in.
+const OTHER_PARTS = Object.freeze([
     ["branches", "the branches"],
     ["experiment", "the experiment"],
 ]);
+const MEMORY_LABEL = "the memory group";
+const NO_PARTS = Object.freeze({ experiment: {}, memory: {}, branches: null });
+
+/** The outcome, saying what was left out when the usage went through without it. */
+const leftOut = (result, dropped) => (dropped.length && result.outcome === "recorded" ? { ...result, reason: `sent without ${dropped.join(" and ")}` } : result);
 
 /**
- * Sends the report and, to a server that does not know a field (it refuses the whole report), sends
- * the usage again without it, one optional part at a time (the newest first); the outcome says which
- * was left out. Only a refusal of the first report tells that: by then the first was already taken.
+ * Sends the report and, to a server that refuses its shape (400: an unknown field refuses the whole
+ * report), sends the usage again without what it may not know. The memory fields go first, alone:
+ * if that is not enough, they come back, and the other parts are left out one at a time (the newest
+ * first), so a 400 caused by another part never costs the memory group. Only when all of that is
+ * refused too does the usage go alone. The outcome says what was left out (the audit line). Only a
+ * refusal of the first report tells that: by then the first was already taken.
  * @param {(parts: { experiment: object, memory: object, branches: (Array<object>|null) }) => Promise<object>} send
  * @param {{ experiment: object, memory: object, branches: (Array<object>|null) }} parts - `{}`/null when absent
  * @returns {Promise<object>} the outcome of the last attempt
@@ -248,17 +256,25 @@ const OPTIONAL_PARTS = Object.freeze([
 async function sendDroppingRefused(send, parts) {
     const refusedAtOnce = (result) => refusedShape(result) && result.count === 0;
     const present = (value) => Boolean(value) && Object.keys(value).length > 0;
+    let result = await send(parts);
+    if (!refusedAtOnce(result)) return result;
+    const withMemory = present(parts.memory);
+    if (withMemory) {
+        result = await send({ ...parts, memory: {} });
+        if (!refusedAtOnce(result)) return leftOut(result, [MEMORY_LABEL]);
+    }
     let current = parts;
-    let result = await send(current);
     const dropped = [];
-    for (const [key, label] of OPTIONAL_PARTS) {
-        if (!refusedAtOnce(result)) break;
+    for (const [key, label] of OTHER_PARTS) {
         if (!present(current[key])) continue;
         dropped.push(label);
-        current = { ...current, [key]: key === "branches" ? null : {} };
+        current = { ...current, [key]: NO_PARTS[key] };
         result = await send(current);
+        if (!refusedAtOnce(result)) return leftOut(result, dropped);
     }
-    return dropped.length && result.outcome === "recorded" ? { ...result, reason: `sent without ${dropped.join(" and ")}` } : result;
+    // Last resort: the usage alone (the attempt without the memory fields was this already when there was nothing else).
+    if (withMemory && dropped.length) result = leftOut(await send(NO_PARTS), [MEMORY_LABEL, ...dropped]);
+    return result;
 }
 
 /** The session's totals: read the transcript, add up, send, write one audit line. */

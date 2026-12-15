@@ -396,7 +396,7 @@ does not deny.
 | in a control session Prism does everything but deny: it looks the file up, builds the map and notes the file | the console compares the sessions where Prism acts on a file; without the note, sessions that never read a large file would hide the effect |
 | the session usage report carries the group and the number of files Prism acted on (denied, or noted) | the console compares the real cost of the two groups; with the control group off the report carries neither. The number is comparable between the groups only as "none or some": after a first denial the agent behaves differently |
 | a treatment session in which Prism is turned off later goes on counting as treatment | known limit: it can only make the measured effect smaller |
-| if the server refuses the report's shape (400), the usage goes again without the extras, one at a time, the newest first (the memory group and ids, then the split by branch, then those two), and the audit line says which was left out | a server that does not know the experiment must not lose the usage |
+| if the server refuses the report's shape (400), the usage goes again without the memory group and ids alone; if that is still refused, they come back and the other extras go one at a time (the split by branch, then those two), so a 400 caused by another part never costs the memory group; only if all of that is refused does the usage go alone. The audit line says which was left out | a server that does not know the experiment must not lose the usage |
 
 ### The memory control group — `memory-arm.js`
 

@@ -18,7 +18,10 @@
   a skipped candidate nor the split hint).
 - The session usage report carries `memoryArm` (the group) and `injectedObservationIds` (the latest
   200 ids, ids only). If the API refuses the report's shape (400), the usage goes again without
-  them first, then without the split by branch, then without Prism's experiment.
+  them alone; if that is still refused, they come back and the split by branch, then Prism's
+  experiment, are left out one at a time, so a 400 caused by another part never costs the memory
+  group. Only when all of that is refused does the usage go alone. The audit line says what was
+  left out.
 - The other agents' usage report (Codex, Copilot, Grok Build, Devin…) carries them too, and goes
   again without them on a 400.
 - A session the draw puts in the control group waits at its start for the org's fresh settings,
