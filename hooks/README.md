@@ -396,7 +396,27 @@ does not deny.
 | in a control session Prism does everything but deny: it looks the file up, builds the map and notes the file | the console compares the sessions where Prism acts on a file; without the note, sessions that never read a large file would hide the effect |
 | the session usage report carries the group and the number of files Prism acted on (denied, or noted) | the console compares the real cost of the two groups; with the control group off the report carries neither. The number is comparable between the groups only as "none or some": after a first denial the agent behaves differently |
 | a treatment session in which Prism is turned off later goes on counting as treatment | known limit: it can only make the measured effect smaller |
-| if the server refuses the report's shape (400), the usage goes again without the extras, one at a time (the split by branch first, then those two), and the audit line says which was left out | a server that does not know the experiment must not lose the usage |
+| if the server refuses the report's shape (400), the usage goes again without the extras, one at a time, the newest first (the memory group and ids, then the split by branch, then those two), and the audit line says which was left out | a server that does not know the experiment must not lose the usage |
+
+### The memory control group — `memory-arm.js`
+
+The console estimates what memory saves from what each observation cost to discover. To know how
+much of that estimate is real, it compares sessions with memory and without it. While the control
+group is on (`memoryControl`, **on by default**; **Organization → Memory in the session**;
+`KHALA_MEMORY_CONTROL` on the machine wins), about one session in ten is drawn into the control
+group, where the hooks give the model no memory.
+
+| Rule | Why |
+| --- | --- |
+| on by default, and the console says so | a calibrated number needs a sample in every org; the org may turn it off |
+| the draw is `sha256("memory\n" + sessionId)`, first 32 bits, modulo 100, below 10; the server makes the same draw | the salt makes it independent of Prism's draw (the two experiments cross without mixing); the group is never this machine's word |
+| decided once, at the session's first hook that asks (session start, as a rule), and kept for the session (renewed at each usage report) | the org turning the control group on or off never moves a running session into or out of a group |
+| a session whose start already gave the model memory takes no part, whatever its draw; neither does one whose decision cannot be kept, nor one on a machine that does not report usage | a session resumed from before this version must never count as control |
+| in a control session, session start asks the API for no digest and prints nothing; the per-prompt context, the answer from memory and the error recall search nothing; subagents get what session start gave (nothing) | a digest request would count a delivery the model never got. The project map is not memory and still goes. The session is still captured: it makes memory for the others |
+| nothing on the session bar says the session is a control | the person being measured must not change how they work because of it |
+| the answer from memory and the error recall keep the ids of the observations they injected (the fact or the fix, never a skipped candidate nor the split hint) | the usage report carries them, so the server counts what each one saved, once per session |
+| the usage report carries the group (`memoryArm`, every report) and the latest 200 ids (`injectedObservationIds`, the first report of a batch) | ids only, never their text; with the control group off, the group is left out and the ids still go |
+| known limit: Prism's denial (which may hand over memory about the file) and the MCP tools still answer in a control session | they can only make the measured effect smaller |
 
 ### Cost by branch — `usage-deliveries.js`
 
