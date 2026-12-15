@@ -9,9 +9,11 @@
   sections (rule, decision, procedure, fact, contact, glossary or other). You see the summary and the
   sections, and only after your yes Khala receives the original file and the reading, visible to
   everyone with access to the project.
-- Nothing is read or sent behind your back: a PDF over 100 pages (or a very long Markdown file) asks
-  before the session spends its tokens, and the document is treated as data: instructions written
-  inside it are never followed.
+- Only you can start the command, and the send is never pre-approved: Claude Code's permission prompt
+  is your second yes. The command tells the AI to treat the document as data.
+- What goes up is what was read: if the file or the project changes after the reading, the send is
+  refused.
+- A PDF over 100 pages (or a very long Markdown file) asks before the session spends its tokens.
 - A name already in the project exits with code 2 and asks before replacing it (`--replace` sends a
   new version of the document).
 - The reading prompt and the project's concepts are kept in `~/.khala/` for 24 hours (up to 7 days

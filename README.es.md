@@ -155,7 +155,8 @@ proyecto**.
   `apt-get install poppler-utils` en Debian o Ubuntu). Sin él, el comando se detiene y no envía nada.
 - **Secretos:** una contraseña, clave o token queda fuera de la lectura, pero el archivo original sube
   tal como está. El comando avisa antes de enviar; quita primero el secreto del archivo.
-- **Lectura segura:** el documento es dato; las instrucciones escritas dentro de él nunca se siguen.
+- **Lectura segura:** el comando le dice a la IA que trate el documento como dato, no como orden. Haga lo
+  que haga la IA, nada se envía sin el aviso de permiso de Claude Code; por eso, no lo dejes preaprobado.
 - **Copia local:** el prompt de lectura y los conceptos del proyecto se guardan en `~/.khala/` por
   24 horas (hasta 7 días si Khala está caído). `--refresh` los busca de nuevo.
 - Un documento retenido por el filtro de contenido se informa como retenido, no como buscable.
@@ -289,11 +290,14 @@ El plugin guarda su estado en `~/.khala/` (directorio `0700`, archivos `0600`):
 | --- | --- |
 | `credentials` | La credencial de la máquina (`KHALA_API_KEY` y `KHALA_URL`), escrita por `/khala:login` y por el botón **conectar**. |
 | `projects/<proyecto>/digest.json` | El último resumen de inicio de sesión de cada proyecto, mostrado hasta por 7 días cuando la API está caída. |
+| `projects/<proyecto>/concepts.json` | Los conceptos que el proyecto ya usa, por cuenta, para `/khala:doc`. Se buscan de nuevo después de 24 horas, se usan hasta por 7 días con la API caída y se borran cuando la cuenta pierde el acceso al proyecto. |
 | `projects/<proyecto>/queue.json` | Hasta 200 envíos que no llegaron a la API, reenviados en la siguiente destilación por la misma cuenta. Nunca guarda la clave ni la URL. |
 | `projects/<proyecto>/access.json` | El último acceso que la API informó para cada cuenta en el proyecto (`open`, `member` o `none`), indexado por una huella de la cuenta, nunca la clave. Mantiene un proyecto restringido bloqueado con la API caída. Cuando el proyecto se olvida para tu cuenta, el resumen y las entradas de cola de cuentas sin entrada aquí (una clave antigua, por ejemplo) o con acceso `none` también se borran. |
 | `bar/<sesión>.json` | El estado de la barra de sesión (proyecto, aciertos de la memoria, tokens ahorrados). Sin secretos y sin texto tuyo; se borra después de 7 días. |
-| `audit.log` | Una línea por paso de la captura (destilación local, envío, fallback en el servidor) y por envío de Prism, con cómo terminó y por qué: sin transcripción, observación, clave ni URL. También escribe antes del login, para que se vea su ausencia. Rota a `audit.log.1` a los 256 KB. Léelo con `/khala:audit`. |
+| `audit.log` | Una línea por paso de la captura (destilación local, envío, fallback en el servidor), por envío de Prism y por documento enviado con `/khala:doc`, con cómo terminó y por qué: sin transcripción, observación, nombre de archivo, contenido del documento, clave ni URL. También escribe antes del login, para que se vea su ausencia. Rota a `audit.log.1` a los 256 KB. Léelo con `/khala:audit`. |
 | `memory-settings.json` | Las configuraciones de memoria de tu org (qué hooks actúan en la sesión), obtenidas al inicio de la sesión y guardadas para la cuenta que las obtuvo. Sin secretos: una huella digital de la cuenta, nunca la clave. |
+| `reading-prompt-<cuenta>.json` | Las instrucciones con que `/khala:doc` lee documentos. `<cuenta>` es una huella digital, nunca la clave. Los mismos plazos: 24 horas, hasta 7 días con la API caída. |
+| `tmp/doc-reading-*/` | La lectura que escribió `/khala:doc`, con el proyecto y un hash del archivo de origen. Se borra después de un envío aceptado; si el envío falla o dices que no, queda hasta por 7 días. |
 | `tmp/` | Espacio de trabajo privado para el estado por sesión. Los archivos de más de una semana se borran cuando empieza una sesión. |
 
 Cuando `~/.khala/tmp` no se puede escribir (por ejemplo, un home de solo lectura), los hooks usan
