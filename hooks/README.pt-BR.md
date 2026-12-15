@@ -76,7 +76,9 @@ porque uma chave só funciona no servidor que a emitiu. Para trocar de servidor,
 ## Início da sessão — `session-start.js`
 
 O hook chama `GET /context/session-start` para o projeto da sessão (`KHALA_PROJECT`, senão o nome
-do repositório) e responde em JSON com duas partes separadas:
+do repositório) e responde em JSON com duas partes separadas. Uma sessão retomada ou
+compactada que foi aberta numa pasta de repositórios recebe também a memória dos dois últimos em que
+trabalhou (`session-repos.js`):
 
 | Parte | Quem vê | O que traz |
 | --- | --- | --- |
@@ -303,8 +305,13 @@ sequenceDiagram
   ferramentas, sem servidores MCP e sem nenhuma variável `KHALA_*` nem credencial no ambiente. Ele
   para depois de `KHALA_DISTILL_TIMEOUT_MS` (45 s). O `CLAUDE_CODE_PATH` aponta o binário quando ele
   não está em `~/.claude/local/claude` nem no `PATH`.
-- **Por repositório.** A sessão é destilada uma vez; as observações vão para o repositório dos
-  arquivos que explicam (`project-id.js`), ou para o `KHALA_PROJECT` quando definido.
+- **Por repositório.** A sessão é destilada uma vez; cada observação vai para o repositório dos
+  arquivos que explica (`project-id.js`). Sem arquivo, vai para o repositório de que trata, entre os
+  que a sessão usou: os dos arquivos e os dos comandos (`session-repos.js`). O que não trata de nenhum
+  deles vai para o projeto da sessão: o `KHALA_PROJECT`, senão o repositório ou a pasta em que ela foi
+  aberta. Numa pasta que só guarda repositórios, a sessão que trabalhou em um só grava tudo nele. O
+  fallback abaixo infere para um projeto só: com vários repositórios, o da pasta em que a sessão está
+  quando termina.
 - **Fallback.** Sem o CLI `claude`, sem assinatura, com tempo esgotado ou saída ilegível, ou quando a
   API recusa as observações, o `session-capture.js` envia a transcrição (até 48.000 caracteres) para
   `POST /observations/infer`, e o servidor a destila.

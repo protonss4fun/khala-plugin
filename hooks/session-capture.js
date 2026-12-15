@@ -239,6 +239,7 @@ function isInsideDistill(env) {
  * @param {object} [deps]
  * @param {string} [deps.input] - raw event JSON (default: read from stdin)
  * @param {Function} [deps.readFile] - transcript reader (default: fs.readFileSync)
+ * @param {string} [deps.projectId] - the project, when the caller knows better than the event's `cwd`
  * @returns {Promise<boolean>} true only when the server accepted the transcript
  */
 async function run(env = process.env, deps = {}) {
@@ -268,7 +269,7 @@ async function attemptInference(auth, env, deps) {
         const transcript = loadTranscript(event, readFile);
         if (transcript.length === 0) return skipped("empty transcript", session); // nothing readable → nothing to send
 
-        const projectId = resolveProjectId(event.cwd, env);
+        const projectId = deps.projectId || resolveProjectId(event.cwd, env);
         if (!projectId) return skipped("no project", session); // no project, nowhere to store it
         // No access to a restricted project: nothing of the session leaves the machine.
         if (isProjectBlocked(projectId, { ...auth, store: deps.store })) return skipped("restricted", session);

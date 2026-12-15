@@ -49,6 +49,7 @@ const { followupsOf, MAX_FOLLOWUPS } = require("./read-gate-followup");
 const { SEEN_KIND: READ_GATE_SEEN_KIND, SIZES_KIND: READ_GATE_SIZES_KIND } = require("./read-gate");
 const sessionSeen = require("./session-seen");
 const { armOf, keepDecision, ARMS, WOULD_KIND } = require("./read-gate-arm");
+const { projectOfFile } = require("./session-repos");
 const { memoryArmOf, keepMemoryDecision, INJECTED_KIND, MAX_INJECTED_IDS } = require("./memory-arm");
 const audit = require("./audit-log");
 const { isProjectBlocked, isRestrictedResponse, markRestricted } = require("./project-access");
@@ -314,22 +315,39 @@ function deniedSizes(sessionId) {
 }
 
 /**
+ * The follow-ups per project, each with the path the gate reported at the denial: the server finds
+ * the denial by both.
+ * @returns {Map<string, Array<object>>}
+ */
+function followupsByProject(followups, root, env) {
+    const byProject = new Map();
+    for (const row of followups) {
+        const { projectId, rel } = projectOfFile(path.resolve(root, row.path), root, env);
+        byProject.set(projectId, [...(byProject.get(projectId) || []), { ...row, path: rel }]);
+    }
+    return byProject;
+}
+
+/**
  * What the agent read of the files the read gate denied in this session, after each denial (see
  * read-gate-followup.js). A session without a denial sends nothing and writes no line.
  */
 async function reportFollowups(target, event, env, record, deps) {
-    const { auth, projectId, sessionId } = target;
+    const { auth, sessionId } = target;
+    const root = projectRoot(event, env);
     const files = (deps.deniedFiles || ((id) => sessionSeen.loadSeen(id, READ_GATE_SEEN_KIND)))(sessionId);
     if (files.length === 0) return;
     const followups = await (deps.followupsOf || followupsOf)(target.transcriptPath, sessionId, {
-        root: projectRoot(event, env),
+        root,
         files,
         sizes: (deps.deniedSizes || deniedSizes)(sessionId),
         subagents: env.KHALA_READ_GATE_SUBAGENTS === "1",
     });
-    if (followups.length === 0) return;
-    const result = await sendInBatches({ auth, projectId, sessionId, rows: followups, size: MAX_FOLLOWUPS, field: "followups" }, deps.postFollowups || postFollowups);
-    record({ hook: "read-gate", step: "followup", session: sessionId, project: projectId, ...result });
+    for (const [projectId, rows] of followupsByProject(followups, root, env)) {
+        if (isProjectBlocked(projectId, { ...auth, store: deps.store })) continue;
+        const result = await sendInBatches({ auth, projectId, sessionId, rows, size: MAX_FOLLOWUPS, field: "followups" }, deps.postFollowups || postFollowups);
+        record({ hook: "read-gate", step: "followup", session: sessionId, project: projectId, ...result });
+    }
 }
 
 /**

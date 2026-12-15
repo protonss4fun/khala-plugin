@@ -27,7 +27,7 @@ const { spawn } = require("child_process");
 
 const capture = require("./session-capture");
 const files = require("./session-files");
-const projectIds = require("./project-id");
+const sessionRepos = require("./session-repos");
 const localStore = require("./local-store");
 const { privateTmpDir, ensurePrivateTmpDir } = require("./private-tmp");
 const distillLocal = require("./distill-local");
@@ -162,7 +162,11 @@ async function drainPending({ store, projectIds: ids, auth, send, trail = () => 
 //     applying it to the other repo would send it back to the wrong project;
 //   · in the prompt, the other repo's files show up ABSOLUTE: that is how the model says which
 //     repo each observation belongs to, without a second distillation;
-//   · an observation with files from N repos goes to all N; with no file at all, it goes home;
+//   · a repo the session only ran commands in (no touched file) is a group too, with no files;
+//   · an observation with files from N repos goes to all N. With no file at all, it goes to the
+//     repos the model names in `repos`, taken from the list in the prompt; with none named, home;
+//   · home may be a plain FOLDER that holds the repos (no git, no `KHALA_PROJECT`). If the session
+//     worked in a single repo there, what has no file and no name goes to that repo, not the folder;
 //   · the `NO_REPO` group (a file outside any repo and outside the cwd) does not become a
 //     project: there is no root to take a name from, and inventing one would scatter ghost
 //     projects. It stays out of the prompt too: an observation about it has no file and falls
@@ -172,22 +176,44 @@ async function drainPending({ store, projectIds: ids, auth, send, trail = () => 
 function repoGroups({ jsonl, cwd, projectId, env, deps }) {
     const rootOf = deps.rootOf || files.findRepoRoot;
     // `findRepoRoot` starts from the directory of the path it gets, hence the made-up child.
-    const homeRoot = (cwd && rootOf(path.join(cwd, "_"))) || cwd;
-    const home = { projectId, prefix: "", touched: files.touchedFiles(jsonl, cwd) };
+    const repoRoot = cwd && rootOf(path.join(cwd, "_"));
+    const homeRoot = repoRoot || cwd;
+    const isFolder = sessionRepos.isFolderSession(cwd, env, rootOf);
     const byRepo = files.touchedFilesByRepo(jsonl, cwd, { rootOf });
-    const foreign = Object.keys(byRepo)
+    // A folder keeps only the files of no repository: one of a repository under it is that repository's alone.
+    const touched = isFolder ? byRepo[cwd] || { read: [], modified: [] } : files.touchedFiles(jsonl, cwd);
+    const home = { projectId, prefix: "", touched, ...(isFolder ? { isFolder } : {}) };
+    const worked = sessionRepos.workedRepos(jsonl, cwd, { rootOf, ...(isFolder ? { folder: cwd } : {}) });
+    const foreign = [...new Set([...Object.keys(byRepo), ...worked])]
         // The home root stays out: what lies in it but outside the cwd is still dropped, as before.
         .filter((root) => root !== files.NO_REPO && root !== homeRoot && root !== cwd)
-        .map((root) => ({ projectId: foreignProjectId(root, env, deps), prefix: root, touched: byRepo[root] }))
+        .map((root) => ({ projectId: sessionRepos.foreignProjectId(root, env, deps), prefix: root, ...(isFolder ? { folder: cwd } : {}), touched: byRepo[root] || { read: [], modified: [] } }))
         .filter((group) => group.projectId);
     return [home, ...foreign];
 }
 
-/** projectId of a foreign repo, without the session's override (see the rules above). */
-function foreignProjectId(root, env, deps) {
-    if (deps.projectIdOf) return deps.projectIdOf(root);
-    const { KHALA_PROJECT: _ignored, ...withoutOverride } = env || {};
-    return projectIds.projectIdForPath(root, { env: withoutOverride, exec: deps.gitExec });
+/** The repositories the model may name, without repeats. A folder is no repository: it is what is left when none applies. */
+function repoNames(groups) {
+    return [...new Set(groups.filter((group) => !group.isFolder).map((group) => group.projectId))];
+}
+
+/**
+ * The part of the distillation prompt that lists the session's repositories ("" when it worked only
+ * at home). It goes AFTER the transcript and repeats the answer's format: measured on 15/12/2026
+ * with it before, the model often went on with the conversation (a tool call) instead of the JSON.
+ */
+function reposPromptBlock(groups) {
+    if (groups.length < 2) return "";
+    return [
+        "",
+        "",
+        'Repositories worked on in this session. Add to each observation "repos": string[], the ones it is about, using ONLY',
+        'names from this list, even when "files" is empty (the commands and the conversation show which one).',
+        'Leave "repos" empty when it is not about any of them in particular:',
+        ...repoNames(groups).map((name) => `- ${name}`),
+        "",
+        "The transcript is over: do not continue it. Answer now ONLY with the JSON object described at the start.",
+    ].join("\n");
 }
 
 /** The group's files as the model sees them: relative at home, absolute elsewhere. */
@@ -226,6 +252,24 @@ function mergeFiles(a, b) {
     return { ...a, ...(filesRead.length ? { filesRead } : {}), ...(filesModified.length ? { filesModified } : {}) };
 }
 
+/** In a folder session the model may cite a file from the folder (`core/A.java`): the same file as the absolute path listed. */
+function withAbsoluteFiles(observations, folder) {
+    if (!folder) return observations;
+    return observations.map((obs) => (Array.isArray(obs.files) ? { ...obs, files: obs.files.map((file) => path.resolve(folder, String(file).trim())) } : obs));
+}
+
+/** The groups of the repositories an observation names (`repos`), in any letter case. */
+function namedGroups(obs, groups) {
+    const named = new Set((Array.isArray(obs && obs.repos) ? obs.repos : []).map((name) => String(name).trim().toLowerCase()));
+    return groups.map((_group, k) => k).filter((k) => !groups[k].isFolder && named.has(groups[k].projectId.toLowerCase()));
+}
+
+/** Where an observation with no file and no named repository goes: home, or the only repository of a folder session. */
+function defaultGroup(groups) {
+    const others = new Set(groups.slice(1).map((group) => group.projectId));
+    return groups[0].isFolder && others.size === 1 ? 1 : 0;
+}
+
 /**
  * Spreads the distilled observations over the projects. Groups with the SAME projectId (two
  * worktrees of the same repo, for instance) become a single send, or the observation would go in twice.
@@ -234,14 +278,20 @@ function mergeFiles(a, b) {
  * @returns {Array<{ projectId: string, observations: Array<object>, blocked?: true }>} only projects with an observation
  */
 function assignToRepos(distilled, groups) {
-    const list = Array.isArray(distilled) ? distilled : [];
-    const attached = groups.map((group) => stripPrefix(files.attachFiles(list, displayTouched(group)), group.prefix));
+    const raw = Array.isArray(distilled) ? distilled : [];
+    // `repos` only says where the observation goes: the API does not know the field.
+    const list = raw.map((obs) => {
+        const { repos: _repos, ...rest } = obs || {};
+        return rest;
+    });
+    const attached = groups.map((group) => stripPrefix(files.attachFiles(withAbsoluteFiles(list, group.folder), displayTouched(group)), group.prefix));
     const buckets = new Map(groups.map((group) => [group.projectId, new Map()]));
     list.forEach((_, i) => {
-        const owners = groups.map((_group, k) => k).filter((k) => hasFiles(attached[k][i]));
+        const withFiles = groups.map((_group, k) => k).filter((k) => hasFiles(attached[k][i]));
+        const owners = withFiles.length ? withFiles : namedGroups(raw[i], groups);
         const blocked = owners.filter((k) => groups[k].blocked);
-        // No file at all → the cwd's project (the usual behaviour). About a blocked repo → only there.
-        for (const k of blocked.length ? blocked : owners.length ? owners : [0]) {
+        // About a blocked repo → only there.
+        for (const k of blocked.length ? blocked : owners.length ? owners : [defaultGroup(groups)]) {
             const bucket = buckets.get(groups[k].projectId);
             bucket.set(i, bucket.has(i) ? mergeFiles(bucket.get(i), attached[k][i]) : attached[k][i]);
         }
@@ -457,14 +507,18 @@ function skipUnworthy({ part, trail, projectId }) {
 async function distillAndIngest({ env, deps, event, transcript, auth, groups, errors, send, store, handOff, trail, keepAlive = () => undefined }) {
     // ONE distillation for the whole session, not one per repository: each `claude -p` costs.
     const filesBlock = files.filesPromptBlock(promptTouched(groups));
+    const closingBlock = reposPromptBlock(groups);
     const errorsBlock = errorsPromptBlock(errors);
     const report = (how) => trail("local", { project: groups[0].projectId, ...how });
-    const distilled = (deps.distill || distillLocally)({ transcript, env, exec: deps.exec, filesBlock, errorsBlock, report });
+    const distilled = (deps.distill || distillLocally)({ transcript, env, exec: deps.exec, filesBlock, errorsBlock, ...(closingBlock ? { closingBlock } : {}), report });
     keepAlive();
     const blocked = groups.some((group) => group.blocked);
+    // The server infers for ONE project: the only repository of a folder session, when there is one.
+    const only = defaultGroup(groups);
+    const toServer = () => handOff(only ? { projectId: groups[only].projectId } : {});
     // The distillation failed (no CLI, no subscription, timeout) → old path (the server's LLM).
     // Not when the session touched a blocked repo: the raw transcript carries it.
-    if (!Array.isArray(distilled)) return blocked ? skipRestricted(groups, trail) : handOff();
+    if (!Array.isArray(distilled)) return blocked ? skipRestricted(groups, trail) : toServer();
     // It ran and found nothing durable: the transcript does not leave the machine.
     if (distilled.length === 0) return undefined;
     const assigned = assignToRepos(keepKnownConcepts(distilled, errors), groups);
@@ -473,14 +527,14 @@ async function distillAndIngest({ env, deps, event, transcript, auth, groups, er
     if (batches.length === 0) {
         if (assigned.length > 0) return skipRestricted(groups, trail);
         trail("assign", { outcome: "handoff", reason: "no observation kept" });
-        return handOff();
+        return toServer();
     }
 
     const kept = await ingestBatches({ batches, auth, send, store, sessionId: event.session_id, trail });
     // Fallback only when NOTHING went in or was kept: if one repo accepted (or was queued),
     // resending the raw transcript to the cwd's project would duplicate what was already stored.
     // Not when the session touched a blocked repo: the raw transcript carries it.
-    if (kept === 0) return blocked ? skipRestricted(groups, trail) : handOff();
+    if (kept === 0) return blocked ? skipRestricted(groups, trail) : toServer();
     return undefined;
 }
 
@@ -578,9 +632,9 @@ async function distillEvent(env, deps, progress) {
     const readNew = (file) => (file === event.transcript_path ? jsonl : readFile(file));
     // The fallback swallows its own failures: the part counts as done only when it delivered,
     // or the next run (SessionEnd after PreCompact) would skip a part the server never got.
-    const handOff = async () => {
+    const handOff = async (target = {}) => {
         trail("handoff", { outcome: "server inference" });
-        if ((await fallback(env, { input: raw, readFile: readNew })) !== true) progress.processed = undefined;
+        if ((await fallback(env, { input: raw, readFile: readNew, ...target })) !== true) progress.processed = undefined;
     };
     const part = {
         active: isPart(event),
