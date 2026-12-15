@@ -314,7 +314,10 @@ sequenceDiagram
   quando termina.
 - **Fallback.** Sem o CLI `claude`, sem assinatura, com tempo esgotado ou saída ilegível, ou quando a
   API recusa as observações, o `session-capture.js` envia a transcrição (até 48.000 caracteres) para
-  `POST /observations/infer`, e o servidor a destila.
+  `POST /observations/infer`, e o servidor a destila. O processo espera até 45 s por ele.
+- **Aviso.** Quando a última destilação local falhou porque o comando `claude` não existe ou está sem
+  login, o próximo início de sessão diz à pessoa como resolver (`distill-notice.js`), a partir da
+  trilha de auditoria. O modelo nunca vê essa linha.
 - **Fila.** Um envio que não chega à API espera em `~/.khala/projects/<projeto>/queue.json` (até 200
   entradas, nunca a chave nem a URL) e sai primeiro na próxima destilação.
 - **Trilha de auditoria.** Cada passo acima grava uma linha em `~/.khala/audit.log` (`audit-log.js`):

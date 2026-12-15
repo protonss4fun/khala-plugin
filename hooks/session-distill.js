@@ -57,6 +57,11 @@ const LOCK_POLL_MS = 500;
 // A waiter (PreCompact, SessionEnd) may find a part and then another waiter ahead of it.
 const LOCK_WAIT_HOLDERS = 3;
 
+// Time the server fallback gets to answer. The API allows 40 s for an inference (20 s per attempt)
+// and this worker is detached, so nobody waits for it. With the 8 s of a hook, 133 of 217 calls
+// were cut on one machine (15/12/2026).
+const SERVER_INFERENCE_TIMEOUT_MS = 45 * 1000;
+
 // Outcome of a send to `/observations/ingest`:
 //   ACCEPTED → 2xx, stored;
 //   RETRY    → network down, timeout, 5xx, 408/429, 401/403 (the server or the key come back): queued;
@@ -199,8 +204,8 @@ function repoNames(groups) {
 
 /**
  * The part of the distillation prompt that lists the session's repositories ("" when it worked only
- * at home). It goes AFTER the transcript and repeats the answer's format: measured on 15/12/2026
- * with it before, the model often went on with the conversation (a tool call) instead of the JSON.
+ * at home). It goes AFTER the transcript: before it, the model often went on with the conversation
+ * (a tool call) instead of giving the JSON.
  */
 function reposPromptBlock(groups) {
     if (groups.length < 2) return "";
@@ -211,8 +216,6 @@ function reposPromptBlock(groups) {
         'names from this list, even when "files" is empty (the commands and the conversation show which one).',
         'Leave "repos" empty when it is not about any of them in particular:',
         ...repoNames(groups).map((name) => `- ${name}`),
-        "",
-        "The transcript is over: do not continue it. Answer now ONLY with the JSON object described at the start.",
     ].join("\n");
 }
 
@@ -634,7 +637,7 @@ async function distillEvent(env, deps, progress) {
     // or the next run (SessionEnd after PreCompact) would skip a part the server never got.
     const handOff = async (target = {}) => {
         trail("handoff", { outcome: "server inference" });
-        if ((await fallback(env, { input: raw, readFile: readNew, ...target })) !== true) progress.processed = undefined;
+        if ((await fallback(env, { input: raw, readFile: readNew, timeoutMs: SERVER_INFERENCE_TIMEOUT_MS, ...target })) !== true) progress.processed = undefined;
     };
     const part = {
         active: isPart(event),

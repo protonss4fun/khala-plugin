@@ -38,6 +38,7 @@ const { cleanLine, cleanList } = require("./sanitize");
 const privateTmp = require("./private-tmp");
 const sessionContext = require("./session-context");
 const projectMap = require("./project-map");
+const { localFailureNotice } = require("./distill-notice");
 const { viewFor, markerFor } = require("./session-view");
 const { formatTimeline, formatSummary, formatAppSummary, isTerminal, mostRecent } = require("./session-summary");
 
@@ -526,6 +527,12 @@ function startWithoutMemory(env, out, deps, { sessionId, projectId, root, sessio
     if (given) out.write(`${JSON.stringify({ hookSpecificOutput: { hookEventName: "SessionStart", additionalContext: given } })}\n`);
 }
 
+/** Adds the local distillation's notice for the person only: the model can do nothing about it. */
+function withFailureNotice(output, env) {
+    const notice = localFailureNotice(env);
+    return notice ? { ...output, systemMessage: `${output.systemMessage}\n${notice}` } : output;
+}
+
 /**
  * Entry point: reads the config from the environment, calls the backend and prints the digest.
  * Headless auth: the per-tenant API KEY (`KHALA_API_KEY`), issued by the device flow
@@ -582,7 +589,7 @@ async function run(env = process.env, out = process.stdout, deps = {}) {
         // What the model got, for this session's subagents (`subagent-start.js`): the same text.
         const given = output.hookSpecificOutput ? output.hookSpecificOutput.additionalContext : "";
         contextStore.saveSessionContext(event.session_id, given);
-        out.write(`${JSON.stringify(output)}\n`);
+        out.write(`${JSON.stringify(withFailureNotice(output, env))}\n`);
     } catch {
         // Fail silently — NEVER break the session start.
     }

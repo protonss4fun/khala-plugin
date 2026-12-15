@@ -28,8 +28,8 @@ const { isProjectBlocked, isRestrictedResponse, markRestricted } = require("./pr
 
 const { DEFAULT_URL } = require("./default-url");
 const { clientHeader } = require("./client-version");
-// Short timeout: the end of the session must not hang waiting for the inference. The inference
-// itself runs on the backend (asynchronous to the user); here it is only triggered.
+// Short timeout: the end of the session must not hang waiting for the inference. A caller nobody
+// waits for (the detached worker of session-distill.js) passes a longer one.
 const REQUEST_TIMEOUT_MS = 8000;
 // Character cap of the transcript sent (keeps the END: the most recent messages). The backend
 // truncates again to its own cap; this is only a defensive network limit.
@@ -149,7 +149,7 @@ function readStdin(stream) {
  * gets only the status and how many observations the server stored (the audit trail).
  * @returns {Promise<boolean>} true when the backend accepted the transcript
  */
-async function postInference({ url, apiKey, projectId, transcript, sessionId, onResult = () => undefined }) {
+async function postInference({ url, apiKey, projectId, transcript, sessionId, timeoutMs = REQUEST_TIMEOUT_MS, onResult = () => undefined }) {
     const endpoint = `${String(url).replace(/\/+$/, "")}/observations/infer`;
     const response = await fetch(endpoint, {
         method: "POST",
@@ -159,7 +159,7 @@ async function postInference({ url, apiKey, projectId, transcript, sessionId, on
             accept: "application/json",
         },
         body: JSON.stringify({ projectId, transcript, sessionId }),
-        signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
+        signal: AbortSignal.timeout(timeoutMs),
     });
     // The body does not matter for the outcome (collection is best-effort); it is drained to free
     // the socket, and its count goes to the audit trail.
@@ -240,6 +240,7 @@ function isInsideDistill(env) {
  * @param {string} [deps.input] - raw event JSON (default: read from stdin)
  * @param {Function} [deps.readFile] - transcript reader (default: fs.readFileSync)
  * @param {string} [deps.projectId] - the project, when the caller knows better than the event's `cwd`
+ * @param {number} [deps.timeoutMs] - time the server gets to answer (default: REQUEST_TIMEOUT_MS)
  * @returns {Promise<boolean>} true only when the server accepted the transcript
  */
 async function run(env = process.env, deps = {}) {
@@ -275,7 +276,7 @@ async function attemptInference(auth, env, deps) {
         if (isProjectBlocked(projectId, { ...auth, store: deps.store })) return skipped("restricted", session);
 
         let result = {};
-        const delivered = await postInference({ ...auth, projectId, transcript, sessionId: session, onResult: (seen) => (result = seen) });
+        const delivered = await postInference({ ...auth, projectId, transcript, sessionId: session, timeoutMs: deps.timeoutMs, onResult: (seen) => (result = seen) });
         return { delivered, session, outcome: delivered ? "accepted" : "rejected", project: projectId, ...result };
     } catch (error) {
         // Fail silently: NEVER break the end of the session or the compaction. Only the error's
