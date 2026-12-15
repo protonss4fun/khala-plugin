@@ -278,6 +278,34 @@ describe("doc-cache — the project's concepts", () => {
     });
 });
 
+describe("doc-cache — isRefusal", () => {
+    it.each([
+        [{ status: 401 }, true],
+        [{ status: 403, code: "ORG_SUSPENDED" }, true],
+        [{ status: 404, code: "PROJECT_RESTRICTED" }, true],
+        [{ status: 404 }, false],
+        [{ status: 503 }, false],
+        [{ reason: "ECONNREFUSED" }, false],
+        [{ malformed: true }, false],
+    ])("%j → %s", (failure, expected) => {
+        expect(docCache.isRefusal(failure)).toBe(expected);
+    });
+});
+
+describe("doc-cache — two ids in one folder", () => {
+    it("the copy of `team/core` is an empty one for `team_core`, also to add to", async () => {
+        // Arrange
+        await getConcepts(jest.fn().mockResolvedValue(ok(conceptsBody("slash"))), { projectId: "team/core" });
+
+        // Act
+        docCache.addConcepts({ auth, projectId: "team_core", concepts: ["new"] });
+
+        // Assert
+        expect(await getConcepts(down(), { projectId: "team_core" })).toEqual([]);
+        expect(await getConcepts(jest.fn(), { projectId: "team/core" })).toEqual(["slash"]);
+    });
+});
+
 describe("doc-cache — addConcepts", () => {
     it("adds the sent concepts as the API names them, without a repeat, a request or a new deadline", async () => {
         // Arrange
@@ -329,6 +357,27 @@ describe("doc-cache — losing access to the project", () => {
         // Assert
         expect(await getConcepts(down())).toEqual([]);
         expect(await getConcepts(down(), { auth: other })).toEqual(["theirs"]);
+    });
+
+    it("a concepts.json that cannot be written does not keep the queue, and the answer is false", async () => {
+        // Arrange
+        const owner = localStore.ownerOf(auth);
+        await getConcepts(jest.fn().mockResolvedValue(ok(conceptsBody("mine"))));
+        await getConcepts(jest.fn().mockResolvedValue(ok(conceptsBody("theirs"))), { auth: other });
+        localStore.enqueueIngest(PROJECT, { n: 1 }, { owner });
+        const rename = fs.renameSync;
+        const broken = jest.spyOn(fs, "renameSync").mockImplementation((from, to) => {
+            if (to === conceptsFile) throw Object.assign(new Error("disk full"), { code: "ENOSPC" });
+            return rename(from, to);
+        });
+
+        // Act
+        const done = localStore.forgetProject(PROJECT, { owner });
+        broken.mockRestore();
+
+        // Assert
+        expect(done).toBe(false);
+        expect(localStore.queueSize(PROJECT)).toBe(0);
     });
 
     it("with no account left, or a corrupted file, the file goes", async () => {

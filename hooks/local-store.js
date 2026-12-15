@@ -114,6 +114,12 @@ function ownersOf(value) {
     return value && typeof value.owners === "object" && value.owners ? value.owners : {};
 }
 
+/** This account's concepts when they are of this project; null otherwise. */
+function conceptsEntry(owners, projectId, owner) {
+    const entry = owners[ownerKey(owner)];
+    return entry && entry.projectId === projectId ? entry : null;
+}
+
 /** Atomic write with 0600. */
 function writeJson(file, value) {
     const tmp = `${file}.${process.pid}.${Date.now()}.tmp`;
@@ -442,8 +448,8 @@ function createLocalStore({ baseDir = defaultBaseDir(), legacyDir = null, now = 
     }
 
     /**
-     * This account's entry in `concepts.json`, as written by `updateConcepts`. Missing, corrupt or
-     * only known for another account → null. The reader (`doc-cache.js`) checks its date and shape.
+     * This account's entry in `concepts.json`, as written by `updateConcepts`. Missing, corrupt, only
+     * known for another account or of another project (`a/b` and `a_b` share a folder) → null. The reader (`doc-cache.js`) checks its date and shape.
      * @param {string} projectId
      * @param {{ owner?: string }} [options] - account fingerprint (`ownerOf`)
      * @returns {(object|null)}
@@ -452,7 +458,7 @@ function createLocalStore({ baseDir = defaultBaseDir(), legacyDir = null, now = 
         try {
             const dir = projectDir(projectId);
             if (!dir) return null;
-            return ownersOf(readJson(path.join(dir, CONCEPTS_FILE)).value)[ownerKey(owner)] || null;
+            return conceptsEntry(ownersOf(readJson(path.join(dir, CONCEPTS_FILE)).value), projectId, owner);
         } catch {
             return null;
         }
@@ -472,9 +478,9 @@ function createLocalStore({ baseDir = defaultBaseDir(), legacyDir = null, now = 
             const file = path.join(dir, CONCEPTS_FILE);
             return withLock(path.join(dir, WRITE_LOCK), () => {
                 const owners = ownersOf(readJson(file).value);
-                const entry = update(owners[ownerKey(owner)] || null);
+                const entry = update(conceptsEntry(owners, projectId, owner));
                 if (!entry) return false;
-                writeJson(file, { owners: { ...owners, [ownerKey(owner)]: entry } });
+                writeJson(file, { owners: { ...owners, [ownerKey(owner)]: { ...entry, projectId } } });
                 return true;
             });
         } catch {
@@ -482,14 +488,23 @@ function createLocalStore({ baseDir = defaultBaseDir(), legacyDir = null, now = 
         }
     }
 
-    /** Deletes this account's concepts; the file goes when no account is left or it is corrupt. */
+    /**
+     * Deletes this account's concepts; the file goes when no account is left or it is corrupt.
+     * Never throws: what comes after it in the clean-up must still run.
+     * @returns {boolean} false when they could not be deleted
+     */
     function forgetConcepts(dir, owner) {
-        const file = path.join(dir, CONCEPTS_FILE);
-        const read = readJson(file);
-        if (read.missing) return;
-        const { [ownerKey(owner)]: _gone, ...rest } = ownersOf(read.value);
-        if (Object.keys(rest).length === 0) fs.rmSync(file, { force: true });
-        else writeJson(file, { owners: rest });
+        try {
+            const file = path.join(dir, CONCEPTS_FILE);
+            const read = readJson(file);
+            if (read.missing) return true;
+            const { [ownerKey(owner)]: _gone, ...rest } = ownersOf(read.value);
+            if (Object.keys(rest).length === 0) fs.rmSync(file, { force: true });
+            else writeJson(file, { owners: rest });
+            return true;
+        } catch {
+            return false;
+        }
     }
 
     /**
@@ -555,18 +570,18 @@ function createLocalStore({ baseDir = defaultBaseDir(), legacyDir = null, now = 
             const dir = projectDir(projectId);
             if (!dir) return false;
             if (!fs.existsSync(dir)) return true;
-            withLock(path.join(dir, WRITE_LOCK), () => {
+            return withLock(path.join(dir, WRITE_LOCK), () => {
                 const keep = keeperOf(dir, owner);
                 forgetDigest(dir, keep);
-                forgetConcepts(dir, owner);
+                const conceptsGone = forgetConcepts(dir, owner);
                 const queue = readQueue(dir);
                 sweepCorruptQueues(dir, owner, keep);
                 const rest = queue.filter((entry) => entry && keep(entry.owner));
-                if (rest.length === queue.length) return;
+                if (rest.length === queue.length) return conceptsGone;
                 if (rest.length === 0) fs.rmSync(path.join(dir, QUEUE_FILE), { force: true });
                 else writeJson(path.join(dir, QUEUE_FILE), rest);
+                return conceptsGone;
             });
-            return true;
         } catch {
             return false;
         }

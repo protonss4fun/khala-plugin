@@ -33,7 +33,7 @@ const REQUEST_TIMEOUT_MS = 10000;
 const DIR_MODE = 0o700;
 // Characters of the account fingerprint in the file name, as in memory-settings.js.
 const OWNER_CHARS = 16;
-// The API's own limits (constants/reading-prompt.js and project-document.js in the Khala API).
+// The API's limits.
 const PROMPT_MIN_CHARS = 50;
 const PROMPT_MAX_CHARS = 8000;
 const MAX_CONCEPTS = 100;
@@ -82,7 +82,11 @@ async function refusalOf(response) {
     }
 }
 
-/** Did the API refuse this account (instead of being down)? */
+/**
+ * Did the API refuse this account (instead of being down)?
+ * @param {{ status?: number, code?: string }} failure - as `onFailure` or `refusalOf` give it
+ * @returns {boolean}
+ */
 function isRefusal({ status, code }) {
     return status === 401 || status === 403 || code === RESTRICTED_CODE;
 }
@@ -217,4 +221,4 @@ function addConcepts({ auth, projectId, concepts: added }) {
     localStore.updateConcepts(projectId, merge, { owner: localStore.ownerOf(auth) });
 }
 
-module.exports = { FRESH_MS, MAX_AGE_MS, prompt, concepts, addConcepts, refusalOf };
+module.exports = { FRESH_MS, MAX_AGE_MS, prompt, concepts, addConcepts, refusalOf, isRefusal };
