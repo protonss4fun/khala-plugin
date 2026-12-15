@@ -822,3 +822,45 @@ describe("session-start hook — a session of the memory control group", () => {
         expect(again.printed).toEqual([]);
     });
 });
+
+describe("session-start hook — a session drawn into the memory control group waits for the org's settings", () => {
+    const memoryArm = require("../hooks/memory-arm");
+    const OLD_ENV = process.env;
+    let serial = 0;
+    function sessionIn(group) {
+        for (;;) {
+            serial += 1;
+            const id = `fresh-${process.pid}-${serial}`;
+            if ((memoryArm.memoryDrawOf(id) < memoryArm.CONTROL_SHARE_PERCENT) === (group === "control")) return id;
+        }
+    }
+
+    beforeEach(() => {
+        process.env = { ...OLD_ENV, KHALA_API_KEY: "p4f_live_abc", KHALA_PROJECT: "khala" };
+        global.fetch = jest.fn().mockResolvedValue({ ok: true, status: 200, json: async () => ({ observations: [{ id: "o1", type: "decision", title: "Fact", files: ["a.js"], createdAt: "2026-12-01T10:00:00Z" }] }) });
+    });
+
+    afterEach(() => {
+        require("fs").rmSync(memorySettings.settingsPath({ url: DEFAULT_URL, apiKey: "p4f_live_abc" }, process.env), { force: true });
+        process.env = OLD_ENV;
+        delete global.fetch;
+    });
+
+    it("gives memory when the refresh says the org turned the control group off, though the saved copy had it on", async () => {
+        // Arrange: the copy saved before has it on; the refresh of this start brings it off
+        const auth = { url: DEFAULT_URL, apiKey: "p4f_live_abc" };
+        memorySettings.saveSettings({ memoryControl: true }, auth, process.env);
+        const refreshSettings = jest.fn(() => new Promise((resolve) => setTimeout(() => {
+            memorySettings.saveSettings({ memoryControl: false }, auth, process.env);
+            resolve({ memoryControl: false });
+        }, 10)));
+        const sink = { write: jest.fn() };
+
+        // Act
+        await hook.run(process.env, sink, { input: JSON.stringify({ session_id: sessionIn("control"), cwd: "/repos/khala" }), stat: FRESH_STAT, refreshSettings, contextStore: { saveSessionContext: jest.fn() } });
+
+        // Assert
+        expect(global.fetch).toHaveBeenCalledTimes(1);
+        expect(JSON.parse(sink.write.mock.calls[0][0]).hookSpecificOutput.additionalContext).toContain("Fact");
+    });
+});

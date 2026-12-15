@@ -542,3 +542,40 @@ describe("codex plugin files", () => {
         expect(all.map((h) => h.hook.command)).not.toContainEqual(expect.stringContaining("mcp-freshness"));
     });
 });
+
+describe("agent-usage — the memory control group goes with the usage of the other agents", () => {
+    const seenOpts = () => ({ dir });
+    const stop = () => agentIo.normalizeEvent(payload("Stop", turn), codex);
+    const ON = { ...ENV, KHALA_MEMORY_CONTROL: "1" };
+    const memoryDeps = { memoryArmOf: () => "control", keepMemoryDecision: jest.fn(), injectedIds: () => ["o1", "o2"] };
+
+    it("sends the session's group and the observations injected in it", async () => {
+        // Arrange
+        agentUsage.record(agentIo.normalizeEvent(modelRequest(USAGE), codex), codex, { seenOpts: seenOpts(), now: Date.parse("2026-12-08T12:00:00Z") });
+        const postUsage = jest.fn(async () => ({ outcome: "recorded", status: 200, ms: 3 }));
+
+        // Act
+        const sent = await agentUsage.report(stop(), codex, ON, { seenOpts: seenOpts(), postUsage, audit: jest.fn(), ...memoryDeps });
+
+        // Assert
+        expect(sent).toBe(true);
+        expect(postUsage).toHaveBeenCalledWith(expect.objectContaining({ sessionId: SESSION, memoryArm: "control", injectedObservationIds: ["o1", "o2"] }));
+        expect(memoryDeps.keepMemoryDecision).toHaveBeenCalledWith(SESSION);
+    });
+
+    it("sends the usage again without them when the server refuses the report's shape", async () => {
+        // Arrange
+        agentUsage.record(agentIo.normalizeEvent(modelRequest(USAGE), codex), codex, { seenOpts: seenOpts(), now: Date.parse("2026-12-08T12:00:00Z") });
+        const postUsage = jest.fn().mockResolvedValueOnce({ outcome: "rejected", status: 400, ms: 1 }).mockResolvedValueOnce({ outcome: "recorded", status: 200, ms: 1 });
+        const audit = jest.fn();
+
+        // Act
+        const sent = await agentUsage.report(stop(), codex, ON, { seenOpts: seenOpts(), postUsage, audit, ...memoryDeps });
+
+        // Assert
+        expect(sent).toBe(true);
+        expect(postUsage.mock.calls[1][0]).not.toHaveProperty("memoryArm");
+        expect(postUsage.mock.calls[1][0]).not.toHaveProperty("injectedObservationIds");
+        expect(audit).toHaveBeenCalledWith(expect.objectContaining({ outcome: "recorded", reason: "sent without the memory group" }));
+    });
+});

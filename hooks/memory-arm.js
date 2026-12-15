@@ -49,13 +49,21 @@ function memoryDrawOf(sessionId) {
     return drawOf(`${DRAW_SALT}${sessionId}`);
 }
 
+/** Is the control group on? The machine's `1`/`true` or `0`/`false` wins; then the org; then on. */
+function controlOn(env, auth) {
+    const local = String(env.KHALA_MEMORY_CONTROL || "").trim().toLowerCase();
+    if (local === "true") return true;
+    if (local === "false") return false;
+    return memorySettings.isOn("memoryControl", env, auth);
+}
+
 /**
  * The group a session would get now, or null when it takes no part: the control group or the usage
  * report is off, or session start ALREADY gave the model memory in this session (resumed from
  * before this version, or its kept decision was lost): such a session is never a control.
  */
 function decide(sessionId, env, auth, opts) {
-    if (!memorySettings.isOn("memoryControl", env, auth)) return null;
+    if (!controlOn(env, auth)) return null;
     // Without the usage report the session's cost never reaches the comparison: no point in giving up memory.
     if (env.KHALA_SESSION_USAGE === "0") return null;
     if (sessionContext.loadSessionContext(sessionId, { dir: opts.dir })) return null;
@@ -86,6 +94,16 @@ function memoryArmOf(sessionId, env = process.env, auth = null, opts = {}) {
     if (kept !== undefined) return kept;
     sessionSeen.markSeen(sessionId, DECISION_KIND, decide(sessionId, env, auth, opts) || NO_PART, opts);
     return keptOf(sessionId, opts) || null;
+}
+
+/**
+ * Would the draw put this session in the control group? Only the draw: whether it takes part is
+ * `memoryArmOf`'s answer. Session start uses it to wait for the org's fresh settings only then.
+ * @param {string} sessionId
+ * @returns {boolean}
+ */
+function drawnIntoControl(sessionId) {
+    return typeof sessionId === "string" && sessionId !== "" && memoryDrawOf(sessionId) < CONTROL_SHARE_PERCENT;
 }
 
 /**
@@ -121,4 +139,4 @@ function keepMemoryDecision(sessionId, opts = {}) {
     }
 }
 
-module.exports = { memoryArmOf, memoryDrawOf, isControl, keepMemoryDecision, ARMS, CONTROL_SHARE_PERCENT, DECISION_KIND, INJECTED_KIND, MAX_INJECTED_IDS, DRAW_SALT };
+module.exports = { memoryArmOf, memoryDrawOf, drawnIntoControl, isControl, keepMemoryDecision, ARMS, CONTROL_SHARE_PERCENT, DECISION_KIND, INJECTED_KIND, MAX_INJECTED_IDS, DRAW_SALT };

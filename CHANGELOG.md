@@ -18,6 +18,11 @@
 - The session usage report carries `memoryArm` (the group) and `injectedObservationIds` (the latest
   200 ids, ids only). If the API refuses the report's shape (400), the usage goes again without
   them first, then without the split by branch, then without Prism's experiment.
+- The other agents' usage report (Codex, Copilot, Grok Build, Devin…) carries them too, and goes
+  again without them on a 400.
+- A session the draw puts in the control group waits at its start for the org's fresh settings,
+  so an org that just turned the control group off never loses a session of memory to it.
+- `KHALA_MEMORY_CONTROL` may also come from `~/.khala/credentials` or a `.env` the plugin reads.
 - Requires an API that accepts `memoryArm` and `injectedObservationIds` in
   `POST /metrics/session-usage`.
 

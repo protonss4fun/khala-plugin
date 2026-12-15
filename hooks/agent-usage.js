@@ -178,7 +178,15 @@ async function sendTotals(event, env, deps) {
     if (isProjectBlocked(projectId, { ...auth, store: deps.store })) return { project: projectId, outcome: "skipped", reason: "restricted" };
     const buckets = bucketsOf(event.session_id, deps.seenOpts);
     if (buckets.length === 0) return { project: projectId, outcome: "empty", count: 0 };
-    const result = await (deps.postUsage || sessionUsage.postUsage)({ ...auth, projectId, sessionId: event.session_id, buckets });
+    // The session's memory group and the observations injected in it (memory-arm.js), as in Claude Code.
+    const memory = sessionUsage.memoryOf(event.session_id, env, auth, deps);
+    const post = (more) => (deps.postUsage || sessionUsage.postUsage)({ ...auth, projectId, sessionId: event.session_id, ...more, buckets });
+    let result = await post(memory);
+    // A server that does not know those fields refuses the whole report: the usage goes without them.
+    if (Object.keys(memory).length && result.outcome === "rejected" && result.status === 400) {
+        result = await post({});
+        if (result.outcome === "recorded") result = { ...result, reason: "sent without the memory group" };
+    }
     return { project: projectId, ...result, count: buckets.length };
 }
 

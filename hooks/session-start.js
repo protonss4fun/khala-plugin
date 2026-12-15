@@ -457,18 +457,20 @@ function outputOptions(env, deps, { root, sessionRoot, offline, auth }) {
 
 /**
  * The digest and the org's memory settings, for the other hooks of this session: fetched together,
- * so the start does not wait twice. A failed refresh keeps the copy saved before. A control session
- * of the memory control group fetches no digest (null).
- * @returns {Promise<(object|null)>} what `loadDigest` returned
+ * so the start does not wait twice. A failed refresh keeps the copy saved before. A session of the
+ * memory control group fetches no digest. A session the draw puts in the control group waits for
+ * the refresh before its group is decided (and kept): an org that just turned the control group
+ * off must not cost it a session without memory. The other nine in ten never wait.
+ * @returns {Promise<{ control: boolean, loaded: (object|null) }>} `loaded`: what `loadDigest` returned
  */
-async function loadWithSettings({ url, apiKey, projectId, sessionId, control }, env, deps) {
-    const [loaded] = await Promise.all([
-        control ? null : loadDigest({ url, apiKey, projectId, sessionId, store: deps.store || localStore }),
-        Promise.resolve()
-            .then(() => (deps.refreshSettings || memorySettings.refreshSettings)({ url, apiKey }, env))
-            .catch(() => null),
-    ]);
-    return loaded;
+async function loadWithSettings({ url, apiKey, projectId, sessionId }, env, deps) {
+    const refreshing = Promise.resolve()
+        .then(() => (deps.refreshSettings || memorySettings.refreshSettings)({ url, apiKey }, env))
+        .catch(() => null);
+    if (memoryArm.drawnIntoControl(sessionId)) await refreshing;
+    const control = memoryArm.isControl(sessionId, env, { url, apiKey });
+    const [loaded] = await Promise.all([control ? null : loadDigest({ url, apiKey, projectId, sessionId, store: deps.store || localStore }), refreshing]);
+    return { control, loaded };
 }
 
 /**
@@ -530,8 +532,7 @@ async function run(env = process.env, out = process.stdout, deps = {}) {
         // A session of the memory control group (memory-arm.js) asks the API for no memory at all:
         // the digest request would count a delivery the model never got. Decided with the settings
         // saved before this start; the decision is kept for the session.
-        const control = memoryArm.isControl(event.session_id, env, { url, apiKey });
-        const loaded = await loadWithSettings({ url, apiKey, projectId, sessionId: event.session_id, control }, env, deps);
+        const { control, loaded } = await loadWithSettings({ url, apiKey, projectId, sessionId: event.session_id }, env, deps);
         const contextStore = deps.contextStore || sessionContext;
         if (control) {
             startWithoutMemory(env, out, deps, { sessionId: event.session_id, projectId, root, sessionRoot, auth: { url, apiKey }, contextStore });

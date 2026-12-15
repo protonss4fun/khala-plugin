@@ -246,3 +246,12 @@ describe("memory-arm — a session that already got memory", () => {
         fs.rmSync(dir, { recursive: true, force: true });
     });
 });
+
+describe("memory-arm — the machine's variable, as the README says", () => {
+    it("takes `false` and `true` as well as `0` and `1`", () => {
+        // Act / Assert
+        expect(memoryArm.memoryArmOf(sessionIn("control"), { ...AUTH, KHALA_MEMORY_CONTROL: "false" }, null, memory().opts)).toBeNull();
+        expect(memoryArm.memoryArmOf(sessionIn("control"), { ...AUTH, KHALA_MEMORY_CONTROL: "true" }, null, memory().opts)).toBe("control");
+        expect(memoryArm.memoryArmOf(sessionIn("control"), { ...AUTH, KHALA_MEMORY_CONTROL: "yes" }, null, memory().opts)).toBe("control");
+    });
+});
