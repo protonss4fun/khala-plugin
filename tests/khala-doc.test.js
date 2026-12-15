@@ -6,12 +6,14 @@
 //
 // `os.homedir()` is the suite's temp dir (setup-env.js); the network is always a mock.
 
+const crypto = require("crypto");
 const fs = require("fs");
 const os = require("os");
 const path = require("path");
 
 const khalaDoc = require("../scripts/khala-doc");
 const audit = require("../hooks/audit-log");
+const docCache = require("../hooks/doc-cache");
 const localStore = require("../hooks/local-store");
 
 const KHALA_DIR = path.join(os.homedir(), ".khala");
@@ -420,11 +422,24 @@ describe("khala-doc send — accepted", () => {
         expect(JSON.parse(init.body.get("reading"))).toEqual(reading());
     });
 
-    it("gives the send 70 seconds", async () => {
+    it("gives the send 70 seconds plus the time to upload at 1 Mbit/s: about 230 for 20 MB", async () => {
+        // Arrange
+        const big = path.join(downloads, "big.pdf");
+        fs.writeFileSync(big, "%PDF-1.4");
+        fs.truncateSync(big, 20 * 1024 * 1024);
         const timeout = jest.spyOn(AbortSignal, "timeout");
+
+        // Act
         await cli(["send", mdFile, writeReading()]);
-        expect(timeout).toHaveBeenCalledWith(70000);
+        await cli(["send", big, writeReading()]);
+        const [small, large] = timeout.mock.calls.map(([ms]) => ms);
         timeout.mockRestore();
+
+        // Assert
+        expect(small).toBeGreaterThan(70000);
+        expect(small).toBeLessThan(70100);
+        expect(large).toBeGreaterThan(229000);
+        expect(large).toBeLessThan(239000);
     });
 
     it("--replace adds ?replace=true, and --project chooses the project", async () => {
@@ -505,6 +520,176 @@ describe("khala-doc send — accepted", () => {
     });
 });
 
+describe("khala-doc send — tied to what was read", () => {
+    async function prepared(extra = []) {
+        const { json } = await context(extra);
+        writeReading(reading(), json.readingPath);
+        return { readingPath: json.readingPath, source: path.join(path.dirname(json.readingPath), "source.json") };
+    }
+    async function refusedTie(argv, reason, readingPath) {
+        const { code, out, err, fetchImpl } = await cli(argv);
+        expect(code).toBe(1);
+        expect(out).toBe("");
+        expect(err).toMatch(reason);
+        expect(fetchImpl).not.toHaveBeenCalled();
+        expect(fs.existsSync(readingPath)).toBe(true);
+    }
+
+    it("context records the project and the file's sha256 in a 0600 source.json", async () => {
+        const { source } = await prepared();
+        expect(modeOf(source)).toBe(0o600);
+        expect(JSON.parse(fs.readFileSync(source, "utf8"))).toEqual({
+            projectId: "my-app",
+            sha256: crypto.createHash("sha256").update(fs.readFileSync(mdFile)).digest("hex"),
+        });
+    });
+
+    it("refuses another project: by --project, or because the directory changed", async () => {
+        const { readingPath } = await prepared();
+        await refusedTie(["send", mdFile, readingPath, "--project", "core"], /another project/, readingPath);
+        const other = await prepared(["--project", "core"]);
+        await refusedTie(["send", mdFile, other.readingPath], /another project/, other.readingPath);
+    });
+
+    it("refuses a file that changed, and another file", async () => {
+        const { readingPath } = await prepared();
+        const second = path.join(downloads, "Second.md");
+        fs.writeFileSync(second, "# Second");
+        await refusedTie(["send", second, readingPath], /changed.*read it again/, readingPath);
+        fs.appendFileSync(mdFile, "one more line");
+        await refusedTie(["send", mdFile, readingPath], /changed.*read it again/, readingPath);
+    });
+
+    it.each([
+        ["missing", (file) => fs.rmSync(file)],
+        ["half a JSON", (file) => fs.writeFileSync(file, "{")],
+        ["null", (file) => fs.writeFileSync(file, "null")],
+        ["without the hash", (file) => fs.writeFileSync(file, JSON.stringify({ projectId: "my-app" }))],
+    ])("refuses when source.json is %s", async (_label, damage) => {
+        const { readingPath, source } = await prepared();
+        damage(source);
+        await refusedTie(["send", mdFile, readingPath], /read it again/, readingPath);
+    });
+
+    it("any file in that folder is tied, not only reading.json", async () => {
+        const { readingPath } = await prepared();
+        const beside = writeReading(reading(), path.join(path.dirname(readingPath), "other.json"));
+        await refusedTie(["send", mdFile, beside, "--project", "core"], /another project/, beside);
+    });
+
+    it("a reading written by hand somewhere else has no tie", async () => {
+        expect((await cli(["send", mdFile, writeReading(), "--project", "core"])).code).toBe(0);
+    });
+
+    it("after a success deletes both files, and keeps a folder with something else in it", async () => {
+        const { readingPath, source } = await prepared();
+        const note = path.join(path.dirname(readingPath), "note.txt");
+        fs.writeFileSync(note, "mine");
+        expect((await cli(["send", mdFile, readingPath])).code).toBe(0);
+        expect(fs.existsSync(readingPath)).toBe(false);
+        expect(fs.existsSync(source)).toBe(false);
+        expect(fs.existsSync(note)).toBe(true);
+    });
+});
+
+describe("khala-doc — paths and ids", () => {
+    const ESC_RE = /[\u001b\u202e]/; // eslint-disable-line no-control-regex
+
+    it("an escape in a file name never reaches the terminal, and the JSON of context keeps the real name", async () => {
+        // Arrange
+        const hostile = path.join(downloads, "Guide\u001b[2J.md");
+        fs.writeFileSync(hostile, "# Guide");
+
+        // Act
+        const exists = await cli(["send", hostile, writeReading()], { fetchImpl: api({ "/documents/reading": () => refusal(409, "DOCUMENT_EXISTS") }) });
+        const missing = await cli(["context", path.join(downloads, "gone\u001b[2J.md")]);
+        const noReading = await cli(["send", hostile, path.join(work, "gone\u001b[2J.json")]);
+        const real = await cli(["context", hostile]);
+
+        // Assert
+        for (const { err } of [exists, missing, noReading]) expect(err).not.toMatch(ESC_RE);
+        expect(exists.err).toContain("Guide.md");
+        expect(missing.err).toContain("gone.md");
+        expect(noReading.err).toContain("gone.json");
+        expect(JSON.parse(real.out).file).toBe(hostile);
+        expect(real.out).not.toMatch(ESC_RE);
+    });
+
+    it.each([["core\u001b[2J"], ["core\nother"], ["core\u0000"], ["."]])("refuses the project id %j with no request", async (project) => {
+        for (const argv of [["context", mdFile], ["send", mdFile, writeReading()]]) {
+            const { code, err, fetchImpl } = await cli([...argv, "--project", project]);
+            expect(code).toBe(1);
+            expect(err).toMatch(/--project <id>/);
+            expect(err).not.toMatch(ESC_RE);
+            expect(fetchImpl).not.toHaveBeenCalled();
+        }
+    });
+
+    it.each([["team/core"], ["org/meu projeto"], ["time/core:api"], ["ação"]])("accepts the id %j, which the API has", async (project) => {
+        const { code, out } = await cli(["context", mdFile, "--project", project]);
+        expect(code).toBe(0);
+        expect(JSON.parse(out).projectId).toBe(project);
+    });
+
+    it("cleans the project's name in the success message", async () => {
+        const { code, out } = await cli(["send", mdFile, writeReading(), "--project", "core\u202eevil"]);
+        expect(code).toBe(0);
+        expect(out).toContain("project coreevil:");
+        expect(out).not.toMatch(ESC_RE);
+    });
+
+    it("two ids that share a folder never share concepts", async () => {
+        const concepts = (slug) => ({ fetchImpl: api({ "/concepts": () => ok({ data: [{ slug }] }) }) });
+        await cli(["context", mdFile, "--project", "team/core"], concepts("slash"));
+        const { out } = await cli(["context", mdFile, "--project", "team_core"], concepts("underscore"));
+        expect(JSON.parse(out).concepts).toEqual(["underscore"]);
+    });
+
+    it("expands a leading ~/ in the file and in the reading", async () => {
+        // Arrange
+        fs.mkdirSync(path.join(os.homedir(), "docs"), { recursive: true });
+        fs.copyFileSync(mdFile, path.join(os.homedir(), "docs", "Guide.md"));
+        writeReading(reading(), path.join(os.homedir(), "docs", "r.json"));
+
+        // Act
+        const read = await cli(["context", "~/docs/Guide.md"]);
+        const sent = await cli(["send", "~/docs/Guide.md", "~/docs/r.json"]);
+
+        // Assert
+        expect(JSON.parse(read.out).file).toBe(path.join(os.homedir(), "docs", "Guide.md"));
+        expect(sent.code).toBe(0);
+    });
+
+    it("expands ~\\ only on Windows", async () => {
+        // Arrange
+        fs.mkdirSync(os.homedir(), { recursive: true });
+        fs.copyFileSync(mdFile, path.join(os.homedir(), "Win.md"));
+        const platform = Object.getOwnPropertyDescriptor(process, "platform");
+
+        // Act
+        const posix = await cli(["context", "~\\Win.md"]);
+        Object.defineProperty(process, "platform", { ...platform, value: "win32" });
+        let windows;
+        try {
+            windows = await cli(["context", "~\\Win.md"]);
+        } finally {
+            Object.defineProperty(process, "platform", platform);
+        }
+
+        // Assert
+        expect(posix.code).toBe(1);
+        expect(JSON.parse(windows.out).file).toBe(path.join(os.homedir(), "Win.md"));
+    });
+
+    it("asks the concepts copy only for what it uses", async () => {
+        const concepts = jest.spyOn(docCache, "concepts");
+        await context();
+        const [params] = concepts.mock.calls[0];
+        concepts.mockRestore();
+        expect(params).not.toHaveProperty("env");
+    });
+});
+
 describe("khala-doc send — refused", () => {
     async function refusedSend(answer, opts = {}) {
         const { json } = await context();
@@ -575,7 +760,7 @@ describe("khala-doc send — refused", () => {
         ["504", refusal(504), /HTTP 504.*may have arrived.*portal before sending again/],
         ["another refusal", refusal(411, "LENGTH_REQUIRED"), /HTTP 411/],
         ["unreachable", networkError(), /ECONNREFUSED/],
-        ["timeout", timeoutError(), /70 seconds/],
+        ["timeout", timeoutError(), /did not answer in time\. The document may have arrived/],
     ])("%s: its own message, exit 1, and the reading stays", async (_label, answer, reason) => {
         const { code, out, err, kept } = await refusedSend(answer);
         expect(code).toBe(1);

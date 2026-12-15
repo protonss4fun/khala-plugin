@@ -18,7 +18,9 @@
 // in the hooks (`hooks/env-fallback.js`). NEVER prints the api-key or the reading's content, and the
 // audit line has no file name. Text for a person comes from `hooks/messages/khala-doc.js`.
 
+const crypto = require("crypto");
 const fs = require("fs");
+const os = require("os");
 const path = require("path");
 const audit = require("../hooks/audit-log");
 const { clientHeader } = require("../hooks/client-version");
@@ -27,31 +29,37 @@ const docCache = require("../hooks/doc-cache");
 const envFallback = require("../hooks/env-fallback");
 const { configuredValue } = require("../hooks/env-values");
 const { translator } = require("../hooks/i18n");
-const { safeProjectDir } = require("../hooks/local-store");
+const { safeProjectDir, writeJson } = require("../hooks/local-store");
 const messages = require("../hooks/messages/khala-doc");
 const { ensurePrivateTmpDir, privateTmpDir, pruneOld } = require("../hooks/private-tmp");
 const { isProjectBlocked, markRestricted, RESTRICTED_CODE } = require("../hooks/project-access");
 const { projectIdForPath } = require("../hooks/project-id");
 const { cleanLine } = require("../hooks/sanitize");
 
-const SEND_TIMEOUT_MS = 70000;
+// The send's deadline: a base, plus the time to upload at the slowest rate we wait for.
+const SEND_BASE_TIMEOUT_MS = 70000;
+const SEND_FLOOR_BYTES_PER_SECOND = (1024 * 1024) / 8; // 1 Mbit/s: about 230 s in all for 20 MB
 const EXIT_EXISTS = 2;
 const MEDIA_TYPES = Object.freeze({ ".md": "text/markdown", ".markdown": "text/markdown", ".pdf": "application/pdf" });
 const MAX_FILE_BYTES = 20 * 1024 * 1024;
 const PDF_SIGNATURE = "%PDF-";
 // A proxy's answer to the send: the API may have saved the document behind it.
 const GATEWAY_STATUSES = Object.freeze([502, 503, 504]);
-// The reading's contract, as the API checks it (constants/project-document.js in the Khala API).
+// The reading's contract: the API's limits.
 const LIMITS = Object.freeze({ sections: 60, title: 160, body: 4000, concepts: 8, concept: 64, summary: 1200, bytes: 900 * 1024 });
 const SECTION_KINDS = Object.freeze(["rule", "decision", "procedure", "fact", "contact", "glossary", "other"]);
 const READING_FIELDS = Object.freeze(["promptVersion", "summary", "sections"]);
 const SECTION_FIELDS = Object.freeze(["kind", "title", "body", "concepts", "pages"]);
 const PAGES_FIELDS = Object.freeze(["from", "to"]);
 const MAX_PROBLEMS_SHOWN = 10;
-// The reading the script asks for: `<private tmp>/doc-reading-XXXXXX/reading.json`. Only that is deleted.
+// The reading the script asks for: `<private tmp>/doc-reading-XXXXXX/reading.json`, next to the record
+// of what was read. Only these two files are ever deleted.
 const READING_DIR_PREFIX = "doc-reading-";
 const READING_DIR = /^doc-reading-[A-Za-z0-9]{6}$/;
 const READING_FILE = "reading.json";
+const SOURCE_FILE = "source.json";
+// eslint-disable-next-line no-control-regex
+const CONTROL_CHARS = /[\u0000-\u001f\u007f-\u009f]/;
 
 // The catalog entry of each refusal: by the API's code first, then by the status.
 const KEY_BY_CODE = Object.freeze({
@@ -110,11 +118,23 @@ function authOf(env) {
     return { url: (configuredValue(env.KHALA_URL) || DEFAULT_URL).replace(/\/+$/, ""), apiKey };
 }
 
-/** The project: `--project`, else the one of the session's directory. Refuses a blocked one. */
+/**
+ * An argument as an absolute path. The command quotes its paths, so the shell never expands the
+ * person's `~/` (`~\` on Windows): it is done here.
+ */
+function pathOf(arg, cwd) {
+    const home = arg.startsWith("~/") || (process.platform === "win32" && arg.startsWith("~\\"));
+    return home ? path.join(os.homedir(), arg.slice(2)) : path.resolve(cwd, arg);
+}
+
+/**
+ * The project: `--project`, else the one of the session's directory. Refuses a blocked one. An id
+ * may have `/`, `:`, spaces and accents (the API has such projects); a control character is never
+ * in one, and `.` or `..`, which `safeProjectDir` empties, would change the route.
+ */
 function projectOf(chosen, cwd, env, auth) {
     const projectId = chosen || projectIdForPath(cwd, { env });
-    // `..` would change the route; `safeProjectDir` already says what is not a name.
-    if (!safeProjectDir(projectId)) throw refuse("noProject");
+    if (!safeProjectDir(projectId) || CONTROL_CHARS.test(projectId)) throw refuse("noProject");
     if (isProjectBlocked(projectId, auth)) throw refuse("projectRestricted");
     return projectId;
 }
@@ -150,7 +170,7 @@ function readDocument(file) {
     } catch (error) {
         if (error.catalogKey) throw error;
     }
-    throw refuse("fileUnreadable", { file });
+    throw refuse("fileUnreadable", { file: cleanLine(file) });
 }
 
 /** Pages of a PDF by its `/Type /Page` objects; null when none is in clear (compressed objects). */
@@ -245,7 +265,7 @@ function readingOf(file, t) {
     try {
         text = fs.readFileSync(file, "utf8");
     } catch {
-        throw refuse("readingUnreadable", { file });
+        throw refuse("readingUnreadable", { file: cleanLine(file) });
     }
     let reading;
     try {
@@ -260,19 +280,56 @@ function readingOf(file, t) {
     return { json, sections: reading.sections };
 }
 
-/** A new private folder (0700) for the reading; the ones left for a week are swept. */
-function newReadingPath(env) {
+/** What ties a reading to a document: the project and the hash of the file's bytes. */
+const sourceOf = ({ projectId, document }) => ({ projectId, sha256: crypto.createHash("sha256").update(document.buffer).digest("hex") });
+
+/**
+ * A new private folder (0700) for the reading, with the record of what is being read; the folders
+ * left for a week are swept.
+ */
+function newReadingPath(session) {
+    const { env } = session;
     pruneOld(READING_DIR_PREFIX, { env });
-    return path.join(fs.mkdtempSync(path.join(ensurePrivateTmpDir(env), READING_DIR_PREFIX)), READING_FILE);
+    const dir = fs.mkdtempSync(path.join(ensurePrivateTmpDir(env), READING_DIR_PREFIX));
+    writeJson(path.join(dir, SOURCE_FILE), sourceOf(session));
+    return path.join(dir, READING_FILE);
 }
 
-/** Deletes the reading only when it is the one `newReadingPath` named; any other file stays. */
-function dropReading(file, env) {
+/** The folder of a reading when it is one `newReadingPath` made; null for any other place. */
+function ownReadingDir(file, env) {
     try {
         const dir = fs.realpathSync(path.dirname(file));
-        const ours = path.dirname(dir) === fs.realpathSync(privateTmpDir(env)) && READING_DIR.test(path.basename(dir));
-        if (!ours || path.basename(file) !== READING_FILE) return;
-        fs.rmSync(file, { force: true });
+        return path.dirname(dir) === fs.realpathSync(privateTmpDir(env)) && READING_DIR.test(path.basename(dir)) ? dir : null;
+    } catch {
+        return null;
+    }
+}
+
+/**
+ * Refuses a reading of another project or of another content: what goes up is what was read and
+ * shown. A reading the person wrote somewhere else has no record, and no tie.
+ */
+function checkSource(readingFile, session) {
+    const dir = ownReadingDir(readingFile, session.env);
+    if (!dir) return;
+    let saved;
+    try {
+        saved = JSON.parse(fs.readFileSync(path.join(dir, SOURCE_FILE), "utf8"));
+    } catch {
+        saved = null;
+    }
+    const now = sourceOf(session);
+    if (!saved || typeof saved.projectId !== "string") throw refuse("sourceChanged");
+    if (saved.projectId !== now.projectId) throw refuse("sourceProject", { read: cleanLine(saved.projectId), project: cleanLine(now.projectId) });
+    if (saved.sha256 !== now.sha256) throw refuse("sourceChanged");
+}
+
+/** Deletes the reading and its record only when `newReadingPath` named it; any other file stays. */
+function dropReading(file, env) {
+    const dir = ownReadingDir(file, env);
+    if (!dir || path.basename(file) !== READING_FILE) return;
+    try {
+        for (const name of [READING_FILE, SOURCE_FILE]) fs.rmSync(path.join(dir, name), { force: true });
         fs.rmdirSync(dir); // refuses a folder with something else in it
     } catch {
         // the weekly sweep takes what is left
@@ -297,7 +354,7 @@ function refusalError(failure, { projectId, auth }) {
 function existsError(details, file) {
     const { name, version, uploadedBy } = details || {};
     const vars = {
-        name: cleanLine(name) || path.basename(file),
+        name: cleanLine(name) || cleanLine(path.basename(file)),
         version: Number.isInteger(version) ? version : undefined,
         author: cleanLine(uploadedBy && uploadedBy.name),
     };
@@ -306,15 +363,13 @@ function existsError(details, file) {
 
 // ---------------------------------------------------------------- context
 
-const refusesPerson = ({ status, code }) => status === 401 || status === 403 || code === RESTRICTED_CODE;
-
 /** Why the prompt did not come, in a few words. */
 function reasonOf({ status, reason }, t) {
     return status ? `HTTP ${status}` : reason || t("unexpectedAnswer");
 }
 
 function promptError(failure, session) {
-    if (refusesPerson(failure) || failure.status === 429) return refusalError(failure, session);
+    if (docCache.isRefusal(failure) || failure.status === 429) return refusalError(failure, session);
     if (failure.status === 404) return refuse("promptOldApi");
     return refuse("promptUnavailable", { reason: reasonOf(failure, session.t) });
 }
@@ -323,23 +378,26 @@ function promptError(failure, session) {
 async function context(session) {
     const { projectId, document, auth, env, flag: refresh, fetchImpl, now, t, out, errOut } = session;
     let failure;
-    const source = { auth, refresh, fetchImpl, now, env, onFailure: (why) => (failure = why) };
+    const source = { auth, refresh, fetchImpl, now, onFailure: (why) => (failure = why) };
 
-    const prompt = await docCache.prompt(source);
+    const prompt = await docCache.prompt({ ...source, env });
     if (!prompt) throw promptError(failure, session);
     if (failure) errOut.write(`\n${t("usingCopy", { reason: reasonOf(failure, t), version: prompt.version })}\n`);
 
     failure = undefined;
     const concepts = await docCache.concepts({ ...source, projectId });
     // The send would be refused too: say it before the AI spends tokens on the document.
-    if (failure && refusesPerson(failure)) throw refusalError(failure, session);
+    if (failure && docCache.isRefusal(failure)) throw refusalError(failure, session);
 
     const { file, mediaType, buffer } = document;
-    const result = { projectId, file, mediaType, bytes: buffer.length, pages: pagesOf(document), concepts, prompt, readingPath: newReadingPath(env) };
+    const result = { projectId, file, mediaType, bytes: buffer.length, pages: pagesOf(document), concepts, prompt, readingPath: newReadingPath(session) };
     out.write(`${JSON.stringify(result)}\n`);
 }
 
 // ---------------------------------------------------------------- send
+
+/** How long to wait for the send of this many bytes. */
+const sendTimeoutMs = (bytes) => SEND_BASE_TIMEOUT_MS + Math.ceil((bytes / SEND_FLOOR_BYTES_PER_SECOND) * 1000);
 
 /** POST of the original file and the reading. Rejects only on a network error or timeout. */
 function post({ projectId, document, auth, flag: replace, fetchImpl }, json) {
@@ -352,7 +410,7 @@ function post({ projectId, document, auth, flag: replace, fetchImpl }, json) {
         method: "POST",
         headers: { "x-api-key": auth.apiKey, accept: "application/json", ...clientHeader() },
         body: form,
-        signal: AbortSignal.timeout(SEND_TIMEOUT_MS),
+        signal: AbortSignal.timeout(sendTimeoutMs(buffer.length + Buffer.byteLength(json))),
     });
 }
 
@@ -387,7 +445,8 @@ function sendError(failure, session) {
 /** Sends the document with the reading, shows the result and leaves one line in the audit trail. */
 async function send(session) {
     const { args, cwd, projectId, auth, env, t, out } = session;
-    const readingFile = path.resolve(cwd, args.files[1]);
+    const readingFile = pathOf(args.files[1], cwd);
+    checkSource(readingFile, session);
     const { json, sections } = readingOf(readingFile, t);
 
     const startedAt = Date.now();
@@ -419,7 +478,7 @@ async function send(session) {
     record({ outcome: key === "sent" ? "accepted" : "blocked", status });
     if (key === "sent") docCache.addConcepts({ auth, projectId, concepts: sections.flatMap((section) => section.concepts) });
     dropReading(readingFile, env);
-    out.write(`\n✓ ${t(key, { project: projectId, version: view.version, sections: sections.length })}\n  ${documentLink(auth, projectId, view.id)}\n`);
+    out.write(`\n✓ ${t(key, { project: cleanLine(projectId), version: view.version, sections: sections.length })}\n  ${documentLink(auth, projectId, view.id)}\n`);
 }
 
 const COMMANDS = Object.freeze({
@@ -443,7 +502,7 @@ async function run(argv = process.argv.slice(2), env = process.env, out = proces
         const args = parseArgs(argv);
         const auth = authOf(env);
         const projectId = projectOf(args.project, cwd, env, auth);
-        const document = documentOf(path.resolve(cwd, args.files[0]));
+        const document = documentOf(pathOf(args.files[0], cwd));
         await COMMANDS[args.command].handler({ args, flag: args.flag, auth, projectId, document, env, cwd, now, fetchImpl, t, out, errOut });
         return 0;
     } catch (error) {
