@@ -29,6 +29,7 @@ const { isProjectBlocked } = require("./project-access");
 const memorySettings = require("./memory-settings");
 const memoryArm = require("./memory-arm");
 const files = require("./session-files");
+const sessionRepos = require("./session-repos");
 const sessionSeen = require("./session-seen");
 const gate = require("./confidence-gate");
 const barState = require("./bar-state");
@@ -92,11 +93,12 @@ async function search({ url, apiKey, query, projectId, minScore, sessionId }) {
     }
 }
 
-/** The fact's files as absolute paths inside the root; `null` if any escapes it. */
+/** The fact's files as absolute paths inside its repository (the root, by default); `null` if any escapes it. */
 function absoluteFiles(item, root) {
+    const base = item.repoRoot || root;
     const rels = [...new Set([...(item.filesRead || []), ...(item.filesModified || [])])];
     const abs = rels.map((rel) => path.resolve(root, rel));
-    return abs.every((p) => p.startsWith(root + path.sep)) ? abs : null;
+    return abs.every((p) => p.startsWith(base + path.sep)) ? abs : null;
 }
 
 /** Fresh = has files, all exist and none changed after the fact. */
@@ -125,6 +127,29 @@ function formatAnswer(item) {
     ].join("\n");
 }
 
+/** A fact of another repository than the session's: its files by the path that opens from the session's root. */
+function fromRepo(hit, root, { root: repoRoot, projectId }) {
+    const shown = (list) => (Array.isArray(list) ? list.map((rel) => sessionRepos.shownPath(root, repoRoot, String(rel))) : []);
+    return { ...hit, projectId, repoRoot, filesRead: shown(hit.filesRead), filesModified: shown(hit.filesModified) };
+}
+
+/**
+ * Searches the session's project and the repositories it worked in lately, in parallel.
+ * @returns {Promise<(Array<object>|null)>} the best hits first; `null` when every search failed
+ */
+async function searchAll(searchOne, query, { home, repos, root }) {
+    const answers = await Promise.all([
+        searchOne({ ...query, projectId: home }),
+        ...repos.map(async (repo) => {
+            const hits = await searchOne({ ...query, projectId: repo.projectId });
+            return hits && hits.map((hit) => fromRepo(hit, root, repo));
+        }),
+    ]);
+    const answered = answers.filter(Boolean);
+    if (answered.length === 0) return null;
+    return answered.length === 1 ? answered[0] : answered.flat().sort((a, b) => b.score - a.score);
+}
+
 /** The fact's key in the session: the id; without an id, title + date (better than repeating). */
 function factKey(item) {
     return item.id ? String(item.id) : `${item.title || ""}@${item.createdAt || ""}`;
@@ -139,7 +164,7 @@ function factKey(item) {
 function chooseAnswer(hits, { thresholds, root, stat, seen }) {
     const unseen = (key) => !sessionSeen.hasSeen(seen.sessionId, SEEN_KIND, key, seen.opts);
     const sharp = hits.find((h) => gate.classify(h.score, thresholds) === "sharp" && isFresh(h, root, stat) && unseen(factKey(h)));
-    if (sharp) return { key: factKey(sharp), text: formatAnswer(sharp), ...(sharp.id ? { id: String(sharp.id) } : {}) };
+    if (sharp) return { key: factKey(sharp), text: formatAnswer(sharp), ...(sharp.id ? { id: String(sharp.id) } : {}), ...(sharp.repoRoot ? { projectId: sharp.projectId } : {}) };
     const split = hits.find((h) => gate.classify(h.score, thresholds) === "split" && unseen(`${HINT_PREFIX}${factKey(h)}`));
     if (split) return { key: `${HINT_PREFIX}${factKey(split)}`, text: gate.SPLIT_HINT };
     return null;
@@ -159,7 +184,7 @@ function memoryKind(answer) {
 function recordForBar(sessionId, projectId, hits, answer, deps) {
     if (!hits) return;
     try {
-        (deps.barState || barState).recordMemory(sessionId, { projectId, kind: memoryKind(answer) });
+        (deps.barState || barState).recordMemory(sessionId, { projectId: (answer && answer.projectId) || projectId, kind: memoryKind(answer) });
     } catch {
         // the bar loses one number; the request goes on
     }
@@ -201,7 +226,10 @@ async function run(env = process.env, out = process.stdout, deps = {}) {
         if (memoryArm.isControl(seen.sessionId, env, auth, seen.opts)) return;
 
         const thresholds = gate.readThresholds(env, "KHALA_MEMORY_ANSWER", THRESHOLD_DEFAULTS);
-        const hits = await (deps.search || search)({ ...auth, query: prompt, projectId, minScore: thresholds.split, sessionId: event.session_id });
+        // A restricted repository is not asked, like the session's own project above.
+        const repos = sessionRepos.recentRepos(event, env).filter((repo) => !isProjectBlocked(repo.projectId, { ...auth, store: deps.store }));
+        const query = { ...auth, query: prompt, minScore: thresholds.split, sessionId: event.session_id };
+        const hits = await searchAll(deps.search || search, query, { home: projectId, repos, root });
         const answer = chooseAnswer(hits || [], { thresholds, root, stat: deps.stat || fs.statSync, seen });
         recordForBar(event.session_id, projectId, hits, answer, deps);
         if (!answer) return;

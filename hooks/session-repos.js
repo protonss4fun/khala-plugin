@@ -1,0 +1,221 @@
+"use strict";
+
+// WHICH REPOSITORIES A SESSION WORKS IN.
+//
+// A session may be opened in a folder that only HOLDS repositories (`~/apps/acme`, with `core`
+// and `payment` inside, and no git of its own). The memory belongs to the repository worked on,
+// not to the folder: this module reads that from the tool calls of the transcript. Each line
+// carries the directory the call ran in (`cwd`), and a command names paths (`cd core`,
+// `git -C core`, `core/pom.xml`). Most of a session's work is Bash, which leaves no touched file.
+//
+// The lookups change ONLY in such a folder session. Opened inside a repository, or with
+// `KHALA_PROJECT` set, the session has a project of its own (`resolveProjectId`) and every lookup
+// stays with it, submodules included.
+//
+// Native modules only (hooks/ has no node_modules).
+
+const os = require("os");
+const path = require("path");
+
+const files = require("./session-files");
+const projectIds = require("./project-id");
+const capture = require("./session-capture");
+const { readTail } = require("./distill-transcript");
+
+// The tools whose input names one file or folder.
+const PATH_TOOLS = new Set(["Read", "Edit", "MultiEdit", "Write", "NotebookEdit", "Grep", "Glob"]);
+// Claude Code keeps git clones of the plugins it installs: reading one is not working in it.
+const INSTALLED_PLUGIN = /[\\/]\.claude[\\/]plugins[\\/]/;
+// A longer command is a pasted script or data: only the folder it ran in counts.
+const MAX_COMMAND_CHARS = 64 * 1024;
+// The lookups of a prompt wait for the person: only the end of the transcript is read.
+const RECENT_BYTES = 1024 * 1024;
+// How many repositories, besides home, a lookup covers. Each one is a request.
+const MAX_LOOKUP_REPOS = 2;
+
+// The words of a command: a quoted text is one word, and shell operators are left out. Not a shell
+// parser: a word that is no path leads to no repository, and is dropped there. A miss only means
+// the memory stays with the session's project.
+const WORD = /"([^"]*)"|'([^']*)'|[^\s"'`;|&<>()=]+/g;
+const ENTERS_FOLDER = new Set(["cd", "pushd"]);
+
+const expandHome = (word) => (word === "~" || word.startsWith("~/") ? path.join(os.homedir(), word.slice(1)) : word);
+
+/** Is the path inside the folder (or the folder itself)? */
+const isInside = (target, folder) => target === folder || files.toRelative(target, folder) !== null;
+
+/**
+ * The paths a command works on: the folders it enters (the last one first), the folder it started
+ * in, then the other paths it names inside `folder`. A relative path follows the `cd` before it.
+ * A path named outside the folder is left out: `/opt/homebrew/bin/jq` is a tool, and Homebrew's
+ * folder is a git clone.
+ */
+function commandPaths(command, cwd, folder) {
+    if (typeof command !== "string" || command.length > MAX_COMMAND_CHARS) return [cwd];
+    const entered = [];
+    const named = [];
+    let dir = cwd;
+    let previous = "";
+    for (const [whole, double, single] of command.matchAll(WORD)) {
+        const word = double ?? single ?? whole;
+        if (ENTERS_FOLDER.has(previous)) {
+            dir = path.resolve(dir, expandHome(word));
+            entered.unshift(dir);
+        } else if (previous === "-C") {
+            entered.push(path.resolve(dir, expandHome(word)));
+        } else if (word.includes("/")) {
+            named.push(path.resolve(dir, expandHome(word)));
+        }
+        previous = word;
+    }
+    return [...entered, cwd, ...named.filter((target) => folder && isInside(target, folder))];
+}
+
+/** The root of the repository that holds a file or folder, or null. */
+function repoRootOf(target, rootOf = files.findRepoRoot) {
+    // `findRepoRoot` starts from the directory of the path it gets, hence the made-up child.
+    const root = target ? rootOf(path.join(target, "_")) : null;
+    return root && !INSTALLED_PLUGIN.test(`${root}${path.sep}`) ? root : null;
+}
+
+/**
+ * The repositories one tool call works in, the main one first.
+ * @param {{ name: string, input?: object }} use - the `tool_use` block (or a hook event's tool)
+ * @param {string} cwd - the folder the call ran in
+ * @param {{ folder?: string, rootOf?: (absPath: string) => (string|null) }} [options] - `folder`: the
+ *   one a folder session was opened in, where a path the command only names counts too
+ * @returns {string[]} repository roots
+ */
+function reposOfCall({ name, input }, cwd, { folder: home, rootOf = files.findRepoRoot } = {}) {
+    if (typeof cwd !== "string" || !cwd) return [];
+    const { command, file_path: file, notebook_path: notebook, path: folder } = input || {};
+    let targets = [];
+    if (name === "Bash") targets = commandPaths(command, cwd, home);
+    else if (PATH_TOOLS.has(name)) targets = [file, notebook, folder].filter((value) => typeof value === "string" && value).map((value) => path.resolve(cwd, value));
+    return [...new Set(targets.map((target) => repoRootOf(target, rootOf)).filter(Boolean))];
+}
+
+/** The tool calls of a transcript line, and the folder they ran in. */
+function callsOf(line, cwd) {
+    // Cheap filter before parsing: tool results can be megabytes.
+    if (!line.includes('"tool_use"')) return { calls: [], cwd };
+    try {
+        const entry = JSON.parse(line);
+        const content = entry && entry.message && entry.message.content;
+        const calls = Array.isArray(content) ? content.filter((block) => block && block.type === "tool_use") : [];
+        return { calls, cwd: typeof entry.cwd === "string" && entry.cwd ? entry.cwd : cwd };
+    } catch {
+        return { calls: [], cwd };
+    }
+}
+
+/** One directory walk per path, not per mention. */
+function cached(rootOf) {
+    const known = new Map();
+    return (target) => {
+        if (!known.has(target)) known.set(target, rootOf(target));
+        return known.get(target);
+    };
+}
+
+/**
+ * The repositories the tool calls of a transcript worked in, the most recent first.
+ * @param {string} jsonl
+ * @param {string} cwd - for lines that do not say where they ran
+ * @param {{ folder?: string, rootOf?: (absPath: string) => (string|null) }} [options] - see `reposOfCall`
+ * @returns {string[]} repository roots
+ */
+function workedRepos(jsonl, cwd, { folder, rootOf = files.findRepoRoot } = {}) {
+    if (typeof jsonl !== "string") return [];
+    const options = { folder, rootOf: cached(rootOf) };
+    const seen = new Set();
+    for (const line of jsonl.split("\n")) {
+        const ran = callsOf(line, cwd);
+        for (const call of ran.calls) {
+            // The main repository of a call goes in last: it is the most recent one.
+            for (const root of reposOfCall(call, ran.cwd, options).reverse()) {
+                seen.delete(root);
+                seen.add(root);
+            }
+        }
+    }
+    return [...seen].reverse();
+}
+
+/**
+ * projectId of a repository that is not home. `KHALA_PROJECT` does NOT apply: the override names
+ * the session's project, and would send the other repository to the wrong one.
+ * @param {string} root
+ * @param {object} env
+ * @param {{ projectIdOf?: Function, gitExec?: Function }} [deps]
+ */
+function foreignProjectId(root, env, deps = {}) {
+    if (deps.projectIdOf) return deps.projectIdOf(root);
+    const { KHALA_PROJECT: _ignored, ...withoutOverride } = env || {};
+    return projectIds.projectIdForPath(root, { env: withoutOverride, exec: deps.gitExec });
+}
+
+/**
+ * Was the session opened in a folder that is no repository, with no project named for it? Then its
+ * project is only the folder's name, and the repositories inside it are the real ones.
+ * @param {string} root - the folder the session was opened in
+ * @param {object} env
+ * @param {(absPath: string) => (string|null)} [rootOf]
+ */
+function isFolderSession(root, env, rootOf = files.findRepoRoot) {
+    return Boolean(root) && !(env && env.KHALA_PROJECT) && !rootOf(path.join(root, "_"));
+}
+
+/** The end of the session's transcript; "" when it cannot be read. */
+function recentTranscript(event) {
+    try {
+        return event.transcript_path ? readTail(event.transcript_path, RECENT_BYTES) : "";
+    } catch {
+        return ""; // a session that just started has none yet
+    }
+}
+
+/**
+ * The repositories inside the folder the session worked in lately, the most recent first: what a
+ * lookup must cover besides the folder's name. None when the session has a project of its own.
+ * @param {object} event - the hook event (`transcript_path`, `cwd`)
+ * @param {object} env
+ * @returns {Array<{ root: string, projectId: string }>} at most MAX_LOOKUP_REPOS
+ */
+function recentRepos(event, env) {
+    const folder = files.projectRoot(event, env);
+    if (!isFolderSession(folder, env)) return [];
+    // The folder the session is in now counts too: a `cd` may be older than the tail read.
+    const roots = [...workedRepos(recentTranscript(event), folder, { folder }), repoRootOf(event.cwd)];
+    const found = new Map();
+    for (const root of new Set(roots)) {
+        if (!root || !isInside(root, folder)) continue;
+        const projectId = foreignProjectId(root, env);
+        // Two worktrees of one repository are one project.
+        if (projectId && !found.has(projectId)) found.set(projectId, { root, projectId });
+        if (found.size === MAX_LOOKUP_REPOS) break;
+    }
+    return [...found.values()];
+}
+
+/**
+ * The project a file belongs to, and its path there: in a folder session, the file's repository;
+ * else the session's project, with the path relative to the session's root.
+ * @param {string} file - absolute path inside `sessionRoot`
+ * @param {string} sessionRoot
+ * @param {object} env
+ * @returns {{ projectId: string, rel: string }}
+ */
+function projectOfFile(file, sessionRoot, env) {
+    const root = isFolderSession(sessionRoot, env) ? repoRootOf(path.dirname(file)) : null;
+    if (!root) return { projectId: capture.resolveProjectId(sessionRoot, env), rel: files.toRelative(file, sessionRoot) };
+    return { projectId: foreignProjectId(root, env), rel: files.toRelative(file, root) };
+}
+
+/** A repository's file as the model should see it: relative to the session's root, absolute outside it. */
+function shownPath(sessionRoot, repoRoot, rel) {
+    const abs = path.resolve(repoRoot, rel);
+    return files.toRelative(abs, sessionRoot) || abs.split(path.sep).join("/");
+}
+
+module.exports = { repoRootOf, isFolderSession, reposOfCall, workedRepos, foreignProjectId, recentRepos, projectOfFile, shownPath, MAX_LOOKUP_REPOS };

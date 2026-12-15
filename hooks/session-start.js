@@ -26,6 +26,8 @@ const {
 } = require("./session-capture");
 const barState = require("./bar-state");
 const { projectRoot } = require("./session-files");
+const sessionRepos = require("./session-repos");
+const { isProjectBlocked } = require("./project-access");
 const { classifyFreshness, FRESH } = require("./freshness");
 const localStore = require("./local-store");
 const { ACCESS_VALUES, RESTRICTED } = require("./access-values");
@@ -456,6 +458,28 @@ function outputOptions(env, deps, { root, sessionRoot, offline, auth }) {
 }
 
 /**
+ * The observations of the repositories a resumed or compacted session already worked in, when it
+ * was opened in a folder that holds them. Their files are shown by the path that opens from that
+ * folder. A repository that fails, or is restricted, adds nothing.
+ * @returns {Promise<Array<object>>}
+ */
+async function repoObservations({ url, apiKey, event, env, root, store }) {
+    const repos = sessionRepos.recentRepos(event, env).filter((repo) => !isProjectBlocked(repo.projectId, { url, apiKey, store }));
+    const lists = await Promise.all(
+        repos.map(async (repo) => {
+            try {
+                const loaded = await loadDigest({ url, apiKey, projectId: repo.projectId, sessionId: event.session_id, store });
+                const observations = (loaded && loaded.digest && loaded.digest.observations) || [];
+                return observations.map((obs) => ({ ...obs, repoRoot: repo.root, files: (obs.files || []).map((rel) => sessionRepos.shownPath(root, repo.root, rel)) }));
+            } catch {
+                return [];
+            }
+        })
+    );
+    return lists.flat();
+}
+
+/**
  * The digest and the org's memory settings, for the other hooks of this session: fetched together,
  * so the start does not wait twice. A failed refresh keeps the copy saved before. A session of the
  * memory control group fetches no digest. A session the draw puts in the control group waits for
@@ -463,14 +487,21 @@ function outputOptions(env, deps, { root, sessionRoot, offline, auth }) {
  * off must not cost it a session without memory. The other nine in ten never wait.
  * @returns {Promise<{ control: boolean, loaded: (object|null) }>} `loaded`: what `loadDigest` returned
  */
-async function loadWithSettings({ url, apiKey, projectId, sessionId }, env, deps) {
+async function loadWithSettings({ url, apiKey, projectId, event, root }, env, deps) {
+    const sessionId = event.session_id;
+    const store = deps.store || localStore;
     const refreshing = Promise.resolve()
         .then(() => (deps.refreshSettings || memorySettings.refreshSettings)({ url, apiKey }, env))
         .catch(() => null);
     if (memoryArm.drawnIntoControl(sessionId)) await refreshing;
     const control = memoryArm.isControl(sessionId, env, { url, apiKey });
-    const [loaded] = await Promise.all([control ? null : loadDigest({ url, apiKey, projectId, sessionId, store: deps.store || localStore }), refreshing]);
-    return { control, loaded };
+    const [loaded, others] = await Promise.all([
+        control ? null : loadDigest({ url, apiKey, projectId, sessionId, store }),
+        control ? [] : repoObservations({ url, apiKey, event, env, root, store }),
+        refreshing,
+    ]);
+    if (!loaded || !loaded.digest || others.length === 0) return { control, loaded };
+    return { control, loaded: { ...loaded, digest: { ...loaded.digest, observations: [...loaded.digest.observations, ...others] } } };
 }
 
 /**
@@ -532,7 +563,7 @@ async function run(env = process.env, out = process.stdout, deps = {}) {
         // A session of the memory control group (memory-arm.js) asks the API for no memory at all:
         // the digest request would count a delivery the model never got. Decided with the settings
         // saved before this start; the decision is kept for the session.
-        const { control, loaded } = await loadWithSettings({ url, apiKey, projectId, sessionId: event.session_id }, env, deps);
+        const { control, loaded } = await loadWithSettings({ url, apiKey, projectId, event, root }, env, deps);
         const contextStore = deps.contextStore || sessionContext;
         if (control) {
             startWithoutMemory(env, out, deps, { sessionId: event.session_id, projectId, root, sessionRoot, auth: { url, apiKey }, contextStore });

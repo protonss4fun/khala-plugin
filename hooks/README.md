@@ -77,7 +77,9 @@ because a key only works on the server that issued it. To switch servers, export
 ## Session start — `session-start.js`
 
 The hook calls `GET /context/session-start` for the session's project (`KHALA_PROJECT`, else the
-repository name) and answers in JSON with two separate parts:
+repository name) and answers in JSON with two separate parts. A resumed or compacted session
+that was opened in a folder of repositories also gets the memory of the last two it worked in
+(`session-repos.js`):
 
 | Part | Who sees it | What it holds |
 | --- | --- | --- |
@@ -322,8 +324,13 @@ sequenceDiagram
   tools, no MCP servers, and without any `KHALA_*` variable or credential in its environment. It
   stops after `KHALA_DISTILL_TIMEOUT_MS` (45 s). `CLAUDE_CODE_PATH` points at the binary when it is
   not in `~/.claude/local/claude` or on `PATH`.
-- **Per repository.** The session is distilled once; observations go to the repository of the files
-  they explain (`project-id.js`), or to `KHALA_PROJECT` when set.
+- **Per repository.** The session is distilled once; each observation goes to the repository of the
+  files it explains (`project-id.js`). With no file, it goes to the repository it is about, among the
+  ones the session worked in: those of its files and of its commands (`session-repos.js`). What is
+  about none of them goes to the session's project: `KHALA_PROJECT`, else the repository or folder it
+  was opened in. In a folder that only holds repositories, a session that worked in a single one
+  stores it all there. The fallback below infers for one project only: with several repositories, the
+  one of the folder the session is in when it ends.
 - **Fallback.** With no `claude` CLI, no subscription, a timeout or unreadable output, or when the
   API refuses the observations, `session-capture.js` sends the transcript (up to 48,000 characters)
   to `POST /observations/infer`, and the server distills it.

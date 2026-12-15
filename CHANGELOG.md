@@ -1,5 +1,25 @@
 # Changelog
 
+## 0.12.1
+
+### Memory belongs to the repository worked on, not to the folder opened
+
+- A session opened in a folder that only holds repositories (`~/apps/acme`, with `core` and
+  `payment` inside) stored under the folder's name every observation that cites no file. Most work is
+  commands, so most of it landed there. The repositories now also come from the commands (the folder
+  they ran in, `cd`, `git -C`, the paths they name), and the distillation says which one each
+  observation is about. What is about none of them stays with the folder; when the session worked in a
+  single repository, everything goes to it.
+- In such a session the lookups follow the same rule. The answer from memory also asks the last two
+  repositories worked in; the per-prompt context asks the one in use; the error recall asks the one
+  the command failed in; a resumed or compacted session also starts with their memory. Prism looks a
+  file up in the file's own repository, and reports the denial and what was read after it there.
+- The lookups of a session opened inside a repository, or with `KHALA_PROJECT` set, do not change.
+- When the local distillation fails, the server infers for one project: the only repository the
+  session worked in, or, with several, the project of the folder the session is in, as before.
+- Restricted projects stay out: an observation about one is dropped, and it is never asked.
+- No change in the API. Observations already stored under a folder's name stay there.
+
 ## 0.12.0
 
 ### `/khala:doc`: share a document read by your own session

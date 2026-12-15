@@ -333,11 +333,12 @@ function failureReason(error, timeoutMs) {
  * @param {Function} [params.exec] - injected by tests (default: execFileSync)
  * @param {string} [params.filesBlock] - prompt block listing the touched files
  * @param {string} [params.errorsBlock] - prompt block listing the session's tool errors
+ * @param {string} [params.closingBlock] - instructions that go after the transcript
  * @param {Function} [params.report] - receives how the call went (default: ignored)
  * @param {Function} [params.now] - clock in ms (tests)
  * @returns {(Array<object>|null)} raw observations (the backend validates the schema again), or null on failure
  */
-function distillLocally({ transcript, env, exec, filesBlock = "", errorsBlock = "", report = () => undefined, now = Date.now }) {
+function distillLocally({ transcript, env, exec, filesBlock = "", errorsBlock = "", closingBlock = "", report = () => undefined, now = Date.now }) {
     const runner = exec || execFileSync;
     const binary = resolveClaudeBinary(env);
     if (!binary) {
@@ -356,7 +357,7 @@ function distillLocally({ transcript, env, exec, filesBlock = "", errorsBlock = 
         // over 1 MB of errors fails like a runaway answer does (server fallback).
         const stdout = runner(binary, distillArgs(procEnv), {
             env: buildChildEnv(env),
-            input: `${PROMPT}${filesBlock}${errorsBlock}\n\n<transcript>\n${transcript}\n</transcript>`,
+            input: `${PROMPT}${filesBlock}${errorsBlock}\n\n<transcript>\n${transcript}\n</transcript>${closingBlock}`,
             timeout: timeoutMs,
             maxBuffer: MAX_OUTPUT_BYTES,
             encoding: "utf8",

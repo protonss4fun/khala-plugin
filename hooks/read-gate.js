@@ -32,6 +32,7 @@ const capture = require("./session-capture");
 const { runNoting } = require("./usage-deliveries");
 const sessionSeen = require("./session-seen");
 const { toRelative, projectRoot } = require("./session-files");
+const { projectOfFile } = require("./session-repos");
 const { outline, formatOutline, hasOutline } = require("./file-outline");
 const barState = require("./bar-state");
 const { cleanLine } = require("./sanitize");
@@ -616,13 +617,15 @@ async function run(env = process.env, out = process.stdout, deps = {}) {
         // already shown (or noted) in this session → the repeat passes
         if (sessionSeen.hasSeen(event.session_id, seenKind, rel, seenOpts)) return;
 
-        const projectId = capture.resolveProjectId(root, env);
+        // The file's own repository: a folder that holds several has no memory of their files.
+        // `rel` (what the model sees, and the session state) stays relative to the session's root.
+        const { projectId, rel: projectRel } = projectOfFile(path.resolve(root, rel), root, env);
         if (!projectId) return;
         // Restricted project without access: no lookup, no denial, no report (the path never
         // leaves); the read goes through, as when no memory is found.
         if (isProjectBlocked(projectId, { ...auth, store: deps.store })) return;
         // A memory control session gets no memory about the file: no lookup, the map alone may go.
-        const found = withoutMemory(event.session_id, env, auth, seenOpts, deps) ? null : await (deps.fetchByFile || fetchByFile)({ ...auth, projectId, file: rel });
+        const found = withoutMemory(event.session_id, env, auth, seenOpts, deps) ? null : await (deps.fetchByFile || fetchByFile)({ ...auth, projectId, file: projectRel });
         // After the lookup, never during it: `mapOf` is synchronous and would eat the lookup's timeout.
         const symbols = mapOf(path.resolve(root, rel), rel, info.size, deps);
         const given = handOver(found, symbols, info);
@@ -655,7 +658,7 @@ async function run(env = process.env, out = process.stdout, deps = {}) {
         const report = await (deps.reportSaving || reportSaving)({
             ...auth,
             projectId,
-            file: rel,
+            file: projectRel,
             fileBytes: info.size,
             summaryChars: reason.length,
             delivered: given.delivered,
