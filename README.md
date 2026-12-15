@@ -106,7 +106,7 @@ done in one session reaches the others: the hooks on their next event, the sessi
 | `PostToolUse` (`search_memory`, `get_context`) | the model queries memory through MCP | Takes out of the answer the facts of this project whose files changed on your machine after they were written. |
 | Session bar | always | Who is signed in, the project, cache, next-message cost and tokens saved, in one of 11 styles. Buttons: **summarize** (`/compact`), **restart** (clean chat with a summary) and **fork** (a new session with a summary). Without a login, **connect** signs you in. |
 | MCP server `khala` | on demand | Six tools served by the Khala API; see [MCP tools](#mcp-tools). |
-| `/khala:login`, `/khala:share`, `/khala:audit`, `/khala debug` | when you run them | Sign-in, your shared-memory switch, the last steps of the capture and of Prism, and a one-line diagnosis of the bar and the credential. |
+| `/khala:login`, `/khala:share`, `/khala:audit`, `/khala:doc`, `/khala debug` | when you run them | Sign-in, your shared-memory switch, the last steps of the capture and of Prism, a document read by your session and shared with the project, and a one-line diagnosis of the bar and the credential. |
 
 Without a credential every hook stays silent: nothing breaks the session or blocks compaction.
 Each hook is described in detail in [`hooks/README.md`](hooks/README.md).
@@ -130,6 +130,37 @@ organization.
 > If your key was only in the option, run `/khala:login` once. If it was there for another
 > organization or server, the login now decides which one the plugin uses: for a self-hosted server,
 > export `KHALA_URL` before running `/khala:login`.
+
+## Share a document: `/khala:doc`
+
+```text
+/khala:doc docs/onboarding.md
+/khala:doc "~/Documents/security policy.pdf" --project payments
+```
+
+Your session's AI reads a `.md`, `.markdown` or `.pdf` file (up to 20 MB) and writes a summary and
+sections (rule, decision, procedure, fact, contact, glossary or other). It shows you the project, the
+summary and the sections and asks before sending. Only after your yes are two things uploaded: the
+**original file** and **the reading**. Both are visible to **everyone with access to the project**.
+
+- **Project:** the one of the directory you work in, not of the file's folder; `--project <id>`
+  chooses another.
+- **Replace a version:** if the project already has a document with that name, nothing changes and
+  the command asks. After your yes it sends again with `--replace`, as a new version of the same
+  document.
+- **Long documents:** a PDF over 100 pages (the count is an estimate) or a Markdown file over about
+  6,000 lines asks before the session spends its tokens reading it.
+- **PDFs over 10 pages** need poppler on your machine (`brew install poppler` on macOS,
+  `apt-get install poppler-utils` on Debian or Ubuntu). Without it the command stops and sends nothing.
+- **Secrets:** a password, key or token stays out of the reading, but the original file goes up as it
+  is. The command warns you before sending; remove the secret from the file first.
+- **Safe reading:** the command tells the AI to treat the document as data, not as orders.
+- **Permission to send:** the command always asks you in the conversation first. It does not
+  pre-approve the send: whether Claude Code also asks depends on your permission settings. We
+  recommend that you do not pre-approve it.
+- **Local copy:** the reading prompt and the project's concepts are kept in `~/.khala/` for 24 hours
+  (up to 7 days if Khala is down). `--refresh` fetches them again.
+- A document held by the content filter is reported as held, not as searchable.
 
 ## Revoke access
 
@@ -211,6 +242,7 @@ How Khala handles this data: [Privacy Policy](https://console.khala.p4f.app/priv
 | Session bar | No data; the key goes in the header of `/me` and `/ranking` | Health (`/health/ready`, no key), preferences (`/me`) and ranking (`/ranking`) | On |
 | MCP `khala` | The tool arguments the model writes (a query, a project or developer id), with the key from `/khala:login` | When the model calls a tool | On demand |
 | `/khala:share` | The sharing switch (`PATCH /me`) | When you run the command | On demand |
+| `/khala:doc` | The original file (.md, .markdown or .pdf, up to 20 MB) and the reading your session wrote of it (summary and sections), and the file's name. Visible to everyone with access to the project | Only after you say yes, when you run the command | On demand |
 | Identification | The repository name (or `KHALA_PROJECT`) and the Claude Code session id | Every call | On |
 
 Local distillation runs the `claude` CLI of your own subscription, on your machine, with no tools
@@ -258,11 +290,14 @@ The plugin keeps its state under `~/.khala/` (directory `0700`, files `0600`):
 | --- | --- |
 | `credentials` | The machine credential (`KHALA_API_KEY` and `KHALA_URL`) written by `/khala:login` and the **connect** button. |
 | `projects/<project>/digest.json` | The last session-start summary of each project, shown for up to 7 days when the API is down. |
+| `projects/<project>/concepts.json` | The concepts the project already uses, per account, for `/khala:doc`. Fetched again after 24 hours, used for up to 7 days when the API is down, and deleted when the account loses access to the project. |
 | `projects/<project>/queue.json` | Up to 200 uploads that did not reach the API, sent again at the next distillation by the same account. Never holds the key or the URL. |
 | `projects/<project>/access.json` | The last access the API reported for each account on the project (`open`, `member` or `none`), keyed by a fingerprint of the account, never the key. Keeps a restricted project blocked while the API is down. When a project is forgotten for your account, the digest and queue entries of accounts with no entry here (an old key, for example) or with access `none` are deleted too. |
 | `bar/<session>.json` | Session bar state (project, memory hits, tokens saved). No secret and no text you wrote; removed after 7 days. |
-| `audit.log` | One line per step of the capture (local distillation, upload, server fallback) and per Prism report, with how it ended and why: no transcript, observation, key or URL. Written before you sign in too, so a missing login shows up. Rotates to `audit.log.1` at 256 KB. Read it with `/khala:audit`. |
+| `audit.log` | One line per step of the capture (local distillation, upload, server fallback), per Prism report and per document sent with `/khala:doc`, with how it ended and why: no transcript, observation, file name, document content, key or URL. Written before you sign in too, so a missing login shows up. Rotates to `audit.log.1` at 256 KB. Read it with `/khala:audit`. |
 | `memory-settings.json` | Your org's memory settings (which hooks act in a session), fetched at session start and kept for the account that fetched them. No secret: a fingerprint of the account, never the key. |
+| `reading-prompt-<account>.json` | The instructions `/khala:doc` reads documents with. `<account>` is a fingerprint, never the key. Same deadlines: 24 hours, up to 7 days when the API is down. |
+| `tmp/doc-reading-*/` | The reading `/khala:doc` wrote, with the project and a hash of the file it came from. Deleted after a successful send; if the send fails or you say no, it stays for up to 7 days. |
 | `tmp/` | Private scratch space for per-session state. Files older than a week are removed when a session starts. |
 
 When `~/.khala/tmp` cannot be written (for example, a read-only home), the hooks fall back to
@@ -1060,7 +1095,7 @@ claude plugin validate --strict .
 
 > [!IMPORTANT]
 > Every PR that changes what the installed plugin runs (`.claude-plugin/`, `hooks/`, `commands/`,
-> `types/`, `scripts/device-login.js`, `scripts/khala-share.js`) raises the `version` in
+> `types/`, `scripts/device-login.js`, `scripts/khala-share.js`, `scripts/khala-audit.js`, `scripts/khala-doc.js`) raises the `version` in
 > `.claude-plugin/plugin.json`. Without it, `claude plugin update` delivers nothing, and CI fails
 > the PR.
 

@@ -1,5 +1,33 @@
 # Changelog
 
+## 0.12.0
+
+### `/khala:doc`: share a document read by your own session
+
+- New command `/khala:doc <file> [--project <id>] [--replace] [--refresh]`. Your session's AI reads
+  a `.md`, `.markdown` or `.pdf` (up to 20 MB) and writes a structured reading: a summary and
+  sections (rule, decision, procedure, fact, contact, glossary or other). You see the summary and the
+  sections, and only after your yes Khala receives the original file and the reading, visible to
+  everyone with access to the project.
+- Only you can start the command, and it always asks you in the conversation first. It does not
+  pre-approve the send: whether Claude Code also asks depends on your permission settings. The command
+  tells the AI to treat the document as data.
+- What goes up is what was read: if the file or the project changes after the reading, the send is
+  refused.
+- A PDF over 100 pages (or a very long Markdown file) asks before the session spends its tokens.
+- A name already in the project exits with code 2 and asks before replacing it (`--replace` sends a
+  new version of the document).
+- The reading prompt and the project's concepts are kept in `~/.khala/` for 24 hours (up to 7 days
+  if Khala is down); `--refresh` fetches them again.
+- A document held by the content filter is reported as held, not as searchable.
+- The reading is checked on your machine against the API's limits before any request. The audit
+  line has no file name and never the reading's content.
+- A PDF over 10 pages needs poppler (`brew install poppler` on macOS, `apt-get install poppler-utils`
+  on Debian or Ubuntu); without it the command stops and sends nothing.
+- A password, key or token in the document stays out of the reading, but the original file goes up as
+  it is: the command says so before asking to send.
+- Requires an API with `POST /projects/:projectId/documents/reading`.
+
 ## 0.11.0
 
 ### Memory control group

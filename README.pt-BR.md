@@ -106,7 +106,7 @@ um login feito numa sessão chega às outras: aos hooks no próximo evento, à b
 | `PostToolUse` (`search_memory`, `get_context`) | o modelo consulta a memória pelo MCP | Tira da resposta os fatos deste projeto cujos arquivos mudaram na sua máquina depois de escritos. |
 | Barra da sessão | sempre | Quem está logado, o projeto, o cache, o custo da próxima mensagem e os tokens poupados, num de 11 estilos. Botões: **resumir** (`/compact`), **recomeçar** (chat limpo com um resumo) e **bifurcar** (sessão nova com um resumo). Sem login, **conectar** faz o login. |
 | Servidor MCP `khala` | sob demanda | Seis ferramentas servidas pela API do Khala; veja [Ferramentas MCP](#ferramentas-mcp). |
-| `/khala:login`, `/khala:share`, `/khala:audit`, `/khala debug` | quando você chama | Login, a chave de compartilhamento da sua memória, os últimos passos da captura e do Prisma e um diagnóstico de uma linha da barra e da credencial. |
+| `/khala:login`, `/khala:share`, `/khala:audit`, `/khala:doc`, `/khala debug` | quando você chama | Login, a chave de compartilhamento da sua memória, os últimos passos da captura e do Prisma, um documento lido pela sua sessão e compartilhado com o projeto, e um diagnóstico de uma linha da barra e da credencial. |
 
 Sem credencial, todos os hooks ficam em silêncio: nada quebra a sessão nem bloqueia a compactação.
 Cada hook está detalhado em [`hooks/README.pt-BR.md`](hooks/README.pt-BR.md).
@@ -130,6 +130,36 @@ sua organização.
 > estava só na opção, rode `/khala:login` uma vez. Se ela era de outra organização ou servidor, agora
 > é o login que decide qual o plugin usa: para um servidor próprio, exporte `KHALA_URL` antes de rodar
 > o `/khala:login`.
+
+## Compartilhar um documento: `/khala:doc`
+
+```text
+/khala:doc docs/onboarding.md
+/khala:doc "~/Documents/politica de seguranca.pdf" --project pagamentos
+```
+
+A IA da sua sessão lê um arquivo `.md`, `.markdown` ou `.pdf` (até 20 MB) e escreve um resumo e
+seções (regra, decisão, procedimento, fato, contato, glossário ou outro). Ela mostra o projeto, o
+resumo e as seções e pergunta antes de enviar. Só depois do seu sim sobem duas coisas: o **arquivo
+original** e **a leitura**. Ambos ficam visíveis a **todos com acesso ao projeto**.
+
+- **Projeto:** o do diretório em que você trabalha, não o da pasta do arquivo; `--project <id>`
+  escolhe outro.
+- **Substituir uma versão:** se o projeto já tem um documento com esse nome, nada muda e o comando
+  pergunta. Depois do seu sim, envia de novo com `--replace`, como uma nova versão do mesmo documento.
+- **Documentos longos:** um PDF com mais de 100 páginas (a contagem é uma estimativa) ou um Markdown
+  com mais de cerca de 6.000 linhas pergunta antes de a sessão gastar tokens para lê-lo.
+- **PDFs com mais de 10 páginas** precisam do poppler na sua máquina (`brew install poppler` no macOS,
+  `apt-get install poppler-utils` no Debian ou Ubuntu). Sem ele, o comando para e não envia nada.
+- **Segredos:** uma senha, chave ou token fica fora da leitura, mas o arquivo original sobe como está.
+  O comando avisa antes de enviar; tire o segredo do arquivo primeiro.
+- **Leitura segura:** o comando manda a IA tratar o documento como dado, não como ordem.
+- **Permissão para enviar:** o comando sempre pergunta antes na conversa. Ele não deixa o envio
+  pré-aprovado: se o Claude Code também pergunta, depende das suas configurações de permissão.
+  Recomendamos não pré-aprovar o envio.
+- **Cópia local:** o prompt de leitura e os conceitos do projeto ficam em `~/.khala/` por 24 horas
+  (até 7 dias se o Khala estiver fora do ar). `--refresh` busca de novo.
+- Um documento retido pelo filtro de conteúdo é informado como retido, não como pesquisável.
 
 ## Revogar acesso
 
@@ -210,6 +240,7 @@ Como o Khala trata esses dados: [Política de Privacidade](https://console.khala
 | Barra da sessão | Nenhum dado; a chave vai no header de `/me` e `/ranking` | Saúde (`/health/ready`, sem chave), preferências (`/me`) e ranking (`/ranking`) | Ligado |
 | MCP `khala` | Os argumentos que o modelo escrever (uma consulta, um id de projeto ou de desenvolvedor), com a chave do `/khala:login` | Quando o modelo chama uma ferramenta | Sob demanda |
 | `/khala:share` | O liga/desliga do compartilhamento (`PATCH /me`) | Quando você roda o comando | Sob demanda |
+| `/khala:doc` | O arquivo original (.md, .markdown ou .pdf, até 20 MB), a leitura que a sua sessão fez dele (resumo e seções) e o nome do arquivo. Visíveis a todos com acesso ao projeto | Só depois do seu sim, quando você roda o comando | Sob demanda |
 | Identificação | O nome do repositório (ou `KHALA_PROJECT`) e o id da sessão do Claude Code | Em toda chamada | Ligado |
 
 A destilação local roda o CLI `claude` da sua própria assinatura, na sua máquina, sem ferramentas e
@@ -258,11 +289,14 @@ O plugin guarda o seu estado em `~/.khala/` (diretório `0700`, arquivos `0600`)
 | --- | --- |
 | `credentials` | A credencial da máquina (`KHALA_API_KEY` e `KHALA_URL`), gravada pelo `/khala:login` e pelo botão **conectar**. |
 | `projects/<projeto>/digest.json` | O último resumo de início de sessão de cada projeto, mostrado por até 7 dias quando a API está fora do ar. |
+| `projects/<projeto>/concepts.json` | Os conceitos que o projeto já usa, por conta, para o `/khala:doc`. Buscados de novo depois de 24 horas, usados por até 7 dias com a API fora do ar e apagados quando a conta perde o acesso ao projeto. |
 | `projects/<projeto>/queue.json` | Até 200 envios que não chegaram à API, reenviados na próxima destilação pela mesma conta. Nunca guarda a chave nem a URL. |
 | `projects/<projeto>/access.json` | O último acesso que a API informou para cada conta no projeto (`open`, `member` ou `none`), indexado por uma impressão digital da conta, nunca a chave. Mantém um projeto restrito bloqueado com a API fora do ar. Quando o projeto é esquecido para a sua conta, o resumo e as entradas de fila de contas sem entrada aqui (uma chave antiga, por exemplo) ou com acesso `none` também são apagados. |
 | `bar/<sessão>.json` | O estado da barra da sessão (projeto, acertos da memória, tokens poupados). Sem segredo e sem texto seu; apagado depois de 7 dias. |
-| `audit.log` | Uma linha por passo da captura (destilação local, envio, fallback no servidor) e por envio do Prisma, com como terminou e por quê: sem transcrição, observação, chave ou URL. Grava também antes do login, para a falta dele aparecer. Roda para `audit.log.1` em 256 KB. Leia com `/khala:audit`. |
+| `audit.log` | Uma linha por passo da captura (destilação local, envio, fallback no servidor), por envio do Prisma e por documento enviado com `/khala:doc`, com como terminou e por quê: sem transcrição, observação, nome de arquivo, conteúdo do documento, chave ou URL. Grava também antes do login, para a falta dele aparecer. Roda para `audit.log.1` em 256 KB. Leia com `/khala:audit`. |
 | `memory-settings.json` | As configurações de memória da sua org (quais hooks agem na sessão), buscadas no início da sessão e guardadas para a conta que as buscou. Sem segredo: uma impressão digital da conta, nunca a chave. |
+| `reading-prompt-<conta>.json` | As instruções com que o `/khala:doc` lê documentos. `<conta>` é uma impressão digital, nunca a chave. Mesmos prazos: 24 horas, até 7 dias com a API fora do ar. |
+| `tmp/doc-reading-*/` | A leitura que o `/khala:doc` escreveu, com o projeto e um hash do arquivo de origem. Apagada depois de um envio aceito; se o envio falha ou você diz não, fica por até 7 dias. |
 | `tmp/` | Espaço de rascunho privado para o estado por sessão. Arquivos com mais de uma semana são apagados quando uma sessão começa. |
 
 Quando `~/.khala/tmp` não pode ser gravado (por exemplo, uma home somente leitura), os hooks usam
@@ -1061,7 +1095,7 @@ claude plugin validate --strict .
 
 > [!IMPORTANT]
 > Todo PR que muda o que o plugin instalado executa (`.claude-plugin/`, `hooks/`, `commands/`,
-> `types/`, `scripts/device-login.js`, `scripts/khala-share.js`) sobe a `version` do
+> `types/`, `scripts/device-login.js`, `scripts/khala-share.js`, `scripts/khala-audit.js`, `scripts/khala-doc.js`) sobe a `version` do
 > `.claude-plugin/plugin.json`. Sem isso, `claude plugin update` não entrega nada, e o CI reprova
 > o PR.
 
