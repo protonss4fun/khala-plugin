@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.12.3
+
+### `/khala:doc`: what to do when the content filter blocks the file
+
+- The message sent the person to the portal, which no longer receives files. It now says that nothing
+  was saved and to remove the blocked part from the file and run `/khala:doc` again.
+- No change in the API, and nothing to set up.
+
 ## 0.12.2
 
 ### Fewer sessions lost when the local distillation fails

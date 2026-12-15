@@ -741,7 +741,7 @@ describe("khala-doc send — refused", () => {
         ["413", refusal(413, "DOCUMENT_TOO_LARGE"), /too large/],
         ["413 of a proxy", refusal(413), /too large/],
         ["400 DOCUMENT_TOO_LARGE", refusal(400, "DOCUMENT_TOO_LARGE"), /500 pages/],
-        ["422", refusal(422, "DOCUMENT_CONTENT_BLOCKED"), /content filter.*portal/],
+        ["422", refusal(422, "DOCUMENT_CONTENT_BLOCKED"), /content filter.*nothing was saved.*run \/khala:doc again/i],
         ["quota", refusal(400, "DOCUMENT_QUOTA_EXCEEDED"), /quota/],
         ["unsupported", refusal(400, "DOCUMENT_UNSUPPORTED_TYPE"), /did not accept/],
         ["no text", refusal(400, "DOCUMENT_NO_TEXT"), /no text/],
@@ -826,5 +826,19 @@ describe("khala-doc — languages", () => {
         const missing = await cli(["send", mdFile, writeReading()], { environment: { KHALA_LANG: lang } });
         expect(sent.out).toMatch(success);
         expect(missing.err).toMatch(noKey);
+    });
+
+    // The portal no longer receives files, and nothing is stored for an admin to release.
+    it.each([
+        ["en", /Nothing was saved.*Remove the blocked part.*run \/khala:doc again/],
+        ["pt-BR", /nada foi salvo.*Tire o trecho bloqueado.*rode \/khala:doc de novo/],
+        ["es", /no se guardó nada.*Quita la parte bloqueada.*ejecuta \/khala:doc de nuevo/],
+    ])("%s: a file blocked by the filter says what to fix, never to use the portal", async (lang, text) => {
+        const { err } = await cli(["send", mdFile, writeReading()], {
+            environment: { ...env, KHALA_LANG: lang },
+            fetchImpl: api({ "/documents/reading": () => refusal(422, "DOCUMENT_CONTENT_BLOCKED") }),
+        });
+        expect(err).toMatch(text);
+        expect(err).not.toMatch(/portal|admin/i);
     });
 });
