@@ -1101,3 +1101,67 @@ describe("file-outline — definitions, not calls", () => {
         expect(names).toEqual(["Runner", "test", "it", "run"]);
     });
 });
+
+describe("read-gate — a session of the memory control group", () => {
+    const control = () => jest.fn(() => "control");
+
+    it("does not look the file up in memory and denies with the map alone", async () => {
+        // Arrange
+        const { out, deps } = harness({ items: FRESH, source: SOURCE });
+        const memoryArmOf = control();
+
+        // Act
+        await gate.run(ENV, out, { ...deps, memoryArmOf, input: event() });
+
+        // Assert
+        const reason = JSON.parse(out.data).hookSpecificOutput.permissionDecisionReason;
+        expect(deps.fetchByFile).not.toHaveBeenCalled();
+        expect(reason).not.toContain("Relevance cutoff 0.85");
+        expect(reason).toContain("listDocuments");
+        expect(deps.reportSaving).toHaveBeenCalledWith(expect.objectContaining({ delivered: "map" }));
+        expect(memoryArmOf).toHaveBeenCalledWith("s1", ENV, expect.objectContaining({ apiKey: "p4f_live_x" }), expect.objectContaining({ dir: "/tmp/state" }));
+    });
+
+    it("lets the read through when there is no map that guides it, even with memory about the file", async () => {
+        // Arrange
+        const { out, deps } = harness({ items: FRESH });
+
+        // Act
+        await gate.run(ENV, out, { ...deps, memoryArmOf: control(), input: event() });
+
+        // Assert
+        expect(deps.fetchByFile).not.toHaveBeenCalled();
+        expect(out.data).toBe("");
+        expect(deps.reportSaving).not.toHaveBeenCalled();
+    });
+
+    it("follows the session's real group: `vector-19` is drawn into the memory control group", async () => {
+        // Arrange
+        const { out, deps } = harness({ items: FRESH, source: SOURCE });
+
+        // Act
+        await gate.run(ENV, out, { ...deps, input: event({}, { session_id: "vector-19" }) });
+
+        // Assert
+        expect(deps.fetchByFile).not.toHaveBeenCalled();
+        expect(JSON.parse(out.data).hookSpecificOutput.permissionDecision).toBe("deny");
+    });
+
+    it("hands over memory as before in a treatment session, with the control group off, and when the group cannot be worked out", async () => {
+        // Arrange
+        const treatment = harness({ items: FRESH });
+        const off = harness({ items: FRESH });
+        const broken = harness({ items: FRESH });
+
+        // Act
+        await gate.run(ENV, treatment.out, { ...treatment.deps, input: event() });
+        await gate.run({ ...ENV, KHALA_MEMORY_CONTROL: "0" }, off.out, { ...off.deps, input: event({}, { session_id: "vector-19" }) });
+        await gate.run(ENV, broken.out, { ...broken.deps, memoryArmOf: jest.fn(() => { throw new Error("boom"); }), input: event() });
+
+        // Assert
+        for (const h of [treatment, off, broken]) {
+            expect(JSON.parse(h.out.data).hookSpecificOutput.permissionDecisionReason).toContain("Relevance cutoff 0.85");
+            expect(h.deps.reportSaving).toHaveBeenCalledWith(expect.objectContaining({ delivered: "memory" }));
+        }
+    });
+});

@@ -271,3 +271,48 @@ describe("prompt-context — restricted project without access", () => {
         expect(fetchContext).toHaveBeenCalledTimes(1);
     });
 });
+
+describe("prompt-context — a session of the memory control group", () => {
+    // `vector-19` is drawn into the memory control group, `s1` into the treatment (memory-arm.test.js).
+    function stateDeps() {
+        const store = {};
+        return {
+            stateDir: "/tmp/state",
+            readFile: (p) => {
+                if (!(p in store)) throw new Error("ENOENT");
+                return store[p];
+            },
+            writeFile: (p, text) => { store[p] = text; },
+        };
+    }
+    const eventOf = (sessionId) => JSON.stringify({ prompt: "como funciona o rate limit por IP aqui?", cwd: "/repos/khala", session_id: sessionId });
+
+    it("does not search and injects nothing in a control session", async () => {
+        // Arrange
+        const out = fakeOut();
+        const fetchContext = jest.fn(async () => apiResponse());
+
+        // Act
+        await hook.run(ENV, out, { ...stateDeps(), input: eventOf("vector-19"), fetchContext });
+
+        // Assert
+        expect(fetchContext).not.toHaveBeenCalled();
+        expect(out.data).toBe("");
+    });
+
+    it("injects as before in a treatment session, and in every session while the control group is off", async () => {
+        // Arrange
+        const treatment = fakeOut();
+        const off = fakeOut();
+        const fetchContext = jest.fn(async () => apiResponse());
+
+        // Act
+        await hook.run(ENV, treatment, { ...stateDeps(), input: eventOf("s1"), fetchContext });
+        await hook.run({ ...ENV, KHALA_MEMORY_CONTROL: "0" }, off, { ...stateDeps(), input: eventOf("vector-19"), fetchContext });
+
+        // Assert
+        expect(fetchContext).toHaveBeenCalledTimes(2);
+        expect(treatment.data).toContain("conta o hop da direita");
+        expect(off.data).toContain("conta o hop da direita");
+    });
+});

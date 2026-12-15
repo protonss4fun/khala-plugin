@@ -24,7 +24,8 @@ const ROOT = path.join(__dirname, "..");
 const CONVERSATION = "668320d2-2fd8-4888-b33c-2a466fec86e7";
 const TRANSCRIPT = "/home/dev/.cursor/projects/proj/agent-transcripts/668320d2-2fd8-4888-b33c-2a466fec86e7.jsonl";
 const CWD = "/repo/proj";
-const ENV = { KHALA_API_KEY: "p4f_live_x", KHALA_URL: "https://khala.test", KHALA_PROJECT: "proj" };
+// Random session ids: with the memory control group on, one in ten would get no memory (memory-arm.js).
+const ENV = { KHALA_MEMORY_CONTROL: "0", KHALA_API_KEY: "p4f_live_x", KHALA_URL: "https://khala.test", KHALA_PROJECT: "proj" };
 
 /** The fields every Agents Window event carries, plus the event's own. */
 const payload = (event, extra = {}) => ({

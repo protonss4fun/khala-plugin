@@ -1,5 +1,35 @@
 # Changelog
 
+## 0.11.0
+
+### Memory control group
+
+- About one session in ten is drawn into a memory control group (`sha256("memory\n" + sessionId)`,
+  the same draw the API makes, independent of Prism's): the hooks give the model no memory there.
+  Session start asks for no digest and prints nothing (the project map still goes); the per-prompt
+  context, the answer from memory and the error recall search nothing; subagents get nothing; Prism
+  hands over the file's map alone, never memory about it (and lets the read through without a map
+  that guides it). The session is still captured. The console compares the two groups to calibrate the memory savings.
+- On by default. The org may turn it off in the console (`memoryControl`); `KHALA_MEMORY_CONTROL`
+  on the machine wins (`0` off, `1` on).
+- The group is decided once per session and kept; a session whose start already gave the model
+  memory never becomes a control. Nothing on the session bar says which group a session is in.
+- The answer from memory and the error recall keep the ids of the observations they injected (never
+  a skipped candidate nor the split hint).
+- The session usage report carries `memoryArm` (the group) and `injectedObservationIds` (the latest
+  200 ids, ids only). If the API refuses the report's shape (400), the usage goes again without
+  them alone; if that is still refused, they come back and the split by branch, then Prism's
+  experiment, are left out one at a time, so a 400 caused by another part never costs the memory
+  group. Only when all of that is refused does the usage go alone. The audit line says what was
+  left out.
+- The other agents' usage report (Codex, Copilot, Grok Build, Devin…) carries them too, and goes
+  again without them on a 400.
+- A session the draw puts in the control group waits at its start for the org's fresh settings,
+  so an org that just turned the control group off never loses a session of memory to it.
+- `KHALA_MEMORY_CONTROL` may also come from `~/.khala/credentials` or a `.env` the plugin reads.
+- Requires an API that accepts `memoryArm` and `injectedObservationIds` in
+  `POST /metrics/session-usage`.
+
 ## 0.10.1
 
 - In the desktop app (and the editors) the session bar no longer cuts the path, the project and

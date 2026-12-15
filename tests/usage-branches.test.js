@@ -248,6 +248,7 @@ describe("session-usage — the report with the cost by branch", () => {
         readUsage: jest.fn(async () => ({ buckets: [bucket()], branches: split })),
         isOn: jest.fn(() => true),
         armOf: jest.fn(() => null),
+        memoryArmOf: jest.fn(() => null),
         keepDecision: jest.fn(),
         postUsage: jest.fn(async () => recorded),
         deniedFiles: jest.fn(() => []),

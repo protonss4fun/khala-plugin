@@ -39,6 +39,7 @@ const { describeFailure, describeOutputFailure, ERROR_STATE_KIND } = require("./
 const gate = require("./confidence-gate");
 const { cleanLine, cleanList } = require("./sanitize");
 const memorySettings = require("./memory-settings");
+const memoryArm = require("./memory-arm");
 
 const STATE_KIND = ERROR_STATE_KIND;
 
@@ -156,7 +157,7 @@ function failureAtSearch(event, deps) {
 /**
  * Looks up the failure's fix in the session's project and decides by the gate: the fix text
  * (sharp), the hint to consult the MCP (split) or null.
- * @returns {Promise<(string|null)>}
+ * @returns {Promise<({ text: string, id?: string }|null)>} `id`: the observation injected (the fix, never the hint)
  */
 async function findFix({ event, env, auth, failure, deps }) {
     const root = path.resolve(files.projectRoot(event, env));
@@ -168,8 +169,8 @@ async function findFix({ event, env, auth, failure, deps }) {
     const query = `${failure.tool}: ${failure.normalized}`;
     const hits = (await (deps.search || searchFixes)({ ...auth, query, projectId, minScore: thresholds.split, sessionId: event.session_id })) || [];
     const sharp = pickFix(hits, thresholds);
-    if (sharp) return formatRecall(sharp, failure);
-    return hits.some((h) => gate.classify(h.score, thresholds) === "split") ? gate.SPLIT_HINT : null;
+    if (sharp) return { text: formatRecall(sharp, failure), ...(sharp.id ? { id: String(sharp.id) } : {}) };
+    return hits.some((h) => gate.classify(h.score, thresholds) === "split") ? { text: gate.SPLIT_HINT } : null;
 }
 
 // The observation type that records a fix. Among the hits that pass the sharp cutoff, it beats the
@@ -209,10 +210,15 @@ async function run(env = process.env, out = process.stdout, deps = {}) {
         const event = JSON.parse(raw);
         const failure = failureAtSearch(event, deps);
         if (!failure) return;
-        const text = await findFix({ event, env, auth, failure, deps });
-        if (!text) return;
+        const stateOpts = { dir: deps.stateDir, readFile: deps.readFile, writeFile: deps.writeFile };
+        // A session of the memory control group gets no memory (memory-arm.js): no search either.
+        if (memoryArm.isControl(event.session_id, env, auth, stateOpts)) return;
+        const recall = await findFix({ event, env, auth, failure, deps });
+        if (!recall) return;
+        // The observation that went in, for the usage report: the server counts what it saved.
+        if (recall.id) sessionSeen.markAllSeen(event.session_id, memoryArm.INJECTED_KIND, [recall.id], stateOpts);
         const hookEventName = responseEventName(event);
-        out.write(`${JSON.stringify({ hookSpecificOutput: { hookEventName, additionalContext: text } })}\n`);
+        out.write(`${JSON.stringify({ hookSpecificOutput: { hookEventName, additionalContext: recall.text } })}\n`);
     } catch {
         // Silence: a tool failure never gets worse because of memory.
     }

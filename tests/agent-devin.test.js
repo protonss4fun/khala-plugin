@@ -23,7 +23,8 @@ const PROMPT_ID = "b71e9d40-2c3a-4f5e-8d6b-1a9c7e3f5d22";
 const PROJECT = "/repo/proj";
 // The overflow folder Devin writes for the user running the tests.
 const OVERFLOWS = `devin-overflows-${process.getuid()}`;
-const ENV = { KHALA_API_KEY: "p4f_live_x", KHALA_URL: "https://khala.test", KHALA_PROJECT: "proj", DEVIN_PROJECT_DIR: PROJECT };
+// Random session ids: with the memory control group on, one in ten would get no memory (memory-arm.js).
+const ENV = { KHALA_MEMORY_CONTROL: "0", KHALA_API_KEY: "p4f_live_x", KHALA_URL: "https://khala.test", KHALA_PROJECT: "proj", DEVIN_PROJECT_DIR: PROJECT };
 
 /** A payload as Devin documents it: the event, the session and the prompt, plus the event's own fields. */
 const payload = (event, extra = {}) => ({ hook_event_name: event, session_id: SESSION, prompt_id: PROMPT_ID, ...extra });

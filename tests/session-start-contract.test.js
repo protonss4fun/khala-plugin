@@ -21,4 +21,25 @@ describe("session-start contract", () => {
         expect(digest.observations).toHaveLength(fixture.observations.length);
         expect(digest.observations[0].title).toBe("IP do cliente");
     });
+
+    it("carries baselineTokens, an additive number the hook does not need", () => {
+        // Arrange / Act / Assert
+        expect(Number.isInteger(fixture.baselineTokens)).toBe(true);
+        expect(fixture.baselineTokens).toBeGreaterThanOrEqual(0);
+    });
+
+    it("accepts the answer with and without baselineTokens, and gives the model the same text", () => {
+        // Arrange
+        const { baselineTokens, ...older } = fixture;
+        const options = { root: "/repos/khala", stat: () => ({ mtimeMs: 0 }), terminal: true, color: false, now: new Date("2026-12-14T12:00:00Z") };
+
+        // Act
+        const withField = hook.hookOutput(hook.unwrapDigest(fixture), "khala", options);
+        const without = hook.hookOutput(hook.unwrapDigest(older), "khala", options);
+
+        // Assert
+        expect(baselineTokens).toBeDefined();
+        expect(withField.hookSpecificOutput.additionalContext).toContain("IP do cliente");
+        expect(withField).toEqual(without);
+    });
 });

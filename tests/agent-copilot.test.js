@@ -24,7 +24,8 @@ const ROOT = path.join(__dirname, "..");
 const SESSION = "8c1f2d3e-4a5b-4c6d-9e7f-0a1b2c3d4e5f";
 const TRANSCRIPT = "/home/dev/.copilot/session-state/8c1f2d3e-4a5b-4c6d-9e7f-0a1b2c3d4e5f/events.jsonl";
 const CWD = "/repo/proj";
-const ENV = { KHALA_API_KEY: "p4f_live_x", KHALA_URL: "https://khala.test", KHALA_PROJECT: "proj" };
+// Random session ids: with the memory control group on, one in ten would get no memory (memory-arm.js).
+const ENV = { KHALA_MEMORY_CONTROL: "0", KHALA_API_KEY: "p4f_live_x", KHALA_URL: "https://khala.test", KHALA_PROJECT: "proj" };
 
 /** A payload of the PascalCase alias: the fields every event carries, plus the event's own. */
 const payload = (event, extra = {}) => ({ hook_event_name: event, session_id: SESSION, timestamp: "2026-12-08T17:02:11.418Z", cwd: CWD, ...extra });

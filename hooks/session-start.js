@@ -30,6 +30,7 @@ const { classifyFreshness, FRESH } = require("./freshness");
 const localStore = require("./local-store");
 const { ACCESS_VALUES, RESTRICTED } = require("./access-values");
 const memorySettings = require("./memory-settings");
+const memoryArm = require("./memory-arm");
 const { DEFAULT_URL } = require("./default-url");
 const { cleanLine, cleanList } = require("./sanitize");
 const privateTmp = require("./private-tmp");
@@ -455,6 +456,46 @@ function outputOptions(env, deps, { root, sessionRoot, offline, auth }) {
 }
 
 /**
+ * The digest and the org's memory settings, for the other hooks of this session: fetched together,
+ * so the start does not wait twice. A failed refresh keeps the copy saved before. A session of the
+ * memory control group fetches no digest. A session the draw puts in the control group waits for
+ * the refresh before its group is decided (and kept): an org that just turned the control group
+ * off must not cost it a session without memory. The other nine in ten never wait.
+ * @returns {Promise<{ control: boolean, loaded: (object|null) }>} `loaded`: what `loadDigest` returned
+ */
+async function loadWithSettings({ url, apiKey, projectId, sessionId }, env, deps) {
+    const refreshing = Promise.resolve()
+        .then(() => (deps.refreshSettings || memorySettings.refreshSettings)({ url, apiKey }, env))
+        .catch(() => null);
+    if (memoryArm.drawnIntoControl(sessionId)) await refreshing;
+    const control = memoryArm.isControl(sessionId, env, { url, apiKey });
+    const [loaded] = await Promise.all([control ? null : loadDigest({ url, apiKey, projectId, sessionId, store: deps.store || localStore }), refreshing]);
+    return { control, loaded };
+}
+
+/**
+ * Session start of a memory control session: no observations for the model and no summary for the
+ * person, as when Khala has nothing to give. The project map is not memory and still goes. A
+ * project the machine already knows is restricted gets nothing, as in the normal start. What the
+ * model got is recorded for the subagents, so they get no memory either.
+ * @param {object} env
+ * @param {{ write: Function }} out
+ * @param {object} deps
+ * @param {{ sessionId: string, projectId: (string|null), root: string, sessionRoot: string, auth: { url: string, apiKey: string }, contextStore: object }} session
+ */
+function startWithoutMemory(env, out, deps, { sessionId, projectId, root, sessionRoot, auth, contextStore }) {
+    const store = deps.store || localStore;
+    if (projectId && loadKnownAccess(store, projectId, store.ownerOf(auth)) === RESTRICTED) {
+        recordAccessForBar(sessionId, { restricted: true }, deps);
+        contextStore.saveSessionContext(sessionId, "");
+        return;
+    }
+    const given = outputOptions(env, deps, { root, sessionRoot, offline: null, auth }).projectMap || "";
+    contextStore.saveSessionContext(sessionId, given);
+    if (given) out.write(`${JSON.stringify({ hookSpecificOutput: { hookEventName: "SessionStart", additionalContext: given } })}\n`);
+}
+
+/**
  * Entry point: reads the config from the environment, calls the backend and prints the digest.
  * Headless auth: the per-tenant API KEY (`KHALA_API_KEY`), issued by the device flow
  * (`/khala:login`) and tied to the real user. Without an api-key → silence (hook disabled, not
@@ -488,15 +529,15 @@ async function run(env = process.env, out = process.stdout, deps = {}) {
         const projectId = resolveProjectId(sessionRoot, env);
         const root = sessionRoot || process.cwd();
         recordForBar(event.session_id, projectId, deps);
-        // The org's memory settings, for the other hooks of this session: fetched alongside the
-        // digest, so the start does not wait twice. A failure keeps the copy saved before.
-        const [loaded] = await Promise.all([
-            loadDigest({ url, apiKey, projectId, sessionId: event.session_id, store: deps.store || localStore }),
-            Promise.resolve()
-                .then(() => (deps.refreshSettings || memorySettings.refreshSettings)({ url, apiKey }, env))
-                .catch(() => null),
-        ]);
+        // A session of the memory control group (memory-arm.js) asks the API for no memory at all:
+        // the digest request would count a delivery the model never got. Decided with the settings
+        // saved before this start; the decision is kept for the session.
+        const { control, loaded } = await loadWithSettings({ url, apiKey, projectId, sessionId: event.session_id }, env, deps);
         const contextStore = deps.contextStore || sessionContext;
+        if (control) {
+            startWithoutMemory(env, out, deps, { sessionId: event.session_id, projectId, root, sessionRoot, auth: { url, apiKey }, contextStore });
+            return;
+        }
         // Restricted for this person: nothing for the model, nothing printed; the bar warns.
         recordAccessForBar(event.session_id, loaded, deps);
         if (!loaded?.digest) {

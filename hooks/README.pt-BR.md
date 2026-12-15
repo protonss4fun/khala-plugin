@@ -377,7 +377,27 @@ sempre e não nega.
 | na sessão de controle o Prisma faz tudo menos negar: consulta o arquivo, monta o mapa e anota o arquivo | o console compara as sessões em que o Prisma age num arquivo; sem a anotação, as sessões que nunca leem arquivo grande esconderiam o efeito |
 | o relato de uso da sessão leva o grupo e o número de arquivos em que o Prisma agiu (negados, ou anotados) | o console compara o custo real dos dois grupos; com o grupo de controle desligado o relato não leva nenhum dos dois. O número só é comparável entre os grupos como "nenhum ou algum": depois da primeira negação o agente se comporta de outro jeito |
 | sessão de tratamento em que o Prisma é desligado depois continua contando como tratamento | limite conhecido: só pode deixar o efeito medido menor |
-| se o servidor recusa a forma do relato (400), o uso vai de novo sem os extras, um de cada vez (primeiro a separação por branch, depois esses dois), e a linha de auditoria diz qual ficou de fora | um servidor que não conhece o experimento não pode perder o uso |
+| se o servidor recusa a forma do relato (400), o uso vai de novo sem o grupo de memória e os ids, só eles; se ainda for recusado, eles voltam e os outros extras saem um de cada vez (a separação por branch, depois esses dois), para um 400 causado por outra parte nunca custar o grupo de memória; só se tudo isso for recusado o uso vai sozinho. A linha de auditoria diz qual ficou de fora | um servidor que não conhece o experimento não pode perder o uso |
+
+### O grupo de controle de memória — `memory-arm.js`
+
+O console estima o que a memória economiza a partir do que cada observação custou para ser
+descoberta. Para saber quanto dessa estimativa é real, ele compara sessões com memória e sem ela.
+Com o grupo de controle ligado (`memoryControl`, **ligado por padrão**; **Organização → Memória na
+sessão**; `KHALA_MEMORY_CONTROL` na máquina vence), cerca de uma sessão a cada dez é sorteada para o
+grupo de controle, em que os hooks não dão memória ao modelo.
+
+| Regra | Por quê |
+| --- | --- |
+| ligado por padrão, e o console avisa | um número calibrado precisa de amostra em toda org; a org pode desligar |
+| o sorteio é `sha256("memory\n" + sessionId)`, primeiros 32 bits, módulo 100, abaixo de 10; o servidor faz o mesmo sorteio | o sal torna o sorteio independente do Prisma (as duas experiências se cruzam sem se confundir); o grupo nunca é palavra desta máquina |
+| decidido uma vez, no primeiro hook da sessão que pergunta (em regra o início de sessão), e mantido na sessão (renovado a cada relato de uso) | a org ligar ou desligar o controle nunca muda uma sessão em andamento de grupo; uma sessão que o sorteio põe no controle espera, no início, os ajustes novos da org antes de decidir |
+| uma sessão cujo início já deu memória ao modelo não participa, seja qual for o sorteio; nem uma cuja decisão não pode ser guardada, nem uma numa máquina que não relata uso | uma sessão retomada de antes desta versão nunca pode contar como controle |
+| numa sessão de controle, o início de sessão não pede o digest à API e não imprime nada; o contexto por pedido, a resposta pela memória e o recall de erros não buscam nada; os subagentes recebem o que o início de sessão deu (nada); o Prisma entrega só o mapa do arquivo, nunca memória (sem mapa que guie, a leitura passa) | pedir o digest contaria uma entrega que o modelo nunca recebeu. O mapa do projeto não é memória e continua. A sessão continua sendo capturada: gera memória para as outras |
+| nada na barra da sessão diz que a sessão é de controle | quem está sendo medido não pode mudar o jeito de trabalhar por causa disso |
+| a resposta pela memória e o recall de erros guardam os ids das observações que injetaram (o fato ou a correção, nunca uma candidata descartada nem o aviso da faixa split) | o relato de uso os leva, para o servidor contar o que cada uma economizou, uma vez por sessão |
+| o relato de uso leva o grupo (`memoryArm`, em todo relato) e os 200 ids mais recentes (`injectedObservationIds`, no primeiro relato do lote) | só os ids, nunca o texto; com o controle desligado, o grupo fica de fora e os ids continuam. O relato de uso dos outros agentes (`agent-usage.js`) também os leva |
+| limite conhecido: as ferramentas MCP continuam respondendo numa sessão de controle | só podem diminuir o efeito medido |
 
 ### Custo por branch — `usage-deliveries.js`
 

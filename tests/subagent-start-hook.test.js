@@ -91,3 +91,37 @@ describe("subagent-start hook — fails silently", () => {
         expect(hook.isDisabled({})).toBe(false);
     });
 });
+
+describe("subagent-start hook — a session of the memory control group", () => {
+    const memoryArm = require("../hooks/memory-arm");
+    const sessionStart = require("../hooks/session-start");
+    const sessionContext = require("../hooks/session-context");
+
+    /** A fresh session id that the memory draw puts in the group asked. */
+    function sessionIn(group) {
+        for (let i = 0; ; i += 1) {
+            const id = `subagent-${process.pid}-${Date.now()}-${i}`;
+            if ((memoryArm.memoryDrawOf(id) < memoryArm.CONTROL_SHARE_PERCENT) === (group === "control")) return id;
+        }
+    }
+
+    afterEach(() => {
+        delete global.fetch;
+    });
+
+    it("gives the subagent nothing in a control session: session start recorded no memory for it", async () => {
+        // Arrange: the real record, written by session start of a control session
+        const session = sessionIn("control");
+        global.fetch = jest.fn(async () => ({ ok: true, status: 200, json: async () => ({ observations: [{ id: "o1", title: "x" }] }) }));
+        const env = { KHALA_API_KEY: "key-123", KHALA_PROJECT: "khala" };
+        await sessionStart.run(env, { write: jest.fn() }, { input: JSON.stringify({ session_id: session, cwd: "/repo" }), refreshSettings: async () => null });
+        const out = { write: jest.fn() };
+
+        // Act
+        await hook.run(env, out, { input: JSON.stringify({ session_id: session, agent_id: "agent-1" }), contextStore: sessionContext });
+
+        // Assert
+        expect(global.fetch.mock.calls.map(([url]) => String(url))).not.toContainEqual(expect.stringContaining("/context/session-start"));
+        expect(out.write).not.toHaveBeenCalled();
+    });
+});

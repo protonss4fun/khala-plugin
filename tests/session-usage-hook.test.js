@@ -380,7 +380,8 @@ describe("session-usage — the report", () => {
 
         // Assert
         expect(deps.readUsage).toHaveBeenCalledWith("/t/s1.jsonl", "s1", { byBranch: false });
-        expect(deps.postUsage).toHaveBeenCalledWith({ url: "http://localhost:5001", apiKey: "p4f_live_x", projectId: "khala", sessionId: "s1", buckets });
+        // `s1` is drawn into the memory treatment group (memory-arm.js), on by default.
+        expect(deps.postUsage).toHaveBeenCalledWith({ url: "http://localhost:5001", apiKey: "p4f_live_x", projectId: "khala", sessionId: "s1", memoryArm: "treatment", buckets });
         expect(deps.audit).toHaveBeenCalledWith({ hook: "usage", step: "report", session: "s1", project: "khala", outcome: "recorded", status: 200, ms: 12, count: 1 });
     });
 
@@ -581,5 +582,205 @@ describe("session-usage — direct execution", () => {
         // Act / Assert
         await expect(usage.main(ENV, deps)).resolves.toBeUndefined();
         expect(deps.dispatch).not.toHaveBeenCalled();
+    });
+});
+
+describe("session-usage — the memory control group and the injected observations go with the usage", () => {
+    const memoryArm = require("../hooks/memory-arm");
+    const sessionSeen = require("../hooks/session-seen");
+    const buckets = [{ date: "2026-12-14", model: "claude-opus-5-5", inputTokens: 2, cacheWrite5mTokens: 0, cacheWrite1hTokens: 0, cacheReadTokens: 9, outputTokens: 4, requests: 1 }];
+    const event = (sessionId) => JSON.stringify({ hook_event_name: "SessionEnd", session_id: sessionId, transcript_path: "/t/x.jsonl", cwd: "/repo/khala" });
+    const common = (sessionId) => ({ url: "http://localhost:5001", apiKey: "p4f_live_x", projectId: "khala", sessionId, buckets });
+    // The read gate's control group stays off in ENV: only the memory fields are under test here.
+    const base = (extra = {}) => ({
+        readUsage: jest.fn(async () => ({ buckets, branches: null })),
+        postUsage: jest.fn(async () => ({ outcome: "recorded", status: 200, ms: 1 })),
+        deniedFiles: jest.fn(() => []),
+        audit: jest.fn(),
+        ...extra,
+    });
+    let serial = 0;
+    function sessionIn(group) {
+        for (;;) {
+            serial += 1;
+            const id = `usage-memory-${process.pid}-${serial}`;
+            if ((memoryArm.memoryDrawOf(id) < memoryArm.CONTROL_SHARE_PERCENT) === (group === "control")) return id;
+        }
+    }
+    const SUITE_FETCH = global.fetch;
+    afterEach(() => {
+        global.fetch = SUITE_FETCH;
+    });
+
+    it("sends the session's memory group, and renews its kept decision", async () => {
+        // Arrange
+        const control = sessionIn("control");
+        const treatment = sessionIn("treatment");
+        const deps = base({ keepMemoryDecision: jest.fn() });
+
+        // Act
+        await usage.report(event(control), ENV, deps);
+        await usage.report(event(treatment), ENV, deps);
+
+        // Assert
+        expect(deps.postUsage.mock.calls.map(([body]) => body)).toEqual([
+            { ...common(control), memoryArm: "control" },
+            { ...common(treatment), memoryArm: "treatment" },
+        ]);
+        expect(deps.keepMemoryDecision.mock.calls).toEqual([[control], [treatment]]);
+    });
+
+    it("sends no group while the control group is off, and still renews the decision kept", async () => {
+        // Arrange
+        const session = sessionIn("control");
+        const deps = base({ keepMemoryDecision: jest.fn() });
+
+        // Act
+        await usage.report(event(session), { ...ENV, KHALA_MEMORY_CONTROL: "0" }, deps);
+
+        // Assert
+        expect(deps.postUsage).toHaveBeenCalledWith(common(session));
+        expect(deps.keepMemoryDecision).toHaveBeenCalledWith(session);
+    });
+
+    it("sends the observations injected in the session, each once, the latest 200 at most", async () => {
+        // Arrange
+        const session = sessionIn("treatment");
+        const ids = Array.from({ length: 250 }, (_, i) => `obs-${i}`);
+        sessionSeen.markAllSeen(session, memoryArm.INJECTED_KIND, ["obs-0", "obs-0", ...ids]);
+        const deps = base();
+
+        // Act
+        await usage.report(event(session), ENV, deps);
+
+        // Assert
+        const sent = deps.postUsage.mock.calls[0][0].injectedObservationIds;
+        expect(memoryArm.MAX_INJECTED_IDS).toBe(200);
+        expect(sent).toEqual(ids.slice(-200));
+        expect(new Set(sent).size).toBe(sent.length);
+    });
+
+    it("sends the ids with the first report only, and the group with every report, when the rows go in several", async () => {
+        // Arrange
+        const session = sessionIn("treatment");
+        sessionSeen.markAllSeen(session, memoryArm.INJECTED_KIND, ["obs-a", "obs-b"]);
+        const many = Array.from({ length: 250 }, (_, i) => ({ ...buckets[0], model: `m-${i}` }));
+        const deps = base({ readUsage: jest.fn(async () => ({ buckets: many, branches: null })) });
+
+        // Act
+        await usage.report(event(session), ENV, deps);
+
+        // Assert
+        expect(deps.postUsage.mock.calls.map(([body]) => [body.memoryArm, body.injectedObservationIds])).toEqual([
+            ["treatment", ["obs-a", "obs-b"]],
+            ["treatment", undefined],
+        ]);
+    });
+
+    it("sends the usage again without the memory fields first when the server refuses the report's shape", async () => {
+        // Arrange: an API from before the memory control group answers 400 to the new fields
+        const session = sessionIn("control");
+        const refused = { outcome: "rejected", status: 400, ms: 1 };
+        const deps = base({ postUsage: jest.fn().mockResolvedValueOnce(refused).mockResolvedValueOnce({ outcome: "recorded", status: 200, ms: 1 }) });
+
+        // Act
+        await usage.report(event(session), ENV, deps);
+
+        // Assert
+        expect(deps.postUsage.mock.calls.map(([body]) => body)).toEqual([{ ...common(session), memoryArm: "control" }, common(session)]);
+        expect(deps.audit).toHaveBeenCalledWith(expect.objectContaining({ outcome: "recorded", reason: "sent without the memory group" }));
+    });
+
+    it("keeps the memory group when another part is what the server refuses: only that part goes", async () => {
+        // Arrange: the server refuses Prism's experiment, not the memory fields
+        const session = sessionIn("treatment");
+        const refused = { outcome: "rejected", status: 400, ms: 1 };
+        const audit = jest.fn();
+        const deps = base({
+            audit,
+            armOf: jest.fn(() => "control"),
+            gateFiles: jest.fn(() => 2),
+            postUsage: jest.fn(async (body) => (body.arm ? refused : { outcome: "recorded", status: 200, ms: 1 })),
+        });
+
+        // Act
+        await usage.report(event(session), ENV, deps);
+
+        // Assert: the memory fields alone first, then back with them, without the experiment
+        expect(deps.postUsage.mock.calls.map(([body]) => body)).toEqual([
+            { ...common(session), arm: "control", gateFiles: 2, memoryArm: "treatment" },
+            { ...common(session), arm: "control", gateFiles: 2 },
+            { ...common(session), memoryArm: "treatment" },
+        ]);
+        expect(audit).toHaveBeenCalledWith(expect.objectContaining({ hook: "usage", step: "report", outcome: "recorded", reason: "sent without the experiment" }));
+    });
+
+    it("keeps the memory group when the split by branch is what the server refuses", async () => {
+        // Arrange
+        const session = sessionIn("control");
+        sessionSeen.markAllSeen(session, memoryArm.INJECTED_KIND, ["obs-1"]);
+        const branches = [{ scope: "branch", branch: "feat/x", buckets }];
+        const refused = { outcome: "rejected", status: 400, ms: 1 };
+        const deps = base({
+            isOn: jest.fn(() => true),
+            readUsage: jest.fn(async () => ({ buckets, branches })),
+            postUsage: jest.fn(async (body) => (body.branches ? refused : { outcome: "recorded", status: 200, ms: 1 })),
+        });
+
+        // Act
+        await usage.report(event(session), ENV, deps);
+
+        // Assert
+        const last = deps.postUsage.mock.calls.at(-1)[0];
+        expect(last).toEqual({ ...common(session), memoryArm: "control", injectedObservationIds: ["obs-1"] });
+        expect(deps.audit).toHaveBeenCalledWith(expect.objectContaining({ outcome: "recorded", reason: "sent without the branches" }));
+    });
+
+    it("sends the usage alone as a last resort when the memory fields and another part are both refused", async () => {
+        // Arrange: an old server that knows neither the experiment nor the memory fields
+        const session = sessionIn("treatment");
+        const refused = { outcome: "rejected", status: 400, ms: 1 };
+        const deps = base({
+            armOf: jest.fn(() => "control"),
+            gateFiles: jest.fn(() => 2),
+            postUsage: jest.fn(async (body) => (body.arm || body.memoryArm ? refused : { outcome: "recorded", status: 200, ms: 1 })),
+        });
+
+        // Act
+        await usage.report(event(session), ENV, deps);
+
+        // Assert
+        expect(deps.postUsage.mock.calls.at(-1)[0]).toEqual(common(session));
+        expect(deps.postUsage).toHaveBeenCalledTimes(4);
+        expect(deps.audit).toHaveBeenCalledWith(expect.objectContaining({ outcome: "recorded", reason: "sent without the memory group and the experiment" }));
+    });
+
+    it("still reports the usage when working out the memory fields fails", async () => {
+        // Arrange
+        const session = sessionIn("treatment");
+        const failingGroup = base({ memoryArmOf: jest.fn(() => { throw new Error("boom"); }) });
+        const failingIds = base({ injectedIds: jest.fn(() => { throw new Error("boom"); }) });
+
+        // Act
+        await usage.report(event(session), ENV, failingGroup);
+        await usage.report(event(session), ENV, failingIds);
+
+        // Assert
+        expect(failingGroup.postUsage).toHaveBeenCalledWith(common(session));
+        expect(failingIds.postUsage).toHaveBeenCalledWith(common(session));
+    });
+
+    it("postUsage puts the memory fields in the body only when there are any", async () => {
+        // Arrange
+        global.fetch = jest.fn(async () => ({ ok: true, status: 200 }));
+        const body = { url: "http://k", apiKey: "p4f_live_x", projectId: "khala", sessionId: "s1", buckets };
+
+        // Act
+        await usage.postUsage({ ...body, memoryArm: "treatment", injectedObservationIds: ["o1", "o2"] });
+        await usage.postUsage({ ...body, injectedObservationIds: [] });
+
+        // Assert
+        expect(JSON.parse(global.fetch.mock.calls[0][1].body)).toEqual({ projectId: "khala", sessionId: "s1", memoryArm: "treatment", injectedObservationIds: ["o1", "o2"], buckets });
+        expect(JSON.parse(global.fetch.mock.calls[1][1].body)).toEqual({ projectId: "khala", sessionId: "s1", buckets });
     });
 });

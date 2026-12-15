@@ -350,6 +350,14 @@ describe("parseEnvContent", () => {
         expect(vars).toEqual({ KHALA_PROJECT: "acme", KHALA_READ_GATE: "0", KHALA_SESSION_CONTEXT: "none" });
     });
 
+    it("keeps the memory control group switch", () => {
+        // Act
+        const vars = parseEnvContent("KHALA_MEMORY_CONTROL=0\n");
+
+        // Assert
+        expect(vars).toEqual({ KHALA_MEMORY_CONTROL: "0" });
+    });
+
     it("keeps the subagent context switch", () => {
         // Act
         const vars = parseEnvContent("KHALA_SUBAGENT_CONTEXT=0\n");
