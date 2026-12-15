@@ -9,6 +9,9 @@
 // NUMBERS ONLY: the model ids, the days, the token counts and the session id. No prompt, no code.
 // When the org runs the read gate's control group, the report also says that the session takes
 // part (its group) and how many files the gate acted on (read-gate-arm.js). Still no path.
+// The report also says the session's group in the memory control group (memory-arm.js; on by
+// default) and the ids of the observations the answer from memory and the error recall injected in
+// it, so the server counts what each one saved. Ids only, never their text.
 // When the org asks for the cost by branch (`costByBranch`, off by default), the report also carries
 // the same usage split by git branch, the commits the session made on each branch and the pull
 // request it opened there (usage-deliveries.js): branch names and that address, nothing else.
@@ -46,6 +49,7 @@ const { followupsOf, MAX_FOLLOWUPS } = require("./read-gate-followup");
 const { SEEN_KIND: READ_GATE_SEEN_KIND, SIZES_KIND: READ_GATE_SIZES_KIND } = require("./read-gate");
 const sessionSeen = require("./session-seen");
 const { armOf, keepDecision, ARMS, WOULD_KIND } = require("./read-gate-arm");
+const { memoryArmOf, keepMemoryDecision, INJECTED_KIND, MAX_INJECTED_IDS } = require("./memory-arm");
 const audit = require("./audit-log");
 const { isProjectBlocked, isRestrictedResponse, markRestricted } = require("./project-access");
 
@@ -109,13 +113,21 @@ async function outcomeOfResponse(response, { projectId, url, apiKey }, started) 
  * Sends the totals. Never throws: the answer says how it ended, for the audit trail.
  * @returns {Promise<{ outcome: "recorded"|"rejected"|"failed", status?: number, reason?: string, ms: number }>}
  */
-async function postUsage({ url, apiKey, projectId, sessionId, arm, gateFiles, branches, buckets }) {
+async function postUsage({ url, apiKey, projectId, sessionId, arm, gateFiles, memoryArm, injectedObservationIds, branches, buckets }) {
     const started = Date.now();
     try {
         const response = await fetch(`${url.replace(/\/+$/, "")}/metrics/session-usage`, {
             method: "POST",
             headers: { "content-type": "application/json", accept: "application/json", ...capture.buildAuthHeaders({ apiKey }) },
-            body: JSON.stringify({ projectId, sessionId, ...(arm ? { arm, gateFiles } : {}), buckets, ...(branches ? { branches } : {}) }),
+            body: JSON.stringify({
+                projectId,
+                sessionId,
+                ...(arm ? { arm, gateFiles } : {}),
+                ...(memoryArm ? { memoryArm } : {}),
+                ...(injectedObservationIds && injectedObservationIds.length ? { injectedObservationIds } : {}),
+                buckets,
+                ...(branches ? { branches } : {}),
+            }),
             signal: AbortSignal.timeout(REPORT_TIMEOUT_MS),
         });
         return await outcomeOfResponse(response, { projectId, url, apiKey }, started);
@@ -164,6 +176,26 @@ function experimentOf(sessionId, env, auth, deps) {
 }
 
 /**
+ * What the usage report says about memory: the session's group in the memory control group, and
+ * the observations injected in it (the latest MAX_INJECTED_IDS; the server counts each once per
+ * session, and earlier reports already carried the older ones). Empty when there is neither, or when
+ * it cannot be worked out: the usage still goes.
+ * @returns {{ memoryArm?: string, injectedObservationIds?: Array<string> }}
+ */
+function memoryOf(sessionId, env, auth, deps) {
+    try {
+        const memoryArm = (deps.memoryArmOf || memoryArmOf)(sessionId, env, auth);
+        // The session is alive: its kept decision and ids must outlive the cleanup of old state files.
+        (deps.keepMemoryDecision || keepMemoryDecision)(sessionId);
+        const ids = (deps.injectedIds || ((id) => sessionSeen.loadSeen(id, INJECTED_KIND)))(sessionId);
+        const latest = [...new Set(ids)].slice(-MAX_INJECTED_IDS);
+        return { ...(memoryArm ? { memoryArm } : {}), ...(latest.length ? { injectedObservationIds: latest } : {}) };
+    } catch {
+        return {};
+    }
+}
+
+/**
  * What the session spent, read from its transcript in one pass: the totals per day and model and,
  * when the org asks for the cost by branch, the same usage per git branch with what the session
  * delivered on each (commits, pull request).
@@ -198,27 +230,33 @@ function wantsBranches(env, auth, deps) {
 /** Was the report refused for its shape (a server that does not know the experiment yet)? */
 const refusedShape = (result) => result.outcome === "rejected" && result.status === 400;
 
+// The optional parts of a report, the newest first: the order they are left out in.
+const OPTIONAL_PARTS = Object.freeze([
+    ["memory", "the memory group"],
+    ["branches", "the branches"],
+    ["experiment", "the experiment"],
+]);
+
 /**
  * Sends the report and, to a server that does not know a field (it refuses the whole report), sends
- * the usage again without it, one extra at a time (the newest first); the outcome says which was
- * left out. Only a refusal of the first report tells that: later ones carry no branches, and by
- * then the first was already taken.
- * @param {(extra: object, branches: Array<object>|null) => Promise<object>} send
- * @param {object} extra - the experiment's fields ({} when the session takes no part)
- * @param {Array<object>|null} branches
+ * the usage again without it, one optional part at a time (the newest first); the outcome says which
+ * was left out. Only a refusal of the first report tells that: by then the first was already taken.
+ * @param {(parts: { experiment: object, memory: object, branches: (Array<object>|null) }) => Promise<object>} send
+ * @param {{ experiment: object, memory: object, branches: (Array<object>|null) }} parts - `{}`/null when absent
  * @returns {Promise<object>} the outcome of the last attempt
  */
-async function sendDroppingRefused(send, extra, branches) {
+async function sendDroppingRefused(send, parts) {
     const refusedAtOnce = (result) => refusedShape(result) && result.count === 0;
-    let result = await send(extra, branches);
+    const present = (value) => Boolean(value) && Object.keys(value).length > 0;
+    let current = parts;
+    let result = await send(current);
     const dropped = [];
-    if (branches && refusedAtOnce(result)) {
-        dropped.push("the branches");
-        result = await send(extra, null);
-    }
-    if (Object.keys(extra).length && refusedAtOnce(result)) {
-        dropped.push("the experiment");
-        result = await send({}, null);
+    for (const [key, label] of OPTIONAL_PARTS) {
+        if (!refusedAtOnce(result)) break;
+        if (!present(current[key])) continue;
+        dropped.push(label);
+        current = { ...current, [key]: key === "branches" ? null : {} };
+        result = await send(current);
     }
     return dropped.length && result.outcome === "recorded" ? { ...result, reason: `sent without ${dropped.join(" and ")}` } : result;
 }
@@ -232,12 +270,17 @@ async function reportUsage(target, env, record, deps) {
         record({ hook: "usage", step: "report", session: sessionId, project: projectId, outcome: "empty", count: 0 });
         return;
     }
-    // The session's part in the read gate's experiment, when the org runs one (read-gate-arm.js).
-    const extra = experimentOf(sessionId, env, auth, deps);
-    // The split by branch goes once, with the first report of the batch.
-    const send = (more, split) =>
-        sendInBatches({ auth, projectId, sessionId, rows: buckets, size: MAX_BUCKETS, field: "buckets", extra: more, first: split ? { branches: split } : {} }, deps.postUsage || postUsage);
-    const result = await sendDroppingRefused(send, extra, branches);
+    // The session's part in the read gate's experiment, when the org runs one (read-gate-arm.js),
+    // and in the memory control group (memory-arm.js), with the observations injected.
+    const experiment = experimentOf(sessionId, env, auth, deps);
+    const memory = memoryOf(sessionId, env, auth, deps);
+    // The groups go in every report of the batch; the split by branch and the ids only with the first.
+    const send = (parts) => {
+        const { injectedObservationIds, ...group } = parts.memory;
+        const first = { ...(parts.branches ? { branches: parts.branches } : {}), ...(injectedObservationIds ? { injectedObservationIds } : {}) };
+        return sendInBatches({ auth, projectId, sessionId, rows: buckets, size: MAX_BUCKETS, field: "buckets", extra: { ...parts.experiment, ...group }, first }, deps.postUsage || postUsage);
+    };
+    const result = await sendDroppingRefused(send, { experiment, memory, branches });
     record({ hook: "usage", step: "report", session: sessionId, project: projectId, ...result });
 }
 

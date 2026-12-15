@@ -37,6 +37,8 @@ const DECISIONS = new Set([ARMS.CONTROL, ARMS.TREATMENT, NO_PART]);
 // The observations the answer from memory and the error recall injected in the session, for the
 // usage report: the server counts what each one saved, once per session.
 const INJECTED_KIND = "memory-injected";
+// The most ids one usage report carries (the server takes no more).
+const MAX_INJECTED_IDS = 200;
 
 /**
  * The session's number in the memory draw: 0 to 99, the same the server works out.
@@ -119,4 +121,4 @@ function keepMemoryDecision(sessionId, opts = {}) {
     }
 }
 
-module.exports = { memoryArmOf, memoryDrawOf, isControl, keepMemoryDecision, ARMS, CONTROL_SHARE_PERCENT, DECISION_KIND, INJECTED_KIND, DRAW_SALT };
+module.exports = { memoryArmOf, memoryDrawOf, isControl, keepMemoryDecision, ARMS, CONTROL_SHARE_PERCENT, DECISION_KIND, INJECTED_KIND, MAX_INJECTED_IDS, DRAW_SALT };

@@ -11,7 +11,8 @@ const usage = require("../hooks/session-usage");
 const memorySettings = require("../hooks/memory-settings");
 const sessionSeen = require("../hooks/session-seen");
 
-const AUTH = { KHALA_API_KEY: "p4f_live_x", KHALA_URL: "http://localhost:5001", KHALA_PROJECT: "khala" };
+// The memory control group (memory-arm.js) has its own tests: off here, so the reports carry only the read gate's fields.
+const AUTH = { KHALA_API_KEY: "p4f_live_x", KHALA_URL: "http://localhost:5001", KHALA_PROJECT: "khala", KHALA_MEMORY_CONTROL: "0" };
 const ON = { ...AUTH, KHALA_READ_GATE_CONTROL: "1" };
 const OFF = { ...AUTH, KHALA_READ_GATE_CONTROL: "0" };
 const CWD = "/repo/khala";
