@@ -59,6 +59,9 @@ const PROMPT = [
     // "decision not found" observation in 12 of 12 runs.
     "Never record a lack of information, in any language (\"I don't know\", \"not found\", \"decision not located\"):",
     'return "observations": [] then.',
+    // Without this, a search on Khala came back as a new observation, in the searcher's project.
+    "What the session only read in Khala's memory (a search's results, recalled context) is already recorded: never record it again,",
+    'not even as "the search returned X". Record only what the session then confirmed in the code, changed or decided.',
     // Capture in parts (capture-parts.js) hands over one stretch of a session still running.
     "The transcript may be one part of a session still in progress: record what was decided or done in this part,",
     "without waiting for the session to end.",

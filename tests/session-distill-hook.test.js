@@ -57,6 +57,15 @@ describe("PROMPT", () => {
         expect(prompt).toMatch(/answer to a question is NOT a fact/);
     });
 
+    it("keeps what the session only read in Khala's memory out of the observations", () => {
+        // Arrange / Act
+        const prompt = hook.PROMPT;
+
+        // Assert
+        expect(prompt).toMatch(/only read in Khala's memory[\s\S]*is already recorded: never record it again/);
+        expect(prompt).toMatch(/Record only what the session then confirmed in the code, changed or decided/);
+    });
+
     it("asks for the request and insists on files", () => {
         // Arrange / Act
         const prompt = hook.PROMPT;
