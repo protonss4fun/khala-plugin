@@ -224,3 +224,25 @@ describe("memory-arm — isControl, for the hooks", () => {
         expect(memoryArm.isControl(sessionIn("control"), AUTH, null, throwing)).toBe(false);
     });
 });
+
+describe("memory-arm — a session that already got memory", () => {
+    it("never becomes a control, whatever its draw: it is resumed from before the control group, or lost its decision", () => {
+        // Arrange: session start of an older version already gave the model memory in this session
+        const fs = require("fs");
+        const os = require("os");
+        const path = require("path");
+        const sessionContext = require("../hooks/session-context");
+        const dir = fs.mkdtempSync(path.join(os.tmpdir(), "khala-memory-arm-"));
+        const session = sessionIn("control");
+        sessionContext.saveSessionContext(session, "Khala memory — 3 observations", { dir });
+
+        // Act
+        const arm = memoryArm.memoryArmOf(session, AUTH, null, { dir });
+
+        // Assert
+        expect(arm).toBeNull();
+        expect(sessionSeen.loadSeen(session, memoryArm.DECISION_KIND, { dir })).toEqual(["none"]);
+        expect(memoryArm.memoryArmOf(sessionIn("control"), AUTH, null, { dir })).toBe("control");
+        fs.rmSync(dir, { recursive: true, force: true });
+    });
+});

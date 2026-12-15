@@ -25,6 +25,7 @@
 const fs = require("fs");
 const memorySettings = require("./memory-settings");
 const sessionSeen = require("./session-seen");
+const sessionContext = require("./session-context");
 const { drawOf, ARMS, CONTROL_SHARE_PERCENT } = require("./read-gate-arm");
 
 // The salt of the draw; the server uses the same.
@@ -46,11 +47,16 @@ function memoryDrawOf(sessionId) {
     return drawOf(`${DRAW_SALT}${sessionId}`);
 }
 
-/** The group a session would get now, or null when it takes no part. */
-function decide(sessionId, env, auth) {
+/**
+ * The group a session would get now, or null when it takes no part: the control group or the usage
+ * report is off, or session start ALREADY gave the model memory in this session (resumed from
+ * before this version, or its kept decision was lost): such a session is never a control.
+ */
+function decide(sessionId, env, auth, opts) {
     if (!memorySettings.isOn("memoryControl", env, auth)) return null;
     // Without the usage report the session's cost never reaches the comparison: no point in giving up memory.
     if (env.KHALA_SESSION_USAGE === "0") return null;
+    if (sessionContext.loadSessionContext(sessionId, { dir: opts.dir })) return null;
     return memoryDrawOf(sessionId) < CONTROL_SHARE_PERCENT ? ARMS.CONTROL : ARMS.TREATMENT;
 }
 
@@ -76,7 +82,7 @@ function memoryArmOf(sessionId, env = process.env, auth = null, opts = {}) {
     if (typeof sessionId !== "string" || !sessionId) return null;
     const kept = keptOf(sessionId, opts);
     if (kept !== undefined) return kept;
-    sessionSeen.markSeen(sessionId, DECISION_KIND, decide(sessionId, env, auth) || NO_PART, opts);
+    sessionSeen.markSeen(sessionId, DECISION_KIND, decide(sessionId, env, auth, opts) || NO_PART, opts);
     return keptOf(sessionId, opts) || null;
 }
 
