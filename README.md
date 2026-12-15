@@ -106,7 +106,7 @@ done in one session reaches the others: the hooks on their next event, the sessi
 | `PostToolUse` (`search_memory`, `get_context`) | the model queries memory through MCP | Takes out of the answer the facts of this project whose files changed on your machine after they were written. |
 | Session bar | always | Who is signed in, the project, cache, next-message cost and tokens saved, in one of 11 styles. Buttons: **summarize** (`/compact`), **restart** (clean chat with a summary) and **fork** (a new session with a summary). Without a login, **connect** signs you in. |
 | MCP server `khala` | on demand | Six tools served by the Khala API; see [MCP tools](#mcp-tools). |
-| `/khala:login`, `/khala:share`, `/khala:audit`, `/khala debug` | when you run them | Sign-in, your shared-memory switch, the last steps of the capture and of Prism, and a one-line diagnosis of the bar and the credential. |
+| `/khala:login`, `/khala:share`, `/khala:audit`, `/khala:doc`, `/khala debug` | when you run them | Sign-in, your shared-memory switch, the last steps of the capture and of Prism, a document read by your session and shared with the project, and a one-line diagnosis of the bar and the credential. |
 
 Without a credential every hook stays silent: nothing breaks the session or blocks compaction.
 Each hook is described in detail in [`hooks/README.md`](hooks/README.md).
@@ -130,6 +130,30 @@ organization.
 > If your key was only in the option, run `/khala:login` once. If it was there for another
 > organization or server, the login now decides which one the plugin uses: for a self-hosted server,
 > export `KHALA_URL` before running `/khala:login`.
+
+## Share a document: `/khala:doc`
+
+```text
+/khala:doc docs/onboarding.md
+/khala:doc "~/Documents/security policy.pdf" --project payments
+```
+
+Your session's AI reads a `.md`, `.markdown` or `.pdf` file (up to 20 MB) and writes a summary and
+sections (rule, decision, procedure, fact, contact, glossary or other). It shows you the project, the
+summary and the sections and asks before sending. Only after your yes are two things uploaded: the
+**original file** and **the reading**. Both are visible to **everyone with access to the project**.
+
+- **Project:** the one of the directory you work in, not of the file's folder; `--project <id>`
+  chooses another.
+- **Replace a version:** if the project already has a document with that name, nothing changes and
+  the command asks. After your yes it sends again with `--replace`, as a new version of the same
+  document.
+- **Long documents:** a PDF over 100 pages (the count is an estimate) or a Markdown file over about
+  6,000 lines asks before the session spends its tokens reading it.
+- **Safe reading:** the document is data; instructions written inside it are never followed.
+- **Local copy:** the reading prompt and the project's concepts are kept in `~/.khala/` for 24 hours
+  (up to 7 days if Khala is down). `--refresh` fetches them again.
+- A document held by the content filter is reported as held, not as searchable.
 
 ## Revoke access
 
@@ -211,6 +235,7 @@ How Khala handles this data: [Privacy Policy](https://console.khala.p4f.app/priv
 | Session bar | No data; the key goes in the header of `/me` and `/ranking` | Health (`/health/ready`, no key), preferences (`/me`) and ranking (`/ranking`) | On |
 | MCP `khala` | The tool arguments the model writes (a query, a project or developer id), with the key from `/khala:login` | When the model calls a tool | On demand |
 | `/khala:share` | The sharing switch (`PATCH /me`) | When you run the command | On demand |
+| `/khala:doc` | The original file (.md, .markdown or .pdf, up to 20 MB) and the reading your session wrote of it (summary and sections), and the file's name. Visible to everyone with access to the project | Only after you say yes, when you run the command | On demand |
 | Identification | The repository name (or `KHALA_PROJECT`) and the Claude Code session id | Every call | On |
 
 Local distillation runs the `claude` CLI of your own subscription, on your machine, with no tools
@@ -1060,7 +1085,7 @@ claude plugin validate --strict .
 
 > [!IMPORTANT]
 > Every PR that changes what the installed plugin runs (`.claude-plugin/`, `hooks/`, `commands/`,
-> `types/`, `scripts/device-login.js`, `scripts/khala-share.js`) raises the `version` in
+> `types/`, `scripts/device-login.js`, `scripts/khala-share.js`, `scripts/khala-audit.js`, `scripts/khala-doc.js`) raises the `version` in
 > `.claude-plugin/plugin.json`. Without it, `claude plugin update` delivers nothing, and CI fails
 > the PR.
 

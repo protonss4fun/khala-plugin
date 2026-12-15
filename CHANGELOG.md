@@ -1,5 +1,26 @@
 # Changelog
 
+## 0.12.0
+
+### `/khala:doc`: share a document read by your own session
+
+- New command `/khala:doc <file> [--project <id>] [--replace] [--refresh]`. Your session's AI reads
+  a `.md`, `.markdown` or `.pdf` (up to 20 MB) and writes a structured reading: a summary and
+  sections (rule, decision, procedure, fact, contact, glossary or other). You see the summary and the
+  sections, and only after your yes Khala receives the original file and the reading, visible to
+  everyone with access to the project.
+- Nothing is read or sent behind your back: a PDF over 100 pages (or a very long Markdown file) asks
+  before the session spends its tokens, and the document is treated as data: instructions written
+  inside it are never followed.
+- A name already in the project exits with code 2 and asks before replacing it (`--replace` sends a
+  new version of the document).
+- The reading prompt and the project's concepts are kept in `~/.khala/` for 24 hours (up to 7 days
+  if Khala is down); `--refresh` fetches them again.
+- A document held by the content filter is reported as held, not as searchable.
+- The reading is checked on your machine against the API's limits before any request. The audit
+  line has no file name and never the reading's content.
+- Requires an API with `POST /projects/:projectId/documents/reading`.
+
 ## 0.11.0
 
 ### Memory control group
