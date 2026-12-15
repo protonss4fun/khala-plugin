@@ -154,8 +154,10 @@ summary and the sections and asks before sending. Only after your yes are two th
   `apt-get install poppler-utils` on Debian or Ubuntu). Without it the command stops and sends nothing.
 - **Secrets:** a password, key or token stays out of the reading, but the original file goes up as it
   is. The command warns you before sending; remove the secret from the file first.
-- **Safe reading:** the command tells the AI to treat the document as data, not as orders. Whatever the
-  AI does, nothing is sent without Claude Code's permission prompt, so do not pre-approve it.
+- **Safe reading:** the command tells the AI to treat the document as data, not as orders.
+- **Permission to send:** the command always asks you in the conversation first. It does not
+  pre-approve the send: whether Claude Code also asks depends on your permission settings. We
+  recommend that you do not pre-approve it.
 - **Local copy:** the reading prompt and the project's concepts are kept in `~/.khala/` for 24 hours
   (up to 7 days if Khala is down). `--refresh` fetches them again.
 - A document held by the content filter is reported as held, not as searchable.

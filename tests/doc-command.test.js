@@ -41,7 +41,7 @@ const withCommas = (n) => n.toLocaleString("en-US");
 
 describe("commands/doc.md — frontmatter", () => {
     it("pre-approves only `context` and the reading's folder, and only the person may invoke it", () => {
-        expect(allowed).toEqual([`Bash(${SCRIPT} context *)`, "Edit(~/.khala/tmp/**)"]);
+        expect(allowed).toEqual([`Bash(${SCRIPT} context *)`, "Edit(~/.khala/tmp/doc-reading-*/reading.json)"]);
         expect(frontmatter).toMatch(/^disable-model-invocation: true$/m);
         expect(frontmatter).toMatch(/^description: .+/m);
         expect(frontmatter).toMatch(/^argument-hint: .*<file>.*--project.*--replace.*--refresh/m);
@@ -61,7 +61,10 @@ describe("commands/doc.md — the send is never pre-approved", () => {
     });
 
     it("says why, and never to pre-approve it", () => {
-        expect(flat).toMatch(/`send` asks for permission on purpose/);
+        expect(flat).toMatch(/does not pre-approve `send`, on purpose/);
+        expect(flat).toMatch(/Whether Claude Code asks for permission depends on the user's settings/);
+        expect(flat).toMatch(/always ask in the conversation first/);
+        expect(flat).not.toMatch(/`send` asks for permission/);
         expect(flat).toMatch(/Never tell the user to pre-approve it/);
         expect(flat).toMatch(/one command per Bash call/);
     });
@@ -228,6 +231,21 @@ describe("commands/doc.md — fixed rules", () => {
         expect(step(2)).toMatch(/ask/);
     });
 
+    it("over 500 pages is one question with both facts, not two", () => {
+        expect(step(2)).toMatch(/If `pages` is over 100, ask ONE question/);
+        expect(step(2)).toMatch(/If it is over 500, say in the same question/);
+        expect(step(2).match(/wait for a yes/gi)).toHaveLength(1);
+    });
+
+    it("the 500-page warning also comes when the count was null or wrong", () => {
+        expect(step(2)).toMatch(/`pages` is null or wrong[^.]*while reading[^.]*past page 100, stop and ask the same/);
+        expect(step(2)).toMatch(/over 500 pages, stop and give that warning too/);
+    });
+
+    it("writes only the reading, never the record next to it", () => {
+        expect(step(4)).toMatch(/Write only `readingPath`, never the `source\.json` next to it/);
+    });
+
     it("asks for the yes before the send command appears", () => {
         const question = flat.indexOf("Ask if you may send");
         const send = flat.indexOf(`${SCRIPT} send`);
@@ -274,18 +292,23 @@ describe("the READMEs and the CHANGELOG", () => {
     });
 
     it.each([
-        ["README.md", /never followed/, /permission/],
-        ["README.pt-BR.md", /nunca são seguidas/, /permissão/],
-        ["README.es.md", /nunca se siguen/, /permiso/],
-    ])("%s promises the permission prompt, not what the AI will do", (name, promise, permission) => {
-        expect(docSection(name)).not.toMatch(promise);
-        expect(docSection(name)).toMatch(permission);
+        ["README.md", /never followed|nothing is sent without/, [/does not pre-approve the send/, /depends on your permission settings/, /always asks you in the conversation first/]],
+        ["README.pt-BR.md", /nunca são seguidas|nada é enviado sem/, [/não deixa o envio pré-aprovado/, /depende das suas configurações de permissão/, /sempre pergunta antes na conversa/]],
+        ["README.es.md", /nunca se siguen|nada se envía sin/, [/No deja el envío preaprobado/, /depende de tu configuración de permisos/, /siempre pregunta antes en la conversación/]],
+    ])("%s promises neither what the AI will do nor a permission prompt", (name, promise, facts) => {
+        const text = docSection(name).replace(/\s+/g, " ");
+        expect(text).not.toMatch(promise);
+        for (const fact of facts) expect(text).toMatch(fact);
     });
 
     it("the CHANGELOG entry does the same", () => {
         const entry = read("CHANGELOG.md").split(/^## /m).find((part) => part.startsWith("0.12.0"));
         expect(entry).not.toMatch(/never followed|behind your back/);
-        expect(entry).toMatch(/permission/);
+        const text = entry.replace(/\s+/g, " ");
+        expect(text).not.toMatch(/permission prompt is your second yes/);
+        expect(text).toMatch(/does not pre-approve the send/);
+        expect(text).toMatch(/depends on your permission settings/);
+        expect(text).toMatch(/always asks you in the conversation first/);
     });
 
     it.each(README_NAMES)("%s lists the files of the command in the local state, and the send in the audit log", (name) => {

@@ -9,8 +9,9 @@
   sections (rule, decision, procedure, fact, contact, glossary or other). You see the summary and the
   sections, and only after your yes Khala receives the original file and the reading, visible to
   everyone with access to the project.
-- Only you can start the command, and the send is never pre-approved: Claude Code's permission prompt
-  is your second yes. The command tells the AI to treat the document as data.
+- Only you can start the command, and it always asks you in the conversation first. It does not
+  pre-approve the send: whether Claude Code also asks depends on your permission settings. The command
+  tells the AI to treat the document as data.
 - What goes up is what was read: if the file or the project changes after the reading, the send is
   refused.
 - A PDF over 100 pages (or a very long Markdown file) asks before the session spends its tokens.

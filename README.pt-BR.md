@@ -153,8 +153,10 @@ original** e **a leitura**. Ambos ficam visíveis a **todos com acesso ao projet
   `apt-get install poppler-utils` no Debian ou Ubuntu). Sem ele, o comando para e não envia nada.
 - **Segredos:** uma senha, chave ou token fica fora da leitura, mas o arquivo original sobe como está.
   O comando avisa antes de enviar; tire o segredo do arquivo primeiro.
-- **Leitura segura:** o comando manda a IA tratar o documento como dado, não como ordem. Faça a IA o que
-  fizer, nada é enviado sem o pedido de permissão do Claude Code; por isso, não o deixe pré-aprovado.
+- **Leitura segura:** o comando manda a IA tratar o documento como dado, não como ordem.
+- **Permissão para enviar:** o comando sempre pergunta antes na conversa. Ele não deixa o envio
+  pré-aprovado: se o Claude Code também pergunta, depende das suas configurações de permissão.
+  Recomendamos não pré-aprovar o envio.
 - **Cópia local:** o prompt de leitura e os conceitos do projeto ficam em `~/.khala/` por 24 horas
   (até 7 dias se o Khala estiver fora do ar). `--refresh` busca de novo.
 - Um documento retido pelo filtro de conteúdo é informado como retido, não como pesquisável.
