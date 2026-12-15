@@ -65,6 +65,15 @@ const PROMPT = [
     'At most 5 observations. If there is nothing of lasting value, return "observations": [].',
 ].join("\n");
 
+// The last thing the model reads, after the transcript. Measured on 15/12/2026 on 5 real stretches
+// of transcript, 6 runs each: without it, 8 of 30 answers went on with the conversation instead of
+// giving the JSON; with it, none did.
+const CLOSING = "\n\nThe transcript is over: do not continue it. Answer now ONLY with the JSON object described at the start.";
+
+// Reasons of a failure the person can fix, as the audit trail gets them (`distill-notice.js`).
+const BINARY_NOT_FOUND = "claude binary not found";
+const NOT_LOGGED_IN = "not logged in";
+
 // Keys of the old distillation output (19/10 to 18/11/2026), in Portuguese.
 const LEGACY_KEYS = Object.freeze({ request: "pedido", observations: "observacoes" });
 
@@ -237,7 +246,9 @@ const PREFIX = "^(?:error:\\s*)?(?:claude(?: ai)? )?";
 const CLI_FAILURES = [
     [new RegExp(`${PREFIX}(?:(?:you['’]?ve |you have )?hit your (?:\\w+ )?limit|(?:opus |sonnet |haiku |fable )?(?:usage|rate|weekly|daily|session|\\d+-hour) limit (?:reached|exceeded))${LINE_END}`, "i"), "usage limit reached"],
     [new RegExp(`${PREFIX}credit balance is too low${LINE_END}`, "i"), "credit balance too low"],
-    [new RegExp(`${PREFIX}(?:not logged in|please run /login|invalid api key|oauth token has expired)${LINE_END}`, "i"), "not logged in"],
+    // A key from the environment (`ANTHROPIC_API_KEY`): a login does not fix it.
+    [new RegExp(`${PREFIX}invalid api key(?!.*/login)${LINE_END}`, "i"), "invalid api key"],
+    [new RegExp(`${PREFIX}(?:not logged in|please run /login|invalid api key|oauth token has expired)${LINE_END}`, "i"), NOT_LOGGED_IN],
     [new RegExp(`${PREFIX}(?:api error: (?:repeated )?5\\d\\d\\b.*overloaded|api error: 5\\d\\d${LINE_END}|overloaded(?:_error)?\\s*$)`, "i"), "service unavailable"],
 ];
 // Otherwise only the class of the error is kept, from closed lists: a system code (`ENOENT`) or a
@@ -333,7 +344,7 @@ function failureReason(error, timeoutMs) {
  * @param {Function} [params.exec] - injected by tests (default: execFileSync)
  * @param {string} [params.filesBlock] - prompt block listing the touched files
  * @param {string} [params.errorsBlock] - prompt block listing the session's tool errors
- * @param {string} [params.closingBlock] - instructions that go after the transcript
+ * @param {string} [params.closingBlock] - instructions that go after the transcript, before CLOSING
  * @param {Function} [params.report] - receives how the call went (default: ignored)
  * @param {Function} [params.now] - clock in ms (tests)
  * @returns {(Array<object>|null)} raw observations (the backend validates the schema again), or null on failure
@@ -342,7 +353,7 @@ function distillLocally({ transcript, env, exec, filesBlock = "", errorsBlock = 
     const runner = exec || execFileSync;
     const binary = resolveClaudeBinary(env);
     if (!binary) {
-        report({ outcome: "failed", reason: "claude binary not found" });
+        report({ outcome: "failed", reason: BINARY_NOT_FOUND });
         return null;
     }
 
@@ -357,7 +368,7 @@ function distillLocally({ transcript, env, exec, filesBlock = "", errorsBlock = 
         // over 1 MB of errors fails like a runaway answer does (server fallback).
         const stdout = runner(binary, distillArgs(procEnv), {
             env: buildChildEnv(env),
-            input: `${PROMPT}${filesBlock}${errorsBlock}\n\n<transcript>\n${transcript}\n</transcript>${closingBlock}`,
+            input: `${PROMPT}${filesBlock}${errorsBlock}\n\n<transcript>\n${transcript}\n</transcript>${closingBlock}${CLOSING}`,
             timeout: timeoutMs,
             maxBuffer: MAX_OUTPUT_BYTES,
             encoding: "utf8",
@@ -381,6 +392,8 @@ function distillLocally({ transcript, env, exec, filesBlock = "", errorsBlock = 
 
 module.exports = {
     PROMPT,
+    BINARY_NOT_FOUND,
+    NOT_LOGGED_IN,
     distillArgs,
     distillTimeoutMs,
     OBSERVATION_TYPES,

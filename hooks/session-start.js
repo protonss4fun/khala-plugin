@@ -38,6 +38,7 @@ const { cleanLine, cleanList } = require("./sanitize");
 const privateTmp = require("./private-tmp");
 const sessionContext = require("./session-context");
 const projectMap = require("./project-map");
+const { localFailureNotice } = require("./distill-notice");
 const { viewFor, markerFor } = require("./session-view");
 const { formatTimeline, formatSummary, formatAppSummary, isTerminal, mostRecent } = require("./session-summary");
 
@@ -527,6 +528,26 @@ function startWithoutMemory(env, out, deps, { sessionId, projectId, root, sessio
 }
 
 /**
+ * Prints the output with the local distillation's notice, for the person only: the model can do
+ * nothing about it. Nothing is printed when there is neither.
+ */
+function writeOutput(out, env, output = {}) {
+    const systemMessage = [output.systemMessage, localFailureNotice(env)].filter(Boolean).join("\n");
+    if (!systemMessage && !output.hookSpecificOutput) return;
+    out.write(`${JSON.stringify({ ...output, systemMessage })}\n`);
+}
+
+/**
+ * The start with no digest. Down with no copy / not authorized / unexpected body: the model gets
+ * nothing, and neither do this session's subagents (a resumed session drops what it recorded
+ * before). A restricted project prints nothing at all; the bar warns.
+ */
+function startWithoutDigest(env, out, { sessionId, loaded, contextStore }) {
+    contextStore.saveSessionContext(sessionId, "");
+    if (!loaded?.restricted) writeOutput(out, env);
+}
+
+/**
  * Entry point: reads the config from the environment, calls the backend and prints the digest.
  * Headless auth: the per-tenant API KEY (`KHALA_API_KEY`), issued by the device flow
  * (`/khala:login`) and tied to the real user. Without an api-key → silence (hook disabled, not
@@ -572,9 +593,7 @@ async function run(env = process.env, out = process.stdout, deps = {}) {
         // Restricted for this person: nothing for the model, nothing printed; the bar warns.
         recordAccessForBar(event.session_id, loaded, deps);
         if (!loaded?.digest) {
-            // down with no copy / not authorized / unexpected body: the model got nothing, and
-            // neither do this session's subagents (a resumed session drops what it recorded before)
-            contextStore.saveSessionContext(event.session_id, "");
+            startWithoutDigest(env, out, { sessionId: event.session_id, loaded, contextStore });
             return;
         }
         const options = outputOptions(env, deps, { root, sessionRoot, offline: loaded.offline, auth: { url, apiKey } });
@@ -582,7 +601,7 @@ async function run(env = process.env, out = process.stdout, deps = {}) {
         // What the model got, for this session's subagents (`subagent-start.js`): the same text.
         const given = output.hookSpecificOutput ? output.hookSpecificOutput.additionalContext : "";
         contextStore.saveSessionContext(event.session_id, given);
-        out.write(`${JSON.stringify(output)}\n`);
+        writeOutput(out, env, output);
     } catch {
         // Fail silently — NEVER break the session start.
     }

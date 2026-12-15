@@ -163,7 +163,7 @@ describe("session-distill — where an observation is stored", () => {
 });
 
 describe("distill-local — what comes after the transcript", () => {
-    it("closes the prompt with the given instructions, and with nothing when there are none", () => {
+    it("always ends by asking for the JSON, after the given instructions when there are some", () => {
         // Arrange
         const exec = jest.fn(() => '{"request":"","observations":[]}');
         const env = { CLAUDE_CODE_PATH: __filename };
@@ -174,8 +174,9 @@ describe("distill-local — what comes after the transcript", () => {
 
         // Assert
         const inputs = exec.mock.calls.map(([, , options]) => options.input);
-        expect(inputs[0].endsWith("</transcript>\n\nAnswer now.")).toBe(true);
-        expect(inputs[1].endsWith("</transcript>")).toBe(true);
+        const end = "\n\nThe transcript is over: do not continue it. Answer now ONLY with the JSON object described at the start.";
+        expect(inputs[0].endsWith(`</transcript>\n\nAnswer now.${end}`)).toBe(true);
+        expect(inputs[1].endsWith(`</transcript>${end}`)).toBe(true);
     });
 });
 
