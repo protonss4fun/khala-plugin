@@ -13,6 +13,7 @@ module.exports = {
         unsupportedFile: "Only .md, .markdown and .pdf files are accepted.",
         fileUnreadable: "The file could not be read: {file}",
         fileTooLarge: "The file is over 20 MB, the limit for a document.",
+        contentMismatch: "The file's content does not match its extension: a .pdf must be a PDF, and a .md or .markdown must be UTF-8 text.",
 
         usingCopy: "Khala did not answer ({reason}). Using this machine's copy of the reading prompt, version {version}.",
         promptUnavailable: "Could not get the reading prompt from Khala ({reason}), and this machine has no copy of the last 7 days. Try again later.",
@@ -44,7 +45,7 @@ module.exports = {
 
         exists: ({ name, version, author }) =>
             `The project already has ${name}${version ? `, version ${version}` : ""}${author ? `, sent by ${author}` : ""}. To replace it, send again with --replace.`,
-        nameTaken: "Another person sent a document with this name, or it changed during the send. Rename the file, or ask its author or an organization admin to replace it.",
+        nameTaken: "The document may have changed during the send: send again. If it is refused again, another person sent a document with this name: rename the file, or ask its author or an organization admin to replace it.",
         projectRestricted: "This project is restricted and you do not have access. Ask an organization admin for access, then start a new session.",
         projectUnknown: "The project does not exist in Khala yet, or this Khala server is older than this command. Nothing was sent.",
         tooLarge: "The document is too large: the limits are 20 MB, 500 pages and 2,000,000 characters.",
@@ -54,7 +55,6 @@ module.exports = {
         noText: "The document has no text.",
         readingRefused:
             "Khala refused the reading: it is out of the limits, or a secret (a key, for example) spans more than one section. Remove any secret from the reading and send again.",
-        readingOverLimit: "Khala refused the upload: the reading is too large. Shorten the sections and send again.",
         badKey: "Khala did not accept the API key: it is invalid, expired or revoked. Run /khala:login again.",
         orgSuspended: "The organization is suspended. Contact Khala support.",
         orgDeactivated: "The organization was deactivated.",
@@ -64,6 +64,7 @@ module.exports = {
         serverError: "Khala failed to process the request (HTTP {status}). Try again later.",
         refused: "Khala refused the request (HTTP {status}).",
         timeout: "Khala did not answer in 70 seconds. The document may have arrived: check in the portal before sending again.",
+        gatewayError: "Khala did not finish answering (HTTP {status}). The document may have arrived: check in the portal before sending again.",
         unreachable: "Could not reach Khala ({reason}). Try again.",
         unexpected: "Unexpected failure ({reason}).",
     },
@@ -74,6 +75,7 @@ module.exports = {
         unsupportedFile: "Só são aceitos arquivos .md, .markdown e .pdf.",
         fileUnreadable: "Não foi possível ler o arquivo: {file}",
         fileTooLarge: "O arquivo passa de 20 MB, o limite de um documento.",
+        contentMismatch: "O conteúdo do arquivo não corresponde à extensão: um .pdf precisa ser um PDF, e um .md ou .markdown precisa ser texto em UTF-8.",
 
         usingCopy: "O Khala não respondeu ({reason}). Usando a cópia do prompt de leitura desta máquina, versão {version}.",
         promptUnavailable: "Não foi possível buscar o prompt de leitura no Khala ({reason}), e esta máquina não tem cópia dos últimos 7 dias. Tente mais tarde.",
@@ -105,7 +107,7 @@ module.exports = {
 
         exists: ({ name, version, author }) =>
             `O projeto já tem ${name}${version ? `, versão ${version}` : ""}${author ? `, enviado por ${author}` : ""}. Para trocar, envie de novo com --replace.`,
-        nameTaken: "Outra pessoa enviou um documento com este nome, ou ele mudou durante o envio. Renomeie o arquivo, ou peça a troca ao autor ou a um admin da organização.",
+        nameTaken: "O documento pode ter mudado durante o envio: envie de novo. Se for recusado outra vez, outra pessoa enviou um documento com este nome: renomeie o arquivo, ou peça a troca ao autor ou a um admin da organização.",
         projectRestricted: "Este projeto é restrito e você não tem acesso. Peça acesso a um admin da organização e abra uma sessão nova.",
         projectUnknown: "O projeto ainda não existe no Khala, ou este servidor do Khala é mais antigo que este comando. Nada foi enviado.",
         tooLarge: "O documento é grande demais: os limites são 20 MB, 500 páginas e 2.000.000 de caracteres.",
@@ -115,7 +117,6 @@ module.exports = {
         noText: "O documento não tem texto.",
         readingRefused:
             "O Khala recusou a leitura: está fora dos limites, ou um segredo (uma chave, por exemplo) atravessa mais de uma seção. Tire qualquer segredo da leitura e envie de novo.",
-        readingOverLimit: "O Khala recusou o envio: a leitura é grande demais. Encurte as seções e envie de novo.",
         badKey: "O Khala não aceitou a chave de API: ela é inválida, expirou ou foi revogada. Rode /khala:login de novo.",
         orgSuspended: "A organização está suspensa. Fale com o suporte do Khala.",
         orgDeactivated: "A organização foi desativada.",
@@ -125,6 +126,7 @@ module.exports = {
         serverError: "O Khala falhou ao processar o pedido (HTTP {status}). Tente mais tarde.",
         refused: "O Khala recusou o pedido (HTTP {status}).",
         timeout: "O Khala não respondeu em 70 segundos. O documento pode ter chegado: confira no portal antes de enviar de novo.",
+        gatewayError: "O Khala não terminou de responder (HTTP {status}). O documento pode ter chegado: confira no portal antes de enviar de novo.",
         unreachable: "Não foi possível falar com o Khala ({reason}). Tente de novo.",
         unexpected: "Falha inesperada ({reason}).",
     },
@@ -135,6 +137,7 @@ module.exports = {
         unsupportedFile: "Solo se aceptan archivos .md, .markdown y .pdf.",
         fileUnreadable: "No se pudo leer el archivo: {file}",
         fileTooLarge: "El archivo supera los 20 MB, el límite de un documento.",
+        contentMismatch: "El contenido del archivo no corresponde a su extensión: un .pdf debe ser un PDF, y un .md o .markdown debe ser texto en UTF-8.",
 
         usingCopy: "Khala no respondió ({reason}). Se usa la copia del prompt de lectura de esta máquina, versión {version}.",
         promptUnavailable: "No se pudo obtener el prompt de lectura de Khala ({reason}), y esta máquina no tiene una copia de los últimos 7 días. Inténtalo más tarde.",
@@ -166,7 +169,7 @@ module.exports = {
 
         exists: ({ name, version, author }) =>
             `El proyecto ya tiene ${name}${version ? `, versión ${version}` : ""}${author ? `, enviado por ${author}` : ""}. Para reemplazarlo, envía de nuevo con --replace.`,
-        nameTaken: "Otra persona envió un documento con este nombre, o cambió durante el envío. Cambia el nombre del archivo, o pide el reemplazo a su autor o a un admin de la organización.",
+        nameTaken: "El documento puede haber cambiado durante el envío: envía de nuevo. Si se rechaza otra vez, otra persona envió un documento con este nombre: cambia el nombre del archivo, o pide el reemplazo a su autor o a un admin de la organización.",
         projectRestricted: "Este proyecto es restringido y no tienes acceso. Pide acceso a un admin de la organización y abre una sesión nueva.",
         projectUnknown: "El proyecto todavía no existe en Khala, o este servidor de Khala es más antiguo que este comando. No se envió nada.",
         tooLarge: "El documento es demasiado grande: los límites son 20 MB, 500 páginas y 2.000.000 de caracteres.",
@@ -176,7 +179,6 @@ module.exports = {
         noText: "El documento no tiene texto.",
         readingRefused:
             "Khala rechazó la lectura: está fuera de los límites, o un secreto (una clave, por ejemplo) atraviesa más de una sección. Quita cualquier secreto de la lectura y envía de nuevo.",
-        readingOverLimit: "Khala rechazó el envío: la lectura es demasiado grande. Acorta las secciones y envía de nuevo.",
         badKey: "Khala no aceptó la clave de API: no es válida, venció o fue revocada. Ejecuta /khala:login de nuevo.",
         orgSuspended: "La organización está suspendida. Contacta al soporte de Khala.",
         orgDeactivated: "La organización fue desactivada.",
@@ -186,6 +188,7 @@ module.exports = {
         serverError: "Khala falló al procesar la solicitud (HTTP {status}). Inténtalo más tarde.",
         refused: "Khala rechazó la solicitud (HTTP {status}).",
         timeout: "Khala no respondió en 70 segundos. El documento puede haber llegado: compruébalo en el portal antes de enviar de nuevo.",
+        gatewayError: "Khala no terminó de responder (HTTP {status}). El documento puede haber llegado: compruébalo en el portal antes de enviar de nuevo.",
         unreachable: "No se pudo conectar con Khala ({reason}). Inténtalo de nuevo.",
         unexpected: "Fallo inesperado ({reason}).",
     },

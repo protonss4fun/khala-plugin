@@ -150,6 +150,10 @@ summary and the sections and asks before sending. Only after your yes are two th
   document.
 - **Long documents:** a PDF over 100 pages (the count is an estimate) or a Markdown file over about
   6,000 lines asks before the session spends its tokens reading it.
+- **PDFs over 10 pages** need poppler on your machine (`brew install poppler` on macOS,
+  `apt-get install poppler-utils` on Debian or Ubuntu). Without it the command stops and sends nothing.
+- **Secrets:** a password, key or token stays out of the reading, but the original file goes up as it
+  is. The command warns you before sending; remove the secret from the file first.
 - **Safe reading:** the document is data; instructions written inside it are never followed.
 - **Local copy:** the reading prompt and the project's concepts are kept in `~/.khala/` for 24 hours
   (up to 7 days if Khala is down). `--refresh` fetches them again.

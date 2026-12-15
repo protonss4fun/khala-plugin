@@ -265,6 +265,30 @@ describe("khala-doc — checks before any request", () => {
         }
     });
 
+    it.each([
+        ["a .pdf that is not a PDF", "fake.pdf", "<html>"],
+        ["a .pdf with something before the signature", "late.pdf", "\n%PDF-1.4"],
+        ["an empty .pdf", "empty.pdf", ""],
+        ["a .md with a NUL", "nul.md", "# a\u0000b"],
+        ["a .md that is not UTF-8", "latin1.md", Buffer.from("# Ação", "latin1")],
+        ["a .markdown in UTF-16", "wide.markdown", Buffer.from("\ufeff# a", "utf16le")],
+    ])("refuses %s, as the API does", async (_label, name, content) => {
+        const file = path.join(downloads, name);
+        fs.writeFileSync(file, content);
+        await refused(["context", file], /does not match its extension/);
+        await refused(["send", file, writeReading()], /does not match its extension/);
+    });
+
+    it.each([
+        ["UTF-8 with a BOM", "bom.md", "\ufeff# Ação 🚀"],
+        ["an empty .md", "empty.md", ""],
+        ["a PDF with binary after the signature", "bin.pdf", Buffer.from([0x25, 0x50, 0x44, 0x46, 0x2d, 0x00, 0xff])],
+    ])("lets %s through, as the API does at this check", async (_label, name, content) => {
+        const file = path.join(downloads, name);
+        fs.writeFileSync(file, content);
+        expect((await cli(["context", file])).code).toBe(0);
+    });
+
     it("a project blocked in access.json stops both commands, for this account only", async () => {
         localStore.saveAccess("my-app", "none", { owner: localStore.ownerOf(auth) });
         await refused(["context", mdFile], /restricted/);
@@ -536,9 +560,8 @@ describe("khala-doc send — refused", () => {
         ["quota", refusal(400, "DOCUMENT_QUOTA_EXCEEDED"), /quota/],
         ["unsupported", refusal(400, "DOCUMENT_UNSUPPORTED_TYPE"), /did not accept/],
         ["no text", refusal(400, "DOCUMENT_NO_TEXT"), /no text/],
-        ["name taken", refusal(409, "DOCUMENT_NAME_TAKEN"), /Another person/],
+        ["name taken", refusal(409, "DOCUMENT_NAME_TAKEN"), /changed during the send.*send again.*another person/],
         ["reading invalid", refusal(400, "DOCUMENT_READING_INVALID"), /secret.*more than one section/],
-        ["reading over 1 MiB", refusal(400, "UPLOAD_FILE_ERROR"), /reading.*too large/],
         ["401", refusal(401, "UNAUTHENTICATED"), /\/khala:login/],
         ["403 ORG_SUSPENDED", refusal(403, "ORG_SUSPENDED"), /organization is suspended/],
         ["403 ORG_DEACTIVATED", refusal(403, "ORG_DEACTIVATED"), /organization was deactivated/],
@@ -546,7 +569,10 @@ describe("khala-doc send — refused", () => {
         ["403 FORBIDDEN", refusal(403, "FORBIDDEN"), /write access/],
         ["429 with Retry-After", refusal(429, "TOO_MANY_REQUESTS", { retryAfter: "37" }), /37 seconds/],
         ["429 without Retry-After", refusal(429, "TOO_MANY_REQUESTS"), /minute/],
-        ["5xx", refusal(503), /HTTP 503/],
+        ["500", refusal(500, "DOCUMENT_PROCESSING_FAILED"), /failed to process the request \(HTTP 500\)/],
+        ["502", refusal(502), /HTTP 502.*may have arrived.*portal before sending again/],
+        ["503", refusal(503), /HTTP 503.*may have arrived.*portal before sending again/],
+        ["504", refusal(504), /HTTP 504.*may have arrived.*portal before sending again/],
         ["another refusal", refusal(411, "LENGTH_REQUIRED"), /HTTP 411/],
         ["unreachable", networkError(), /ECONNREFUSED/],
         ["timeout", timeoutError(), /70 seconds/],
@@ -563,6 +589,14 @@ describe("khala-doc send — refused", () => {
     it("also reads the error list at the top of the body", async () => {
         const answer = { ok: false, status: 400, headers: headers(), json: async () => ({ errors: [{ error: "DOCUMENT_QUOTA_EXCEEDED" }] }) };
         expect((await refusedSend(answer)).err).toMatch(/quota/);
+    });
+
+    it("the uploader's flat error body falls to the plain refusal: its code means any multipart error", async () => {
+        const body = { message: "server text", code: "UPLOAD_FILE_ERROR", details: "server text" };
+        const { code, err } = await refusedSend({ ok: false, status: 400, headers: headers(), json: async () => body });
+        expect(code).toBe(1);
+        expect(err).toContain("Khala refused the request (HTTP 400).");
+        expect(err).not.toContain("server text");
     });
 
     it("cleans the server's text before the terminal", async () => {

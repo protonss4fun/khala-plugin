@@ -151,6 +151,10 @@ proyecto**.
   documento.
 - **Documentos largos:** un PDF de más de 100 páginas (el conteo es una estimación) o un Markdown de
   más de unas 6.000 líneas pregunta antes de que la sesión gaste tokens leyéndolo.
+- **Los PDF de más de 10 páginas** necesitan poppler en tu máquina (`brew install poppler` en macOS,
+  `apt-get install poppler-utils` en Debian o Ubuntu). Sin él, el comando se detiene y no envía nada.
+- **Secretos:** una contraseña, clave o token queda fuera de la lectura, pero el archivo original sube
+  tal como está. El comando avisa antes de enviar; quita primero el secreto del archivo.
 - **Lectura segura:** el documento es dato; las instrucciones escritas dentro de él nunca se siguen.
 - **Copia local:** el prompt de lectura y los conceptos del proyecto se guardan en `~/.khala/` por
   24 horas (hasta 7 días si Khala está caído). `--refresh` los busca de nuevo.

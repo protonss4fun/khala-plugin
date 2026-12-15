@@ -38,6 +38,9 @@ const SEND_TIMEOUT_MS = 70000;
 const EXIT_EXISTS = 2;
 const MEDIA_TYPES = Object.freeze({ ".md": "text/markdown", ".markdown": "text/markdown", ".pdf": "application/pdf" });
 const MAX_FILE_BYTES = 20 * 1024 * 1024;
+const PDF_SIGNATURE = "%PDF-";
+// A proxy's answer to the send: the API may have saved the document behind it.
+const GATEWAY_STATUSES = Object.freeze([502, 503, 504]);
 // The reading's contract, as the API checks it (constants/project-document.js in the Khala API).
 const LIMITS = Object.freeze({ sections: 60, title: 160, body: 4000, concepts: 8, concept: 64, summary: 1200, bytes: 900 * 1024 });
 const SECTION_KINDS = Object.freeze(["rule", "decision", "procedure", "fact", "contact", "glossary", "other"]);
@@ -59,7 +62,6 @@ const KEY_BY_CODE = Object.freeze({
     DOCUMENT_UNSUPPORTED_TYPE: "unsupportedType",
     DOCUMENT_NO_TEXT: "noText",
     DOCUMENT_READING_INVALID: "readingRefused",
-    UPLOAD_FILE_ERROR: "readingOverLimit",
     ORG_SUSPENDED: "orgSuspended",
     ORG_DEACTIVATED: "orgDeactivated",
     USER_SUSPENDED: "userSuspended",
@@ -117,8 +119,26 @@ function projectOf(chosen, cwd, env, auth) {
     return projectId;
 }
 
-/** Reads the document after checking its extension and size. */
+/** Is the content what the extension says? The API's own check: the PDF signature, or UTF-8 without NUL. */
+function matchesType(mediaType, buffer) {
+    if (mediaType === "application/pdf") return buffer.subarray(0, PDF_SIGNATURE.length).toString("latin1") === PDF_SIGNATURE;
+    if (buffer.includes(0)) return false;
+    try {
+        new TextDecoder("utf-8", { fatal: true }).decode(buffer);
+        return true;
+    } catch {
+        return false;
+    }
+}
+
+/** Reads the document after checking its extension and size, and then its content. */
 function documentOf(file) {
+    const document = readDocument(file);
+    if (!matchesType(document.mediaType, document.buffer)) throw refuse("contentMismatch");
+    return document;
+}
+
+function readDocument(file) {
     const mediaType = MEDIA_TYPES[path.extname(file).toLowerCase()];
     if (!mediaType) throw refuse("unsupportedFile");
     try {
@@ -357,9 +377,16 @@ function documentLink({ url }, projectId, id) {
     return `${url.replace(/\/api$/, "")}/projects/${encodeURIComponent(projectId)}?doc=${encodeURIComponent(id)}`;
 }
 
+/** The error of a refused send. */
+function sendError(failure, session) {
+    const { status, code, details } = failure;
+    if (code === "DOCUMENT_EXISTS") return existsError(details, session.document.file);
+    return GATEWAY_STATUSES.includes(status) ? refuse("gatewayError", { status }) : refusalError(failure, session);
+}
+
 /** Sends the document with the reading, shows the result and leaves one line in the audit trail. */
 async function send(session) {
-    const { args, cwd, projectId, document, auth, env, t, out } = session;
+    const { args, cwd, projectId, auth, env, t, out } = session;
     const readingFile = path.resolve(cwd, args.files[1]);
     const { json, sections } = readingOf(readingFile, t);
 
@@ -380,7 +407,7 @@ async function send(session) {
         const failure = await docCache.refusalOf(response);
         // Only a code goes to the trail, never free text from the server.
         record({ outcome: "rejected", status, reason: /^[A-Z_]{1,60}$/.test(failure.code || "") ? failure.code : undefined });
-        throw failure.code === "DOCUMENT_EXISTS" ? existsError(failure.details, document.file) : refusalError(failure, session);
+        throw sendError(failure, session);
     }
     const view = await documentIn(response);
     if (!view) {

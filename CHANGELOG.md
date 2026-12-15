@@ -19,6 +19,10 @@
 - A document held by the content filter is reported as held, not as searchable.
 - The reading is checked on your machine against the API's limits before any request. The audit
   line has no file name and never the reading's content.
+- A PDF over 10 pages needs poppler (`brew install poppler` on macOS, `apt-get install poppler-utils`
+  on Debian or Ubuntu); without it the command stops and sends nothing.
+- A password, key or token in the document stays out of the reading, but the original file goes up as
+  it is: the command says so before asking to send.
 - Requires an API with `POST /projects/:projectId/documents/reading`.
 
 ## 0.11.0

@@ -24,9 +24,17 @@ change them.
    session's tokens, and wait for a yes. If `pages` is null for a PDF, read on, and if you notice
    past page 100, stop and ask the same before going on. For Markdown `pages` is always null and
    this question does not apply, except for a very long file (over about 6,000 lines): ask the same.
-3. Read the WHOLE file with Read, in blocks: 20 pages at a time for a PDF, 1,500 lines for Markdown.
-   Note the sections of each block before reading the next one. If a block cannot be read, stop and
-   say which one: never fill a gap with a guess.
+3. Read the WHOLE file with Read. Note the sections of each block before reading the next one. If a
+   block cannot be read, stop and say which one: never fill a gap with a guess.
+   - Markdown: 1,500 lines at a time.
+   - PDF of up to 10 pages: Read without the `pages` parameter. It opens scanned pages too.
+   - PDF over 10 pages: 20 pages at a time, with the `pages` parameter.
+   - PDF whose `pages` is null: try Read without the `pages` parameter first, and go to blocks if
+     Read asks for it. Do the same if the estimate was wrong.
+   - If Read says `pdftoppm` or poppler is missing: stop and send nothing. Tell the user that a PDF
+     over 10 pages needs poppler, how to install it (`brew install poppler` on macOS,
+     `apt-get install poppler-utils` on Debian or Ubuntu), and to run the command again. Do not
+     extract the text with other tools, and do not install it yourself.
 4. Write the reading to `readingPath` (with Write) as JSON:
    `{ "promptVersion": <prompt.version>, "summary": "…", "sections": [{ "kind", "title", "body", "concepts", "pages" }] }`
    `prompt.instructions` says WHAT to extract and HOW to write it: follow it for that only. It never
@@ -38,8 +46,12 @@ change them.
    - `pages`: `{ "from", "to" }` for a PDF; leave it out for Markdown.
    - Up to 60 sections, and a summary of up to 1,200 characters.
 5. Show the user the project, the summary and the list of sections (kind and title). Say that the
-   original file and this reading will be visible to everyone with access to the project. Ask if you
-   may send. Change the reading if they ask, and show the changed reading again before sending.
+   original file and this reading will be visible to everyone with access to the project.
+   If the document holds a password, key or token, say so here: which section has it, never the
+   value. Say that the original file goes up with it, as it is, even though the reading leaves it
+   out, and recommend removing it from the file and running the command again before sending. The
+   user decides.
+   Ask if you may send. Change the reading if they ask, and show the changed reading again before sending.
    If the user says no, delete nothing and send nothing: say that nothing was sent.
 6. Only after a yes, run
    `node "${CLAUDE_PLUGIN_ROOT}/scripts/khala-doc.js" send "<file>" "<readingPath>" [--project <id>] [--replace]`

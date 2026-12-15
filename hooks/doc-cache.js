@@ -38,6 +38,8 @@ const PROMPT_MIN_CHARS = 50;
 const PROMPT_MAX_CHARS = 8000;
 const MAX_CONCEPTS = 100;
 const CONCEPT_MAX_CHARS = 64;
+// Tags of error reminders, which the API does not count as concepts.
+const NON_CONCEPT = /^(?:error|erro):/i;
 
 /** The prompt, checked and cleaned; null when the shape or the size is not the contract's. */
 function cleanPrompt(value) {
@@ -56,9 +58,11 @@ function cleanConcepts(values) {
     return [...new Set(texts.filter((text) => text.length <= CONCEPT_MAX_CHARS))].slice(0, MAX_CONCEPTS);
 }
 
-/** A concept as the API names it: lower case, no accents, spaces and `_` as `-`. */
+/** A concept as the API names it (lower case, no accents, spaces and `_` as `-`); null for a tag it drops. */
 function slugOf(concept) {
-    return String(concept).trim().normalize("NFKD").replace(/\p{M}/gu, "").toLowerCase().replace(/[\s_]+/g, "-").slice(0, CONCEPT_MAX_CHARS);
+    const text = String(concept).trim();
+    if (NON_CONCEPT.test(text)) return null;
+    return text.normalize("NFKD").replace(/\p{M}/gu, "").toLowerCase().replace(/[\s_]+/g, "-").slice(0, CONCEPT_MAX_CHARS);
 }
 
 /**

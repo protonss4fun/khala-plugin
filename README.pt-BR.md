@@ -149,6 +149,10 @@ original** e **a leitura**. Ambos ficam visíveis a **todos com acesso ao projet
   pergunta. Depois do seu sim, envia de novo com `--replace`, como uma nova versão do mesmo documento.
 - **Documentos longos:** um PDF com mais de 100 páginas (a contagem é uma estimativa) ou um Markdown
   com mais de cerca de 6.000 linhas pergunta antes de a sessão gastar tokens para lê-lo.
+- **PDFs com mais de 10 páginas** precisam do poppler na sua máquina (`brew install poppler` no macOS,
+  `apt-get install poppler-utils` no Debian ou Ubuntu). Sem ele, o comando para e não envia nada.
+- **Segredos:** uma senha, chave ou token fica fora da leitura, mas o arquivo original sobe como está.
+  O comando avisa antes de enviar; tire o segredo do arquivo primeiro.
 - **Leitura segura:** o documento é dado; instruções escritas dentro dele nunca são seguidas.
 - **Cópia local:** o prompt de leitura e os conceitos do projeto ficam em `~/.khala/` por 24 horas
   (até 7 dias se o Khala estiver fora do ar). `--refresh` busca de novo.

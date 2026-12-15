@@ -294,6 +294,12 @@ describe("doc-cache — addConcepts", () => {
         expect(await getConcepts(later, { now: () => T0 + DAY + 1 })).toEqual(["fresh"]);
     });
 
+    it("leaves out the error reminders, which the API does not count as concepts", async () => {
+        await getConcepts(jest.fn().mockResolvedValue(ok(conceptsBody("pix"))));
+        docCache.addConcepts({ auth, projectId: PROJECT, concepts: ["error:E1", " Erro: timeout", "error-handling", "erro"] });
+        expect(await getConcepts(jest.fn())).toEqual(["error-handling", "erro", "pix"]);
+    });
+
     it("keeps the 100 limit: the new ones stay and the least used leave", async () => {
         await getConcepts(jest.fn().mockResolvedValue(ok(conceptsBody(...Array.from({ length: 100 }, (_, i) => `c${i}`)))));
         docCache.addConcepts({ auth, projectId: PROJECT, concepts: ["new"] });

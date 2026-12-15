@@ -71,6 +71,65 @@ describe("commands/doc.md — limits equal the script's", () => {
     });
 });
 
+describe("commands/doc.md — reading a PDF", () => {
+    const text = body.replace(/\s+/g, " ");
+
+    it("up to 10 pages, Read without `pages`; longer, blocks of 20 with `pages`", () => {
+        expect(text).toMatch(/up to 10 pages: Read without the `pages` parameter/);
+        expect(text).toMatch(/over 10 pages: 20 pages at a time, with the `pages` parameter/);
+    });
+
+    it("an unknown count tries without `pages` first", () => {
+        expect(text).toMatch(/`pages` is null: try Read without the `pages` parameter first, and go to blocks if Read asks for it/);
+    });
+
+    it("without poppler it stops, sends nothing, says how to install it and tries nothing else", () => {
+        expect(text).toMatch(/`pdftoppm` or poppler is missing: stop and send nothing/);
+        expect(text).toContain("`brew install poppler`");
+        expect(text).toContain("`apt-get install poppler-utils`");
+        expect(text).toMatch(/run the command again/);
+        expect(text).toMatch(/Do not extract the text with other tools, and do not install it yourself/);
+    });
+
+    it.each(["README.md", "README.pt-BR.md", "README.es.md"])("%s says a PDF over 10 pages needs poppler", (name) => {
+        const readme = fs.readFileSync(path.join(ROOT, name), "utf8");
+        const line = readme.split("\n- ").find((item) => item.includes("poppler"));
+        expect(line).toMatch(/\b10\b/);
+        expect(line).toContain("brew install poppler");
+        expect(line).toContain("apt-get install poppler-utils");
+    });
+
+    it("the CHANGELOG entry of 0.12.0 says it too", () => {
+        const entry = fs.readFileSync(path.join(ROOT, "CHANGELOG.md"), "utf8").split(/^## /m).find((part) => part.startsWith("0.12.0"));
+        expect(entry.replace(/\s+/g, " ")).toMatch(/PDF over 10 pages needs poppler/);
+    });
+});
+
+describe("commands/doc.md — a secret in the original file", () => {
+    const text = body.replace(/\s+/g, " ");
+    const step5 = text.slice(text.indexOf(" 5. "), text.indexOf(" 6. "));
+
+    it("says before the question where it is, never the value, and that the original goes up with it", () => {
+        expect(step5).toMatch(/If the document holds a password, key or token/);
+        expect(step5).toMatch(/which section has it, never the value/);
+        expect(step5).toMatch(/original file goes up with it/);
+        expect(step5.indexOf("password, key or token")).toBeLessThan(step5.indexOf("Ask if you may send"));
+    });
+
+    it("recommends removing it and running the command again, and the user decides", () => {
+        expect(step5).toMatch(/recommend removing it from the file and running the command again before sending/);
+        expect(step5).toMatch(/The user decides/);
+    });
+
+    it.each([
+        ["README.md", /\*\*Secrets:\*\*.*original file/],
+        ["README.pt-BR.md", /\*\*Segredos:\*\*.*arquivo original/],
+        ["README.es.md", /\*\*Secretos:\*\*.*archivo original/],
+    ])("%s says the original goes up as it is", (name, line) => {
+        expect(fs.readFileSync(path.join(ROOT, name), "utf8").replace(/\s+/g, " ")).toMatch(line);
+    });
+});
+
 describe("commands/doc.md — the script's subcommands", () => {
     const script = '"${CLAUDE_PLUGIN_ROOT}/scripts/khala-doc.js"';
 
