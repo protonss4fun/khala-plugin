@@ -5,7 +5,7 @@
   "description": "Dev tooling for the Khala Claude Code plugin. The installed plugin has no npm dependencies.",
   "license": "MIT",
   "engines": {
-    "node": ">=22.0.0"
+    "node": ">=20.0.0"
   },
   "scripts": {
     "test": "jest",

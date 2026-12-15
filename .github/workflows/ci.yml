@@ -47,6 +47,12 @@ jobs:
       - run: npm run lint:ci
       # --coverage applies the coverageThreshold in jest.config.js.
       - run: npm run test:coverage -- --randomize
+      # The hooks run on the user's own Node, and the READMEs promise 20 or newer. Same job, not a
+      # matrix: a matrix would rename the required check `test`.
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: 20
+      - run: npm test -- --randomize
 
   # The session bar (hooks/session-bar.tsx) and the manifest are checked by the Claude Code CLI,
   # not by Jest: strict validation type-checks the module, `plugin test` runs its suite.
