@@ -484,3 +484,32 @@ describe("memory-answer — restricted project without access", () => {
         expect(deps.search).toHaveBeenCalledTimes(1);
     });
 });
+
+describe("memory-answer — a session of the memory control group", () => {
+    // `vector-19` is drawn into the memory control group, `s1` into the treatment (memory-arm.test.js).
+    it("does not search and injects nothing in a control session", async () => {
+        // Arrange
+        const { out, deps } = harness();
+
+        // Act
+        await hook.run(ENV, out, { ...deps, input: promptEvent("vector-19") });
+
+        // Assert
+        expect(deps.search).not.toHaveBeenCalled();
+        expect(out.data).toBe("");
+    });
+
+    it("answers as before in a treatment session, and in every session while the control group is off", async () => {
+        // Arrange
+        const treatment = harness();
+        const off = harness();
+
+        // Act
+        await hook.run(ENV, treatment.out, { ...treatment.deps, input: promptEvent("s1") });
+        await hook.run({ ...ENV, KHALA_MEMORY_CONTROL: "0" }, off.out, { ...off.deps, input: promptEvent("vector-19") });
+
+        // Assert
+        expect(injected(treatment.out)).toContain("Relevance cutoff 0.85");
+        expect(injected(off.out)).toContain("Relevance cutoff 0.85");
+    });
+});

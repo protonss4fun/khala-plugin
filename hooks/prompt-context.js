@@ -32,6 +32,7 @@ const capture = require("./session-capture");
 const { isProjectBlocked } = require("./project-access");
 const { cleanBlock } = require("./sanitize");
 const memorySettings = require("./memory-settings");
+const memoryArm = require("./memory-arm");
 
 // The user is idle waiting for the turn to start: a slow retrieval is worse than none.
 // Read when used, not when the module loads: the `.env` fallback fills `process.env` only
@@ -115,7 +116,7 @@ function formatContext(payload, minScore = DEFAULT_MIN_SCORE) {
  * format Claude Code injects into the turn (`hookSpecificOutput.additionalContext`).
  * @param {object} [env=process.env]
  * @param {{ write: Function }} [out=process.stdout]
- * @param {object} [deps] - `input`, `fetchContext` (tests)
+ * @param {object} [deps] - `input`, `fetchContext`, and for the session state `stateDir`, `readFile`, `writeFile` (tests)
  * @returns {Promise<void>}
  */
 async function run(env = process.env, out = process.stdout, deps = {}) {
@@ -136,6 +137,9 @@ async function run(env = process.env, out = process.stdout, deps = {}) {
         if (!projectId) return;
         // Restricted project without access: the prompt never leaves, as when no memory is found.
         if (isProjectBlocked(projectId, { ...auth, store: deps.store })) return;
+
+        // A session of the memory control group gets no memory (memory-arm.js): no search either.
+        if (memoryArm.isControl(event.session_id, env, auth, { dir: deps.stateDir, readFile: deps.readFile, writeFile: deps.writeFile })) return;
 
         const minScore = minScoreOf(env);
         const payload = await (deps.fetchContext || fetchContext)({ ...auth, prompt, projectId, minScore, sessionId: event.session_id });

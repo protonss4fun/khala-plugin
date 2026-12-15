@@ -39,6 +39,7 @@ const { describeFailure, describeOutputFailure, ERROR_STATE_KIND } = require("./
 const gate = require("./confidence-gate");
 const { cleanLine, cleanList } = require("./sanitize");
 const memorySettings = require("./memory-settings");
+const memoryArm = require("./memory-arm");
 
 const STATE_KIND = ERROR_STATE_KIND;
 
@@ -209,6 +210,8 @@ async function run(env = process.env, out = process.stdout, deps = {}) {
         const event = JSON.parse(raw);
         const failure = failureAtSearch(event, deps);
         if (!failure) return;
+        // A session of the memory control group gets no memory (memory-arm.js): no search either.
+        if (memoryArm.isControl(event.session_id, env, auth, { dir: deps.stateDir, readFile: deps.readFile, writeFile: deps.writeFile })) return;
         const text = await findFix({ event, env, auth, failure, deps });
         if (!text) return;
         const hookEventName = responseEventName(event);

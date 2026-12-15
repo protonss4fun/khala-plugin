@@ -27,6 +27,7 @@ const { positiveIntEnv } = require("./env-int");
 const capture = require("./session-capture");
 const { isProjectBlocked } = require("./project-access");
 const memorySettings = require("./memory-settings");
+const memoryArm = require("./memory-arm");
 const files = require("./session-files");
 const sessionSeen = require("./session-seen");
 const gate = require("./confidence-gate");
@@ -185,9 +186,12 @@ async function run(env = process.env, out = process.stdout, deps = {}) {
         // Restricted project without access: the prompt never leaves, as when no memory is found.
         if (isProjectBlocked(projectId, { ...auth, store: deps.store })) return;
 
+        const seen = { sessionId: event.session_id, opts: { dir: deps.stateDir, readFile: deps.readFile, writeFile: deps.writeFile } };
+        // A session of the memory control group gets no memory (memory-arm.js): no search either.
+        if (memoryArm.isControl(seen.sessionId, env, auth, seen.opts)) return;
+
         const thresholds = gate.readThresholds(env, "KHALA_MEMORY_ANSWER", THRESHOLD_DEFAULTS);
         const hits = await (deps.search || search)({ ...auth, query: prompt, projectId, minScore: thresholds.split, sessionId: event.session_id });
-        const seen = { sessionId: event.session_id, opts: { dir: deps.stateDir, readFile: deps.readFile, writeFile: deps.writeFile } };
         const answer = chooseAnswer(hits || [], { thresholds, root, stat: deps.stat || fs.statSync, seen });
         recordForBar(event.session_id, projectId, hits, answer, deps);
         if (!answer) return;

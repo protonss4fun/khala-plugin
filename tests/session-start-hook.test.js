@@ -697,3 +697,128 @@ describe("session-start hook — org memory settings", () => {
         expect(memorySettings.refreshSettings).not.toHaveBeenCalled();
     });
 });
+
+describe("session-start hook — a session of the memory control group", () => {
+    const memoryArm = require("../hooks/memory-arm");
+    const barState = require("../hooks/bar-state");
+    const OLD_ENV = process.env;
+    const MAP = "Project map — what this repository already exports, per folder.\nlib/: charge";
+    const observation = { id: "o1", type: "decision", title: "Fact for the treatment", files: ["a.js"], createdAt: "2026-12-01T10:00:00Z" };
+    let serial = 0;
+
+    /** A fresh session id that the memory draw puts in the group asked (its decision is kept on disk). */
+    function sessionIn(group) {
+        for (;;) {
+            serial += 1;
+            const id = `start-${process.pid}-${serial}`;
+            if ((memoryArm.memoryDrawOf(id) < memoryArm.CONTROL_SHARE_PERCENT) === (group === "control")) return id;
+        }
+    }
+
+    beforeEach(() => {
+        process.env = { ...OLD_ENV, KHALA_API_KEY: "p4f_live_abc", KHALA_PROJECT: "khala" };
+        global.fetch = jest.fn().mockResolvedValue({ ok: true, status: 200, json: async () => ({ observations: [observation] }) });
+    });
+
+    afterEach(() => {
+        process.env = OLD_ENV;
+        delete global.fetch;
+    });
+
+    /** Runs the hook for `sessionId` and returns what it printed and recorded. */
+    async function start(sessionId, { env = process.env, ...deps } = {}) {
+        const contextStore = { saveSessionContext: jest.fn() };
+        const sink = { write: jest.fn() };
+        await hook.run(env, sink, { input: JSON.stringify({ session_id: sessionId, cwd: "/repos/khala" }), stat: FRESH_STAT, contextStore, ...deps });
+        return { printed: sink.write.mock.calls.map(([text]) => JSON.parse(text)), saved: contextStore.saveSessionContext.mock.calls };
+    }
+
+    it("asks the API for no memory and gives the model none; the subagents get nothing either", async () => {
+        // Arrange
+        const session = sessionIn("control");
+        const refreshSettings = jest.fn(async () => null);
+
+        // Act
+        const { printed, saved } = await start(session, { refreshSettings });
+
+        // Assert
+        expect(global.fetch).not.toHaveBeenCalled();
+        expect(printed).toEqual([]);
+        expect(saved).toEqual([[session, ""]]);
+        // The org's settings are still refreshed: the other hooks of the session read them.
+        expect(refreshSettings).toHaveBeenCalledTimes(1);
+    });
+
+    it("still gives the project map, which is not memory, and records it for the subagents", async () => {
+        // Arrange
+        const session = sessionIn("control");
+        const buildProjectMap = jest.fn(() => MAP);
+
+        // Act
+        const { printed, saved } = await start(session, { buildProjectMap });
+
+        // Assert
+        expect(global.fetch).not.toHaveBeenCalled();
+        expect(printed).toEqual([{ hookSpecificOutput: { hookEventName: "SessionStart", additionalContext: MAP } }]);
+        expect(saved).toEqual([[session, MAP]]);
+    });
+
+    it("gives nothing, map included, in a project the machine knows is restricted, and the bar warns", async () => {
+        // Arrange
+        const session = sessionIn("control");
+        const store = { ownerOf: localStore.ownerOf, loadAccess: jest.fn(() => "none"), saveAccess: jest.fn(), forgetProject: jest.fn() };
+        const bar = { prune: jest.fn(), recordProject: jest.fn(), recordAccess: jest.fn() };
+
+        // Act
+        const { printed, saved } = await start(session, { store, barState: bar, buildProjectMap: jest.fn(() => MAP) });
+
+        // Assert
+        expect(global.fetch).not.toHaveBeenCalled();
+        expect(printed).toEqual([]);
+        expect(saved).toEqual([[session, ""]]);
+        expect(bar.recordAccess).toHaveBeenCalledWith(session, "none");
+    });
+
+    it("leaves the same session bar as a treatment session: nothing says the session is a control", async () => {
+        // Arrange
+        const control = sessionIn("control");
+        const treatment = sessionIn("treatment");
+
+        // Act
+        await start(control);
+        await start(treatment);
+
+        // Assert
+        expect(barState.load(control)).toEqual(barState.load(treatment));
+        expect(barState.load(control)).toMatchObject({ projectId: "khala" });
+        expect(JSON.stringify(barState.load(control))).not.toMatch(/control|arm/i);
+    });
+
+    it("gives memory as before to a treatment session, and to every session while the control group is off", async () => {
+        // Arrange
+        const treatment = sessionIn("treatment");
+        const off = sessionIn("control");
+
+        // Act
+        const given = await start(treatment);
+        const offGiven = await start(off, { env: { ...process.env, KHALA_MEMORY_CONTROL: "0" } });
+
+        // Assert
+        expect(global.fetch).toHaveBeenCalledTimes(2);
+        expect(given.printed[0].hookSpecificOutput.additionalContext).toContain("Fact for the treatment");
+        expect(offGiven.printed[0].hookSpecificOutput.additionalContext).toContain("Fact for the treatment");
+    });
+
+    it("keeps the group of a session resumed after the org turned the control group off", async () => {
+        // Arrange
+        const session = sessionIn("control");
+        await start(session);
+
+        // Act: the same session starts again (resume, compaction) with the control group off
+        const again = await start(session, { env: { ...process.env, KHALA_MEMORY_CONTROL: "0" } });
+
+        // Assert
+        expect(global.fetch).not.toHaveBeenCalled();
+        expect(again.printed).toEqual([]);
+    });
+});

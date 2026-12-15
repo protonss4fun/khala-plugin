@@ -24,7 +24,8 @@ const ROOT = path.join(__dirname, "..");
 const SESSION = "e05f376e-ab3c-40ff-bdc7-9f0bcdc490dc";
 const AGENT_HOST = "/home/dev/.grok/agent-host";
 const TRANSCRIPT = `${AGENT_HOST}/projects/home-dev-proj/agent-transcripts/${SESSION}/${SESSION}.jsonl`;
-const ENV = { KHALA_API_KEY: "p4f_live_x", KHALA_URL: "https://khala.test", KHALA_PROJECT: "proj" };
+// Random session ids: with the memory control group on, one in ten would get no memory (memory-arm.js).
+const ENV = { KHALA_MEMORY_CONTROL: "0", KHALA_API_KEY: "p4f_live_x", KHALA_URL: "https://khala.test", KHALA_PROJECT: "proj" };
 
 /** The fields every TUI event carries (camelCase and Claude Code's aliases), plus the event's own. */
 const payload = (event, extra = {}, sessionId = SESSION) => ({

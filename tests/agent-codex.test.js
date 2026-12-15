@@ -21,7 +21,8 @@ const ROOT = path.join(__dirname, "..");
 const SESSION = "01a2567a-ca19-79f1-9511-f86042536b73";
 const TRANSCRIPT = "/home/dev/.codex/sessions/2026/12/08/rollout-2026-12-08T13-26-57-01a2567a.jsonl";
 const CWD = "/repo/proj";
-const ENV = { KHALA_API_KEY: "p4f_live_x", KHALA_URL: "https://khala.test", KHALA_PROJECT: "proj" };
+// Random session ids: with the memory control group on, one in ten would get no memory (memory-arm.js).
+const ENV = { KHALA_MEMORY_CONTROL: "0", KHALA_API_KEY: "p4f_live_x", KHALA_URL: "https://khala.test", KHALA_PROJECT: "proj" };
 
 /** A payload as Codex sends it: the fields every event carries, plus the event's own. */
 const payload = (event, extra = {}) => ({
