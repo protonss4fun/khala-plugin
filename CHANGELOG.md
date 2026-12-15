@@ -7,8 +7,9 @@
 - About one session in ten is drawn into a memory control group (`sha256("memory\n" + sessionId)`,
   the same draw the API makes, independent of Prism's): the hooks give the model no memory there.
   Session start asks for no digest and prints nothing (the project map still goes); the per-prompt
-  context, the answer from memory and the error recall search nothing; subagents get nothing. The
-  session is still captured. The console compares the two groups to calibrate the memory savings.
+  context, the answer from memory and the error recall search nothing; subagents get nothing; Prism
+  hands over the file's map alone, never memory about it (and lets the read through without a map
+  that guides it). The session is still captured. The console compares the two groups to calibrate the memory savings.
 - On by default. The org may turn it off in the console (`memoryControl`); `KHALA_MEMORY_CONTROL`
   on the machine wins (`0` off, `1` on).
 - The group is decided once per session and kept; a session whose start already gave the model

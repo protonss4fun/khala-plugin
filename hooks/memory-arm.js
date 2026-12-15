@@ -7,7 +7,7 @@
 // the control group is on (`memoryControl`, ON by default; `KHALA_MEMORY_CONTROL` on the machine
 // wins), about one session in ten is drawn into the `control` group: session start gives the model
 // no observations, and the per-prompt context, the answer from memory, the error recall and the
-// subagents' start inject nothing. The session is still captured: it goes on making memory for the
+// subagents' start inject nothing; the read gate hands over the file's map alone. The session is still captured: it goes on making memory for the
 // others. The other sessions are the `treatment` group. The group goes to the server with the
 // session's usage (session-usage.js), where the two groups are compared.
 //

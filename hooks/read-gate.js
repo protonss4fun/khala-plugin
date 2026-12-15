@@ -37,6 +37,7 @@ const barState = require("./bar-state");
 const { cleanLine } = require("./sanitize");
 const memorySettings = require("./memory-settings");
 const { armOf, ARMS, GATE_SEEN_KIND, SIZES_KIND, WOULD_KIND } = require("./read-gate-arm");
+const memoryArm = require("./memory-arm");
 const audit = require("./audit-log");
 const { isProjectBlocked, isRestrictedResponse, markRestricted } = require("./project-access");
 
@@ -558,6 +559,18 @@ function handOver(found, symbols, info) {
     return { items, symbols, delivered: items.length ? "memory" : "map" };
 }
 
+/**
+ * Is this a session of the memory control group (memory-arm.js)? There the gate hands over the
+ * file's map alone, never memory. In doubt, no: the gate behaves as before.
+ */
+function withoutMemory(sessionId, env, auth, seenOpts, deps) {
+    try {
+        return (deps.memoryArmOf || memoryArm.memoryArmOf)(sessionId, env, auth, seenOpts) === memoryArm.ARMS.CONTROL;
+    } catch {
+        return false;
+    }
+}
+
 /** One audit line for one report (see `audit-log.js`). A failure here never changes the decision. */
 function auditReport(result, { sessionId, projectId }, env, deps) {
     try {
@@ -574,7 +587,7 @@ function auditReport(result, { sessionId, projectId }, env, deps) {
  * Hook flow. Writes the denial in Claude Code's format, or nothing (lets the read through).
  * @param {object} [env=process.env]
  * @param {{ write: Function }} [out=process.stdout]
- * @param {object} [deps] - `input`, `fetchByFile`, `reportSaving`, `audit`, `stat`, `readFile`, `writeFile`, `stateDir` (tests; the last three go to session-seen), `barState` (bar tests)
+ * @param {object} [deps] - `input`, `fetchByFile`, `reportSaving`, `audit`, `stat`, `readFile`, `writeFile`, `stateDir` (tests; the last three go to session-seen), `barState` (bar tests), `memoryArmOf` (tests)
  */
 async function run(env = process.env, out = process.stdout, deps = {}) {
     if (capture.isInsideDistill(env)) return;
@@ -608,7 +621,8 @@ async function run(env = process.env, out = process.stdout, deps = {}) {
         // Restricted project without access: no lookup, no denial, no report (the path never
         // leaves); the read goes through, as when no memory is found.
         if (isProjectBlocked(projectId, { ...auth, store: deps.store })) return;
-        const found = await (deps.fetchByFile || fetchByFile)({ ...auth, projectId, file: rel });
+        // A memory control session gets no memory about the file: no lookup, the map alone may go.
+        const found = withoutMemory(event.session_id, env, auth, seenOpts, deps) ? null : await (deps.fetchByFile || fetchByFile)({ ...auth, projectId, file: rel });
         // After the lookup, never during it: `mapOf` is synchronous and would eat the lookup's timeout.
         const symbols = mapOf(path.resolve(root, rel), rel, info.size, deps);
         const given = handOver(found, symbols, info);
