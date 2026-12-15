@@ -134,12 +134,12 @@ function factKey(item) {
 /**
  * What to inject: the sharp, fresh fact not yet shown; otherwise the split hint for the best fact
  * in the band (once per fact per session); otherwise nothing.
- * @returns {({ key: string, text: string }|null)}
+ * @returns {({ key: string, text: string, id?: string }|null)} `id`: the observation injected (the fact, never the hint)
  */
 function chooseAnswer(hits, { thresholds, root, stat, seen }) {
     const unseen = (key) => !sessionSeen.hasSeen(seen.sessionId, SEEN_KIND, key, seen.opts);
     const sharp = hits.find((h) => gate.classify(h.score, thresholds) === "sharp" && isFresh(h, root, stat) && unseen(factKey(h)));
-    if (sharp) return { key: factKey(sharp), text: formatAnswer(sharp) };
+    if (sharp) return { key: factKey(sharp), text: formatAnswer(sharp), ...(sharp.id ? { id: String(sharp.id) } : {}) };
     const split = hits.find((h) => gate.classify(h.score, thresholds) === "split" && unseen(`${HINT_PREFIX}${factKey(h)}`));
     if (split) return { key: `${HINT_PREFIX}${factKey(split)}`, text: gate.SPLIT_HINT };
     return null;
@@ -163,6 +163,16 @@ function recordForBar(sessionId, projectId, hits, answer, deps) {
     } catch {
         // the bar loses one number; the request goes on
     }
+}
+
+/**
+ * Notes what this session got: the key (no repetition) and the observation that went in, for the
+ * usage report (the server counts what it saved). A failed write costs at most one repetition, or
+ * one delivery not counted: no reason to silence the fact.
+ */
+function markGiven(seen, answer) {
+    sessionSeen.markSeen(seen.sessionId, SEEN_KIND, answer.key, seen.opts);
+    if (answer.id) sessionSeen.markAllSeen(seen.sessionId, memoryArm.INJECTED_KIND, [answer.id], seen.opts);
 }
 
 /**
@@ -195,8 +205,7 @@ async function run(env = process.env, out = process.stdout, deps = {}) {
         const answer = chooseAnswer(hits || [], { thresholds, root, stat: deps.stat || fs.statSync, seen });
         recordForBar(event.session_id, projectId, hits, answer, deps);
         if (!answer) return;
-        // A failed write costs at most one repetition — no reason to silence the fact.
-        sessionSeen.markSeen(seen.sessionId, SEEN_KIND, answer.key, seen.opts);
+        markGiven(seen, answer);
         out.write(`${JSON.stringify({ hookSpecificOutput: { hookEventName: "UserPromptSubmit", additionalContext: answer.text } })}\n`);
     } catch {
         // Silence: a prompt never fails because of memory.

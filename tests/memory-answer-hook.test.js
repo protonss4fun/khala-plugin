@@ -513,3 +513,62 @@ describe("memory-answer — a session of the memory control group", () => {
         expect(injected(off.out)).toContain("Relevance cutoff 0.85");
     });
 });
+
+describe("memory-answer — the observations it injected, for the usage report", () => {
+    const memoryArm = require("../hooks/memory-arm");
+    const sessionSeen = require("../hooks/session-seen");
+    const injectedIds = (store, sessionId = "s1") => JSON.parse(store[sessionSeen.seenPath(sessionId, memoryArm.INJECTED_KIND, "/tmp/state")] || "[]");
+
+    it("keeps the id of the fact it injected, and not the stale candidate it skipped", async () => {
+        // Arrange
+        const mtimes = { "/repo/api/config/validate-env.js": BEFORE, "/repo/api/stale.js": AFTER };
+        const { out, deps, store } = harness({ hits: [hit({ id: "o-stale", filesRead: ["api/stale.js"] }), hit({ id: "o-fresh" })], mtimes });
+
+        // Act
+        await hook.run(ENV, out, deps);
+
+        // Assert
+        expect(injected(out)).toContain("Relevance cutoff 0.85");
+        expect(injectedIds(store)).toEqual(["o-fresh"]);
+    });
+
+    it("keeps no id when only the split hint went in: the observation itself was not injected", async () => {
+        // Arrange
+        const { out, deps, store } = harness({ hits: [hit({ id: "o-split", score: 0.75 })] });
+
+        // Act
+        await hook.run({ ...ENV, KHALA_MEMORY_ANSWER_SPLIT: "0.71" }, out, deps);
+
+        // Assert
+        expect(out.data).not.toBe("");
+        expect(injectedIds(store)).toEqual([]);
+    });
+
+    it("keeps no id for a fact without one, and nothing in a control session", async () => {
+        // Arrange
+        const noId = harness({ hits: [hit({ id: undefined })] });
+        const control = harness();
+
+        // Act
+        await hook.run(ENV, noId.out, noId.deps);
+        await hook.run(ENV, control.out, { ...control.deps, input: promptEvent("vector-19") });
+
+        // Assert
+        expect(noId.out.data).not.toBe("");
+        expect(injectedIds(noId.store)).toEqual([]);
+        expect(injectedIds(control.store, "vector-19")).toEqual([]);
+    });
+
+    it("keeps each id once over the session", async () => {
+        // Arrange
+        const { out, deps, store } = harness({ hits: [hit({ id: "o1" }), hit({ id: "o2" })] });
+
+        // Act: the second prompt gets the next fact, the third gets nothing new
+        await hook.run(ENV, out, deps);
+        await hook.run(ENV, out, deps);
+        await hook.run(ENV, out, deps);
+
+        // Assert
+        expect(injectedIds(store)).toEqual(["o1", "o2"]);
+    });
+});

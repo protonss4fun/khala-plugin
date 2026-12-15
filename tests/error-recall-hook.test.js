@@ -516,3 +516,36 @@ describe("error-recall — a session of the memory control group", () => {
         expect(JSON.parse(off.out.data).hookSpecificOutput.additionalContext).toContain("has been seen in this project before");
     });
 });
+
+describe("error-recall — the observations it injected, for the usage report", () => {
+    const memoryArm = require("../hooks/memory-arm");
+    const sessionSeen = require("../hooks/session-seen");
+    const injectedIds = (store, sessionId = "s1") => JSON.parse(store[sessionSeen.seenPath(sessionId, memoryArm.INJECTED_KIND, "/tmp/state")] || "[]");
+
+    it("keeps the id of the fix it injected, not of the other sharp hit it passed over", async () => {
+        // Arrange: the bugfix beats a closer discovery (pickFix)
+        const h = harness({ hits: [{ ...FIX, id: "o-discovery", type: "discovery", score: 0.95 }, FIX] });
+
+        // Act
+        await hook.run(ENV, h.out, { ...h.deps, input: failure() });
+
+        // Assert
+        expect(h.out.data).toContain("has been seen in this project before");
+        expect(injectedIds(h.store)).toEqual(["o9"]);
+    });
+
+    it("keeps no id when only the split hint went in, nor in a control session", async () => {
+        // Arrange
+        const split = harness({ hits: [{ ...FIX, score: 0.74 }] });
+        const control = harness();
+
+        // Act
+        await hook.run(ENV, split.out, { ...split.deps, input: failure() });
+        await hook.run(ENV, control.out, { ...control.deps, input: failure({ session_id: "vector-19" }) });
+
+        // Assert
+        expect(split.out.data).not.toBe("");
+        expect(injectedIds(split.store)).toEqual([]);
+        expect(injectedIds(control.store, "vector-19")).toEqual([]);
+    });
+});
