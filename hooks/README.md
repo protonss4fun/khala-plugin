@@ -40,6 +40,7 @@ the [main README](../README.md).
 | `SessionEnd` | any | `session-distill.js` | 60 s | Hands the session to a detached distillation worker. |
 | `PreCompact` | `manual`, `auto` | `session-distill.js` | 60 s | The same, before compaction. |
 | `Stop` | any | `capture-parts.js` | 5 s | The same, for a part of the session still running, when one is due. Off by default. |
+| `Stop`, `SessionEnd`, `StopFailure` | any; for `StopFailure`, the errors of an account that reached its limit or lost access | `work-capture.js` | 5 s | Hands the event to a detached process that keeps on this machine where the work stopped. On by default. |
 | module | — | `session-bar.tsx` | — | The session bar above the prompt, and `/khala debug`. |
 
 > [!IMPORTANT]
@@ -591,6 +592,34 @@ A session without a denial sends nothing. Each report writes one line to the aud
 (`read-gate followup`, with `n=` the files sent in reports the server accepted). It runs with the session usage report,
 so `KHALA_SESSION_USAGE=0` turns it off too: the console then shows those denials as not measured.
 
+## Work to pick up — `work-capture.js` and `work-resume.js`
+
+When a session stops with work to do, the next one in the same folder offers to go on, whatever the Claude
+account. What the person sees and what is kept are in the [main README](../README.md#pick-up-where-you-stopped).
+
+| File | What it does |
+| --- | --- |
+| `work-capture.js` | The hook. Starts a detached process and returns (about 50 ms). The process reads only what the transcript gained since the last turn, adds the git facts and saves. |
+| `work-state.js` | Folds transcript lines into the state: title, last request, steps (`update_plan`, `TodoWrite`, `TaskCreate` and `TaskUpdate`), recap, open question and pull requests. Masks and caps every text. |
+| `work-store.js` | `work.json`: what to keep and which work to offer. |
+| `work-resume.js` | The text for the person and the one for the model, at session start. |
+
+| Decision | Why |
+| --- | --- |
+| No model is asked for a summary | the account that reached its limit could not answer |
+| Offered only with `source: startup` | after `/clear` the person chose to start over (the cleared work is never offered), and a resumed or compacted session already knows |
+| Not offered: a session whose transcript changed in the last 2 minutes, unless it ended or reached the limit | it is at work in another window. A long tool run writes nothing, so a quiet session may still be open: the model is told so |
+| The offer ends when a session that got it has steps of its own, or when three of them worked without a list | the second account may be at its limit too, a question about something else must not cost the work, and in the terminal the list is optional |
+| One session at a time: while one that got the offer is at work, no other gets it | two sessions would do the same step |
+| Work taken over stays in the file, marked, and is open again only if its own session goes on | deleted, closing its old window would bring it back |
+| A session that ended or hit the limit is at work again only when it answers | Claude Code goes on writing in the transcript after the error |
+| Session start deletes what is older than 7 days, of every account and project | a key that changed or a project never opened again would keep it forever |
+| A new session is known from its start, and session start reads what the known ones wrote after their last save | an app closed by force, or an interrupted turn, fires no event |
+| It also goes in the memory control group and with Khala down | it is the state of the work, not memory |
+| The model gets it as data, with the order to check git and ask again for every permission | a permission is valid only in the session it was given in |
+
+Nothing is shown with `KHALA_SESSION_CONTEXT=none`. `KHALA_WORK_RESUME=0` turns all of it off.
+
 ## Session bar — `session-bar.tsx`
 
 A Claude Code **module** (`"modules"` in `hooks.json`), not a command hook: it draws above the
@@ -659,6 +688,7 @@ The plugin sets these itself; you do not need them:
 | --- | --- | --- |
 | `KHALA_DISTILLING` | `session-distill.js` | Marks the distiller's child session so every Khala hook stays quiet inside it. |
 | `KHALA_DISTILL_WORKER`, `KHALA_DISTILL_EVENT_FILE` | `session-distill.js` | Start the detached worker and point it at its event file, which must sit in the private scratch directory. |
+| `KHALA_WORK_EVENT` | `work-capture.js` | Starts the detached process and hands it the event, a few short fields. |
 | `KHALA_BAR_DIR`, `KHALA_CREDENTIALS_FILE` | the test suite | Move bar state and the machine credential to a temporary directory. |
 
 None of them is ever read from a `.env` file.

@@ -39,6 +39,7 @@ O `hooks.json` registra estes hooks e um módulo:
 | `SessionEnd` | todo | `session-distill.js` | 60 s | Entrega a sessão a um processo destacado que a destila. |
 | `PreCompact` | `manual`, `auto` | `session-distill.js` | 60 s | O mesmo, antes da compactação. |
 | `Stop` | todo | `capture-parts.js` | 5 s | O mesmo, para uma parte da sessão ainda em curso, quando uma está pronta. Desligado por padrão. |
+| `Stop`, `SessionEnd`, `StopFailure` | todo; no `StopFailure`, os erros de uma conta que bateu no limite ou perdeu o acesso | `work-capture.js` | 5 s | Entrega o evento a um processo destacado que guarda nesta máquina onde o trabalho parou. Ligado por padrão. |
 | módulo | — | `session-bar.tsx` | — | A barra da sessão acima do prompt, e o `/khala debug`. |
 
 > [!IMPORTANT]
@@ -555,6 +556,35 @@ Sessão sem negação não envia nada. Cada relato grava uma linha na trilha de 
 uso da sessão, então `KHALA_SESSION_USAGE=0` também o desliga: o console passa a mostrar essas
 negações como não medidas.
 
+## Trabalho a retomar — `work-capture.js` e `work-resume.js`
+
+Quando uma sessão para com trabalho por fazer, a próxima na mesma pasta oferece continuar, com qualquer conta
+do Claude. O que a pessoa vê e o que é guardado estão no
+[README principal](../README.pt-BR.md#continue-de-onde-parou).
+
+| Arquivo | O que faz |
+| --- | --- |
+| `work-capture.js` | O hook. Inicia um processo destacado e retorna (cerca de 50 ms). O processo lê só o que a conversa ganhou desde o último turno, junta os fatos do git e grava. |
+| `work-state.js` | Dobra as linhas da conversa no estado: título, último pedido, passos (`update_plan`, `TodoWrite`, `TaskCreate` e `TaskUpdate`), resumo, pergunta em aberto e pull requests. Mascara e limita todo texto. |
+| `work-store.js` | O `work.json`: o que manter e qual trabalho oferecer. |
+| `work-resume.js` | O texto para a pessoa e o do modelo, no início da sessão. |
+
+| Decisão | Por quê |
+| --- | --- |
+| Nenhum modelo é chamado para resumir | a conta que bateu no limite não conseguiria responder |
+| Só oferece com `source: startup` | depois do `/clear` a pessoa escolheu recomeçar (o trabalho limpo nunca é oferecido), e a sessão retomada ou compactada já sabe |
+| Não oferece a sessão cuja conversa mudou nos últimos 2 minutos, a menos que tenha terminado ou batido no limite | ela está trabalhando em outra janela. Uma ferramenta demorada não escreve nada, então a sessão quieta pode seguir aberta: o modelo é avisado disso |
+| A oferta sai quando uma sessão que a recebeu tem passos próprios, ou quando três delas trabalharam sem lista | a segunda conta também pode estar no limite, uma pergunta sobre outro assunto não pode custar o trabalho, e no terminal a lista é opcional |
+| Uma sessão por vez: enquanto uma que recebeu a oferta trabalha, nenhuma outra a recebe | duas sessões fariam o mesmo passo |
+| O trabalho assumido fica no arquivo, marcado, e só reabre se a própria sessão seguir com ele | apagado, fechar a janela antiga o traria de volta |
+| A sessão que terminou ou bateu no limite só volta a contar como ativa quando responde | o Claude Code continua escrevendo na conversa depois do erro |
+| A abertura apaga o que tem mais de 7 dias, de toda conta e projeto | uma chave trocada ou um projeto nunca reaberto o guardaria para sempre |
+| A sessão nova é conhecida desde o início, e a abertura lê o que as conhecidas escreveram depois da última gravação | um app fechado à força, ou um turno interrompido, não dispara evento |
+| Vale também no grupo de controle de memória e com o Khala fora do ar | é estado do trabalho, não memória |
+| O modelo recebe como dado, com a ordem de conferir o git e pedir de novo toda permissão | uma permissão só vale na sessão em que foi dada |
+
+Nada aparece com `KHALA_SESSION_CONTEXT=none`. `KHALA_WORK_RESUME=0` desliga tudo.
+
 ## Barra da sessão — `session-bar.tsx`
 
 Um **módulo** do Claude Code (`"modules"` no `hooks.json`), não um hook de comando: ele desenha
@@ -623,6 +653,7 @@ O próprio plugin define estas; você não precisa delas:
 | --- | --- | --- |
 | `KHALA_DISTILLING` | `session-distill.js` | Marca a sessão-filha do destilador para que todo hook do Khala fique quieto dentro dela. |
 | `KHALA_DISTILL_WORKER`, `KHALA_DISTILL_EVENT_FILE` | `session-distill.js` | Sobem o processo destacado e apontam o arquivo do evento, que precisa estar no diretório de rascunho privado. |
+| `KHALA_WORK_EVENT` | `work-capture.js` | Inicia o processo destacado e entrega a ele o evento, em poucos campos curtos. |
 | `KHALA_BAR_DIR`, `KHALA_CREDENTIALS_FILE` | a suíte de testes | Levam o estado da barra e a credencial da máquina para um diretório temporário. |
 
 Nenhuma delas é lida de um arquivo `.env`.

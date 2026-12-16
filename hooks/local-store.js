@@ -13,7 +13,8 @@
 //                 so a project RESTRICTED to the person stays blocked while the API is down;
 //   concepts.json → the project's concepts, per account (map by owner), for /khala:doc (`doc-cache.js`);
 //   alerts.json → the org's alert settings and the notices to show at the next start, per account
-//                 (map by owner; `alert-settings.js` and `session-alerts.js`). Never a secret's value.
+//                 (map by owner; `alert-settings.js` and `session-alerts.js`). Never a secret's value;
+//   work.json → where the work of the last sessions stopped, per account (map by owner; `work-store.js`).
 //
 // Rules:
 //   · dir 0700, files 0600 — it is engineering memory, not for another user to read;
@@ -42,6 +43,7 @@ const ACCESS_FILE = "access.json";
 const ACCESS_LOCK = "access.lock";
 const CONCEPTS_FILE = "concepts.json";
 const ALERTS_FILE = "alerts.json";
+const WORK_FILE = "work.json";
 const DAY_MS = 24 * 60 * 60 * 1000;
 // Queue cap: a server down for weeks cannot fill the disk. The oldest entry is dropped.
 const MAX_QUEUE_ENTRIES = 200;
@@ -498,6 +500,42 @@ function createLocalStore({ baseDir = defaultBaseDir(), legacyDir = null, now = 
     const updateConcepts = (...args) => updateEntry(CONCEPTS_FILE, ...args);
     const loadAlerts = (...args) => loadEntry(ALERTS_FILE, ...args);
     const updateAlerts = (...args) => updateEntry(ALERTS_FILE, ...args);
+    const loadWork = (...args) => loadEntry(WORK_FILE, ...args);
+    const updateWork = (...args) => updateEntry(WORK_FILE, ...args);
+
+    /**
+     * Goes over the kept work of every account, in every project: a key that changed or a project never
+     * opened again would keep its entries forever. Never throws.
+     * @param {(entry: object) => (object|null)} update - the same entry changes nothing; null deletes it
+     */
+    function sweepWork(update) {
+        let names = [];
+        try {
+            names = fs.readdirSync(baseDir);
+        } catch {
+            // nothing kept yet
+        }
+        for (const name of names) {
+            const dir = path.join(baseDir, name);
+            const file = path.join(dir, WORK_FILE);
+            const swept = () => {
+                const owners = Object.entries(ownersOf(readJson(file).value));
+                const next = owners.map(([key, entry]) => [key, update(entry)]).filter(([, entry]) => entry);
+                return { next, changed: next.length !== owners.length || next.some(([, entry], i) => entry !== owners[i][1]) };
+            };
+            try {
+                // Looked at without the lock: in the usual start nothing expired.
+                if (!swept().changed) continue;
+                withLock(path.join(dir, WRITE_LOCK), () => {
+                    const { next } = swept();
+                    if (next.length === 0) fs.rmSync(file, { force: true });
+                    else writeJson(file, { owners: Object.fromEntries(next) });
+                });
+            } catch {
+                // this one stays for the next start; the others go on
+            }
+        }
+    }
 
     /**
      * Deletes this account's entry in `fileName`; the file goes when no account is left or it is
@@ -584,7 +622,7 @@ function createLocalStore({ baseDir = defaultBaseDir(), legacyDir = null, now = 
             return withLock(path.join(dir, WRITE_LOCK), () => {
                 const keep = keeperOf(dir, owner);
                 forgetDigest(dir, keep);
-                const entriesGone = [CONCEPTS_FILE, ALERTS_FILE].map((file) => forgetEntry(dir, file, owner)).every(Boolean);
+                const entriesGone = [CONCEPTS_FILE, ALERTS_FILE, WORK_FILE].map((file) => forgetEntry(dir, file, owner)).every(Boolean);
                 const queue = readQueue(dir);
                 sweepCorruptQueues(dir, owner, keep);
                 const rest = queue.filter((entry) => entry && keep(entry.owner));
@@ -598,7 +636,7 @@ function createLocalStore({ baseDir = defaultBaseDir(), legacyDir = null, now = 
         }
     }
 
-    return { saveDigest, loadDigest, clearDigest, saveAccess, loadAccess, clearAccess, forgetProject, loadConcepts, updateConcepts, loadAlerts, updateAlerts, enqueueIngest, drainQueue, queueSize, baseDir };
+    return { saveDigest, loadDigest, clearDigest, saveAccess, loadAccess, clearAccess, forgetProject, loadConcepts, updateConcepts, loadAlerts, updateAlerts, loadWork, updateWork, sweepWork, enqueueIngest, drainQueue, queueSize, baseDir };
 }
 
 // Default instance (`~/.khala/projects`, migrating folders left in `~/.khala` by older versions).
@@ -618,6 +656,9 @@ module.exports = {
     updateConcepts: (...args) => defaultStore.updateConcepts(...args),
     loadAlerts: (...args) => defaultStore.loadAlerts(...args),
     updateAlerts: (...args) => defaultStore.updateAlerts(...args),
+    loadWork: (...args) => defaultStore.loadWork(...args),
+    updateWork: (...args) => defaultStore.updateWork(...args),
+    sweepWork: (...args) => defaultStore.sweepWork(...args),
     ownerOf,
     writeJson,
     enqueueIngest: (...args) => defaultStore.enqueueIngest(...args),

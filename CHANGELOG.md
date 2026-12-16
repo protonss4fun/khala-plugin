@@ -1,5 +1,24 @@
 # Changelog
 
+## 0.18.0
+
+### Pick up where you stopped
+
+- When a session stops with work to do, the next session you open in the same folder says where it stopped and
+  offers to go on: write "continue". It works with any Claude account on the machine, because it follows your
+  Khala login. In Claude Code, with a person in the session.
+- It offers when the account reached its limit, a step is not done, or a question was left open, also after the
+  app was closed in the middle of an answer. A session that wrote in the last 2 minutes is not offered.
+- The offer ends when a session that got it lists steps of its own, when three of them worked without a list,
+  with `/clear`, or after 7 days.
+- **Kept on your machine, for 7 days, and never sent to Khala:** the title, your last request, the steps, the
+  last recap, the open question, the pull requests, the branch, what ran in the background and the names of the
+  files not committed, with known credential formats masked. The Claude account of the new session receives it.
+- **It does not** save uncommitted files nor carry permissions over: the model is told to check git first, and to
+  ask again before it pushes, merges, sends or deletes.
+- **Cost:** no model call. The text enters the new session only when there is work to pick up.
+- On by default. `KHALA_WORK_RESUME=0` turns it off.
+
 ## 0.17.0
 
 ### Send a document with one yes
