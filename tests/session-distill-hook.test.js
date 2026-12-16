@@ -63,8 +63,8 @@ describe("PROMPT", () => {
 
         // Assert
         expect(prompt).toMatch(/what the agent says it read there \([^)]*\) is already recorded/);
-        expect(prompt).toMatch(/Do not create an observation with those facts or about the search/);
-        expect(prompt).toMatch(/a fix, a change or a decision of the session itself still becomes an observation/);
+        expect(prompt).toMatch(/nor one that only says that Khala answered or that a search worked/);
+        expect(prompt).toMatch(/Everything else the session found[^.]*still becomes an observation, also when it is about Khala itself/);
     });
 
     it("asks for the request and insists on files", () => {

@@ -59,11 +59,13 @@ const PROMPT = [
     // "decision not found" observation in 12 of 12 runs.
     "Never record a lack of information, in any language (\"I don't know\", \"not found\", \"decision not located\"):",
     'return "observations": [] then.',
-    // Measured on 16/12/2026 on sessions that fix something and then search Khala as a test: without these
-    // lines, 17 of 80 runs recorded the search or what it returned; with them, none did, and all 80 kept the fix.
+    // Measured on 16/12/2026 on short conversations written for the test. Two that fix something and then
+    // search Khala as a test, 40 runs each: without these lines 24 of 80 recorded the search or what it
+    // returned, with them none did. The last sentence matters: a wording without it dropped what a session
+    // found while investigating Khala's own search (9 of 20 runs came back empty); with it, 0 of 80 did.
     "Khala is the team's memory: what the agent says it read there (a search's results, recalled context) is already recorded.",
-    "Do not create an observation with those facts or about the search, even when it is only a test. This does not discard the rest",
-    "of the session: a cause found, a fix, a change or a decision of the session itself still becomes an observation.",
+    "Do not create an observation with those facts, nor one that only says that Khala answered or that a search worked.",
+    "Everything else the session found, measured, fixed, changed or decided still becomes an observation, also when it is about Khala itself.",
     // Capture in parts (capture-parts.js) hands over one stretch of a session still running.
     "The transcript may be one part of a session still in progress: record what was decided or done in this part,",
     "without waiting for the session to end.",

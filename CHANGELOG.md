@@ -4,9 +4,10 @@
 
 ### A search on Khala is not recorded again
 
-- When a session only reads something in Khala, the plugin no longer records it as new memory, nor a note that
-  the search worked. What the session finds, fixes, changes or decides is still recorded.
-- It changes new sessions only. Repeated memories that already exist stay.
+- The plugin now asks the model not to record again what the session only read in Khala, nor a note that a
+  search worked. What the session finds, measures, fixes, changes or decides is still recorded, also when it is
+  about Khala itself.
+- Memories already recorded are not removed.
 
 ## 0.18.0
 
