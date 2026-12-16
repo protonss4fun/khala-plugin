@@ -538,7 +538,8 @@ describe("codex plugin files", () => {
 
         // Assert
         expect(all.filter((h) => h.event === "SessionEnd").every((h) => h.hook.timeout <= 3)).toBe(true);
-        expect(all.filter((h) => h.event === "PreToolUse" || h.event === "PostToolUse").every((h) => h.group.matcher === "Bash")).toBe(true);
+        const ofShell = all.filter((h) => (h.event === "PreToolUse" || h.event === "PostToolUse") && !h.hook.command.includes(" secret-alert "));
+        expect(ofShell.every((h) => h.group.matcher === "Bash")).toBe(true);
         expect(all.map((h) => h.hook.command)).not.toContainEqual(expect.stringContaining("mcp-freshness"));
     });
 });

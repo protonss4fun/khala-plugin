@@ -27,10 +27,14 @@ const { projectIdForPath } = require("./project-id");
 const { isProjectBlocked, isRestrictedResponse, markRestricted } = require("./project-access");
 
 const { DEFAULT_URL } = require("./default-url");
-const { clientHeader } = require("./client-version");
+const { buildAuthHeaders } = require("./auth-headers");
+const { projectRoot } = require("./session-files");
+const { serverWatch } = require("./alert-notices");
 // Short timeout: the end of the session must not hang waiting for the inference. A caller nobody
 // waits for (the detached worker of session-distill.js) passes a longer one.
 const REQUEST_TIMEOUT_MS = 8000;
+// The server reads the conversation for the alerts too: up to 40 s. Only a detached worker waits.
+const ALERTS_TIMEOUT_MS = 45 * 1000;
 // Character cap of the transcript sent (keeps the END: the most recent messages). The backend
 // truncates again to its own cap; this is only a defensive network limit.
 const MAX_TRANSCRIPT_CHARS = 48000;
@@ -118,15 +122,6 @@ function resolveProjectId(cwd, env = process.env, { exec } = {}) {
 }
 
 /**
- * The hook's auth headers (same scheme as session-start.js). Headless auth is EXCLUSIVELY the
- * per-tenant API KEY (`x-api-key`), issued by the device flow and bound to the user: it resolves
- * the tenant on its own. Never logged.
- */
-function buildAuthHeaders({ apiKey }) {
-    return { "x-api-key": apiKey, "x-khala-source": "hook", ...clientHeader() };
-}
-
-/**
  * Reads stdin to the end (Claude Code passes the event JSON on stdin).
  * @param {NodeJS.ReadableStream} stream
  * @returns {Promise<string>}
@@ -146,10 +141,12 @@ function readStdin(stream) {
 /**
  * Triggers the inference on the backend. Resolves `false` on a non-2xx status; a network error
  * or timeout rejects, and `run` turns it into `false`. The response is never logged; `onResult`
- * gets only the status and how many observations the server stored (the audit trail).
+ * gets only the status and how many observations the server stored (the audit trail). With
+ * `alerts`, the server also looks for what the org watches, which takes it longer, and `onAlerts`
+ * gets what it found (alert-notices.js).
  * @returns {Promise<boolean>} true when the backend accepted the transcript
  */
-async function postInference({ url, apiKey, projectId, transcript, sessionId, timeoutMs = REQUEST_TIMEOUT_MS, onResult = () => undefined }) {
+async function postInference({ url, apiKey, projectId, transcript, sessionId, alerts = false, timeoutMs = alerts ? ALERTS_TIMEOUT_MS : REQUEST_TIMEOUT_MS, onResult = () => undefined, onAlerts = () => undefined }) {
     const endpoint = `${String(url).replace(/\/+$/, "")}/observations/infer`;
     const response = await fetch(endpoint, {
         method: "POST",
@@ -158,11 +155,9 @@ async function postInference({ url, apiKey, projectId, transcript, sessionId, ti
             "content-type": "application/json",
             accept: "application/json",
         },
-        body: JSON.stringify({ projectId, transcript, sessionId }),
+        body: JSON.stringify({ projectId, transcript, sessionId, ...(alerts ? { alerts: true } : {}) }),
         signal: AbortSignal.timeout(timeoutMs),
     });
-    // The body does not matter for the outcome (collection is best-effort); it is drained to free
-    // the socket, and its count goes to the audit trail.
     if (!response.ok) {
         // 404 PROJECT_RESTRICTED: the account lost access; nothing of this project is kept here anymore.
         const restricted = await isRestrictedResponse(response);
@@ -170,14 +165,12 @@ async function postInference({ url, apiKey, projectId, transcript, sessionId, ti
         onResult({ status: response.status, ...(restricted ? { restricted: true } : {}) });
         return false;
     }
-    let body;
-    try {
-        body = await response.json();
-    } catch {
-        // an unexpected body is irrelevant here
-    }
-    const inferred = body && Number.isFinite(body.inferred) ? body.inferred : undefined;
-    onResult({ status: response.status, count: inferred });
+    // The body does not matter for the outcome (collection is best-effort); it is drained to free
+    // the socket, and its count goes to the audit trail.
+    const { inferred, alerts: found } = (await response.json().catch(() => null)) || {};
+    onResult({ status: response.status, count: Number.isFinite(inferred) ? inferred : undefined });
+    // An older API answers without `alerts`.
+    if (alerts && Array.isArray(found)) onAlerts(found);
     return true;
 }
 
@@ -276,7 +269,8 @@ async function attemptInference(auth, env, deps) {
         if (isProjectBlocked(projectId, { ...auth, store: deps.store })) return skipped("restricted", session);
 
         let result = {};
-        const delivered = await postInference({ ...auth, projectId, transcript, sessionId: session, timeoutMs: deps.timeoutMs, onResult: (seen) => (result = seen) });
+        const watch = serverWatch({ auth, projectId, sessionProjectId: resolveProjectId(projectRoot(event, env), env), env, store: deps.store });
+        const delivered = await postInference({ ...auth, projectId, transcript, sessionId: session, timeoutMs: deps.timeoutMs, ...watch, onResult: (seen) => (result = seen) });
         return { delivered, session, outcome: delivered ? "accepted" : "rejected", project: projectId, ...result };
     } catch (error) {
         // Fail silently: NEVER break the end of the session or the compaction. Only the error's

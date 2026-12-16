@@ -734,7 +734,7 @@ describe("copilot hooks template (hooks/agents/copilot.hooks.json)", () => {
         const all = handlers();
 
         // Assert
-        expect(all.length).toBe(14);
+        expect(all.length).toBe(16);
         for (const { hook } of all) {
             const match = /^node "\$\{PLUGIN_ROOT\}\/hooks\/agent-hook\.js" ([a-z-]+) --agent copilot( --event [A-Za-z]+)?$/.exec(hook.command);
             expect(match).not.toBeNull();
@@ -753,7 +753,7 @@ describe("copilot hooks template (hooks/agents/copilot.hooks.json)", () => {
         for (const event of ["Stop", "PreCompact", "SessionEnd"]) expect(commandsOf(event)).toEqual(["capture --agent copilot", "usage --agent copilot"]);
         expect(commandsOf("UserPromptSubmit")).toEqual(["prompt-context --agent copilot", "memory-answer --agent copilot"]);
         expect(commandOf("subagentStart")).toContain("subagent-start --agent copilot --event SubagentStart");
-        expect(commandsOf("PostToolUse")).toEqual(["error-recall --agent copilot --event PostToolUse", "mcp-freshness --agent copilot --event PostToolUse"]);
+        expect(commandsOf("PostToolUse")).toEqual(["error-recall --agent copilot --event PostToolUse", "mcp-freshness --agent copilot --event PostToolUse", "secret-alert --agent copilot --event PostToolUse"]);
     });
 
     it("Prism looks only at Bash and Read, the recall on success only at the shell, the freshness only at Khala's queries", () => {

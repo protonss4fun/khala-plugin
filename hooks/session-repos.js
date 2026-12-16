@@ -14,6 +14,7 @@
 //
 // Native modules only (hooks/ has no node_modules).
 
+const fs = require("fs");
 const os = require("os");
 const path = require("path");
 
@@ -38,6 +39,7 @@ const MAX_LOOKUP_REPOS = 2;
 // the memory stays with the session's project.
 const WORD = /"([^"]*)"|'([^']*)'|[^\s"'`;|&<>()=]+/g;
 const ENTERS_FOLDER = new Set(["cd", "pushd"]);
+const MAX_PATTERN_FILES = 20;
 
 const expandHome = (word) => (word === "~" || word.startsWith("~/") ? path.join(os.homedir(), word.slice(1)) : word);
 
@@ -69,6 +71,57 @@ function commandPaths(command, cwd, folder) {
         previous = word;
     }
     return [...entered, cwd, ...named.filter((target) => folder && isInside(target, folder))];
+}
+
+/**
+ * The existing files a command names, without repeats. A relative path follows the `cd` before it.
+ * @param {string} command
+ * @param {string} cwd
+ * @returns {string[]} absolute paths
+ */
+function filesOfCommand(command, cwd) {
+    if (typeof command !== "string" || command.length > MAX_COMMAND_CHARS) return [];
+    const found = new Set();
+    let dir = cwd;
+    let previous = "";
+    for (const [whole, double, single] of command.matchAll(WORD)) {
+        const word = double ?? single ?? whole;
+        if (ENTERS_FOLDER.has(previous)) dir = path.resolve(dir, expandHome(word));
+        else filesOfWord(word, dir, word !== whole).forEach((file) => found.add(file));
+        previous = whole;
+    }
+    return [...found];
+}
+
+/** The files of `config/*.js`: one `*`, in the name, as the shell expands it, up to MAX_PATTERN_FILES. */
+function filesOfPattern(target) {
+    const { dir, base } = path.parse(target);
+    const [start, end, more] = base.split("*");
+    if (end === undefined || more !== undefined) return [];
+    const matches = (name) => name.length >= start.length + end.length && name.startsWith(start) && name.endsWith(end) && (start || !name.startsWith("."));
+    try {
+        return fs.readdirSync(dir).filter(matches).slice(0, MAX_PATTERN_FILES).map((name) => path.join(dir, name)).filter(isFile);
+    } catch {
+        return [];
+    }
+}
+
+/** The files a word of a command names: a path, `main:src/a.js` of git show, or a pattern out of quotes. */
+function filesOfWord(word, dir, quoted) {
+    const target = path.resolve(dir, expandHome(word));
+    if (isFile(target)) return [target];
+    const inTree = path.resolve(dir, word.slice(word.indexOf(":") + 1));
+    if (isFile(inTree)) return [inTree];
+    return quoted ? [] : filesOfPattern(target);
+}
+
+/** Is it an existing file? False for anything that is no path (a name too long, a null byte). */
+function isFile(target) {
+    try {
+        return fs.statSync(target).isFile();
+    } catch {
+        return false;
+    }
 }
 
 /** The root of the repository that holds a file or folder, or null. */
@@ -218,4 +271,4 @@ function shownPath(sessionRoot, repoRoot, rel) {
     return files.toRelative(abs, sessionRoot) || abs.split(path.sep).join("/");
 }
 
-module.exports = { repoRootOf, isFolderSession, reposOfCall, workedRepos, foreignProjectId, recentRepos, projectOfFile, shownPath, MAX_LOOKUP_REPOS };
+module.exports = { commandPaths, filesOfCommand, isFile, repoRootOf, isFolderSession, reposOfCall, workedRepos, foreignProjectId, recentRepos, projectOfFile, shownPath, MAX_LOOKUP_REPOS };

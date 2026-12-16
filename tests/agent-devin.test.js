@@ -558,7 +558,7 @@ describe("devin hooks template (hooks/agents/devin.hooks.v1.json)", () => {
         const all = handlers();
 
         // Assert
-        expect(all.length).toBe(6);
+        expect(all.length).toBe(7);
         for (const { hook } of all) {
             const match = /^node "\$\{PLUGIN_ROOT\}\/hooks\/agent-hook\.js" ([a-z-]+) --agent devin( --event PostToolUse)?$/.exec(hook.command);
             expect(match).not.toBeNull();
