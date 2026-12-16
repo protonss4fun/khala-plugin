@@ -22,6 +22,9 @@ process.env.KHALA_BAR_DIR = dir;
 process.env.KHALA_CREDENTIALS_FILE = path.join(dir, "credentials");
 process.env.KHALA_AUDIT_FILE = path.join(dir, "audit.log");
 process.env.KHALA_MEMORY_SETTINGS_FILE = path.join(dir, "memory-settings.json");
+// A fresh copy of the latest plugin version (hooks/update-notice.js): the session start does not ask
+// GitHub, so a test that counts requests only sees the API's. Its own tests point elsewhere.
+fs.writeFileSync(path.join(dir, "plugin-version.json"), JSON.stringify({ latest: "0.0.0", checkedAt: Date.now() }));
 // User-facing text is bilingual (hooks/i18n.js). The suite runs in English whatever the
 // machine's LANG is; a test that checks Portuguese passes `KHALA_LANG: "pt-BR"` itself.
 process.env.KHALA_LANG = "en";
