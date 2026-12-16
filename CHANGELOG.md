@@ -9,7 +9,8 @@
   within a minute, on every machine where you are signed in.
 - While a reply is running, the phrase waits in the queue and goes when the reply ends. A double click sends it
   once.
-- In a narrow window the last buttons leave first, then **fork**. An 80-column terminal fits one at most.
+- In a narrow window the last buttons leave first, then **fork**. How many fit depends on
+  their names and on the bar style.
 - A command that starts with `/` does not work: Claude Code refuses one sent by a plugin, and the portal warns.
 - Only you, signed in to the portal, can change them: an API key reads the buttons but cannot write them.
 - Without buttons of your own, the bar stays as it was.
