@@ -5,7 +5,7 @@
 
 const fs = require("fs");
 const path = require("path");
-const { emptyWork, foldTranscript, isOpen, LIMIT_ERRORS } = require("../hooks/work-state");
+const { emptyWork, foldTranscript, hasAnswer, isOpen, LIMIT_ERRORS } = require("../hooks/work-state");
 
 const line = (o) => JSON.stringify({ sessionId: "s1", ...o });
 const use = (name, input, extra = {}) => line({ type: "assistant", message: { content: [{ type: "tool_use", id: "t", name, input }] }, ...extra });
@@ -76,6 +76,19 @@ describe("the list of steps", () => {
         expect(work.steps).toHaveLength(20);
         expect(work.steps.map((step) => step.id)).toEqual(expect.arrayContaining(["1", "2", "21"]));
         expect(work.steps.some((step) => step.id === "3" || step.id === "22")).toBe(false);
+    });
+
+    it("a full list with nothing completed keeps what it has", () => {
+        const created = (n) => line({ type: "user", message: { content: [] }, toolUseResult: { task: { id: String(n), subject: `T${n}` } } });
+        const work = fold(...Array.from({ length: 21 }, (_, i) => created(i + 1)));
+        expect(work.steps.map((step) => step.id)).toEqual(Array.from({ length: 20 }, (_, i) => String(i + 1)));
+    });
+
+    it("a long list loses completed steps first, never the ones still to do", () => {
+        const todos = Array.from({ length: 25 }, (_, i) => ({ content: `S${i}`, status: i < 22 ? "completed" : "pending" }));
+        const work = fold(use("TodoWrite", { todos }));
+        expect(work.steps).toHaveLength(20);
+        expect(work.steps.filter((step) => step.status === "pending").map((step) => step.text)).toEqual(["S22", "S23", "S24"]);
     });
 
     it("an unknown status counts as pending, and the list stops at twenty", () => {
@@ -162,5 +175,20 @@ describe("isOpen", () => {
 
     it("knows the errors that only another account, or waiting, solves", () => {
         expect([...LIMIT_ERRORS].sort()).toEqual(["account_on_hold", "authentication_failed", "billing_error", "oauth_org_not_allowed", "rate_limit"]);
+    });
+});
+
+describe("hasAnswer — did the session go on?", () => {
+    const answer = (extra) => line({ type: "assistant", message: { content: [{ type: "text", text: "ok" }] }, ...extra });
+
+    it.each([
+        ["an answer", answer(), true],
+        ["the error of the limit itself", answer({ isApiErrorMessage: true, error: "rate_limit" }), false],
+        ["a subagent's answer", answer({ isSidechain: true }), false],
+        ["another session's answer", answer({ sessionId: "old" }), false],
+        ["what Claude Code writes after the error", [prompt("go"), line({ type: "cost-state" })].join("\n"), false],
+        ["a broken line", '{"type":"assistant"', false],
+    ])("%s", (_name, text, expected) => {
+        expect(hasAnswer(text, { sessionId: "s1" })).toBe(expected);
     });
 });

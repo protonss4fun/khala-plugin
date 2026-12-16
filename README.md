@@ -139,13 +139,17 @@ organization.
 In Claude Code, when a session stops with work to do, the next session you open in the same folder says so:
 
 ```text
-Khala · you stopped here 14 min ago, when the account reached its limit.
+Khala · you stopped here 14 min ago, when the account reached its limit or lost access.
 Backlog: 2 of 5 steps left. Next: Run the tests.
 Write "continue" to pick it up, or go on with something else.
 ```
 
 - **When it offers:** the account reached its limit, a step is not done, or a question was left open. It also
   works when the app was closed in the middle of an answer.
+- **When it stops offering:** a session that got the offer lists steps of its own, three of them worked without
+  a list, you clear the session with `/clear`, or 7 days go by.
+- **With the other window still open:** a session that wrote in the last 2 minutes is not offered. One that has
+  been quiet for longer, such as in a long test run, may be: check that window before you write "continue".
 - **What it keeps, on your machine, for 7 days:** the title, your last request, the list of steps, the last
   recap, the open question, the pull requests, the branch, what ran in the background and the **names** of the
   files not committed. Known credential formats are masked.

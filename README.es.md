@@ -139,13 +139,17 @@ conecta la máquina de esa persona a tu organización.
 En Claude Code, cuando una sesión se detiene con trabajo pendiente, la siguiente que abres en la misma carpeta te avisa:
 
 ```text
-Khala · paraste aquí hace 14 min, cuando la cuenta llegó a su límite.
+Khala · paraste aquí hace 14 min, cuando la cuenta llegó a su límite o perdió el acceso.
 Backlog: faltan 2 de 5 pasos. Siguiente: Ejecutar las pruebas.
 Escribe "continúa" para retomarlo, o sigue con otro tema.
 ```
 
 - **Cuándo lo ofrece:** la cuenta llegó a su límite, hay un paso sin terminar o quedó una pregunta abierta.
   También funciona cuando la app se cerró en medio de una respuesta.
+- **Cuándo deja de ofrecerlo:** una sesión que recibió la oferta lista pasos propios, tres de ellas trabajaron
+  sin lista, limpias la sesión con `/clear` o pasan 7 días.
+- **Con la otra ventana aún abierta:** la sesión que escribió en los últimos 2 minutos no se ofrece. La que lleva
+  más tiempo quieta, como en una prueba larga, puede ofrecerse: mira esa ventana antes de escribir "continúa".
 - **Qué guarda, en tu máquina, por 7 días:** el título, tu última solicitud, la lista de pasos, el último
   resumen, la pregunta abierta, los pull requests, la rama, lo que corría en segundo plano y los **nombres** de
   los archivos sin commit. Los formatos conocidos de credencial se enmascaran.

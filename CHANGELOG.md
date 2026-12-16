@@ -8,7 +8,9 @@
   offers to go on: write "continue". It works with any Claude account on the machine, because it follows your
   Khala login. In Claude Code, with a person in the session.
 - It offers when the account reached its limit, a step is not done, or a question was left open, also after the
-  app was closed in the middle of an answer. A session at work in another window is not offered.
+  app was closed in the middle of an answer. A session that wrote in the last 2 minutes is not offered.
+- The offer ends when a session that got it lists steps of its own, when three of them worked without a list,
+  with `/clear`, or after 7 days.
 - **Kept on your machine, for 7 days, and never sent to Khala:** the title, your last request, the steps, the
   last recap, the open question, the pull requests, the branch, what ran in the background and the names of the
   files not committed, with known credential formats masked. The Claude account of the new session receives it.

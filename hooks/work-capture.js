@@ -28,7 +28,7 @@ const { projectRoot } = require("./session-files");
 const { readTranscriptFrom } = require("./distill-transcript");
 const { hasReader } = require("./client-version");
 const { isProjectBlocked } = require("./project-access");
-const { emptyWork, foldTranscript, safeText, LIMIT_ERRORS } = require("./work-state");
+const { emptyWork, foldTranscript, hasAnswer, safeText, LIMIT_ERRORS } = require("./work-state");
 const { saveWork, loadSession, stoppedSessions } = require("./work-store");
 
 const GIT_TIMEOUT_MS = 1500;
@@ -61,7 +61,7 @@ function changedFiles(status) {
 function gitFacts(root, { exec = execFileSync } = {}) {
     // Without the optional lock, our `status` never makes a git command of the person fail.
     const env = { ...process.env, GIT_OPTIONAL_LOCKS: "0" };
-    const git = (...args) => exec("git", args, { cwd: root, env, encoding: "utf8", stdio: ["ignore", "pipe", "ignore"], timeout: GIT_TIMEOUT_MS, maxBuffer: GIT_MAX_BUFFER });
+    const git = (...args) => exec("git", args, { cwd: root, env, encoding: "utf8", stdio: ["ignore", "pipe", "ignore"], timeout: GIT_TIMEOUT_MS, maxBuffer: GIT_MAX_BUFFER, windowsHide: true });
     try {
         const files = changedFiles(git("status", "--porcelain", "-z"));
         return {
@@ -81,14 +81,16 @@ function gitFacts(root, { exec = execFileSync } = {}) {
  * @param {(object|null)} before - what is kept of the session
  * @param {{ sessionId: string, transcriptPath: string }} target
  * @param {Function} [readFrom=readTranscriptFrom]
- * @returns {object} the state, with `offset`: how far it was read
+ * @returns {{ work: object, text: string }} the state, with `offset` (how far it was read), and the lines read
  */
 function readOn(before, { sessionId, transcriptPath }, readFrom = readTranscriptFrom) {
+    // Opened and closed with no conversation: the file was never written, and the end still has to be kept.
+    if (before && !fs.existsSync(transcriptPath)) return { work: before, text: "" };
     const known = before && before.transcriptPath === transcriptPath && before.offset <= fs.statSync(transcriptPath).size ? before : { ...emptyWork(), offset: 0 };
     const { text, size } = readFrom(transcriptPath, known.offset);
     const whole = text.slice(0, text.lastIndexOf("\n") + 1);
     const offset = size - Buffer.byteLength(text.slice(whole.length));
-    return { ...foldTranscript(known, whole, { sessionId }), offset };
+    return { work: { ...foldTranscript(known, whole, { sessionId }), offset }, text: whole };
 }
 
 /** How the session stopped. A passing failure says nothing, and closing after a limit is still a limit. */
@@ -115,19 +117,20 @@ const saysNothing = (work) => !work.prompt && !work.recap && work.steps.length =
  * @param {string} raw - the event `dispatch` handed over
  * @param {object} [env=process.env]
  * @param {{ store?: object, now?: Function, exec?: Function, readFrom?: Function }} [deps] - tests
- * @returns {Promise<boolean>} whether something was kept
+ * @returns {boolean} whether something was kept
  */
-async function capture(raw, env = process.env, deps = {}) {
+function capture(raw, env = process.env, deps = {}) {
     try {
         const { store = localStore, now = Date.now } = deps;
         const event = JSON.parse(raw);
         const auth = session.resolveAuth(env);
         const root = projectRoot(event, env);
-        const projectId = await session.learnProjectId(root, env);
+        // From the copy on this machine, which session start renews: this hook makes no request.
+        const projectId = session.resolveProjectId(root, env);
         if (!projectId || isProjectBlocked(projectId, { ...auth, store })) return false;
         const target = { sessionId: event.session_id, transcriptPath: event.transcript_path };
         const before = loadSession(auth, projectId, target.sessionId, { store });
-        const work = readOn(before, target, deps.readFrom);
+        const { work } = readOn(before, target, deps.readFrom);
         if (!before && saysNothing(work)) return false;
         const record = {
             ...work,
@@ -136,6 +139,7 @@ async function capture(raw, env = process.env, deps = {}) {
             git: gitFacts(root, { exec: deps.exec }),
             background: backgroundOf(event, before),
             end: endOf(event, before),
+            cleared: event.hook_event_name === "SessionEnd" && event.reason === "clear",
             at: event.at || now(),
         };
         return saveWork(auth, projectId, record, { store, now });
@@ -145,8 +149,8 @@ async function capture(raw, env = process.env, deps = {}) {
 }
 
 /**
- * Reads what the sessions that stopped with no event wrote after their last save: an app that was
- * closed by force, or a turn the person interrupted. Never throws.
+ * Reads what the sessions of this folder wrote after their last save: an app that was closed by force,
+ * a turn the person interrupted, or a session that had stopped and went on. Never throws.
  * @param {{ url: string, apiKey: string }} auth
  * @param {(string|null)} projectId
  * @param {{ sessionId: string, root: string }} starting - the session that is starting
@@ -157,7 +161,11 @@ function catchUp(auth, projectId, starting, { store = localStore, now = Date.now
         try {
             const { size, mtimeMs } = fs.statSync(record.transcriptPath);
             if (size === record.offset) continue;
-            saveWork(auth, projectId, { ...record, ...readOn(record, record), at: Math.max(record.at, Math.trunc(mtimeMs)) }, { store, now });
+            const { work, text } = readOn(record, record);
+            // Claude Code writes some lines after the session stops: only an answer says it went on.
+            const stopped = record.end && !hasAnswer(text, record);
+            const since = stopped ? { end: record.end, at: record.at } : { end: null, at: Math.max(record.at, Math.trunc(mtimeMs)) };
+            saveWork(auth, projectId, { ...record, ...work, ...since }, { store, now });
         } catch {
             // its transcript is gone: what was saved still counts
         }
@@ -165,9 +173,9 @@ function catchUp(auth, projectId, starting, { store = localStore, now = Date.now
 }
 
 /** The only fields the detached process needs: never the answer's text. */
-function slim({ hook_event_name, session_id, transcript_path, cwd, error, background_tasks }, at) {
+function slim({ hook_event_name, session_id, transcript_path, cwd, error, reason, background_tasks }, at) {
     const tasks = Array.isArray(background_tasks) ? background_tasks.slice(0, MAX_TASKS).map((task) => ({ description: safeText(task && task.description, TASK_MAX) })) : undefined;
-    return JSON.stringify({ hook_event_name, session_id, transcript_path, cwd, error, background_tasks: tasks, at });
+    return JSON.stringify({ hook_event_name, session_id, transcript_path, cwd, error, reason, background_tasks: tasks, at });
 }
 
 /** Does this session keep its work? Only with a credential and a person in front, and not turned off. */
@@ -190,6 +198,7 @@ function dispatch(raw, env = process.env, deps = {}) {
         const child = (deps.spawn || spawn)(process.execPath, [__filename], {
             detached: true,
             stdio: "ignore",
+            windowsHide: true,
             env: { ...env, KHALA_WORK_EVENT: slim(event, (deps.now || Date.now)()) },
         });
         child.unref();
@@ -207,7 +216,7 @@ function dispatch(raw, env = process.env, deps = {}) {
  */
 function main(env = process.env, deps = {}) {
     // It inherits the credential the hook already resolved.
-    if (env.KHALA_WORK_EVENT) return (deps.capture || capture)(env.KHALA_WORK_EVENT, env);
+    if (env.KHALA_WORK_EVENT) return Promise.resolve((deps.capture || capture)(env.KHALA_WORK_EVENT, env));
     (deps.loadEnv || session.loadEnvFallback)(env);
     return (deps.readStdin || (() => session.readStdin(process.stdin)))()
         .then((raw) => (deps.dispatch || dispatch)(raw, env))

@@ -572,9 +572,13 @@ do Claude. O que a pessoa vê e o que é guardado estão no
 | Decisão | Por quê |
 | --- | --- |
 | Nenhum modelo é chamado para resumir | a conta que bateu no limite não conseguiria responder |
-| Só oferece com `source: startup` | depois do `/clear` a pessoa escolheu recomeçar, e a sessão retomada ou compactada já sabe |
-| Não oferece a sessão cuja conversa mudou nos últimos 2 minutos, a menos que tenha terminado ou batido no limite | ela está trabalhando em outra janela |
-| A oferta só sai quando a sessão que a recebeu tem passos ou resumo próprios | a segunda conta também pode estar no limite |
+| Só oferece com `source: startup` | depois do `/clear` a pessoa escolheu recomeçar (o trabalho limpo nunca é oferecido), e a sessão retomada ou compactada já sabe |
+| Não oferece a sessão cuja conversa mudou nos últimos 2 minutos, a menos que tenha terminado ou batido no limite | ela está trabalhando em outra janela. Uma ferramenta demorada não escreve nada, então a sessão quieta pode seguir aberta: o modelo é avisado disso |
+| A oferta sai quando uma sessão que a recebeu tem passos próprios, ou quando três delas trabalharam sem lista | a segunda conta também pode estar no limite, uma pergunta sobre outro assunto não pode custar o trabalho, e no terminal a lista é opcional |
+| Uma sessão por vez: enquanto uma que recebeu a oferta trabalha, nenhuma outra a recebe | duas sessões fariam o mesmo passo |
+| O trabalho assumido fica no arquivo, marcado, e só reabre se a própria sessão seguir com ele | apagado, fechar a janela antiga o traria de volta |
+| A sessão que terminou ou bateu no limite só volta a contar como ativa quando responde | o Claude Code continua escrevendo na conversa depois do erro |
+| A abertura apaga o que tem mais de 7 dias, de toda conta e projeto | uma chave trocada ou um projeto nunca reaberto o guardaria para sempre |
 | A sessão nova é conhecida desde o início, e a abertura lê o que as conhecidas escreveram depois da última gravação | um app fechado à força, ou um turno interrompido, não dispara evento |
 | Vale também no grupo de controle de memória e com o Khala fora do ar | é estado do trabalho, não memória |
 | O modelo recebe como dado, com a ordem de conferir o git e pedir de novo toda permissão | uma permissão só vale na sessão em que foi dada |

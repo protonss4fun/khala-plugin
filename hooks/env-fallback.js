@@ -127,6 +127,7 @@ function machineCredentialsFor(env) {
 // `=0` in a file always stops the usage report: a switch that turns an upload OFF must not be
 // ignored because the key happens to be in the environment (any other value is the default, on).
 // `KHALA_SESSION_ALERTS` too: `=1` in a file only adds a notice for the person, it sends nothing by itself.
+// `KHALA_WORK_RESUME`: `=0` in a file must always stop keeping where the work stopped.
 const DISPLAY_ONLY = Object.freeze(["KHALA_LANG", "KHALA_AUDIT", "KHALA_SESSION_USAGE", "KHALA_SESSION_ALERTS", "KHALA_WORK_RESUME"]);
 
 /** Fills the display preferences the environment lacks from the first file that has them. */

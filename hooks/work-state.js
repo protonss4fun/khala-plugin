@@ -35,7 +35,7 @@ const COMPLETED = "completed";
 const STATUSES = new Set([PENDING, IN_PROGRESS, COMPLETED]);
 
 // The API errors that only another account, or waiting, solves. The others are passing failures.
-const LIMIT_ERRORS = Object.freeze(new Set(["rate_limit", "billing_error", "authentication_failed", "oauth_org_not_allowed", "account_on_hold"]));
+const LIMIT_ERRORS = new Set(["rate_limit", "billing_error", "authentication_failed", "oauth_org_not_allowed", "account_on_hold"]);
 
 // A line with none of these has nothing for us: it is not even parsed (a transcript has many MB).
 const MARKS = ["last-prompt", "-title", "pr-link", "__update_plan", "__wrap_up", "TodoWrite", "TaskUpdate", '"task"'];
@@ -50,13 +50,17 @@ const safeText = (value, max) => cleanLine(maskSecrets(value), max);
 
 const statusOf = (value) => (STATUSES.has(value) ? value : PENDING);
 
+/** At most MAX_STEPS: the oldest completed ones go first, since what is still to do matters more. */
+function trimSteps(steps) {
+    let excess = steps.length - MAX_STEPS;
+    return steps.filter((step) => step.status !== COMPLETED || excess-- <= 0).slice(0, MAX_STEPS);
+}
+
 /** The list a tool sent, as steps; null when it is not a list. */
 function toSteps(items) {
     if (!Array.isArray(items)) return null;
-    return items
-        .filter((item) => item && typeof item.content === "string")
-        .slice(0, MAX_STEPS)
-        .map((item) => ({ text: safeText(item.content, STEP_MAX), status: statusOf(item.status) }));
+    const steps = items.filter((item) => item && typeof item.content === "string").map((item) => ({ text: safeText(item.content, STEP_MAX), status: statusOf(item.status) }));
+    return trimSteps(steps);
 }
 
 const withStatus = (steps, index, status) => steps.map((step, i) => (i === index ? { ...step, status } : step));
@@ -95,20 +99,11 @@ function taskUpdate(work, { taskId, status }) {
     return { ...work, steps: work.steps.map((step) => (step.id === taskId ? { ...step, status } : step)) };
 }
 
-/** A full list drops its oldest completed step: in a long session the new ones matter more. */
-function withRoom(steps) {
-    if (steps.length < MAX_STEPS) return steps;
-    const oldest = steps.findIndex((step) => step.status === COMPLETED);
-    return steps.filter((_step, index) => index !== oldest);
-}
-
 /** The terminal's new task: its id is only in the result of the call. */
 function taskCreated(work, task) {
     if (!task || typeof task.id !== "string" || typeof task.subject !== "string") return work;
     if (work.steps.some((step) => step.id === task.id)) return work;
-    const room = withRoom(work.steps);
-    if (room.length >= MAX_STEPS) return work;
-    return { ...work, steps: [...room, { id: task.id, text: safeText(task.subject, STEP_MAX), status: PENDING }] };
+    return { ...work, steps: trimSteps([...work.steps, { id: task.id, text: safeText(task.subject, STEP_MAX), status: PENDING }]) };
 }
 
 /** The app's tools come with their server's name in front. */
@@ -155,8 +150,9 @@ const LINES = Object.freeze({
     "pr-link": prLine,
 });
 
-function parse(line) {
-    if (!MARKS.some((mark) => line.includes(mark))) return null;
+/** A line as an object; null when it has none of `marks` or is broken. */
+function parse(line, marks) {
+    if (!marks.some((mark) => line.includes(mark))) return null;
     try {
         return JSON.parse(line);
     } catch {
@@ -174,11 +170,25 @@ function parse(line) {
 function foldTranscript(work, text, { sessionId }) {
     let current = work;
     for (const line of text.split("\n")) {
-        const entry = parse(line);
+        const entry = parse(line, MARKS);
         if (!entry || entry.sessionId !== sessionId || entry.isSidechain === true) continue;
         if (Object.hasOwn(LINES, entry.type)) current = LINES[entry.type](current, entry);
     }
     return current;
+}
+
+/**
+ * Did the session answer in these lines? After an error Claude Code goes on writing in the transcript,
+ * and the error itself is written as an answer: only a real one says that the session is at work again.
+ * @param {string} text - whole JSONL lines
+ * @param {{ sessionId: string }} session
+ * @returns {boolean}
+ */
+function hasAnswer(text, { sessionId }) {
+    return text.split("\n").some((line) => {
+        const entry = parse(line, ['"assistant"']);
+        return Boolean(entry) && entry.type === "assistant" && entry.sessionId === sessionId && !entry.isSidechain && !entry.isApiErrorMessage;
+    });
 }
 
 /** Is there anything left to pick up? */
@@ -186,4 +196,4 @@ function isOpen({ end, ask, steps }) {
     return end === "limit" || Boolean(ask) || steps.some((step) => step.status !== COMPLETED);
 }
 
-module.exports = { emptyWork, foldTranscript, isOpen, safeText, LIMIT_ERRORS };
+module.exports = { emptyWork, foldTranscript, hasAnswer, isOpen, safeText, LIMIT_ERRORS };

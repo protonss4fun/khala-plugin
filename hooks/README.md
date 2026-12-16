@@ -607,9 +607,13 @@ account. What the person sees and what is kept are in the [main README](../READM
 | Decision | Why |
 | --- | --- |
 | No model is asked for a summary | the account that reached its limit could not answer |
-| Offered only with `source: startup` | after `/clear` the person chose to start over, and a resumed or compacted session already knows |
-| Not offered: a session whose transcript changed in the last 2 minutes, unless it ended or reached the limit | it is at work in another window |
-| The offer leaves only when the session that got it has steps or a recap of its own | the second account may be at its limit too |
+| Offered only with `source: startup` | after `/clear` the person chose to start over (the cleared work is never offered), and a resumed or compacted session already knows |
+| Not offered: a session whose transcript changed in the last 2 minutes, unless it ended or reached the limit | it is at work in another window. A long tool run writes nothing, so a quiet session may still be open: the model is told so |
+| The offer ends when a session that got it has steps of its own, or when three of them worked without a list | the second account may be at its limit too, a question about something else must not cost the work, and in the terminal the list is optional |
+| One session at a time: while one that got the offer is at work, no other gets it | two sessions would do the same step |
+| Work taken over stays in the file, marked, and is open again only if its own session goes on | deleted, closing its old window would bring it back |
+| A session that ended or hit the limit is at work again only when it answers | Claude Code goes on writing in the transcript after the error |
+| Session start deletes what is older than 7 days, of every account and project | a key that changed or a project never opened again would keep it forever |
 | A new session is known from its start, and session start reads what the known ones wrote after their last save | an app closed by force, or an interrupted turn, fires no event |
 | It also goes in the memory control group and with Khala down | it is the state of the work, not memory |
 | The model gets it as data, with the order to check git and ask again for every permission | a permission is valid only in the session it was given in |

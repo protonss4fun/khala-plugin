@@ -139,13 +139,17 @@ sua organização.
 No Claude Code, quando uma sessão para com trabalho por fazer, a próxima que você abre na mesma pasta avisa:
 
 ```text
-Khala · você parou aqui há 14 min, quando a conta bateu no limite.
+Khala · você parou aqui há 14 min, quando a conta bateu no limite ou perdeu o acesso.
 Backlog: faltam 2 de 5 passos. Próximo: Rodar os testes.
 Escreva "continue" para retomar, ou siga com outro assunto.
 ```
 
 - **Quando oferece:** a conta bateu no limite, há passo não concluído ou ficou uma pergunta em aberto. Vale
   também quando o app foi fechado no meio de uma resposta.
+- **Quando para de oferecer:** uma sessão que recebeu a oferta lista passos próprios, três delas trabalharam
+  sem lista, você limpa a sessão com `/clear` ou passam 7 dias.
+- **Com a outra janela ainda aberta:** a sessão que escreveu nos últimos 2 minutos não é oferecida. A que está
+  quieta há mais tempo, como num teste demorado, pode ser: olhe aquela janela antes de escrever "continue".
 - **O que guarda, na sua máquina, por 7 dias:** o título, o seu último pedido, a lista de passos, o último
   resumo, a pergunta em aberto, os pull requests, a branch, o que rodava em segundo plano e os **nomes** dos
   arquivos sem commit. Formatos conhecidos de credencial são mascarados.

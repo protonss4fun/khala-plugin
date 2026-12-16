@@ -7,7 +7,7 @@ const fs = require("fs");
 const os = require("os");
 const path = require("path");
 const { createLocalStore, ownerOf } = require("../hooks/local-store");
-const { saveWork, loadSession, offerWork } = require("../hooks/work-store");
+const { saveWork, loadSession, offerWork, dropExpired } = require("../hooks/work-store");
 
 const AUTH = Object.freeze({ url: "http://localhost:5001", apiKey: "p4f_live_x" });
 const NOW = 1_800_000_000_000;
@@ -72,7 +72,7 @@ describe("offerWork — which work", () => {
     });
 
     it("offers a session that was killed and whose transcript is gone", () => {
-        save(rec({ end: null }));
+        save(rec({ end: null, at: NOW - 10 * MINUTE }));
         const stat = () => {
             throw new Error("ENOENT");
         };
@@ -107,14 +107,75 @@ describe("offerWork — until when", () => {
         expect(offer({ sessionId: "third" }).sessionId).toBe("old");
     });
 
-    it.each([
-        ["steps", { steps: DONE }],
-        ["a recap", { steps: [], recap: "R" }],
-    ])("the offer is gone once that session has %s of its own", (_name, over) => {
+    it("the offer is gone once that session has steps of its own", () => {
         save(rec());
         offer();
-        save(rec({ sessionId: "new", end: null, at: NOW, ...over }));
+        save(rec({ sessionId: "new", end: "ended", steps: DONE, at: NOW }));
         expect(offer({ sessionId: "third" })).toBeNull();
+    });
+
+    it("a session that answered about something else leaves the offer for the next one", () => {
+        save(rec());
+        offer();
+        save(rec({ sessionId: "new", end: "ended", steps: [], recap: "It is 9 pm in Tokyo", at: NOW }));
+        expect(offer({ sessionId: "third" }).sessionId).toBe("old");
+    });
+
+    it("three sessions that worked with no list of steps end the offer", () => {
+        save(rec());
+        for (const id of ["s1", "s2", "s3"]) {
+            expect(offer({ sessionId: id }).sessionId).toBe("old");
+            save(rec({ sessionId: id, end: null, steps: [], at: NOW }));
+            save(rec({ sessionId: id, end: "ended", steps: [], at: NOW }));
+        }
+        expect(offer({ sessionId: "s4" })).toBeNull();
+    });
+
+    it("closing the old window late does not bring back work another session took over", () => {
+        save(rec());
+        offer();
+        save(rec({ sessionId: "new", end: "ended", steps: DONE, at: NOW }));
+        save(rec({ end: "limit", at: NOW + 1 }));
+        expect(offer({ sessionId: "third" })).toBeNull();
+    });
+
+    it("work taken over is offered again when its own session went on with it", () => {
+        save(rec());
+        offer();
+        save(rec({ sessionId: "new", end: "ended", steps: DONE, at: NOW }));
+        save(rec({ prompt: "one more thing", at: NOW + 1 }));
+        expect(offer({ sessionId: "third" }).sessionId).toBe("old");
+    });
+
+    it("is not given to a second window while the first that got it is at work", () => {
+        save(rec());
+        offer();
+        save(rec({ sessionId: "new", end: null, steps: [], prompt: "", at: NOW }));
+        const busy = { stat: transcriptAged(1000) };
+        expect(offer({ sessionId: "third" }, busy)).toBeNull();
+    });
+
+    it("of two windows that open together, one gets it", () => {
+        save(rec());
+        const opened = (sessionId) => save(rec({ sessionId, end: null, steps: [], prompt: "", at: NOW }));
+        const noFileYet = { stat: () => { throw new Error("ENOENT"); } };
+        opened("b");
+        opened("c");
+        expect(offer({ sessionId: "b" }, noFileYet).sessionId).toBe("old");
+        expect(offer({ sessionId: "c" }, noFileYet)).toBeNull();
+    });
+
+    it("every session that got it can take it over, not only the last", () => {
+        save(rec());
+        offer({ sessionId: "b" });
+        offer({ sessionId: "c" });
+        save(rec({ sessionId: "b", end: "ended", steps: DONE, at: NOW }));
+        expect(offer({ sessionId: "d" })).toBeNull();
+    });
+
+    it("work the person cleared is not offered", () => {
+        save(rec({ end: "ended", cleared: true }));
+        expect(offer()).toBeNull();
     });
 
     it("another session's work does not take the offer away", () => {
@@ -127,7 +188,7 @@ describe("offerWork — until when", () => {
 
 describe("saveWork", () => {
     it("keeps the ten newest sessions", () => {
-        for (let i = 0; i < 12; i++) save(rec({ sessionId: `s${i}`, at: NOW - i }));
+        for (let i = 11; i >= 0; i--) save(rec({ sessionId: `s${i}`, at: NOW - i }));
         expect(Object.keys(onDisk()).sort()).toEqual(["s0", "s1", "s2", "s3", "s4", "s5", "s6", "s7", "s8", "s9"]);
     });
 
@@ -159,7 +220,7 @@ describe("saveWork", () => {
         save(rec());
         offer();
         save(rec({ at: NOW }));
-        expect(onDisk().old.offeredTo).toBe("new");
+        expect(onDisk().old.offeredTo).toEqual(["new"]);
     });
 
     it("a session id that looks like a property of the object is just a name", () => {
@@ -169,7 +230,57 @@ describe("saveWork", () => {
         expect({}.prompt).toBeUndefined();
     });
 
+    it("the session being saved always stays, even with ten others open", () => {
+        for (let i = 0; i < 10; i++) save(rec({ sessionId: `s${i}`, at: NOW - i }));
+        save(rec({ sessionId: "current", end: null, steps: DONE, at: NOW }));
+        expect(loadSession(AUTH, "p", "current", { store })).not.toBeNull();
+    });
+
+    it.each([
+        ["a step that is not one", { steps: [null] }],
+        ["no pull requests", { prs: undefined }],
+        ["no background", { background: undefined }],
+        ["no time", { at: "yesterday" }],
+    ])("a kept session with %s is dropped, and the others go on", (_name, over) => {
+        save(rec());
+        store.updateWork("p", (entry) => ({ sessions: { ...entry.sessions, broken: { ...rec({ sessionId: "broken", end: "ended", at: NOW }), ...over } } }), { owner: ownerOf(AUTH) });
+        expect(save(rec({ sessionId: "next", root: "/other" }))).toBe(true);
+        expect(offer().sessionId).toBe("old");
+    });
+
     it("does nothing without a project", () => {
         expect(saveWork(AUTH, null, rec(), { store })).toBe(false);
+    });
+});
+
+describe("dropExpired", () => {
+    const OTHER = { ...AUTH, apiKey: "p4f_live_old_key" };
+    const file = (project) => path.join(baseDir, project, "work.json");
+    const aged = (auth, project, days, sessionId = "old") => saveWork(auth, project, rec({ sessionId, at: NOW - days * DAY }), { store, now: () => NOW - days * DAY });
+
+    it("deletes what is older than 7 days, of every account and project", () => {
+        aged(OTHER, "p", 30);
+        aged(AUTH, "p", 1);
+        aged(AUTH, "closed-project", 30);
+        dropExpired({ store, now: () => NOW });
+        expect(store.loadWork("p", { owner: ownerOf(OTHER) })).toBeNull();
+        expect(store.loadWork("p", { owner: ownerOf(AUTH) }).sessions.old).toBeDefined();
+        expect(fs.existsSync(file("closed-project"))).toBe(false);
+    });
+
+    it("writes nothing when nothing expired", () => {
+        aged(AUTH, "p", 1);
+        const before = fs.statSync(file("p")).ino;
+        dropExpired({ store, now: () => NOW });
+        expect(fs.statSync(file("p")).ino).toBe(before);
+    });
+
+    it("a corrupt file, or no folder, stops nothing", () => {
+        aged(AUTH, "bad", 1);
+        fs.writeFileSync(file("bad"), "{half");
+        aged(AUTH, "z", 30);
+        expect(() => dropExpired({ store, now: () => NOW })).not.toThrow();
+        expect(fs.existsSync(file("z"))).toBe(false);
+        expect(() => dropExpired({ store: createLocalStore({ baseDir: path.join(baseDir, "none") }), now: () => NOW })).not.toThrow();
     });
 });

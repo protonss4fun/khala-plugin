@@ -90,6 +90,38 @@ describe("capture — what is kept", () => {
         expect(JSON.stringify(kept())).not.toContain("Xk29vLq81mZp77Qa");
     });
 
+    it("what ran in the background is kept when the session ends, and goes when it finished", async () => {
+        write(plan(STEPS));
+        await run({ background_tasks: [{ description: "tail logs" }] });
+        await run({ hook_event_name: "SessionEnd", at: NOW + 1 });
+        expect(kept().background).toEqual(["tail logs"]);
+        await run({ background_tasks: [], at: NOW + 2 });
+        expect(kept().background).toEqual([]);
+    });
+
+    it("the same session in another transcript file is read from the start", async () => {
+        write(plan(STEPS));
+        await run();
+        const moved = path.join(dir, "moved.jsonl");
+        fs.writeFileSync(moved, line({ type: "last-prompt", lastPrompt: `go ${"x".repeat(400)}` }));
+        await run({ transcript_path: moved, at: NOW + 1 });
+        expect(kept()).toMatchObject({ transcriptPath: moved, steps: [] });
+        expect(kept().prompt).toMatch(/^go x/);
+    });
+
+    it("never asks the API which project it is", async () => {
+        write(plan(STEPS));
+        const repo = path.join(dir, "repo");
+        fs.mkdirSync(repo);
+        execFileSync("git", ["init", "-q"], { cwd: repo });
+        execFileSync("git", ["remote", "add", "origin", "https://github.com/o/shop.git"], { cwd: repo });
+        const fetchSpy = jest.spyOn(global, "fetch");
+        const { KHALA_PROJECT: _project, ...env } = ENV;
+        expect(await run({}, {}, { ...env, CLAUDE_PROJECT_DIR: repo })).toBe(true);
+        expect(fetchSpy).not.toHaveBeenCalled();
+        fetchSpy.mockRestore();
+    });
+
     it("a session with nothing to tell is not kept", async () => {
         await run({ hook_event_name: "SessionEnd" });
         expect(kept()).toBeNull();
@@ -118,6 +150,11 @@ describe("capture — how it stopped", () => {
     it("the end of the session is the end", async () => {
         await run({ hook_event_name: "SessionEnd" });
         expect(kept().end).toBe("ended");
+    });
+
+    it("/clear drops the work: the person chose to start over", async () => {
+        await run({ hook_event_name: "SessionEnd", reason: "clear" });
+        expect(offerWork(AUTH, "shop", { sessionId: "new", root: "/repo" }, { store, now: () => NOW })).toBeNull();
     });
 
     it("closing it after the limit is still a limit", async () => {
@@ -164,7 +201,7 @@ describe("gitFacts", () => {
         const exec = jest.fn(answers(""));
         gitFacts("/repo", { exec });
         for (const [, , options] of exec.mock.calls) {
-            expect(options).toMatchObject({ cwd: "/repo", timeout: 1500 });
+            expect(options).toMatchObject({ cwd: "/repo", timeout: 1500, windowsHide: true });
             expect(options.env.GIT_OPTIONAL_LOCKS).toBe("0");
         }
     });
@@ -204,7 +241,6 @@ describe("catchUp — a session that died in the middle of a turn", () => {
 
     it.each([
         ["one at work in another window", {}, 1000],
-        ["one that ended", { end: "ended" }, 10 * MINUTE],
         ["one of another folder", { root: "/other" }, 10 * MINUTE],
     ])("leaves %s alone", (_name, over, age) => {
         saveWork(AUTH, "shop", { ...registered(), ...over }, { store, now: () => NOW });
@@ -212,6 +248,42 @@ describe("catchUp — a session that died in the middle of a turn", () => {
         aged(age);
         catching();
         expect(kept().steps).toEqual([]);
+    });
+
+    const answer = (extra) => line({ type: "assistant", message: { content: [{ type: "text", text: "ok" }] }, ...extra });
+    const stoppedWith = (end, ...lines) => {
+        write(plan(STEPS));
+        saveWork(AUTH, "shop", { ...registered(), steps: [{ text: "A", status: "in_progress" }, { text: "B", status: "pending" }], offset: fs.statSync(transcript).size, end }, { store, now: () => NOW });
+        write(...lines);
+    };
+    const offered = () => offerWork(AUTH, "shop", starting, { store, now: () => NOW });
+
+    it.each(["ended", "limit"])("a session that stopped (%s) and is answering again is at work", (end) => {
+        stoppedWith(end, answer());
+        aged(10 * 1000);
+        catching();
+        expect(offered()).toBeNull();
+    });
+
+    it.each(["ended", "limit"])("a session that stopped (%s), went on, finished and died has nothing to offer", (end) => {
+        stoppedWith(end, answer(), plan({ done: [1, 2] }));
+        aged(10 * MINUTE);
+        catching();
+        expect(offered()).toBeNull();
+    });
+
+    it("what Claude Code writes after the limit does not make the session look alive", () => {
+        stoppedWith("limit", answer({ isApiErrorMessage: true, error: "rate_limit" }), line({ type: "cost-state" }));
+        aged(5 * 1000);
+        catching();
+        expect(offered()).toMatchObject({ sessionId: "s1", end: "limit", at: NOW - 60 * MINUTE });
+    });
+
+    it("writes nothing when the transcript did not grow", () => {
+        stoppedWith("limit");
+        const updateWork = jest.fn(store.updateWork);
+        catchUp(AUTH, "shop", starting, { store: { ...store, updateWork }, now: () => NOW });
+        expect(updateWork).not.toHaveBeenCalled();
     });
 
     it("a transcript that is gone does not stop the others", () => {
@@ -233,7 +305,7 @@ describe("dispatch — the hook only starts the work", () => {
         expect(send({ last_assistant_message: "the whole answer", at: undefined }, ENV, spawn)).toBe(true);
         const [, args, options] = spawn.mock.calls[0];
         expect(args[0]).toMatch(/work-capture\.js$/);
-        expect(options).toMatchObject({ detached: true, stdio: "ignore" });
+        expect(options).toMatchObject({ detached: true, stdio: "ignore", windowsHide: true });
         expect(JSON.parse(options.env.KHALA_WORK_EVENT)).toEqual({ hook_event_name: "Stop", session_id: "s1", transcript_path: transcript, cwd: "/repo/api", at: NOW });
     });
 

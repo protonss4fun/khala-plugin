@@ -504,6 +504,40 @@ function createLocalStore({ baseDir = defaultBaseDir(), legacyDir = null, now = 
     const updateWork = (...args) => updateEntry(WORK_FILE, ...args);
 
     /**
+     * Goes over the kept work of every account, in every project: a key that changed or a project never
+     * opened again would keep its entries forever. Never throws.
+     * @param {(entry: object) => (object|null)} update - the same entry changes nothing; null deletes it
+     */
+    function sweepWork(update) {
+        let names = [];
+        try {
+            names = fs.readdirSync(baseDir);
+        } catch {
+            // nothing kept yet
+        }
+        for (const name of names) {
+            const dir = path.join(baseDir, name);
+            const file = path.join(dir, WORK_FILE);
+            const swept = () => {
+                const owners = Object.entries(ownersOf(readJson(file).value));
+                const next = owners.map(([key, entry]) => [key, update(entry)]).filter(([, entry]) => entry);
+                return { next, changed: next.length !== owners.length || next.some(([, entry], i) => entry !== owners[i][1]) };
+            };
+            try {
+                // Looked at without the lock: in the usual start nothing expired.
+                if (!swept().changed) continue;
+                withLock(path.join(dir, WRITE_LOCK), () => {
+                    const { next } = swept();
+                    if (next.length === 0) fs.rmSync(file, { force: true });
+                    else writeJson(file, { owners: Object.fromEntries(next) });
+                });
+            } catch {
+                // this one stays for the next start; the others go on
+            }
+        }
+    }
+
+    /**
      * Deletes this account's entry in `fileName`; the file goes when no account is left or it is
      * corrupt. Never throws: what comes after it in the clean-up must still run.
      * @returns {boolean} false when it could not be deleted
@@ -602,7 +636,7 @@ function createLocalStore({ baseDir = defaultBaseDir(), legacyDir = null, now = 
         }
     }
 
-    return { saveDigest, loadDigest, clearDigest, saveAccess, loadAccess, clearAccess, forgetProject, loadConcepts, updateConcepts, loadAlerts, updateAlerts, loadWork, updateWork, enqueueIngest, drainQueue, queueSize, baseDir };
+    return { saveDigest, loadDigest, clearDigest, saveAccess, loadAccess, clearAccess, forgetProject, loadConcepts, updateConcepts, loadAlerts, updateAlerts, loadWork, updateWork, sweepWork, enqueueIngest, drainQueue, queueSize, baseDir };
 }
 
 // Default instance (`~/.khala/projects`, migrating folders left in `~/.khala` by older versions).
@@ -624,6 +658,7 @@ module.exports = {
     updateAlerts: (...args) => defaultStore.updateAlerts(...args),
     loadWork: (...args) => defaultStore.loadWork(...args),
     updateWork: (...args) => defaultStore.updateWork(...args),
+    sweepWork: (...args) => defaultStore.sweepWork(...args),
     ownerOf,
     writeJson,
     enqueueIngest: (...args) => defaultStore.enqueueIngest(...args),
