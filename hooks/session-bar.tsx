@@ -595,7 +595,9 @@ async function updatePlugin($: EngineInterface, wanted: string) {
       updatedTo = installed
       await update($, newVersion, () => null)
     } catch (error) {
-      $.ui.toast(t('updateFailed', { error: errorText(error), command: UPDATE_COMMAND }), UPDATE_TOAST)
+      // Two toasts: the terminal draws three short lines of each, and the reason alone can fill them.
+      $.ui.toast(t('updateFailed', { error: errorText(error) }), UPDATE_TOAST)
+      $.ui.toast(t('updateRun', { command: UPDATE_COMMAND }), UPDATE_TOAST)
     } finally {
       await update($, busy, () => null)
       $.ui.invalidate('ui.render')

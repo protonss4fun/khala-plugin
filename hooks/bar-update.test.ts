@@ -2,9 +2,11 @@ import { describe, expect, mock, test } from 'claude-code/testing'
 import type { On } from 'claude-code'
 import type { Engine } from 'claude-code/testing'
 import { BAR_STYLES } from './bar-format'
+import { LOCALES } from './bar-i18n'
+import { barText } from './bar-messages'
 import { styledWithButtons } from './bar-styles'
 import { answers, BAND, drawn, engine, shown, start, step } from './bar-test-kit'
-import { installedVersion, isNewer, isReloaded, newVersionOf } from './bar-update'
+import { installedVersion, isNewer, isReloaded, newVersionOf, UPDATE_COMMAND } from './bar-update'
 
 /*
  * The update button: when it shows, what the press runs, what the person is told, and how often the
@@ -257,9 +259,9 @@ describe('the press', () => {
 
       await bar.press({ key: 'khala-update' })
 
-      expect(w.toasts).toHaveLength(1)
+      expect(w.toasts).toHaveLength(2)
       expect(w.toasts[0]).toContain(why)
-      expect(w.toasts[0]).toContain('claude plugin marketplace update khala && claude plugin update khala@khala')
+      expect(w.toasts[1]).toBe('Run in a terminal: claude plugin marketplace update khala && claude plugin update khala@khala')
       expect(w.commands).toEqual([])
       expect(await drawn(bar)).toContain('update 99.0.1')
       await bar.unmount()
@@ -295,6 +297,27 @@ describe('the press', () => {
       'claude.cmd plugin update khala@khala --json',
     ])
     await bar.unmount()
+  })
+})
+
+describe('the toasts', () => {
+  test('in every language, what carries an instruction fits the 3 lines of 40 columns the terminal draws', () => {
+    for (const locale of LOCALES) {
+      const t = barText(locale)
+      const texts = [t('updateRun', { command: UPDATE_COMMAND }), t('updateInstalled', { version: '10.10.10' }), t('updateReload', { version: '10.10.10' })]
+      for (const text of texts) {
+        let lines = 1
+        let used = 0
+        for (const word of text.split(' ')) {
+          if (used && used + 1 + word.length > 40) {
+            lines++
+            used = 0
+          }
+          used += (used ? 1 : 0) + word.length
+        }
+        expect({ locale, text, fits: lines <= 3 }).toEqual({ locale, text, fits: true })
+      }
+    }
   })
 })
 
