@@ -439,6 +439,21 @@ describe("access — what the API said about the project for this account", () =
         expect(store.loadAccess("khala", { owner: "o1" })).toBe("none");
     });
 
+    it("forgetProject deletes this account's open work and keeps the other account's", () => {
+        // Arrange
+        const { store, baseDir } = makeStore();
+        store.updateWork("khala", () => ({ sessions: { a: {} } }), { owner: "A" });
+        store.updateWork("khala", () => ({ sessions: { b: {} } }), { owner: "B" });
+        expect(modeOf(path.join(baseDir, "khala", "work.json"))).toBe(0o600);
+
+        // Act
+        store.forgetProject("khala", { owner: "A" });
+
+        // Assert
+        expect(store.loadWork("khala", { owner: "A" })).toBeNull();
+        expect(store.loadWork("khala", { owner: "B" }).sessions).toEqual({ b: {} });
+    });
+
     it("forgetProject deletes the corrupt queues that carry this account's owner and keeps the others", () => {
         // Arrange
         const { store, baseDir } = makeStore();
