@@ -6,8 +6,10 @@ declare module 'claude-code' {
       contextPercent: number | null
       /** When the prompt cache goes cold (clock ms); 0 before the first response and after a compact/clear. */
       cacheExpires: number
-      /** What the bar is doing now: compacting, writing the handoff, writing the fork summary, or nothing. */
-      busy: 'compact' | 'handoff' | 'fork' | null
+      /** What the bar is doing now: compacting, writing the handoff, writing the fork summary, updating the plugin, or nothing. */
+      busy: 'compact' | 'handoff' | 'fork' | 'update' | null
+      /** The published plugin version when it is newer than this session's (the update button shows it); null when there is none. */
+      newVersion: string | null
       /** The login through the Connect button: waiting for approval, failed (with the reason, already translated), or nothing. */
       login:
         | { stage: 'waiting'; userCode: string; link: string; deviceCode: string; url: string; expiresAt: number; nextPollAt: number; interval: number }

@@ -219,9 +219,12 @@ export const PILL_CHROME_COLUMNS = 2
 // The terminal entrypoints, as `session-summary.js` reads them (unset = the plain CLI).
 const TERMINAL_ENTRYPOINTS = new Set(['', 'cli'])
 
+/** Is this session in the terminal, by its `CLAUDE_CODE_ENTRYPOINT`? */
+export const isTerminal = (entrypoint: string | null | undefined): boolean => TERMINAL_ENTRYPOINTS.has(String(entrypoint ?? '').trim())
+
 /** What a button takes besides its label, by `CLAUDE_CODE_ENTRYPOINT`: the terminal's, or a pill's. */
 export function buttonChrome(entrypoint: string | null | undefined): number {
-  return TERMINAL_ENTRYPOINTS.has(String(entrypoint ?? '').trim()) ? BUTTON_CHROME_COLUMNS : PILL_CHROME_COLUMNS
+  return isTerminal(entrypoint) ? BUTTON_CHROME_COLUMNS : PILL_CHROME_COLUMNS
 }
 
 // The least the line keeps for its own text when nothing else fits.
@@ -234,7 +237,8 @@ const roomOf = (labels: string[], chrome: number) => labels.reduce((n, label) =>
  * The bar fitted next to its buttons. While a button works, its busy text takes their place.
  * Otherwise the line is cut to leave room for the three buttons; when even the shortest line of
  * the style and the three do not fit, fork (the newest button) leaves before the bar breaks in two.
- * `chrome`: what each button takes besides its label (`buttonChrome`).
+ * `chrome`: what each button takes besides its label (`buttonChrome`). `update`: the label of the
+ * update button while there is a newer plugin; it keeps its place, and fork leaves before it.
  */
 export function styledWithButtons(
   style: BarStyle | null | undefined,
@@ -243,10 +247,11 @@ export function styledWithButtons(
   locale: Locale,
   busy: string | null = null,
   chrome: number = BUTTON_CHROME_COLUMNS,
+  update: string | null = null,
 ): { styled: StyledBar; showFork: boolean } {
   if (busy) return { styled: styledBar(style, facts, Math.max(MIN_TEXT_COLUMNS, columns - busy.length - 1), locale), showFork: false }
   const labels = styledBar(style, facts, columns, locale)
-  const both = roomOf([labels.compact, labels.handoff], chrome)
+  const both = roomOf([labels.compact, labels.handoff, ...(update ? [update] : [])], chrome)
   const all = both + roomOf([labels.fork], chrome)
   const withFork = styledBar(style, facts, Math.max(MIN_TEXT_COLUMNS, columns - all), locale)
   if (lineWidth(withFork) + all <= columns) return { styled: withFork, showFork: true }

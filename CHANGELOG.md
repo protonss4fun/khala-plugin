@@ -1,5 +1,21 @@
 # Changelog
 
+## 0.16.0
+
+### An update button on the session bar
+
+- With a newer plugin published, the session bar shows **update** and the version, in the terminal and in
+  the desktop app. A click updates the marketplace and the plugin. Nothing is updated without the click.
+- **In the terminal** the open session changes to the new version by itself, when the current reply ends.
+  **In the desktop app and the editors**, Claude Code only reloads plugins when you type it: the toast asks
+  for `/reload-plugins` or a new session.
+- When it fails (no network, `claude` not found, a policy that blocks it), a toast says why and gives the
+  commands to run by hand.
+- A session that stays open now finds out about a new version too, not only the next one to start. Still one
+  request a day to GitHub per machine, with the same contents as before.
+- The notice at session start goes on, once a day, and now names the button.
+- The button comes with this version: whoever is on an older one updates by hand one last time.
+
 ## 0.15.1
 
 ### Long sessions done only with commands become memory

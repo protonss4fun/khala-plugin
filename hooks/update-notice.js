@@ -1,6 +1,9 @@
 "use strict";
 
-// THERE IS A NEWER PLUGIN: the person is told at session start.
+// THERE IS A NEWER PLUGIN: the person is told at session start, and the session bar offers a button.
+//
+// The bar (session-bar.tsx) runs this file as a process every few minutes while the session is open:
+// it does the same check, under the same deadlines and copy, and prints the newer version.
 //
 // The version comes from the plugin's manifest on GitHub, which is public. The request carries no
 // key, no header of ours and nothing about the person, the org or the project.
@@ -26,6 +29,8 @@ const MANIFEST_URL = "https://raw.githubusercontent.com/protonss4fun/khala-plugi
 const HOUR_MS = 60 * 60 * 1000;
 // How long the answer holds.
 const DAY_MS = 24 * HOUR_MS;
+// With the answer printed, how long the process may take to end by itself.
+const EXIT_GRACE_MS = 500;
 // After a failure, how long no request goes out: a session start must not wait for it every time.
 const RETRY_MS = HOUR_MS;
 const REQUEST_TIMEOUT_MS = 2000;
@@ -121,18 +126,37 @@ async function refreshLatestVersion(env, { fetchImpl = fetch, now = Date.now() }
 }
 
 /**
- * The notice to show now. Asking counts as showing: it is not returned again that day. An answer
- * older than a day gives none: the update needs GitHub too.
+ * The published version when it is newer than the installed one. An answer older than a day gives
+ * none: the update needs GitHub too.
+ * @param {object} env
+ * @param {number} [now] - clock in ms (tests)
+ * @returns {string} `x.y.z`, or "" when there is nothing newer, or nobody to tell
+ */
+function newerVersion(env, now = Date.now()) {
+    if (!hasReader(env)) return "";
+    const { latest, checkedAt } = readCopy(env);
+    return isWithin(checkedAt, DAY_MS, now) && isNewer(latest, pluginVersion()) ? latest : "";
+}
+
+/**
+ * The notice to show now. Asking counts as showing: it is not returned again that day.
  * @param {object} env
  * @param {number} [now] - clock in ms (tests)
  * @returns {string} the notice in the person's language, or "" when there is nothing to tell
  */
 function updateNotice(env, now = Date.now()) {
-    if (!hasReader(env)) return "";
-    const { latest, checkedAt, shownAt } = readCopy(env);
-    const installed = pluginVersion();
-    if (!isWithin(checkedAt, DAY_MS, now) || isSameDay(shownAt, now) || !isNewer(latest, installed)) return "";
-    return updateCopy(env, { shownAt: now }) ? translator(messages, env)("available", { latest, installed }) : "";
+    const latest = newerVersion(env, now);
+    if (!latest || isSameDay(readCopy(env).shownAt, now)) return "";
+    return updateCopy(env, { shownAt: now }) ? translator(messages, env)("available", { latest, installed: pluginVersion() }) : "";
 }
 
 module.exports = { refreshLatestVersion, updateNotice };
+
+if (require.main === module) {
+    refreshLatestVersion(process.env).finally(() => {
+        const version = newerVersion(process.env);
+        // Forced to end only when something holds it: GitHub blocked by a firewall keeps its
+        // connection open past the time limit (the same as session-start.js).
+        process.stdout.write(version ? `${version}\n` : "", () => setTimeout(() => process.exit(0), EXIT_GRACE_MS).unref());
+    });
+}
