@@ -42,6 +42,7 @@ const privateTmp = require("./private-tmp");
 const sessionContext = require("./session-context");
 const projectMap = require("./project-map");
 const { docOffer } = require("./doc-offer");
+const { workOffer } = require("./work-resume");
 const { localFailureNotice } = require("./distill-notice");
 const { refreshLatestVersion, updateNotice } = require("./update-notice");
 const { viewFor, markerFor } = require("./session-view");
@@ -542,7 +543,7 @@ async function loadWithSettings({ url, apiKey, projectId, event, root }, env, de
  * @param {object} env
  * @param {{ write: Function }} out
  * @param {object} deps
- * @param {{ sessionId: string, projectId: (string|null), root: string, sessionRoot: string, auth: { url: string, apiKey: string }, contextStore: object, lastSession: string }} session
+ * @param {{ sessionId: string, projectId: (string|null), root: string, sessionRoot: string, auth: { url: string, apiKey: string }, contextStore: object, lastSession: object }} session
  */
 function startWithoutMemory(env, out, deps, { sessionId, projectId, root, sessionRoot, auth, contextStore, lastSession }) {
     const store = deps.store || localStore;
@@ -574,16 +575,21 @@ function lastSessionOf(event, { projectId, loaded, auth }, env, deps) {
 }
 
 /**
- * Puts that notice before everything else: for the person, and for the model with the order to open
- * its first reply with it. It goes in every context mode, `none` included: it is no memory.
+ * Puts before the memory what the last sessions left. The alert's notice comes first, for the person
+ * and for the model with the order to open its first reply with it: it goes in every context mode,
+ * `none` included, since it is no memory. Then the work to pick up (work-resume.js).
+ * @param {object} output
+ * @param {{ notice: string, work: ({ person: string, model: string }|null) }} left
  */
-function withLastSession(output, notice) {
-    if (!notice) return output;
+function withLastSession(output, { notice, work }) {
+    if (!notice && !work) return output;
     const given = output.hookSpecificOutput ? output.hookSpecificOutput.additionalContext : "";
+    const forPerson = [notice, work && work.person, output.systemMessage];
+    const forModel = [notice && withInstruction(notice), work && work.model, given];
     return {
         ...output,
-        systemMessage: [notice, output.systemMessage].filter(Boolean).join("\n"),
-        hookSpecificOutput: { hookEventName: "SessionStart", additionalContext: [withInstruction(notice), given].filter(Boolean).join("\n\n") },
+        systemMessage: forPerson.filter(Boolean).join("\n"),
+        hookSpecificOutput: { hookEventName: "SessionStart", additionalContext: forModel.filter(Boolean).join("\n\n") },
     };
 }
 
@@ -650,7 +656,10 @@ async function run(env = process.env, out = process.stdout, deps = {}) {
         // saved before this start; the decision is kept for the session.
         const { control, loaded } = await loadWithSettings({ url, apiKey, projectId, event, root }, env, deps);
         const contextStore = deps.contextStore || sessionContext;
-        const lastSession = lastSessionOf(event, { projectId, loaded, auth: { url, apiKey } }, env, deps);
+        const lastSession = {
+            notice: lastSessionOf(event, { projectId, loaded, auth: { url, apiKey } }, env, deps),
+            work: workOffer(event, { projectId, root: sessionRoot, auth: { url, apiKey }, wantsContext: resolveContextMode(env.KHALA_SESSION_CONTEXT) !== "none" }, env, { store: deps.store }),
+        };
         if (control) {
             startWithoutMemory(env, out, deps, { sessionId: event.session_id, projectId, root, sessionRoot, auth: { url, apiKey }, contextStore, lastSession });
             return;
