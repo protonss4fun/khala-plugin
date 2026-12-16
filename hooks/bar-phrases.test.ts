@@ -20,9 +20,10 @@ type Sent = { text: string; asUser?: boolean }
 function world(on: On, me: object | null = { barPhrases: PHRASES }, stored: Record<string, unknown> = {}) {
   const sent: Sent[] = []
   const toasts: string[] = []
-  const gate: { wait: Promise<void> | null; error: Error | null } = { wait: null, error: null }
+  const gate: { wait: Promise<void> | null; error: Error | null; drop: string | null } = { wait: null, error: null, drop: null }
   on('prompt.submit', async (_$, e) => {
     if (gate.error) throw gate.error
+    if (gate.drop) return { drop: gate.drop }
     sent.push({ text: e.text, asUser: (e.origin as { asUser?: boolean } | undefined)?.asUser })
     if (gate.wait) await gate.wait
     return { text: e.text }
@@ -132,6 +133,40 @@ describe('the phrase buttons', () => {
     await clock.advance(GUARD_MS)
     await bar.press({ key: 'khala-phrase-1' })
     expect(sent).toHaveLength(1)
+    await bar.unmount()
+  })
+
+  test('when Claude Code drops the prompt without an error, a toast gives the reason', async ($, on) => {
+    // Arrange
+    const { sent, toasts, gate } = world(on)
+    const { bar } = await open($, on)
+    gate.drop = 'the session was stopped'
+
+    // Act
+    await bar.press({ key: 'khala-phrase-1' })
+
+    // Assert
+    expect(sent).toEqual([])
+    expect(toasts).toHaveLength(1)
+    expect(toasts[0]).toContain('could not send "Status" (the session was stopped)')
+    await bar.unmount()
+  })
+
+  test('a session that had the layout of 0.18.0 in its state keeps the bar, even with Khala down', async ($, on) => {
+    // Arrange: after /reload-plugins the state stays, without `phrases`.
+    world(on, null)
+    const old = { who: null, parts: null, bottom: 'always', sharing: null }
+    on('state.get', (_$, e, next) => (e.key === 'barLayout' ? ({ value: { value: old, version: 1 } } as never) : next(e)))
+    mock.clock(on)
+    await start($)
+
+    // Act
+    const bar = await $.ui.mount(WIDE)
+
+    // Assert
+    const tree = await drawn(bar)
+    expect(tree).toContain('khala-handoff')
+    expect(tree).not.toContain('khala-phrase')
     await bar.unmount()
   })
 

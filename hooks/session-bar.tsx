@@ -101,8 +101,9 @@ const barLayout = atom({ plugin: 'khala', key: 'barLayout' } as const, null)
 const rankNow = atom({ plugin: 'khala', key: 'rank' } as const, null)
 
 let ttl: CacheTtl = '1h'
-// The phrases a press is sending now: the same one is not sent twice, a different one may queue.
-const sendingPhrases = new Set<string>()
+// Until when each phrase is not sent again (Infinity while it is being sent); a different one may queue.
+// A time, not a timer: one created by a press could end with it and leave the button locked.
+const phraseBlockedUntil = new Map<string, number>()
 let lastResponseAt: number | undefined
 let handoffText: string | undefined
 let timersOn = false
@@ -624,22 +625,29 @@ async function updatePlugin($: EngineInterface, wanted: string) {
 
 /**
  * Phrase button: sends the phrase as the person's own message. While a reply is running, the prompt waits
- * in the queue and this call ends only when it leaves it. Without `consent`, which Claude Code 2.1.327 does
- * not have: the model reads the phrase as the person's, but Claude Code still knows that a plugin sent it.
+ * in the queue and this call ends only when it leaves it.
  */
 async function sendPhrase($: EngineInterface, { label, text }: BarPhrase) {
   // Taken before the first `await`: a double click must not send it twice.
-  if (sendingPhrases.has(text)) return
-  sendingPhrases.add(text)
+  const until = phraseBlockedUntil.get(text) ?? 0
+  if (until === Infinity) return
+  phraseBlockedUntil.set(text, Infinity)
+  if (until > (await $.clock.now())) {
+    phraseBlockedUntil.set(text, until)
+    return
+  }
+  // `consent` makes the press count as the person's act, also right after a Stop. In a variable because the
+  // types of Claude Code 2.1.327, which the CI uses, do not have it yet.
+  const prompt = { text, asUser: true as const, consent: `Pressed "${label}" on the Khala bar` }
   try {
-    await $.prompt.submit({ text, asUser: true })
+    // A refused prompt does not throw: it answers with the reason in `drop`.
+    const { drop } = (await $.prompt.submit(prompt)) as { drop?: string }
+    if (drop) throw new Error(drop)
   } catch (error) {
     const t = barText(await localeNow($).catch(() => DEFAULT_LOCALE))
     $.ui.toast(t('phraseFailed', { label, error: errorText(error) }))
   } finally {
-    $.clock.after(PHRASE_GUARD_MS, () => {
-      sendingPhrases.delete(text)
-    })
+    phraseBlockedUntil.set(text, (await $.clock.now()) + PHRASE_GUARD_MS)
   }
 }
 
@@ -922,11 +930,13 @@ async function barNow($: EngineInterface, columns: number, locale: Locale, withF
   const style = (await read($, barStyle)) as BarStyle | null
   // The buttons' labels change with the style, the language and the lit state: measure them on
   // the same facts, then fit the line in what is left.
-  const names = layout.phrases.map(phrase => phrase.label.toLowerCase())
+  // A session that came from a plugin before 0.19.0 still has the layout without `phrases` in its state.
+  const all = layout.phrases ?? []
+  const names = all.map(phrase => phrase.label.toLowerCase())
   const { styled, showFork, phraseCount } = buttons
     ? styledWithButtons(style, facts, columns, locale, buttons.busy, buttons.chrome, buttons.update, names)
     : { styled: styledBar(style, facts, columns, locale), showFork: false, phraseCount: 0 }
-  return { styled, cold, lit, up, bottom: layout.bottom, showFork, phrases: layout.phrases.slice(0, phraseCount), restricted: facts.restricted }
+  return { styled, cold, lit, up, bottom: layout.bottom, showFork, phrases: all.slice(0, phraseCount), restricted: facts.restricted }
 }
 
 /** What the bar says while a button works. */
