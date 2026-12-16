@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.18.1
+
+### A search on Khala is not recorded again
+
+- The plugin now asks the model not to record again what the session only read in Khala, nor a note that a
+  search worked. What the session finds, measures, fixes, changes or decides is still recorded, also when it is
+  about Khala itself.
+- Memories already recorded are not removed.
+
 ## 0.18.0
 
 ### Pick up where you stopped
