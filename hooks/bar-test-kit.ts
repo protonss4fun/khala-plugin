@@ -40,13 +40,13 @@ export function recordStatus(on: On) {
 
 /**
  * The engine under the bar: store, status line, environment, context usage, prompt and start.
- * `env: null` leaves `$.env` to the test; `stored: null` leaves `$.store` to the test (to see
+ * `sent: null` leaves `prompt.submit` to the test; `env: null` leaves `$.env` to the test; `stored: null` leaves `$.store` to the test (to see
  * what the bar writes).
  */
 export function engine(
   on: On,
   percent = 30,
-  sent: string[] = [],
+  sent: string[] | null = [],
   env: Record<string, string> | null = { KHALA_API_KEY: 'p4f_live_test' },
   stored: Record<string, unknown> | null = {},
 ) {
@@ -55,10 +55,12 @@ export function engine(
   // With a credential the bar shows context and cache; without one it shows Connect.
   if (env) mock.env(on, env)
   on('session.usage', () => ({ value: { context: { tokens: percent * 10_000, window: 1_000_000, percent } } }) as never)
-  on('prompt.submit', (_$, e) => {
-    sent.push(e.text)
-    return { text: e.text }
-  })
+  if (sent) {
+    on('prompt.submit', (_$, e) => {
+      sent.push(e.text)
+      return { text: e.text }
+    })
+  }
   on('session.start', (_$, e) => ({ cwd: e.cwd }) as never)
 }
 

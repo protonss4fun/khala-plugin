@@ -1,5 +1,19 @@
 # Changelog
 
+## 0.19.0
+
+### Phrase buttons on the session bar
+
+- Up to 3 buttons of your own on the bar. One press sends the phrase to Claude as if you had typed it, such as
+  "Where do we stand?". Create them in the portal, under **Preferences → Phrase buttons**; they reach the bar
+  within a minute, on every machine where you are signed in.
+- While a reply is running, the phrase waits in the queue and goes when the reply ends. A double click sends it
+  once.
+- In a narrow window the last buttons leave first, then **fork**. An 80-column terminal fits one at most.
+- A command that starts with `/` does not work: Claude Code refuses one sent by a plugin, and the portal warns.
+- Only you, signed in to the portal, can change them: an API key reads the buttons but cannot write them.
+- Without buttons of your own, the bar stays as it was.
+
 ## 0.18.0
 
 ### Pick up where you stopped

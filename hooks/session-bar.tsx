@@ -24,7 +24,7 @@ import {
   sessionBarFile,
   shortPath,
 } from './bar-format'
-import type { BarLayout, BarStyle, CacheTtl, SessionBar } from './bar-format'
+import type { BarLayout, BarPhrase, BarStyle, CacheTtl, SessionBar } from './bar-format'
 import { DEFAULT_LOCALE, resolveLocale } from './bar-i18n'
 import type { Locale } from './bar-i18n'
 import { barText } from './bar-messages'
@@ -41,7 +41,7 @@ import { claudeCandidates, failureText, installedVersion, isNewer, isReloaded, n
  * prompt cache is still good for, what the next message costs, who is signed in, how much the
  * read gate saved, and three buttons: summarize (/compact), restart (a clean chat with a summary,
  * the old Handoff) and fork (a new session with a summary); a fourth, update, shows only while there
- * is a newer plugin. The context % does not show (Claude
+ * is a newer plugin. The person's phrase buttons, chosen on the portal, come last. The context % does not show (Claude
  * Code's status line already does), but it still decides when restart lights up.
  *
  * Idea and mechanics come from effortless (github.com/HeyCubit/effortless, MIT License,
@@ -67,7 +67,7 @@ const HEALTH_TIMEOUT_MS = 5_000
 const SAVE_TIMEOUT_MS = 4_000
 const GIT_TIMEOUT_MS = 2_000
 // Before the first GET /me: the usual parts, and the bottom line all the time.
-const NO_LAYOUT: BarLayout = { who: null, parts: null, bottom: 'always', sharing: null }
+const NO_LAYOUT: BarLayout = { who: null, parts: null, bottom: 'always', sharing: null, phrases: [] }
 // Writing the fork summary (`node fork-summary.js`) and copying the command are quick.
 const FORK_SAVE_TIMEOUT_MS = 4_000
 const CLIPBOARD_TIMEOUT_MS = 2_000
@@ -81,6 +81,8 @@ const UPDATE_CHECK_TIMEOUT_MS = 5_000
 const UPDATE_STEP_TIMEOUT_MS = 150_000
 // The update's toasts carry a command to type: the usual 4 s are not enough to read it.
 const UPDATE_TOAST = { timeoutMs: 15_000 } as const
+// After a phrase is sent, how long a second press on its button does nothing (a double click).
+const PHRASE_GUARD_MS = 2_000
 // The clipboard commands to try; the first that runs wins (macOS, Wayland, X11).
 const CLIPBOARD_COMMANDS: readonly string[][] = [['pbcopy'], ['wl-copy'], ['xclip', '-selection', 'clipboard']]
 
@@ -99,6 +101,8 @@ const barLayout = atom({ plugin: 'khala', key: 'barLayout' } as const, null)
 const rankNow = atom({ plugin: 'khala', key: 'rank' } as const, null)
 
 let ttl: CacheTtl = '1h'
+// The phrases a press is sending now: the same one is not sent twice, a different one may queue.
+const sendingPhrases = new Set<string>()
 let lastResponseAt: number | undefined
 let handoffText: string | undefined
 let timersOn = false
@@ -406,6 +410,7 @@ async function restoreBarStyle($: EngineInterface) {
             barParts: layout.parts,
             barBottom: layout.bottom,
             sharedConsciousness: layout.sharing,
+            barPhrases: layout.phrases,
             name: layout.who?.user,
             tenantName: layout.who?.org,
           }),
@@ -615,6 +620,27 @@ async function updatePlugin($: EngineInterface, wanted: string) {
     updating = false
   }
   if (installed) await loadUpdate($, installed, t)
+}
+
+/**
+ * Phrase button: sends the phrase as the person's own message. While a reply is running, the prompt waits
+ * in the queue and this call ends only when it leaves it. Without `consent`, which Claude Code 2.1.327 does
+ * not have: the model reads the phrase as the person's, but Claude Code still knows that a plugin sent it.
+ */
+async function sendPhrase($: EngineInterface, { label, text }: BarPhrase) {
+  // Taken before the first `await`: a double click must not send it twice.
+  if (sendingPhrases.has(text)) return
+  sendingPhrases.add(text)
+  try {
+    await $.prompt.submit({ text, asUser: true })
+  } catch (error) {
+    const t = barText(await localeNow($).catch(() => DEFAULT_LOCALE))
+    $.ui.toast(t('phraseFailed', { label, error: errorText(error) }))
+  } finally {
+    $.clock.after(PHRASE_GUARD_MS, () => {
+      sendingPhrases.delete(text)
+    })
+  }
 }
 
 /**
@@ -896,10 +922,11 @@ async function barNow($: EngineInterface, columns: number, locale: Locale, withF
   const style = (await read($, barStyle)) as BarStyle | null
   // The buttons' labels change with the style, the language and the lit state: measure them on
   // the same facts, then fit the line in what is left.
-  const { styled, showFork } = buttons
-    ? styledWithButtons(style, facts, columns, locale, buttons.busy, buttons.chrome, buttons.update)
-    : { styled: styledBar(style, facts, columns, locale), showFork: false }
-  return { styled, cold, lit, up, bottom: layout.bottom, showFork, restricted: facts.restricted }
+  const names = layout.phrases.map(phrase => phrase.label.toLowerCase())
+  const { styled, showFork, phraseCount } = buttons
+    ? styledWithButtons(style, facts, columns, locale, buttons.busy, buttons.chrome, buttons.update, names)
+    : { styled: styledBar(style, facts, columns, locale), showFork: false, phraseCount: 0 }
+  return { styled, cold, lit, up, bottom: layout.bottom, showFork, phrases: layout.phrases.slice(0, phraseCount), restricted: facts.restricted }
 }
 
 /** What the bar says while a button works. */
@@ -985,7 +1012,21 @@ async function updateOffer($: EngineInterface, t: ReturnType<typeof barText>): P
 function actionButtons(
   $: EngineInterface,
   ui: ElementTable,
-  { working, styled, lit, showFork, offer }: { working: string | null; styled: StyledBar; lit: boolean; showFork: boolean; offer: { version: string; label: string } | null },
+  {
+    working,
+    styled,
+    lit,
+    showFork,
+    offer,
+    phrases,
+  }: {
+    working: string | null
+    styled: StyledBar
+    lit: boolean
+    showFork: boolean
+    offer: { version: string; label: string } | null
+    phrases: BarPhrase[]
+  },
 ) {
   const { Text, Button } = ui
   if (working) return <Text key="khala-busy" dimColor>{working}</Text>
@@ -994,6 +1035,9 @@ function actionButtons(
     <Button key="khala-handoff" variant={lit ? 'primary' : 'secondary'} label={styled.handoff} onPress={() => startHandoff($)} />,
     ...(showFork ? [<Button key="khala-fork" variant="secondary" label={styled.fork} onPress={() => startFork($)} />] : []),
     ...(offer ? [<Button key="khala-update" variant="primary" label={offer.label} onPress={() => updatePlugin($, offer.version)} />] : []),
+    ...phrases.map((phrase, i) => (
+      <Button key={`khala-phrase-${i + 1}`} variant="secondary" label={phrase.label.toLowerCase()} onPress={() => sendPhrase($, phrase)} />
+    )),
   ]
 }
 
@@ -1053,7 +1097,7 @@ export const register: Register = on => {
     // Terminal buttons carry a border; the desktop app's are narrow pills (`buttonChrome`).
     const chrome = buttonChrome(await settled($.env.get('CLAUDE_CODE_ENTRYPOINT')))
     const offer = await updateOffer($, t)
-    const { styled, cold, lit, showFork } = await barNow($, columns, locale, true, { busy: state ? busyLabel(state, t) : null, chrome, update: offer?.label ?? null })
+    const { styled, cold, lit, showFork, phrases } = await barNow($, columns, locale, true, { busy: state ? busyLabel(state, t) : null, chrome, update: offer?.label ?? null })
     await pushStatus($, locale).catch(() => undefined)
     // The whole bar, coloured and with the buttons, sits above the prompt on every surface. In
     // the terminal it also goes, as text only, to the line underneath (`pushStatus`): in a test, both.
@@ -1066,7 +1110,7 @@ export const register: Register = on => {
             </Text>
           ))}
         </Text>
-        {actionButtons($, ui, { working: state ? busyLabel(state, t) : null, styled, lit, showFork, offer })}
+        {actionButtons($, ui, { working: state ? busyLabel(state, t) : null, styled, lit, showFork, offer, phrases })}
       </Box>
     )
   })
