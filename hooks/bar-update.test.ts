@@ -40,6 +40,7 @@ function world(on: On, { printed = ['99.0.1\n'], answer = {}, env = {}, reload =
   const ran: string[] = []
   const toasts: string[] = []
   const commands: string[] = []
+  const folders: (string | undefined)[] = []
   let checks = 0
   on('ui.toast', (_$, e) => {
     toasts.push(String((e as { text?: string }).text))
@@ -58,11 +59,12 @@ function world(on: On, { printed = ['99.0.1\n'], answer = {}, env = {}, reload =
     }
     if (!/claude(\.exe|\.cmd)? /.test(line)) return { value: ok() } as never
     ran.push(line)
+    folders.push(e.init?.cwd)
     const found = answer[line] ?? (line === UPDATE ? updated('99.0.1') : ok('2.1.345'))
     if (typeof found === 'string') return { deny: found } as never
     return { value: typeof found === 'function' ? await found() : found } as never
   })
-  return { ran, toasts, commands, checks: () => checks }
+  return { ran, toasts, commands, folders, checks: () => checks }
 }
 
 /** A session open long enough for the first check. */
@@ -136,6 +138,32 @@ describe('the update button', () => {
     await bar.unmount()
   })
 
+  test('goes away when the plugin was updated in another way', async ($, on) => {
+    world(on, { printed: ['99.0.1\n', ''] })
+    const { clock, bar } = await open($, on)
+    const before = await drawn(bar)
+
+    await clock.advance(NEXT_CHECK_MS)
+
+    expect(before).toContain('khala-update')
+    expect(await drawn(bar)).not.toContain('khala-update')
+    await bar.unmount()
+  })
+
+  test('before the credential is read, nothing is asked', async ($, on) => {
+    // Arrange: the module reloaded in an open session draws before any session start.
+    const w = world(on, { env: { KHALA_API_KEY: '' } })
+    const clock = mock.clock(on)
+    const bar = await $.ui.mount(BAND)
+
+    // Act
+    await clock.advance(FIRST_CHECK_MS)
+
+    // Assert
+    expect(w.checks()).toBe(0)
+    await bar.unmount()
+  })
+
   test('keeps its place on a narrow bar: fork leaves first', () => {
     const facts = { projectId: 'khala', up: true, cacheMinutes: 59, costUsd: 0.06, savedTokens: 18_400, lit: false }
     const showFork = (style: (typeof BAR_STYLES)[number], columns: number, update: string | null) =>
@@ -162,6 +190,8 @@ describe('the press', () => {
 
     // Assert
     expect(w.ran).toEqual(['claude --version', MARKETPLACE, UPDATE])
+    // From the session's folder, where `claude` looks for a plugin installed for the project.
+    expect([...new Set(w.folders)]).toEqual([undefined])
     expect(w.toasts[0]).toContain('Khala 99.0.1 installed')
     expect(await drawn(bar)).not.toContain('khala-update')
     // This session still runs the old files, so the check goes on naming the version: no button.
@@ -250,6 +280,11 @@ describe('the press', () => {
     ],
     ['the update refused', { [UPDATE]: { exitCode: 1, stdout: '{"outcome":"failed","message":"Plugin \\"khala\\" not found"}\n', stderr: '✘ other' } }, 'Plugin "khala" not found'],
     ['a marketplace held at an old version', { [UPDATE]: updated('0.16.0', 'up_to_date') }, 'the marketplace still has 0.16.0'],
+    [
+      'a marketplace that has nothing newer and names no version',
+      { [UPDATE]: ok('{"outcome":"ok","updateOutcome":"up_to_date","message":"khala is already at the latest version."}\n') },
+      'khala is already at the latest version.',
+    ],
     ['a policy that blocks the program', { [MARKETPLACE]: 'blocked by your organization' }, 'blocked by your organization'],
     ['claude not on this machine', { 'claude --version': 'ENOENT', '/home/dev/.local/bin/claude --version': 'ENOENT' }, 'claude was not found'],
   ] as [string, Options['answer'], string][]) {
@@ -296,6 +331,8 @@ describe('the press', () => {
       'claude.cmd plugin marketplace update khala',
       'claude.cmd plugin update khala@khala --json',
     ])
+    // Never from the project's folder, where Windows looks a bare name up first.
+    expect([...new Set(w.folders)]).toEqual(['C:\\Users\\dev'])
     await bar.unmount()
   })
 })

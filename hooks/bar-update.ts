@@ -50,8 +50,14 @@ function jsonAnswer(stdout: string): Record<string, unknown> | null {
   }
 }
 
-/** The version the update left installed; `wanted` when the answer does not say (it ended well). */
-export const installedVersion = (stdout: string, wanted: string): string => versionOf(jsonAnswer(stdout)?.newVersion) ?? wanted
+/**
+ * The version an update that ended well left installed. An answer that names none counts as `wanted`,
+ * unless it says nothing changed: then it is null, for there is no telling which version that is.
+ */
+export function installedVersion(stdout: string, wanted: string): string | null {
+  const answer = jsonAnswer(stdout)
+  return versionOf(answer?.newVersion) ?? (answer?.updateOutcome === 'up_to_date' ? null : wanted)
+}
 
 /** Why a step failed, in its own words: the first line after its `✘`, or the `--json` message. */
 export function failureText(run: { exitCode: number; stdout: string; stderr: string }): string {

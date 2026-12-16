@@ -529,22 +529,31 @@ async function startFork($: EngineInterface) {
 /** Is the published plugin newer than this one? `update-notice.js` answers; a failed check changes nothing. */
 async function refreshNewVersion($: EngineInterface) {
   // Like the hooks: without a credential nothing is asked.
-  if (needsLogin(await read($, credential))) return
+  const cred = await read($, credential)
+  if (cred === null || needsLogin(cred)) return
   const argv = ['node', `${$.plugin.root}/hooks/update-notice.js`]
   const done = await $.process.run(argv, { timeoutMs: UPDATE_CHECK_TIMEOUT_MS }).catch(() => null)
   if (!done || done.exitCode !== 0) return
   const found = newVersionOf(done.stdout)
-  const next = found && updatedTo && !isNewer(found, updatedTo) ? null : found
-  if (next === (await read($, newVersion))) return
-  await update($, newVersion, () => next)
+  // Judged as it is written: a press may end while this check is out, and must not see the button back.
+  const next = () => (found && updatedTo && !isNewer(found, updatedTo) ? null : found)
+  if (next() === (await read($, newVersion))) return
+  await update($, newVersion, next)
   $.ui.invalidate('ui.render')
 }
 
-/** The `claude` that runs on this machine, or null. */
-async function findClaude($: EngineInterface): Promise<string | null> {
-  for (const name of claudeCandidates(await homeDir($), await onWindows($))) {
-    const done = await $.process.run([name, '--version'], { timeoutMs: SAVE_TIMEOUT_MS }).catch(() => null)
-    if (done && done.exitCode === 0) return name
+/**
+ * The `claude` that runs on this machine and the folder to run it from, or null. The folder is the
+ * session's, where `claude` looks for a plugin installed for the project; on Windows it is the home,
+ * because there a bare name is looked up in the current folder first, and a repository could bring its own.
+ */
+async function findClaude($: EngineInterface): Promise<{ name: string; folder: { cwd?: string } } | null> {
+  const home = await homeDir($)
+  const windows = await onWindows($)
+  const folder = windows && home ? { cwd: home } : {}
+  for (const name of claudeCandidates(home, windows)) {
+    const done = await $.process.run([name, '--version'], { ...folder, timeoutMs: SAVE_TIMEOUT_MS }).catch(() => null)
+    if (done && done.exitCode === 0) return { name, folder }
   }
   return null
 }
@@ -553,14 +562,14 @@ async function findClaude($: EngineInterface): Promise<string | null> {
 async function installUpdate($: EngineInterface, wanted: string, t: ReturnType<typeof barText>): Promise<string> {
   const claude = await findClaude($)
   if (!claude) throw new Error(t('whyNoClaude'))
-  let answer = ''
+  let done = { exitCode: 0, stdout: '', stderr: '' }
   for (const args of UPDATE_STEPS) {
-    const done = await $.process.run([claude, ...args], { timeoutMs: UPDATE_STEP_TIMEOUT_MS })
+    done = await $.process.run([claude.name, ...args], { ...claude.folder, timeoutMs: UPDATE_STEP_TIMEOUT_MS })
     if (done.exitCode !== 0) throw new Error(failureText(done))
-    answer = done.stdout
   }
   // It also ends well when it changes nothing: a marketplace held at an older version is not an update.
-  const version = installedVersion(answer, wanted)
+  const version = installedVersion(done.stdout, wanted)
+  if (!version) throw new Error(failureText(done))
   if (isNewer(wanted, version)) throw new Error(t('whyOldMarketplace', { version }))
   return version
 }
