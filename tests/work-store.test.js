@@ -131,6 +131,12 @@ describe("saveWork", () => {
         expect(Object.keys(onDisk()).sort()).toEqual(["s0", "s1", "s2", "s3", "s4", "s5", "s6", "s7", "s8", "s9"]);
     });
 
+    it("finished sessions never push an open one out", () => {
+        save(rec({ sessionId: "open", at: NOW - MINUTE }));
+        for (let i = 0; i < 12; i++) save(rec({ sessionId: `s${i}`, at: NOW - i, end: "ended", steps: DONE }));
+        expect(offer().sessionId).toBe("open");
+    });
+
     it("drops what is older than 7 days", () => {
         save(rec({ sessionId: "ancient", at: NOW - 8 * DAY }));
         save(rec());

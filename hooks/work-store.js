@@ -28,16 +28,17 @@ function sessionsIn(entry) {
 }
 
 const newestFirst = (a, b) => b.at - a.at;
+const openFirst = (a, b) => Number(isOpen(b)) - Number(isOpen(a)) || newestFirst(a, b);
 const isRecent = (record, now) => now - record.at <= MAX_AGE_MS;
 
 /** Did the session do anything of its own? Without it, what it was offered is still to be done. */
 const hasOwnWork = (record) => record.steps.length > 0 || Boolean(record.recap);
 
-/** The entries to keep on disk: recent, without the ones this session took over, the newest ten. */
+/** The entries to keep on disk: recent, without the ones this session took over, the ten that matter most. */
 function trimmed(sessions, record, now) {
     const taken = (other) => other.offeredTo === record.sessionId && hasOwnWork(record);
     const kept = [...sessions.values()].filter((other) => isRecent(other, now) && !taken(other));
-    return Object.fromEntries(kept.sort(newestFirst).slice(0, MAX_SESSIONS).map((other) => [other.sessionId, other]));
+    return Object.fromEntries(kept.sort(openFirst).slice(0, MAX_SESSIONS).map((other) => [other.sessionId, other]));
 }
 
 /**
@@ -71,6 +72,18 @@ function saveWork(auth, projectId, record, { store = localStore, now = Date.now 
 function loadSession(auth, projectId, sessionId, { store = localStore } = {}) {
     if (!projectId) return null;
     return sessionsIn(store.loadWork(projectId, { owner: localStore.ownerOf(auth) })).get(sessionId) || null;
+}
+
+/**
+ * The kept sessions of this folder that did not say how they stopped and are not at work now.
+ * @returns {Array<object>}
+ */
+function stoppedSessions(auth, projectId, { sessionId, root }, { store = localStore, now = Date.now, stat = fs.statSync } = {}) {
+    if (!projectId) return [];
+    const at = now();
+    return [...sessionsIn(store.loadWork(projectId, { owner: localStore.ownerOf(auth) })).values()].filter(
+        (record) => record.sessionId !== sessionId && record.root === root && !record.end && isRecent(record, at) && !isLive(record, { now: at, stat })
+    );
 }
 
 /** Is it at work in another window? One that ended or hit the limit is not, however recent. */
@@ -123,4 +136,4 @@ function offerWork(auth, projectId, session, { store = localStore, now = Date.no
     return offered;
 }
 
-module.exports = { saveWork, loadSession, offerWork };
+module.exports = { saveWork, loadSession, stoppedSessions, offerWork };
