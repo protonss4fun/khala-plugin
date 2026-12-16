@@ -144,9 +144,10 @@ describe("KHALA_SESSION_CONTEXT — how much of the memory goes to the model", (
             return JSON.parse(sink.write.mock.calls[0][0]);
         };
         try {
-            expect((await outFor()).hookSpecificOutput.additionalContext.split("\n")).toHaveLength(9);
+            const facts = (out) => out.hookSpecificOutput.additionalContext.split("\n\n")[0].split("\n");
+            expect(facts(await outFor())).toHaveLength(9);
             expect((await outFor("none")).hookSpecificOutput).toBeUndefined();
-            expect((await outFor("compact")).hookSpecificOutput.additionalContext.split("\n")).toHaveLength(9);
+            expect(facts(await outFor("compact"))).toHaveLength(9);
             expect((await outFor("full")).hookSpecificOutput.additionalContext).toContain("Legend:");
         } finally {
             delete global.fetch;

@@ -41,6 +41,7 @@ const { cleanLine, cleanList } = require("./sanitize");
 const privateTmp = require("./private-tmp");
 const sessionContext = require("./session-context");
 const projectMap = require("./project-map");
+const { docOffer } = require("./doc-offer");
 const { localFailureNotice } = require("./distill-notice");
 const { refreshLatestVersion, updateNotice } = require("./update-notice");
 const { viewFor, markerFor } = require("./session-view");
@@ -248,25 +249,36 @@ function modelContext(observations, mode) {
  * them, the stale ones marked and the three counts on the "Loaded" line.
  * @param {{ observations: Array }} digest
  * @param {string} [projectId]
- * @param {{ color?: boolean, now?: Date, mode?: string, root?: string, stat?: Function, terminal?: boolean, env?: object, projectMap?: string }} [options]
- *   `projectMap`: the project map (`hooks/project-map.js`, off by default), appended after the memory
+ * @param {{ color?: boolean, now?: Date, mode?: string, root?: string, stat?: Function, terminal?: boolean, env?: object, projectMap?: string, docOffer?: string }} [options]
+ *   `projectMap`: the project map (`hooks/project-map.js`, off by default), appended after the memory;
+ *   `docOffer`: the reminder to offer a document (`hooks/doc-offer.js`), the last thing the model gets
  *   `terminal: false` swaps the person's summary for the two-line version (`formatAppSummary`);
  *   `env` is where the person's locale comes from (the model's text is always English)
  * @returns {object}
  */
 function hookOutput(digest, projectId, options = {}) {
+    return startOf(digest, projectId, options).output;
+}
+
+/**
+ * `hookOutput`, with `forSubagents` apart: what the model gets without the reminder to offer a
+ * document, which is only for the conversation that has the person.
+ * @returns {{ output: object, forSubagents: string }}
+ */
+function startOf(digest, projectId, options) {
     const observations = Array.isArray(digest.observations) ? digest.observations : [];
     const freshness = classifyFreshness(observations, { root: options.root, stat: options.stat });
     const fresh = observations.filter((obs) => freshness.statuses.get(obs) === FRESH);
     const mode = resolveContextMode(options.mode);
     // The project map (off by default) follows the memory; `none` keeps both out of the prompt.
     const parts = [modelContext(fresh, mode), mode === "none" ? "" : options.projectMap];
-    const additionalContext = parts.filter(Boolean).join("\n\n");
+    const forSubagents = parts.filter(Boolean).join("\n\n");
+    const additionalContext = [forSubagents, options.docOffer].filter(Boolean).join("\n\n");
     // `terminal: false` (app, phone): two plain lines; in the terminal, the full summary.
     const summarize = options.terminal === false ? formatAppSummary : formatSummary;
     const systemMessage = summarize(observations, additionalContext.length, projectId, { ...options, freshness });
-    if (!additionalContext) return { systemMessage };
-    return { systemMessage, hookSpecificOutput: { hookEventName: "SessionStart", additionalContext } };
+    if (!additionalContext) return { output: { systemMessage }, forSubagents };
+    return { output: { systemMessage, hookSpecificOutput: { hookEventName: "SessionStart", additionalContext } }, forSubagents };
 }
 
 /**
@@ -440,17 +452,18 @@ function recordForBar(sessionId, projectId, deps) {
 }
 
 /**
- * The options of `hookOutput` for this run: surface, colors, mode, freshness root and the project
- * map (`hooks/project-map.js`, off unless the org or `KHALA_PROJECT_MAP` turns it on).
+ * The options of `hookOutput` for this run: surface, colors, mode, freshness root, the project
+ * map (`hooks/project-map.js`, off unless the org or `KHALA_PROJECT_MAP` turns it on) and the
+ * reminder to offer a document.
  * @param {object} env
  * @param {{ stat?: Function, buildProjectMap?: Function }} deps
- * @param {{ root: string, sessionRoot: string, offline: (object|null), auth: { url: string, apiKey: string } }} session
+ * @param {{ root: string, sessionRoot: string, projectId: (string|null), offline: (object|null), auth: { url: string, apiKey: string } }} session
  * @returns {object}
  */
-function outputOptions(env, deps, { root, sessionRoot, offline, auth }) {
+function outputOptions(env, deps, { root, sessionRoot, projectId, offline, auth }) {
     const buildMap = deps.buildProjectMap || projectMap.buildProjectMap;
-    // `none` keeps the map out of the prompt: do not read the repository for nothing.
-    const wantsMap = resolveContextMode(env.KHALA_SESSION_CONTEXT) !== "none";
+    // `none` keeps everything out of the prompt: do not read the repository for nothing.
+    const wantsContext = resolveContextMode(env.KHALA_SESSION_CONTEXT) !== "none";
     return {
         // NO_COLOR (no-color.org): any non-empty value turns colors off.
         color: !env.NO_COLOR,
@@ -460,7 +473,8 @@ function outputOptions(env, deps, { root, sessionRoot, offline, auth }) {
         stat: deps.stat,
         offline,
         env,
-        projectMap: wantsMap ? buildMap(sessionRoot, { env, auth }) : "",
+        projectMap: wantsContext ? buildMap(sessionRoot, { env, auth }) : "",
+        docOffer: wantsContext ? docOffer(env, projectId) : "",
     };
 }
 
@@ -520,8 +534,10 @@ async function loadWithSettings({ url, apiKey, projectId, event, root }, env, de
 
 /**
  * Session start of a memory control session: no observations for the model and no summary for the
- * person, as when Khala has nothing to give. The project map is not memory and still goes. A
- * project the machine already knows is restricted gets nothing, as in the normal start. What the
+ * person, as when Khala has nothing to give. The project map is not memory and still goes, and so does
+ * the reminder to offer a document when the machine knows the project is open to the account (no digest
+ * is asked for, so nothing else says it). A project the machine already knows is restricted gets
+ * nothing, as in the normal start. What the
  * model got is recorded for the subagents, so they get no memory either.
  * @param {object} env
  * @param {{ write: Function }} out
@@ -530,14 +546,16 @@ async function loadWithSettings({ url, apiKey, projectId, event, root }, env, de
  */
 function startWithoutMemory(env, out, deps, { sessionId, projectId, root, sessionRoot, auth, contextStore, lastSession }) {
     const store = deps.store || localStore;
-    if (projectId && loadKnownAccess(store, projectId, store.ownerOf(auth)) === RESTRICTED) {
+    const access = projectId ? loadKnownAccess(store, projectId, store.ownerOf(auth)) : null;
+    if (access === RESTRICTED) {
         recordAccessForBar(sessionId, { restricted: true }, deps);
         contextStore.saveSessionContext(sessionId, "");
         print(out, {}, [updateNotice(env)]);
         return;
     }
-    const given = outputOptions(env, deps, { root, sessionRoot, offline: null, auth }).projectMap || "";
-    contextStore.saveSessionContext(sessionId, given);
+    const options = outputOptions(env, deps, { root, sessionRoot, projectId, offline: null, auth });
+    contextStore.saveSessionContext(sessionId, options.projectMap || "");
+    const given = [options.projectMap, access ? options.docOffer : ""].filter(Boolean).join("\n\n");
     const output = withLastSession(given ? { hookSpecificOutput: { hookEventName: "SessionStart", additionalContext: given } } : {}, lastSession);
     print(out, output, [updateNotice(env)]);
 }
@@ -643,11 +661,10 @@ async function run(env = process.env, out = process.stdout, deps = {}) {
             startWithoutDigest(env, out, { sessionId: event.session_id, loaded, contextStore, lastSession });
             return;
         }
-        const options = outputOptions(env, deps, { root, sessionRoot, offline: loaded.offline, auth: { url, apiKey } });
-        const output = hookOutput(loaded.digest, projectId, options);
-        // What the model got, for this session's subagents (`subagent-start.js`): the same text.
-        const given = output.hookSpecificOutput ? output.hookSpecificOutput.additionalContext : "";
-        contextStore.saveSessionContext(event.session_id, given);
+        const options = outputOptions(env, deps, { root, sessionRoot, projectId, offline: loaded.offline, auth: { url, apiKey } });
+        const { output, forSubagents } = startOf(loaded.digest, projectId, options);
+        // The memory and the map the model got, for this session's subagents (`subagent-start.js`).
+        contextStore.saveSessionContext(event.session_id, forSubagents);
         writeOutput(out, env, withLastSession(output, lastSession));
     } catch {
         // Fail silently — NEVER break the session start.

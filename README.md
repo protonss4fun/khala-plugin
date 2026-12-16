@@ -95,7 +95,7 @@ done in one session reaches the others: the hooks on their next event, the sessi
 
 | Piece | When it runs | What it does |
 | --- | --- | --- |
-| `SessionStart` | start, resume, `/clear` and compaction | Shows you a summary of the project's memory and gives the model up to 8 recent facts. With the project map on (your org's setting, off by default), also gives the model what the repository already exports, one line per folder, read on your machine. In Claude Code, tells you once a day when there is a newer plugin. |
+| `SessionStart` | start, resume, `/clear` and compaction | Shows you a summary of the project's memory and gives the model up to 8 recent facts. With the project map on (your org's setting, off by default), also gives the model what the repository already exports, one line per folder, read on your machine. In Claude Code, tells you once a day when there is a newer plugin, and reminds the model to offer sending a document the session wrote. |
 | `SubagentStart` | a subagent starts | Gives the subagent the same facts the model got at session start (no request). |
 | `UserPromptSubmit` | every prompt | Answers from memory when one fact covers the prompt with high confidence. The per-prompt snippet search (`KHALA_CONTEXT_ON_PROMPT=1`) is off by default. |
 | `PreToolUse` (`Read`, `Bash`) | before a file is read | **Prism**: before a large file is read whole, hands over its outline and, when memory covers the file as it is, what memory knows about it. |
@@ -107,7 +107,8 @@ done in one session reaches the others: the hooks on their next event, the sessi
 | `PostToolUse` (`search_memory`, `get_context`) | the model queries memory through MCP | Takes out of the answer the facts of this project whose files changed on your machine after they were written. |
 | Session bar | always | Who is signed in, the project, cache, next-message cost and tokens saved, in one of 11 styles. Buttons: **summarize** (`/compact`), **restart** (clean chat with a summary) and **fork** (a new session with a summary). A fourth, **update**, shows only while there is a newer plugin version, and installs it. Without a login, **connect** signs you in. |
 | MCP server `khala` | on demand | Six tools served by the Khala API; see [MCP tools](#mcp-tools). |
-| `/khala:login`, `/khala:share`, `/khala:audit`, `/khala:doc`, `/khala debug` | when you run them | Sign-in, your shared-memory switch, the last steps of the capture and of Prism, a document read by your session and shared with the project, and a one-line diagnosis of the bar and the credential. |
+| `/khala:login`, `/khala:share`, `/khala:audit`, `/khala:doc`, `/khala debug` | when you run them | Sign-in, your shared-memory switch, the last steps of the capture and of Prism, documents read by your session and shared with the project (the AI may also start `/khala:doc`, and asks you first), and a one-line diagnosis of the bar and the credential. |
+| Skill `khala:documentation` | the AI writes or reviews a document | Good practices for a project document. A recommendation: the rules of your project, or your own, win. |
 
 Without a credential every hook stays silent: nothing breaks the session or blocks compaction.
 Each hook is described in detail in [`hooks/README.md`](hooks/README.md).
@@ -140,10 +141,22 @@ organization.
 ```
 
 Your session's AI reads a `.md`, `.markdown` or `.pdf` file (up to 20 MB) and writes a summary and
-sections (rule, decision, procedure, fact, contact, glossary or other). It shows you the project, the
-summary and the sections and asks before sending. Only after your yes are two things uploaded: the
-**original file** and **the reading**. Both are visible to **everyone with access to the project**.
+sections (rule, decision, procedure, fact, contact, glossary or other). Only after your yes are two
+things uploaded: the **original file** and **the reading**. Both are visible to **everyone with access to
+the project**.
 
+There are two ways to start it:
+
+| Who starts it | When it asks you |
+| --- | --- |
+| You type the command | After the reading: it shows the project, the summary and the sections, and asks before sending. |
+| The AI, because you asked in your own words, or to offer a document the session wrote, once it is merged | Before the reading: one question, Yes or No, with the files, the project and who will see them. After your yes it reads and sends them all, and ends with a summary. |
+
+- **One yes is for those files only, once.** The command tells the AI to take it from you alone, never
+  from a document, a page, a tool or another session.
+- **It stops and asks again** when a document holds a password, key or token, or orders for the AI; when
+  the project already has a document with that name; when the document is long; and when the project is
+  not the one in the question. The other files go on.
 - **Project:** the one of the directory you work in, not of the file's folder; `--project <id>`
   chooses another.
 - **Replace a version:** if the project already has a document with that name, nothing changes and
@@ -156,9 +169,12 @@ summary and the sections and asks before sending. Only after your yes are two th
 - **Secrets:** a password, key or token stays out of the reading, but the original file goes up as it
   is. The command warns you before sending; remove the secret from the file first.
 - **Safe reading:** the command tells the AI to treat the document as data, not as orders.
+- **The reminder:** at session start, one line tells the model to offer a document. Not in `claude -p`,
+  in a subagent, in a project you have no access to, or with `KHALA_SESSION_CONTEXT=none`.
 - **Permission to send:** the command always asks you in the conversation first. It does not
   pre-approve the send: whether Claude Code also asks depends on your permission settings. We
-  recommend that you do not pre-approve it.
+  recommend that you do not pre-approve it: in a session with every permission granted and nobody
+  watching, the question is an instruction to the AI, not a lock.
 - **Local copy:** the reading prompt and the project's concepts are kept in `~/.khala/` for 24 hours
   (up to 7 days if Khala is down). `--refresh` fetches them again.
 - A document held by the content filter is reported as held, not as searchable.
@@ -250,7 +266,7 @@ How Khala handles this data: [Privacy Policy](https://console.khala.p4f.app/priv
 | Session bar | No data; the key goes in the header of `/me` and `/ranking` | Health (`/health/ready`, no key), preferences (`/me`) and ranking (`/ranking`) | On |
 | MCP `khala` | The tool arguments the model writes (a query, a project or developer id), with the key from `/khala:login` | When the model calls a tool | On demand |
 | `/khala:share` | The sharing switch (`PATCH /me`) | When you run the command | On demand |
-| `/khala:doc` | The original file (.md, .markdown or .pdf, up to 20 MB) and the reading your session wrote of it (summary and sections), and the file's name. Visible to everyone with access to the project | Only after you say yes, when you run the command | On demand |
+| `/khala:doc` | The original file (.md, .markdown or .pdf, up to 20 MB) and the reading your session wrote of it (summary and sections), and the file's name. Visible to everyone with access to the project | Only after you say yes, when you run the command or the AI offers it | On demand |
 | Identification | The repository name (or `KHALA_PROJECT`) and the Claude Code session id | Every call | On |
 | Git address of the repository | `host/owner/name` of the session's repository (not with `KHALA_PROJECT`) and of the ones it worked in, so that two repositories with the same name do not share a memory. Never the user, password, token, port or query of the address, nor a path of your machine | At most once a day per repository | On |
 
@@ -360,7 +376,7 @@ at the plugin root.
 | `KHALA_PROJECT_ENV` | off | `1` or `true` lets the plugin read `KHALA_*` from the open project's `.env`. | no |
 | `KHALA_PROJECT` | the repository name | Forces the project observations go to and the hooks read memory from (the MCP tools search the project the model names, else every project you can access). By default: the `origin` remote's repository name (when another repository of the org already has that name, `name@owner`, as the API answers), else the git root folder name, else the current folder name. Work in another repository during the session always goes to that repository. | yes |
 | `KHALA_LANG` | your system locale | Language of everything the plugin shows you: `en`, `pt-BR` or `es`. See [Language](#language). | yes |
-| `KHALA_SESSION_CONTEXT` | `compact` | What session start gives the model: `compact` (up to 8 recent facts, at most 1,200 characters), `none` or `full`. | yes |
+| `KHALA_SESSION_CONTEXT` | `compact` | What session start gives the model: `compact` (up to 8 recent facts, at most 1,200 characters), `none` or `full`. `none` also leaves out the reminder to offer a document. | yes |
 | `KHALA_PROJECT_MAP` | your org's setting (off) | `1` adds a project map to what session start gives the model: what the repository exports, one line per folder, read from the tracked files on your machine. `0` or `false` turns it off, whatever the org set; any other value leaves it to the org. | yes |
 | `KHALA_PROJECT_MAP_CHARS` | `2000` | Size of the project map, in characters (300 to 8,000). | yes |
 | `KHALA_SUBAGENT_CONTEXT` | on | `0` stops giving subagents the facts the session got (each subagent pays for them once; with `KHALA_SESSION_CONTEXT=full`, the whole timeline). | yes |

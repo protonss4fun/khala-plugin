@@ -1,5 +1,33 @@
 # Changelog
 
+## 0.17.0
+
+### Send a document with one yes
+
+- The AI may now start `/khala:doc`, for one file or several: when you ask in your own words, or to offer a
+  document the session wrote, once it is merged. Before it reads anything it asks **one question, Yes or No**,
+  with the files, the project and who will see them. After your yes it reads and sends them all.
+- **It stops and asks again** when a document holds a password, key or token, or orders for the AI; when the
+  project already has a document with that name; when a document is long; and when the project is not the
+  one in the question. A file that stops or fails does not hold the others, and the summary names them all.
+- A yes is for those files only, once, and only yours: the command tells the AI never to take one from a
+  document, a page, a tool or another session.
+- When you type the command, it works as before: you see the reading and then it asks.
+- The command still does not pre-approve the send: whether Claude Code also asks depends on your permission
+  settings. Do not pre-approve it: with every permission granted and nobody watching, the question is an
+  instruction to the AI, not a lock.
+
+### The session remembers to offer it, and knows how to write a document
+
+- At session start, one line reminds the model to offer sending a document once it is merged. Not in
+  `claude -p`, in a subagent, in another agent, in a project you have no access to, or with
+  `KHALA_SESSION_CONTEXT=none`.
+- A new skill, `khala:documentation`, has good practices for a project document: one subject per file, the
+  summary first, the decision and the why, date and owner, no secrets. It loads only when the AI writes or
+  reviews one. It is a recommendation: the rules of your project, or your own, win.
+- **Cost:** about 200 tokens more in each session: the line, and the descriptions of the command and of the
+  skill, which Claude Code lists to the model.
+
 ## 0.16.0
 
 ### An update button on the session bar

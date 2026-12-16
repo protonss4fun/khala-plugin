@@ -22,6 +22,7 @@ jest.mock("../hooks/memory-settings", () => ({
 const localStore = require("../hooks/local-store");
 const memorySettings = require("../hooks/memory-settings");
 const hook = require("../hooks/session-start");
+const { docOffer } = require("../hooks/doc-offer");
 const { DEFAULT_URL } = require("../hooks/default-url");
 
 // No local copy by default in every test: a test that sets one up does not leak into another.
@@ -42,6 +43,9 @@ const ANSI_CODES = new RegExp(`${String.fromCharCode(27)}\\[[0-9;]*m`, "g");
 
 // A fake `stat` where every file predates any observation — everything cites a fresh file.
 const FRESH_STAT = () => ({ mtimeMs: 0 });
+
+// What ends the model's context in the project of these tests; the subagents do not get it.
+const OFFER = docOffer({}, "khala");
 
 // The client header names the agent from the environment: a shell that exported one must not change it.
 beforeEach(() => {
@@ -521,14 +525,15 @@ describe("session-start hook — the record for this session's subagents", () =>
         return { calls: contextStore.saveSessionContext.mock.calls, printed: sink.write.mock.calls };
     }
 
-    it("records exactly the text it gave the model, under the session id", async () => {
+    it("records the text it gave the model, without the reminder to offer a document, under the session id", async () => {
         // Arrange / Act
         const { calls, printed } = await recorded([observation]);
 
         // Assert
         const given = JSON.parse(printed[0][0]).hookSpecificOutput.additionalContext;
         expect(given).toContain("Fact for the subagents");
-        expect(calls).toEqual([["s10", given]]);
+        expect(given.endsWith(`\n\n${OFFER}`)).toBe(true);
+        expect(calls).toEqual([["s10", given.slice(0, -OFFER.length).trimEnd()]]);
     });
 
     it("records nothing to hand over when the model got nothing (mode none)", async () => {
@@ -584,10 +589,10 @@ describe("session-start hook — the project map (off by default)", () => {
         // Assert
         const given = output.hookSpecificOutput.additionalContext;
         expect(given.indexOf("Fact with a map")).toBeLessThan(given.indexOf(MAP));
-        expect(given.endsWith(MAP)).toBe(true);
+        expect(given.endsWith(`${MAP}\n\n${OFFER}`)).toBe(true);
         // With the session's account, so the map follows the org's setting saved for it.
         expect(buildProjectMap).toHaveBeenCalledWith("/repos/khala", { env: process.env, auth: { url: expect.any(String), apiKey: "p4f_live_abc" } });
-        expect(contextStore.saveSessionContext).toHaveBeenCalledWith("s11", given);
+        expect(contextStore.saveSessionContext).toHaveBeenCalledWith("s11", given.slice(0, -OFFER.length).trimEnd());
     });
 
     it("gives the map alone when memory has nothing fresh", async () => {
@@ -595,7 +600,7 @@ describe("session-start hook — the project map (off by default)", () => {
         const { output } = await runWithMap([]);
 
         // Assert
-        expect(output.hookSpecificOutput.additionalContext).toBe(MAP);
+        expect(output.hookSpecificOutput.additionalContext).toBe(`${MAP}\n\n${OFFER}`);
     });
 
     it("builds the map only after the org's settings were refreshed, so a switch turned on counts in this session", async () => {
@@ -615,7 +620,7 @@ describe("session-start hook — the project map (off by default)", () => {
 
         // Assert
         expect(refreshSettings).toHaveBeenCalledTimes(1);
-        expect(JSON.parse(sink.write.mock.calls[0][0]).hookSpecificOutput.additionalContext.endsWith(MAP)).toBe(true);
+        expect(JSON.parse(sink.write.mock.calls[0][0]).hookSpecificOutput.additionalContext).toContain(MAP);
     });
 
     it("keeps the map out of the prompt in mode none", async () => {
