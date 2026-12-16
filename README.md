@@ -105,7 +105,7 @@ done in one session reaches the others: the hooks on their next event, the sessi
 | `PostToolUseFailure` and `PostToolUse` (`Bash`) | a tool fails, or a piped test or build run prints a failure | Looks up how the team fixed that error before. Off by default (`KHALA_ERROR_RECALL=1`). |
 | `PostToolUse` and `PostToolUseFailure` (`Bash`, `Read`, `Grep`, MCP) | a tool answers | Warns you when the answer holds a credential with a real value. See [Session alerts](#session-alerts). Off by default (your org's setting). |
 | `PostToolUse` (`search_memory`, `get_context`) | the model queries memory through MCP | Takes out of the answer the facts of this project whose files changed on your machine after they were written. |
-| Session bar | always | Who is signed in, the project, cache, next-message cost and tokens saved, in one of 11 styles. Buttons: **summarize** (`/compact`), **restart** (clean chat with a summary) and **fork** (a new session with a summary). Without a login, **connect** signs you in. |
+| Session bar | always | Who is signed in, the project, cache, next-message cost and tokens saved, in one of 11 styles. Buttons: **summarize** (`/compact`), **restart** (clean chat with a summary) and **fork** (a new session with a summary). A fourth, **update**, shows only while there is a newer plugin version, and installs it. Without a login, **connect** signs you in. |
 | MCP server `khala` | on demand | Six tools served by the Khala API; see [MCP tools](#mcp-tools). |
 | `/khala:login`, `/khala:share`, `/khala:audit`, `/khala:doc`, `/khala debug` | when you run them | Sign-in, your shared-memory switch, the last steps of the capture and of Prism, a document read by your session and shared with the project, and a one-line diagnosis of the bar and the credential. |
 
@@ -227,9 +227,10 @@ as `Authorization: Bearer`). Without a credential, no hook sends anything; only 
 the API.
 
 The one request to another address is the version check: in Claude Code, once a day, session start
-reads the plugin's public manifest on GitHub (`raw.githubusercontent.com`) to tell you when there
-is a newer version. It carries no key and nothing about you, your org or the project; GitHub sees your
-IP address, as in any request.
+or an open session reads the plugin's public manifest on GitHub (`raw.githubusercontent.com`) to tell you
+when there is a newer version. It carries no key and nothing about you, your org or the project; GitHub sees your
+IP address, as in any request. Nothing is installed until you press **update** on the bar, which runs
+`claude plugin marketplace update khala` and `claude plugin update khala@khala` for you.
 
 How Khala handles this data: [Privacy Policy](https://console.khala.p4f.app/privacy/).
 
@@ -460,6 +461,7 @@ key itself), context, cache and the last restart.
 | The bar shows **khala · not connected** | No key on the machine. | Run `/khala:login`, or press **connect**. Open sessions connect within 15 seconds. |
 | `/mcp` shows `khala` as **Failed to connect** | No login, a revoked key, a login to a server other than production, or a session opened before the login. | Run `/khala:login` if needed, then reconnect `khala` in `/mcp` or open a new session. |
 | Installing opens a **Configure khala** screen | You are installing 0.7.2 or earlier. | Leave the fields empty and save, then `/plugin update khala@khala`. |
+| The bar shows **update** with a version | There is a newer plugin. | Press it. In the terminal the session changes to the new version by itself; in the desktop app and the editors, type `/reload-plugins` after it or open a new session. |
 | `/plugin update` says it updated, but nothing changed | The plugin loads when a session starts. | Restart Claude Code, or run `/reload-plugins`. |
 | No summary at session start | Sharing is off (`/khala:share`), the key was revoked, or you have no access to the project. When the API is down, the last summary shows for up to 7 days. | Run `/khala:share` to check sharing, then check the key in the console under **Chaves de API** (`/api-keys`) and your project access. |
 | Sessions end but nothing new shows up in Khala | The local distillation failed (usage limit, `claude` not found, timeout), the upload was refused, or the session had nothing worth keeping. | Run `/khala:audit`: each line says at which step the capture stopped and why. |

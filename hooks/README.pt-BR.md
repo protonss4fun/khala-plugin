@@ -143,6 +143,9 @@ no GitHub, em paralelo com os outros pedidos e por no máximo 2 segundos, e põe
 - **No que confia.** Só uma versão no formato `x.y.z` é mostrada; o corpo é lido até 64 KB.
 - **Cópia.** `~/.khala/plugin-version.json` (`0600`). Quando ela não pode ser gravada, nada é pedido nem
   mostrado.
+- **Com a sessão aberta.** A barra da sessão roda o mesmo arquivo a cada 10 minutos
+  (`node hooks/update-notice.js`, que imprime a versão nova ou nada), com os mesmos prazos e a mesma cópia:
+  dentro do prazo, ele só lê a cópia.
 - **Sessões sem ninguém olhando.** O `claude -p` e o Agent SDK não pedem nem gastam o aviso do dia.
 - **Onde aparece.** Com ou sem resumo, no grupo de controle de memória e em projeto restrito, onde o hook
   não mostra mais nada: o aviso é sobre esta máquina, não sobre o projeto.
@@ -559,6 +562,7 @@ acima do prompt e reage a cliques. A ideia e a mecânica vêm do
 | **resumir** | Roda o `/compact` no lugar; o `PreCompact` do Khala destila a sessão antes. |
 | **recomeçar** | Escreve um resumo por *fork* do modelo sobre o chat, roda `/clear` e manda o resumo para o chat limpo. O `/clear` dispara o `SessionEnd`, então a sessão chega à memória mesmo assim. Acende a partir de 60% de contexto, ou de 20% com o cache frio. |
 | **bifurcar** | Escreve o mesmo resumo, mas deixa este chat como está: o resumo vai para um arquivo privado (`fork-summary.js`, `~/.khala/tmp`, 0600) e a barra copia `claude "$(cat …)"`, que abre uma sessão nova com ele (ou mostra o comando num aviso quando não há clipboard). A sessão nova começa leve, sem o contexto deste chat. No Windows nenhum comando é montado: o aviso diz o arquivo (`~/.khala/tmp/fork-*.md`, o mais novo é a última bifurcação) a ler numa sessão nova. Num terminal estreito demais para três botões, o bifurcar sai; abaixo de 72 colunas alguns estilos podem quebrar em duas linhas. |
+| **atualizar** | Aparece com a versão (`atualizar 0.17.0`) só quando há plugin mais novo, e nunca antes do login. Roda `claude plugin marketplace update khala` e depois `claude plugin update khala@khala --json`, um processo depois do outro. No terminal, roda em seguida o `/reload-plugins`, e esta sessão passa para a versão nova quando a resposta atual termina. O app desktop, os editores e o Agent SDK recusam esse comando vindo de um plugin, então lá um aviso pede para você digitá-lo ou abrir uma sessão nova. Quando um passo falha, um aviso diz o motivo e os comandos, e o botão continua. O `claude` é procurado no PATH, depois em `~/.local/bin` e, no Windows, como `claude.cmd`. Numa barra de 80 colunas ou menos, alguns estilos podem quebrar em duas linhas enquanto ele aparece. |
 
 No portal, **menu da conta → Preferências** (`/preferences`), cada pessoa escolhe um estilo
 (os originais `classic`, `mainframe`, `hacker` e `win95`; da era dos scripts de IRC `mirc`, `bbs`,

@@ -105,7 +105,7 @@ nueva, o reconectar `khala` en `/mcp`).
 | `PostToolUseFailure` y `PostToolUse` (`Bash`) | una herramienta falla, o una prueba o build con pipe imprime una falla | Busca cómo el equipo corrigió ese error antes. Desactivado por defecto (`KHALA_ERROR_RECALL=1`). |
 | `PostToolUse` y `PostToolUseFailure` (`Bash`, `Read`, `Grep`, MCP) | una herramienta responde | Te avisa cuando la respuesta trae una credencial con valor real. Ve [Alertas de la sesión](#alertas-de-la-sesión). Desactivado por defecto (configuración de tu org). |
 | `PostToolUse` (`search_memory`, `get_context`) | el modelo consulta la memoria por MCP | Quita de la respuesta los hechos de este proyecto cuyos archivos cambiaron en tu máquina después de escritos. |
-| Barra de sesión | siempre | Quién inició sesión, el proyecto, la caché, el costo del próximo mensaje y los tokens ahorrados, en uno de 11 estilos. Botones: **resumir** (`/compact`), **reiniciar** (chat limpio con un resumen) y **bifurcar** (sesión nueva con un resumen). Sin login, **conectar** hace el login. |
+| Barra de sesión | siempre | Quién inició sesión, el proyecto, la caché, el costo del próximo mensaje y los tokens ahorrados, en uno de 11 estilos. Botones: **resumir** (`/compact`), **reiniciar** (chat limpio con un resumen) y **bifurcar** (sesión nueva con un resumen). Un cuarto, **actualizar**, solo aparece cuando hay una versión nueva del plugin, y la instala. Sin login, **conectar** hace el login. |
 | Servidor MCP `khala` | bajo demanda | Seis herramientas servidas por la API de Khala; consulta [Herramientas MCP](#herramientas-mcp). |
 | `/khala:login`, `/khala:share`, `/khala:audit`, `/khala:doc`, `/khala debug` | cuando los invocas | Login, la clave de compartición de tu memoria, los últimos pasos de la captura y de Prism, un documento leído por tu sesión y compartido con el proyecto, y un diagnóstico de una línea de la barra y de la credencial. |
 
@@ -227,9 +227,10 @@ envían como `Authorization: Bearer`). Sin credencial, ningún hook envía nada;
 la API.
 
 La única petición a otra dirección es la comprobación de versión: en Claude Code, una vez al
-día, el inicio de sesión lee el manifiesto público del plugin en GitHub (`raw.githubusercontent.com`)
+día, el inicio de sesión o una sesión abierta lee el manifiesto público del plugin en GitHub (`raw.githubusercontent.com`)
 para avisarte cuando hay una versión nueva. No lleva clave ni nada sobre ti, tu org o el proyecto; GitHub
-ve tu dirección IP, como en cualquier petición.
+ve tu dirección IP, como en cualquier petición. No se instala nada hasta que haces clic en **actualizar** en la
+barra, que ejecuta `claude plugin marketplace update khala` y `claude plugin update khala@khala` por ti.
 
 Cómo trata Khala esos datos: [Política de Privacidad](https://console.khala.p4f.app/privacy/) (en inglés).
 
@@ -465,6 +466,7 @@ clave), contexto, caché y el último reinicio.
 | La barra muestra **khala · sin conexión** | No hay clave en la máquina. | Ejecuta `/khala:login`, o pulsa **conectar**. Las sesiones abiertas conectan en hasta 15 segundos. |
 | `/mcp` muestra `khala` como **Failed to connect** | Sin login, clave revocada, login en un servidor distinto al de producción, o sesión abierta antes del login. | Ejecuta `/khala:login` si hace falta, luego reconecta `khala` en `/mcp` o abre una sesión nueva. |
 | La instalación abre una pantalla **Configure khala** | Estás instalando la 0.7.2 o anterior. | Deja los campos vacíos y guarda, luego ejecuta `/plugin update khala@khala`. |
+| La barra muestra **actualizar** con una versión | Hay una versión nueva del plugin. | Haz clic. En la terminal la sesión pasa sola a la versión nueva; en la app de escritorio y en los editores, escribe `/reload-plugins` después o abre una sesión nueva. |
 | `/plugin update` dice que actualizó, pero nada cambió | El plugin se carga cuando empieza la sesión. | Reinicia Claude Code, o ejecuta `/reload-plugins`. |
 | Ningún resumen al inicio de la sesión | Compartición desactivada (`/khala:share`), clave revocada o sin acceso al proyecto. Con la API caída, el último resumen aparece hasta por 7 días. | Ejecuta `/khala:share` para verificar la compartición, luego verifica la clave en la consola en **Chaves de API** (claves de API, `/api-keys`) y tu acceso al proyecto. |
 | Las sesiones terminan pero nada nuevo aparece en Khala | La destilación local falló (límite de uso, `claude` no encontrado, timeout), el envío fue rechazado, o la sesión no tenía nada que valiera la pena guardar. | Ejecuta `/khala:audit`: cada línea dice en qué paso se detuvo la captura y por qué. |

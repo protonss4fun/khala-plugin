@@ -161,6 +161,9 @@ the end of `systemMessage` when the installed one is older. The model never gets
   no request goes out for an hour, and there is no notice: the update needs GitHub too.
 - **What it trusts.** Only a version in the `x.y.z` form is ever shown; the body is read up to 64 KB.
 - **Copy.** `~/.khala/plugin-version.json` (`0600`). When it cannot be written, nothing is asked or shown.
+- **With the session open.** The session bar runs the same file every 10 minutes
+  (`node hooks/update-notice.js`, which prints the newer version or nothing), under the same deadlines and
+  copy: a run inside the deadline only reads the copy.
 - **Sessions nobody watches.** `claude -p` and the Agent SDK neither ask nor spend the notice of the day.
 - **Where it shows.** With or without a digest, in the memory control group and in a restricted project,
   where the hook shows nothing else: the notice is about this machine, not the project.
@@ -595,6 +598,7 @@ prompt and reacts to clicks. The idea and the mechanics come from
 | **summarize** | Runs `/compact` in place; Khala's `PreCompact` distills the session first. |
 | **restart** | Writes a summary by forking the model over the chat, runs `/clear` and sends the summary to the clean chat. `/clear` fires `SessionEnd`, so the session still reaches memory. Lights up from 60% context, or from 20% with a cold cache. |
 | **fork** | Writes the same summary, but leaves this chat as it is: the summary goes to a private file (`fork-summary.js`, `~/.khala/tmp`, 0600) and the bar copies `claude "$(cat …)"`, which opens a new session with it, to the clipboard (or shows it in a toast when there is no clipboard). The new session starts light, without this chat's context. On Windows no command is built: the toast names the file (`~/.khala/tmp/fork-*.md`, the newest is the last fork) to read in a new session. A terminal too narrow for three buttons drops fork; below 72 columns some styles can break into two lines. |
+| **update** | Shows with the version (`update 0.17.0`) only while there is a newer plugin, and not before the login. Runs `claude plugin marketplace update khala` and then `claude plugin update khala@khala --json`, one process after the other. In the terminal it then runs `/reload-plugins`, and this session changes to the new version when the current reply ends. The desktop app, the editors and the Agent SDK refuse that command from a plugin, so there a toast asks you to type it or open a new session. When a step fails, a toast gives the reason and the commands, and the button stays. `claude` is looked up on the PATH, then in `~/.local/bin`, then (on Windows) as `claude.cmd`. On a bar of 80 columns or less, some styles can break into two lines while it shows. |
 
 In the portal, **account menu → Preferences** (`/preferences`), each person picks a style
 (the originals `classic`, `mainframe`, `hacker` and `win95`; from the IRC-script era `mirc`, `bbs`,

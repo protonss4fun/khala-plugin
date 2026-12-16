@@ -28,9 +28,11 @@ import type { BarLayout, BarStyle, CacheTtl, SessionBar } from './bar-format'
 import { DEFAULT_LOCALE, resolveLocale } from './bar-i18n'
 import type { Locale } from './bar-i18n'
 import { barText } from './bar-messages'
-import { buttonChrome, styledBar, styledWithButtons } from './bar-styles'
+import { buttonChrome, isTerminal, styledBar, styledWithButtons } from './bar-styles'
+import type { StyledBar } from './bar-styles'
 import { connectedNote, debugLine, forkCommand, forkMessage, HANDOFF_PROMPT, handoffMessage } from './bar-text'
 import type { HandoffOutcome } from './bar-text'
+import { claudeCandidates, failureText, installedVersion, isNewer, isReloaded, newVersionOf, UPDATE_COMMAND, UPDATE_STEPS } from './bar-update'
 
 /**
  * Khala's session bar. In the terminal it sits under the prompt (`$.ui.status`, next to the
@@ -38,7 +40,8 @@ import type { HandoffOutcome } from './bar-text'
  * sits whole above the prompt. It shows the project and whether Khala answers, how long the
  * prompt cache is still good for, what the next message costs, who is signed in, how much the
  * read gate saved, and three buttons: summarize (/compact), restart (a clean chat with a summary,
- * the old Handoff) and fork (a new session with a summary). The context % does not show (Claude
+ * the old Handoff) and fork (a new session with a summary); a fourth, update, shows only while there
+ * is a newer plugin. The context % does not show (Claude
  * Code's status line already does), but it still decides when restart lights up.
  *
  * Idea and mechanics come from effortless (github.com/HeyCubit/effortless, MIT License,
@@ -68,12 +71,23 @@ const NO_LAYOUT: BarLayout = { who: null, parts: null, bottom: 'always', sharing
 // Writing the fork summary (`node fork-summary.js`) and copying the command are quick.
 const FORK_SAVE_TIMEOUT_MS = 4_000
 const CLIPBOARD_TIMEOUT_MS = 2_000
+// The newer-version check (`node update-notice.js`), which waits 2 s for GitHub at most. The file keeps
+// the deadline of the request (once a day): most runs only read its copy. The first one comes after the
+// session-start hook had the time to ask, so the two do not ask together.
+const UPDATE_FIRST_CHECK_MS = 5_000
+const UPDATE_CHECK_MS = 600_000
+const UPDATE_CHECK_TIMEOUT_MS = 5_000
+// Each step may clone the marketplace, which `claude` itself gives 120 s.
+const UPDATE_STEP_TIMEOUT_MS = 150_000
+// The update's toasts carry a command to type: the usual 4 s are not enough to read it.
+const UPDATE_TOAST = { timeoutMs: 15_000 } as const
 // The clipboard commands to try; the first that runs wins (macOS, Wayland, X11).
 const CLIPBOARD_COMMANDS: readonly string[][] = [['pbcopy'], ['wl-copy'], ['xclip', '-selection', 'clipboard']]
 
 const contextPercent = atom({ plugin: 'khala', key: 'contextPercent' } as const, null)
 const cacheExpires = atom({ plugin: 'khala', key: 'cacheExpires' } as const, 0)
 const busy = atom({ plugin: 'khala', key: 'busy' } as const, null)
+const newVersion = atom({ plugin: 'khala', key: 'newVersion' } as const, null)
 const login = atom({ plugin: 'khala', key: 'login' } as const, null)
 const credential = atom({ plugin: 'khala', key: 'credential' } as const, null)
 const meter = atom({ plugin: 'khala', key: 'meter' } as const, null)
@@ -96,6 +110,9 @@ let projectDir = '.'
 let lastColumns = 100
 let lastStatus: string | undefined
 let whereBusy = false
+let updating = false
+// What the button installed. Until this session reloads it runs the old files, which still call it newer.
+let updatedTo: string | null = null
 let healthBusy = false
 
 /** A promise that never rejects: an engine read that fails reads as `undefined`. */
@@ -509,6 +526,86 @@ async function startFork($: EngineInterface) {
   }
 }
 
+/** Is the published plugin newer than this one? `update-notice.js` answers; a failed check changes nothing. */
+async function refreshNewVersion($: EngineInterface) {
+  // Like the hooks: without a credential nothing is asked.
+  if (needsLogin(await read($, credential))) return
+  const argv = ['node', `${$.plugin.root}/hooks/update-notice.js`]
+  const done = await $.process.run(argv, { timeoutMs: UPDATE_CHECK_TIMEOUT_MS }).catch(() => null)
+  if (!done || done.exitCode !== 0) return
+  const found = newVersionOf(done.stdout)
+  const next = found && updatedTo && !isNewer(found, updatedTo) ? null : found
+  if (next === (await read($, newVersion))) return
+  await update($, newVersion, () => next)
+  $.ui.invalidate('ui.render')
+}
+
+/** The `claude` that runs on this machine, or null. */
+async function findClaude($: EngineInterface): Promise<string | null> {
+  for (const name of claudeCandidates(await homeDir($), await onWindows($))) {
+    const done = await $.process.run([name, '--version'], { timeoutMs: SAVE_TIMEOUT_MS }).catch(() => null)
+    if (done && done.exitCode === 0) return name
+  }
+  return null
+}
+
+/** Updates the marketplace, then the plugin. Returns the version installed, or throws why not. */
+async function installUpdate($: EngineInterface, wanted: string, t: ReturnType<typeof barText>): Promise<string> {
+  const claude = await findClaude($)
+  if (!claude) throw new Error(t('whyNoClaude'))
+  let answer = ''
+  for (const args of UPDATE_STEPS) {
+    const done = await $.process.run([claude, ...args], { timeoutMs: UPDATE_STEP_TIMEOUT_MS })
+    if (done.exitCode !== 0) throw new Error(failureText(done))
+    answer = done.stdout
+  }
+  // It also ends well when it changes nothing: a marketplace held at an older version is not an update.
+  const version = installedVersion(answer, wanted)
+  if (isNewer(wanted, version)) throw new Error(t('whyOldMarketplace', { version }))
+  return version
+}
+
+/**
+ * Loads the version just installed into this session. Only the terminal lets a plugin run
+ * `/reload-plugins`; the other apps take it from the person alone, so there the toast asks for it.
+ */
+async function loadUpdate($: EngineInterface, version: string, t: ReturnType<typeof barText>) {
+  if (isTerminal(await settled($.env.get('CLAUDE_CODE_ENTRYPOINT')))) {
+    $.ui.toast(t('updateInstalled', { version }), UPDATE_TOAST)
+    // It waits for the current reply to end. This copy of the module finishes the call; the new one is already loaded.
+    const done = await $.command.run({ command: 'reload-plugins', args: '' }).catch(() => null)
+    if (isReloaded(done?.text)) return
+  }
+  $.ui.toast(t('updateReload', { version }), UPDATE_TOAST)
+}
+
+/** Update button: installs the newer plugin and loads it, or says why not with the commands to run by hand. */
+async function updatePlugin($: EngineInterface, wanted: string) {
+  // Taken before the first `await`: two presses in a row must not run it twice.
+  if (updating) return
+  updating = true
+  const t = barText(await localeNow($).catch(() => DEFAULT_LOCALE))
+  let installed: string | null = null
+  try {
+    if (await read($, busy)) return
+    await update($, busy, () => 'update')
+    $.ui.invalidate('ui.render')
+    try {
+      installed = await installUpdate($, wanted, t)
+      updatedTo = installed
+      await update($, newVersion, () => null)
+    } catch (error) {
+      $.ui.toast(t('updateFailed', { error: errorText(error), command: UPDATE_COMMAND }), UPDATE_TOAST)
+    } finally {
+      await update($, busy, () => null)
+      $.ui.invalidate('ui.render')
+    }
+  } finally {
+    updating = false
+  }
+  if (installed) await loadUpdate($, installed, t)
+}
+
 /**
  * Clears the chat and sends the handoff into it. Runs from the session clock, not from the
  * click: a hook the turn waits on cannot run commands.
@@ -737,6 +834,12 @@ function startTimers($: EngineInterface) {
   $.clock.every(HEALTH_MS, () => {
     void checkHealth($).catch(() => undefined)
   })
+  $.clock.after(UPDATE_FIRST_CHECK_MS, () => {
+    void refreshNewVersion($).catch(() => undefined)
+  })
+  $.clock.every(UPDATE_CHECK_MS, () => {
+    void refreshNewVersion($).catch(() => undefined)
+  })
   void refreshSessionBar($).catch(() => undefined)
   void refreshWhere($).catch(() => undefined)
   $.clock.every(1_000, () => {
@@ -752,8 +855,8 @@ function startTimers($: EngineInterface) {
  * and the project, the connection and the buttons already hold. `withFolder: false` drops the
  * folder: under the prompt the terminal status line already shows it.
  */
-/** `buttons`: fit the line next to the three buttons, or next to the busy text while one works. */
-async function barNow($: EngineInterface, columns: number, locale: Locale, withFolder = true, buttons: { busy: string | null; chrome: number } | null = null) {
+/** `buttons`: fit the line next to the buttons (`update`: the update button's label), or next to the busy text while one works. */
+async function barNow($: EngineInterface, columns: number, locale: Locale, withFolder = true, buttons: { busy: string | null; chrome: number; update: string | null } | null = null) {
   const percent = await read($, contextPercent)
   const now = await $.clock.now()
   const expires = await read($, cacheExpires)
@@ -783,7 +886,7 @@ async function barNow($: EngineInterface, columns: number, locale: Locale, withF
   // The buttons' labels change with the style, the language and the lit state: measure them on
   // the same facts, then fit the line in what is left.
   const { styled, showFork } = buttons
-    ? styledWithButtons(style, facts, columns, locale, buttons.busy, buttons.chrome)
+    ? styledWithButtons(style, facts, columns, locale, buttons.busy, buttons.chrome, buttons.update)
     : { styled: styledBar(style, facts, columns, locale), showFork: false }
   return { styled, cold, lit, up, bottom: layout.bottom, showFork, restricted: facts.restricted }
 }
@@ -792,6 +895,7 @@ async function barNow($: EngineInterface, columns: number, locale: Locale, withF
 function busyLabel(state: unknown, t: ReturnType<typeof barText>): string {
   if (state === 'handoff') return t('busyHandoff')
   if (state === 'fork') return t('busyFork')
+  if (state === 'update') return t('busyUpdate')
   return t('busyCompact')
 }
 
@@ -860,6 +964,28 @@ function loginRow($: EngineInterface, ui: ElementTable, loginState: Login, local
   )
 }
 
+/** The newer version and its button's label, or null when there is nothing to update. */
+async function updateOffer($: EngineInterface, t: ReturnType<typeof barText>): Promise<{ version: string; label: string } | null> {
+  const version = await read($, newVersion)
+  return version ? { version, label: t('updateButton', { version }) } : null
+}
+
+/** The buttons after the line, or what one of them is doing (`working`). */
+function actionButtons(
+  $: EngineInterface,
+  ui: ElementTable,
+  { working, styled, lit, showFork, offer }: { working: string | null; styled: StyledBar; lit: boolean; showFork: boolean; offer: { version: string; label: string } | null },
+) {
+  const { Text, Button } = ui
+  if (working) return <Text key="khala-busy" dimColor>{working}</Text>
+  return [
+    <Button key="khala-compact" variant="secondary" label={styled.compact} onPress={() => compact($)} />,
+    <Button key="khala-handoff" variant={lit ? 'primary' : 'secondary'} label={styled.handoff} onPress={() => startHandoff($)} />,
+    ...(showFork ? [<Button key="khala-fork" variant="secondary" label={styled.fork} onPress={() => startFork($)} />] : []),
+    ...(offer ? [<Button key="khala-update" variant="primary" label={offer.label} onPress={() => updatePlugin($, offer.version)} />] : []),
+  ]
+}
+
 export const register: Register = on => {
   on('session.start', async ($, e, next) => {
     const t = barText(await localeNow($).catch(() => DEFAULT_LOCALE))
@@ -902,7 +1028,7 @@ export const register: Register = on => {
     if (e.props.hasSurvey) return next(e)
     startTimers($)
     const ui = $.ui.resolve(e)
-    const { Box, Text, Button } = ui
+    const { Box, Text } = ui
     const columns = Number(e.props.bodyColumns) || 100
     lastColumns = columns
     const locale = await localeNow($)
@@ -915,17 +1041,9 @@ export const register: Register = on => {
     }
     // Terminal buttons carry a border; the desktop app's are narrow pills (`buttonChrome`).
     const chrome = buttonChrome(await settled($.env.get('CLAUDE_CODE_ENTRYPOINT')))
-    const { styled, cold, lit, showFork } = await barNow($, columns, locale, true, { busy: state ? busyLabel(state, t) : null, chrome })
+    const offer = await updateOffer($, t)
+    const { styled, cold, lit, showFork } = await barNow($, columns, locale, true, { busy: state ? busyLabel(state, t) : null, chrome, update: offer?.label ?? null })
     await pushStatus($, locale).catch(() => undefined)
-    const buttons = state ? (
-      <Text key="khala-busy" dimColor>{busyLabel(state, t)}</Text>
-    ) : (
-      [
-        <Button key="khala-compact" variant="secondary" label={styled.compact} onPress={() => compact($)} />,
-        <Button key="khala-handoff" variant={lit ? 'primary' : 'secondary'} label={styled.handoff} onPress={() => startHandoff($)} />,
-        ...(showFork ? [<Button key="khala-fork" variant="secondary" label={styled.fork} onPress={() => startFork($)} />] : []),
-      ]
-    )
     // The whole bar, coloured and with the buttons, sits above the prompt on every surface. In
     // the terminal it also goes, as text only, to the line underneath (`pushStatus`): in a test, both.
     return (
@@ -937,7 +1055,7 @@ export const register: Register = on => {
             </Text>
           ))}
         </Text>
-        {buttons}
+        {actionButtons($, ui, { working: state ? busyLabel(state, t) : null, styled, lit, showFork, offer })}
       </Box>
     )
   })

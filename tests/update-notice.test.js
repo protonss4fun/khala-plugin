@@ -52,9 +52,9 @@ async function open({ fetchImpl = github(), now = NOW, more = {} } = {}) {
 
 describe("the notice", () => {
     it.each([
-        ["en", [`Khala ${NEWER} is available (you have ${INSTALLED}). To update, run in a terminal:`, COMMAND, "Then open a new session."]],
-        ["pt-BR", [`Khala ${NEWER} disponível (você tem a ${INSTALLED}). Para atualizar, rode no terminal:`, COMMAND, "Depois, abra uma sessão nova."]],
-        ["es", [`Khala ${NEWER} disponible (tienes la ${INSTALLED}). Para actualizar, ejecuta en la terminal:`, COMMAND, "Después, abre una sesión nueva."]],
+        ["en", [`Khala ${NEWER} is available (you have ${INSTALLED}). To update, click "update" in the Khala bar, or run in a terminal:`, COMMAND, "Then open a new session."]],
+        ["pt-BR", [`Khala ${NEWER} disponível (você tem a ${INSTALLED}). Para atualizar, clique em "atualizar" na barra do Khala, ou rode no terminal:`, COMMAND, "Depois, abra uma sessão nova."]],
+        ["es", [`Khala ${NEWER} disponible (tienes la ${INSTALLED}). Para actualizar, haz clic en "actualizar" en la barra de Khala, o ejecuta en la terminal:`, COMMAND, "Después, abre una sesión nueva."]],
     ])("in %s: the new version, the installed one and the command", async (locale, lines) => {
         expect(await open({ more: { KHALA_LANG: locale } })).toBe(lines.join("\n"));
     });
@@ -295,6 +295,54 @@ describe("the session start", () => {
         const started = start({ respond: () => waiting, fetchManifest: async () => { answerDigest(digest()); return manifest(NEWER); } });
 
         expect((await started).systemMessage).toContain(TITLE);
+    });
+});
+
+describe("the process the session bar runs", () => {
+    const FILE = path.join(__dirname, "..", "hooks", "update-notice.js");
+    const asked = () => (fs.existsSync(path.join(dir, "asked")) ? fs.readFileSync(path.join(dir, "asked"), "utf8") : "");
+
+    /** One run of `node update-notice.js` with GitHub answering `body`: the exit code and what it printed. */
+    async function check({ body = `{ "version": "${NEWER}" }`, more = {} } = {}) {
+        const preload = path.join(dir, "preload.js");
+        fs.writeFileSync(preload, `
+            global.fetch = async (url) => {
+                require("fs").appendFileSync(${JSON.stringify(path.join(dir, "asked"))}, url + "\\n");
+                setTimeout(() => undefined, 60_000); // a connection that outlives its answer
+                return new Response(${JSON.stringify(body)});
+            };`);
+        const child = spawn(process.execPath, ["--require", preload, FILE], {
+            env: { ...env, PATH: process.env.PATH, HOME: dir, ...more },
+            stdio: ["ignore", "pipe", "ignore"],
+            timeout: 5000,
+        });
+        let text = "";
+        child.stdout.on("data", (chunk) => { text += chunk; });
+        const code = await new Promise((resolve) => { child.on("close", resolve); });
+        return { code, text };
+    }
+
+    it("prints the newer version, and asks GitHub once while the answer holds", async () => {
+        expect(await check()).toEqual({ code: 0, text: `${NEWER}\n` });
+        expect(await check({ body: "{}" })).toEqual({ code: 0, text: `${NEWER}\n` });
+
+        expect(asked()).toBe(`${MANIFEST_URL}\n`);
+    });
+
+    it("uses the answer the session start already has, and does not spend the notice of the day", async () => {
+        await refreshLatestVersion(env, { fetchImpl: github() });
+
+        expect((await check()).text).toBe(`${NEWER}\n`);
+        expect(asked()).toBe("");
+        expect(updateNotice(env)).toContain(NEWER);
+    });
+
+    it.each([
+        ["the installed version is the latest", { body: `{ "version": "${INSTALLED}" }` }],
+        ["the answer is not a version", { body: '{ "version": "99.0.1; rm -rf ~" }' }],
+        ["nobody is watching the session", { more: { CLAUDE_CODE_ENTRYPOINT: "sdk-cli" } }],
+    ])("prints nothing when %s", async (_name, options) => {
+        expect(await check(options)).toEqual({ code: 0, text: "" });
     });
 });
 
