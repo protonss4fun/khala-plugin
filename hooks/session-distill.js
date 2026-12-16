@@ -190,7 +190,7 @@ function foreignRoots({ jsonl, cwd, env, deps }) {
  * @returns {Promise<string>} the session's own project
  */
 async function learnSessionProjects({ jsonl, cwd, env, deps }) {
-    await learnProjects({ home: cwd, others: foreignRoots({ jsonl, cwd, env, deps }) }, env, deps.gitExec ? { exec: deps.gitExec } : {});
+    await learnProjects({ home: cwd, others: foreignRoots({ jsonl, cwd, env, deps }) }, env, { patient: true, ...(deps.gitExec ? { exec: deps.gitExec } : {}) });
     return capture.resolveProjectId(cwd, env);
 }
 

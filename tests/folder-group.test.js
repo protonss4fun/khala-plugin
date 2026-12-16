@@ -84,6 +84,23 @@ describe("two repositories of the same name in the folder", () => {
         expect(sent).toEqual({ core: ["Acme order"], "core@beta": ["Beta order"] });
     });
 
+    it("the distillation asks even right after the session start got no answer", async () => {
+        // Arrange
+        const working = global.fetch;
+        global.fetch = jest.fn(async () => ({ ok: false, status: 429 }));
+        await learnProjects({ home: repos.betaCore }, env);
+        global.fetch = working;
+        const event = sessionOf(edit(path.join(repos.betaCore, "Order.java")));
+        const postIngest = jest.fn(async () => true);
+        const distill = () => [{ type: "change", title: "Beta order", files: [path.join(repos.betaCore, "Order.java")] }];
+
+        // Act
+        await distillHook.run(env, { input: JSON.stringify(event), distill, postIngest, fallback: jest.fn(), audit: jest.fn(), tmpDir: stateDir, seenOpts: { dir: stateDir } });
+
+        // Assert
+        expect(postIngest.mock.calls.map(([body]) => body.projectId)).toEqual(["core@beta"]);
+    });
+
     it("the usage report at the end of a turn learns them, for the lookups of the next turns", async () => {
         // Arrange
         const event = sessionOf(bash("ls", repos.core), bash("ls", repos.betaCore));

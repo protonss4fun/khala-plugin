@@ -146,7 +146,8 @@ function repositoryAddress(
  * @param {{ home?: string, others?: string[] }} repositories - `home`: a path of the session's own
  *   repository, left out when `KHALA_PROJECT` names its project; `others`: paths of the other ones
  * @param {object} [env=process.env]
- * @param {{ exec?: Function, fetchImpl?: Function, now?: number }} [deps]
+ * @param {{ exec?: Function, fetchImpl?: Function, now?: number, patient?: boolean }} [deps] - see
+ *   `askProjects`
  * @returns {Promise<void>}
  */
 async function learnProjects({ home, others = [] }, env = process.env, deps = {}) {

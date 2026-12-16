@@ -75,13 +75,13 @@ function entryId(entry) {
 }
 
 /**
- * A safe directory name for the projectId: only `[A-Za-z0-9._-]`, and never `.`/`..`.
+ * A safe directory name for the projectId: only `[A-Za-z0-9._@-]`, and never `.`/`..`.
  * Returns "" when no usable name is left.
  * @param {string} projectId
  * @returns {string}
  */
 function safeProjectDir(projectId) {
-    const cleaned = String(projectId || "").replace(/[^A-Za-z0-9._-]/g, "_");
+    const cleaned = String(projectId || "").replace(/[^A-Za-z0-9._@-]/g, "_");
     if (!cleaned || /^\.+$/.test(cleaned)) return "";
     return cleaned;
 }

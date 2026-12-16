@@ -52,7 +52,7 @@ describe("the address of a repository", () => {
         ["https://GitHub.com/acme/core.git/", CORE],
         ["ssh://git@gitlab.example.test:2222/acme/front/core.git", "gitlab.example.test/acme/front/core"],
         ["work-alias:acme/core.git", "work-alias/acme/core"],
-        ["git@host.test:/srv/acme/core.git", "host.test/srv/acme/core"],
+        ["https://gitserver/acme/core.git", "gitserver/acme/core"],
         ["https://dev.azure.com/acme/shop/_git/core", "dev.azure.com/acme/shop/_git/core"],
         ["https://dev.azure.com/acme/My%20Shop/_git/core", "dev.azure.com/acme/My%20Shop/_git/core"],
     ])("%s is %s", (url, expected) => {
@@ -68,7 +68,7 @@ describe("the address of a repository", () => {
         expect(projects.addressFromRemoteUrl(url)).toBe(CORE);
     });
 
-    it.each(["/srv/git/core.git", "../core", "./a:b/core", "file:///Users/ada/core.git", "C:\\Users\\ada\\core", "C:/Users/ada/core", "~/core", "", null, "https://", "git@github.com:acme/my core", `git@github.com:acme/${"x".repeat(300)}`])(
+    it.each(["/srv/git/core.git", "../core", "./a:b/core", "file:///Users/ada/core.git", "C:\\Users\\ada\\core", "C:/Users/ada/core", "~/core", "git@host.test:/srv/acme/core.git", "host.test:~/core.git", "ssh://git@host.test/~ada/core.git", "ssh://nas/home/ada/core.git", "localhost:acme/core.git", "http://localhost:3000/acme/core", "ssh://git@10.0.0.5/home/ada/core.git", "ssh://git@[::1]/acme/core.git", "host.test:../ada/core", "", null, "https://", "git@github.com:acme/my core", `git@github.com:acme/${"x".repeat(300)}`])(
         "%s has no address: a path of the machine is never told",
         (url) => {
             expect(projects.addressFromRemoteUrl(url)).toBe("");
@@ -159,6 +159,28 @@ describe("the copy on the machine", () => {
         expect(fetchImpl).toHaveBeenCalledTimes(1);
         await projects.askProjects([CORE], env, { fetchImpl: api(), now: NOW + projects.RETRY_MS });
         expect(lookup(CORE, { now: NOW + projects.RETRY_MS })).toBe("core");
+    });
+
+    it("in the background, a repository with no answer is asked about even right after a failure", async () => {
+        const down = jest.fn(async () => ({ ok: false, status: 429 }));
+        await projects.askProjects([CORE], env, { fetchImpl: down, now: NOW });
+        await projects.askProjects([CORE], env, { fetchImpl: api(), now: NOW + 1, patient: true });
+        expect(lookup(CORE, { now: NOW + 1 })).toBe("core");
+
+        // An answer still in use is not worth insisting on.
+        await projects.askProjects([CORE], env, { fetchImpl: down, now: NOW + 2 * DAY_MS, patient: true });
+        await projects.askProjects([CORE], env, { fetchImpl: down, now: NOW + 2 * DAY_MS + 1, patient: true });
+        expect(down).toHaveBeenCalledTimes(2);
+    });
+
+    it("an entry that is no answer is ignored, and the copy is written again", async () => {
+        await projects.askProjects([CORE], env, { fetchImpl: api(), now: NOW });
+        const file = projects.copyPath({ apiKey: env.KHALA_API_KEY, url: env.KHALA_URL }, env);
+        const saved = JSON.parse(fs.readFileSync(file, "utf8"));
+        fs.writeFileSync(file, JSON.stringify({ ...saved, projects: { ...saved.projects, broken: null } }));
+        await projects.askProjects([OTHER_CORE], env, { fetchImpl: api(), now: NOW });
+        expect(lookup(OTHER_CORE)).toBe("core@beta");
+        expect(lookup(CORE)).toBe("core");
     });
 
     it.each(["", "..", "a\nb", "x".repeat(65), 7, null])("an answer that is no project name (%j) is dropped", async (answer) => {

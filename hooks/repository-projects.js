@@ -33,12 +33,15 @@ const MAX_AGE_MS = 30 * DAY_MS;
 // After a failure, how long no request goes out: a session start must not wait for it every time.
 const RETRY_MS = 5 * 60 * 1000;
 const REQUEST_TIMEOUT_MS = 2000;
+// For whoever runs in the background, when the repository never had an answer.
+const PATIENT_TIMEOUT_MS = 10 * 1000;
 const FILE_MODE = 0o600;
 const DIR_MODE = 0o700;
 const OWNER_CHARS = 16;
 // The API's limits.
 const MAX_PER_REQUEST = 20;
-const ADDRESS = /^[A-Za-z0-9._-]+(?:\/[A-Za-z0-9._~+%-]+)+$/;
+// No part made only of dots: `host/../x` would be a path, not a repository.
+const ADDRESS = /^(?!(?:.*\/)?\.+(?:\/|$))[A-Za-z0-9._-]+(?:\/[A-Za-z0-9._~+%-]+)+$/;
 const ADDRESS_MAX_CHARS = 255;
 const PROJECT_MAX_CHARS = 64;
 // Repositories kept in the copy, the most recent ones.
@@ -47,6 +50,19 @@ const MAX_SAVED = 500;
 const REMOTE_URL = /^(?:https?|ssh|git|git\+ssh|ssh\+git):\/\//i;
 // `git@host:owner/name`. One letter before the colon is a Windows drive, not a host.
 const SCP_LIKE = /^(?:[^@/\s]+@)?([A-Za-z0-9._-]{2,}):(.+)$/;
+
+// This machine, or one known only by its number.
+const UNNAMED_HOST = /^(?:localhost|.*\.localhost|\d+(?:\.\d+){3}|\[.*\])$/i;
+const SSH_URL = /^(?:ssh|git\+ssh|ssh\+git):/i;
+
+/**
+ * Is the path one of a disk, and not `owner/name`? SSH takes an absolute path (`host:/home/ada/core`),
+ * and in `ssh://nas/home/ada/core`, with a host of the local network, it is always one.
+ */
+function isDiskPath(url, { host, pathname }) {
+    if (UNNAMED_HOST.test(host) || /^\/?~/.test(pathname)) return true;
+    return REMOTE_URL.test(url) ? SSH_URL.test(url) && !host.includes(".") : pathname.startsWith("/");
+}
 
 /** The host and the path of a remote URL, or null for a local path and anything else. */
 function hostAndPath(url) {
@@ -66,11 +82,12 @@ function hostAndPath(url) {
 /**
  * `host/owner/name` of a remote URL, without credential, port, query or `.git`.
  * @param {string} url
- * @returns {string} "" for a local path or an address the API does not take
+ * @returns {string} "" for a path of a disk or an address the API does not take
  */
 function addressFromRemoteUrl(url) {
-    const found = typeof url === "string" ? hostAndPath(url.trim()) : null;
-    if (!found) return "";
+    const remote = typeof url === "string" ? url.trim() : "";
+    const found = hostAndPath(remote);
+    if (!found || isDiskPath(remote, found)) return "";
     const name = found.pathname.split("/").filter(Boolean).join("/").replace(/\.git$/i, "");
     const address = `${found.host.toLowerCase()}/${name}`;
     return address.length <= ADDRESS_MAX_CHARS && ADDRESS.test(address) ? address : "";
@@ -112,7 +129,8 @@ function readCopy(auth, env) {
     try {
         const saved = JSON.parse(fs.readFileSync(copyPath(auth, env), "utf8"));
         if (!isObject(saved) || saved.owner !== ownerOf(auth) || !isObject(saved.projects)) return { projects: {} };
-        return { projects: saved.projects, failedAt: saved.failedAt };
+        const projects = Object.fromEntries(Object.entries(saved.projects).filter(([, answer]) => isObject(answer)));
+        return { projects, failedAt: saved.failedAt };
     } catch {
         return { projects: {} };
     }
@@ -144,7 +162,7 @@ function isWithin(savedAt, maxAge, now) {
     return Number.isFinite(age) && age >= 0 && age < maxAge;
 }
 
-const answerOf = (projects, address) => (Object.hasOwn(projects, address) && isObject(projects[address]) ? projects[address] : {});
+const answerOf = (projects, address) => (Object.hasOwn(projects, address) ? projects[address] : {});
 
 /**
  * Reads this account's copy once, for lookups that cannot wait.
@@ -165,13 +183,13 @@ function savedProjects(env, now = Date.now()) {
 }
 
 /** `POST /projects/resolve`: the project of each address, or null on any failure. */
-async function fetchProjects(auth, repositories, fetchImpl) {
+async function fetchProjects(auth, repositories, { fetchImpl, timeoutMs }) {
     try {
         const response = await (fetchImpl || fetch)(`${auth.url.replace(/\/+$/, "")}/projects/resolve`, {
             method: "POST",
             headers: { "Content-Type": "application/json", ...buildAuthHeaders({ apiKey: auth.apiKey }) },
             body: JSON.stringify({ repositories }),
-            signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
+            signal: AbortSignal.timeout(timeoutMs),
         });
         if (!response.ok) return null;
         const { data } = await response.json();
@@ -187,17 +205,21 @@ async function fetchProjects(auth, repositories, fetchImpl) {
  * Never throws.
  * @param {string[]} addresses - from `addressOf`, the ones that matter most first
  * @param {object} env
- * @param {{ fetchImpl?: Function, now?: number }} [deps]
+ * @param {{ fetchImpl?: Function, now?: number, patient?: boolean }} [deps] - `patient`: nobody is
+ *   waiting, and what is named now is saved for good. A repository that never had an answer is asked
+ *   about even right after a failure, with a longer limit
  * @returns {Promise<void>}
  */
-async function askProjects(addresses, env, { fetchImpl, now = Date.now() } = {}) {
+async function askProjects(addresses, env, { fetchImpl, now = Date.now(), patient = false } = {}) {
     const auth = authOf(env);
     if (!auth) return;
     const copy = readCopy(auth, env);
-    if (isWithin(copy.failedAt, RETRY_MS, now)) return;
     const missing = [...new Set(addresses)].filter((address) => address && !isWithin(answerOf(copy.projects, address).savedAt, FRESH_MS, now));
     if (missing.length === 0) return;
-    const answers = await fetchProjects(auth, missing.slice(0, MAX_PER_REQUEST), fetchImpl);
+    const insists = patient && missing.some((address) => !isWithin(answerOf(copy.projects, address).savedAt, MAX_AGE_MS, now));
+    if (!insists && isWithin(copy.failedAt, RETRY_MS, now)) return;
+    const timeoutMs = insists ? PATIENT_TIMEOUT_MS : REQUEST_TIMEOUT_MS;
+    const answers = await fetchProjects(auth, missing.slice(0, MAX_PER_REQUEST), { fetchImpl, timeoutMs });
     // Read again: another session may have saved its own answers meanwhile.
     const { projects } = readCopy(auth, env);
     if (!answers) return writeCopy(auth, env, { projects, failedAt: now });
