@@ -73,7 +73,7 @@ describe("session-distill — where an observation is stored", () => {
         await distillHook.run(env, { input: JSON.stringify(event), distill, postIngest, fallback, audit: jest.fn(), tmpDir: stateDir, seenOpts: { dir: stateDir }, ...(store ? { store } : {}) });
         const sent = Object.fromEntries(postIngest.mock.calls.map(([body]) => [body.projectId, body.observations]));
         const [given = {}] = distill.mock.calls[0] || [];
-        return { sent, prompt: given.filesBlock, closing: given.closingBlock };
+        return { sent, distilled: distill.mock.calls.length, prompt: given.filesBlock, closing: given.closingBlock };
     }
 
     it("an observation with no file goes to the repository the model names", async () => {
@@ -128,17 +128,23 @@ describe("session-distill — where an observation is stored", () => {
         expect(sent).toEqual({});
     });
 
-    it("a restricted repository stays out of memory, however many commands ran in it", async () => {
-        // Arrange — the account has no access to `core`
+    it.each([
+        ["opened in the folder, only in it", () => folder, []],
+        ["opened in the folder, and in an open repository too", () => folder, Array(12).fill("payment")],
+        ["opened in an open repository", () => payment, []],
+    ])("commands in a restricted repository never make a session worth distilling: %s", async (_label, cwdOf, others) => {
+        // Arrange — the account has no access to `core`; an observation with no file could be about it
         const store = localStore.createLocalStore({ baseDir: tempDir("khala-restricted-") });
         store.saveAccess("core", "none", { owner: localStore.ownerOf({ url: URL, apiKey: ENV.KHALA_API_KEY }) });
         const fallback = jest.fn();
-        const event = sessionOf(say("why does the retry fail?"), ...Array.from({ length: 12 }, () => bash("git log", core)));
+        const commands = [...Array(12).fill("core"), ...others].map((name) => bash(`git -C ${path.join(folder, name)} log`, cwdOf()));
+        const event = { ...sessionOf(say("why does the retry fail?"), ...commands), cwd: cwdOf() };
 
         // Act
-        const { sent } = await stored(event, [{ type: "discovery", title: "X", files: [] }], { store, fallback });
+        const { sent, distilled } = await stored(event, [{ type: "discovery", title: "X", files: [] }], { store, fallback });
 
         // Assert
+        expect(distilled).toBe(0);
         expect(sent).toEqual({});
         expect(fallback).not.toHaveBeenCalled();
     });

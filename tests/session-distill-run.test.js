@@ -243,15 +243,14 @@ describe("run — orchestration and fallback", () => {
     });
 
     it("the commands of a subagent do not count either", async () => {
-        // Arrange — a real repository (this one), so that only the author of the commands differs
-        const cwd = path.join(__dirname, "..");
+        // Arrange — the same commands, by the subagent and by the main agent
+        const cwd = "/repos/khala";
         const commands = Array.from({ length: 15 }, () => JSON.stringify({ type: "assistant", cwd, message: { content: [{ type: "tool_use", name: "Bash", input: { command: "git log" } }] } })).join("\n");
         const talk = JSON.stringify({ type: "user", message: { content: "hi" } });
-        const input = JSON.stringify({ transcript_path: "/tmp/t.jsonl", cwd, session_id: "s1" });
         const distilled = async (main, subagent) => {
             const distill = jest.fn(() => []);
             const readFile = (f) => (f === "/tmp/t/subagents/agent-x.jsonl" ? subagent : main);
-            await hook.run(env, { input, readFile, readdir: () => ["agent-x.jsonl"], stat: SMALL, distill, postIngest: jest.fn(), fallback: jest.fn() });
+            await hook.run(env, { input: event, rootOf: () => cwd, readFile, readdir: () => ["agent-x.jsonl"], stat: SMALL, distill, postIngest: jest.fn(), fallback: jest.fn() });
             return distill.mock.calls.length;
         };
 

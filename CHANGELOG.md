@@ -9,6 +9,7 @@
   request) was dropped, however long it was.
 - Now 10 or more commands run in repositories are enough. They are counted over the conversation not
   distilled yet, and a subagent's commands do not count. A short question still makes no call.
+- Not when the session also worked in a project you have no access to: there, commands never count.
 - **Cost:** each of these sessions is one more `claude -p` under your subscription.
 - **What leaves your machine:** the same as for any other distilled session, including the transcript when
   the local distillation fails and the session alerts when your org has them on.

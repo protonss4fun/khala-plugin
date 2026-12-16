@@ -436,16 +436,21 @@ function conversationWorthDistilling(jsonl) {
     });
 }
 
-/** Did the session run enough commands in repositories to be long work, not a short question? */
-function commandsWorthDistilling({ jsonl, cwd, env, deps }) {
+/**
+ * Did the session run enough commands in repositories to be long work, not a short question? Never
+ * when one of its repositories is restricted: commands leave no file, so an observation about that
+ * repository could be stored in an open one.
+ */
+function commandsWorthDistilling({ jsonl, cwd, env, deps, blocked }) {
+    if (blocked) return false;
     const rootOf = deps.rootOf || files.findRepoRoot;
     const folder = sessionRepos.isFolderSession(cwd, env, rootOf) ? { folder: cwd } : {};
     return sessionRepos.countRepoCommands(jsonl, cwd, { rootOf, ...folder }) >= MIN_REPO_COMMANDS;
 }
 
 /** Touched a file, recorded something, or worked at length with commands? Only then a `claude -p` is worth it. */
-function sessionWorthDistilling(groups, { jsonl, cwd, env, deps }) {
-    return groups.some((group) => files.touchedAny(group.touched)) || conversationWorthDistilling(jsonl) || commandsWorthDistilling({ jsonl, cwd, env, deps });
+function sessionWorthDistilling(groups, { jsonl, cwd, env, deps, blocked }) {
+    return groups.some((group) => files.touchedAny(group.touched)) || conversationWorthDistilling(jsonl) || commandsWorthDistilling({ jsonl, cwd, env, deps, blocked });
 }
 
 /**
@@ -514,7 +519,8 @@ async function distillSession({ env, deps, event, jsonl, transcript, auth, readF
     // and repeat the same block in each prompt.
     const errors = sessionErrors(event.session_id, deps, jsonl, { stretchOnly: Boolean(part.active) });
     const mainGroups = repoGroups({ jsonl, cwd, projectId, env, deps });
-    if (!sessionWorthDistilling(mainGroups, { jsonl, cwd, env, deps }) && !errorAloneWorthDistilling(errors)) return skipUnworthy({ part, trail, projectId });
+    const blocked = groups.some((group) => group.blocked);
+    if (!sessionWorthDistilling(mainGroups, { jsonl, cwd, env, deps, blocked }) && !errorAloneWorthDistilling(errors)) return skipUnworthy({ part, trail, projectId });
     return distillAndIngest({ env, deps, event, transcript, auth, groups, errors, send, store, handOff, trail, keepAlive });
 }
 
