@@ -173,8 +173,8 @@ about 70 tokens: if the session creates or changes a document, offer to send it 
 with `khala:doc`, which asks the person Yes or No. The line names the project, unless its name is not a
 plain id, and never changes between sessions, so the prompt cache stays warm.
 
-- **Where it shows.** With a digest, even an empty one, and in the memory control group: it is no memory,
-  and both groups have to differ in memory alone.
+- **Where it shows.** With a digest, even an empty one, and in the memory control group, since it is no
+  memory. That group asks for no digest, so there the machine must already know the project is open.
 - **Where it does not.** Without a key or a project, in a project restricted for the account, when Khala
   refuses or is down with no local copy, with `KHALA_SESSION_CONTEXT=none`, in `claude -p` and the Agent
   SDK, in the other agents, and in subagents.

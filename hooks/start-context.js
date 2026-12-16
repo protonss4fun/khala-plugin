@@ -4,7 +4,7 @@
 //
 // Grok's TUI runs the session-start hook but gives the model none of its `additionalContext`: a
 // SessionStart only shows its `systemMessage`, to the person. It does take context on PostToolUse.
-// Session start keeps the exact text it gave (session-context.js, the same file the subagents read),
+// Session start keeps the text it gave (session-context.js, the same file the subagents read),
 // and this hook hands it to the model once per session, with the session's first tool call: the
 // model gets the team's memory after one step instead of never.
 //

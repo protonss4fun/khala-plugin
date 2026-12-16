@@ -534,9 +534,10 @@ async function loadWithSettings({ url, apiKey, projectId, event, root }, env, de
 
 /**
  * Session start of a memory control session: no observations for the model and no summary for the
- * person, as when Khala has nothing to give. The project map and the reminder to offer a document are
- * not memory and still go. A
- * project the machine already knows is restricted gets nothing, as in the normal start. What the
+ * person, as when Khala has nothing to give. The project map is not memory and still goes, and so does
+ * the reminder to offer a document when the machine knows the project is open to the account (no digest
+ * is asked for, so nothing else says it). A project the machine already knows is restricted gets
+ * nothing, as in the normal start. What the
  * model got is recorded for the subagents, so they get no memory either.
  * @param {object} env
  * @param {{ write: Function }} out
@@ -545,7 +546,8 @@ async function loadWithSettings({ url, apiKey, projectId, event, root }, env, de
  */
 function startWithoutMemory(env, out, deps, { sessionId, projectId, root, sessionRoot, auth, contextStore, lastSession }) {
     const store = deps.store || localStore;
-    if (projectId && loadKnownAccess(store, projectId, store.ownerOf(auth)) === RESTRICTED) {
+    const access = projectId ? loadKnownAccess(store, projectId, store.ownerOf(auth)) : null;
+    if (access === RESTRICTED) {
         recordAccessForBar(sessionId, { restricted: true }, deps);
         contextStore.saveSessionContext(sessionId, "");
         print(out, {}, [updateNotice(env)]);
@@ -553,7 +555,7 @@ function startWithoutMemory(env, out, deps, { sessionId, projectId, root, sessio
     }
     const options = outputOptions(env, deps, { root, sessionRoot, projectId, offline: null, auth });
     contextStore.saveSessionContext(sessionId, options.projectMap || "");
-    const given = [options.projectMap, options.docOffer].filter(Boolean).join("\n\n");
+    const given = [options.projectMap, access ? options.docOffer : ""].filter(Boolean).join("\n\n");
     const output = withLastSession(given ? { hookSpecificOutput: { hookEventName: "SessionStart", additionalContext: given } } : {}, lastSession);
     print(out, output, [updateNotice(env)]);
 }

@@ -123,7 +123,10 @@ describe("the session start", () => {
         expect(answer.systemMessage).not.toContain(TITLE);
     });
 
-    it("gives it to the memory control group too: it is no memory, and both groups stay comparable", async () => {
+    it.each(["open", "member"])("gives it to the memory control group too, in a project known as %s: it is no memory", async (projectAccess) => {
+        await start({ respond: digest({ projectAccess }) });
+        saved = [];
+
         expect(given(await start({ more: { CONTROL_GROUP: "1" } }))).toBe(docOffer({}, "shop"));
         expect(saved).toEqual([""]);
     });
@@ -152,6 +155,11 @@ describe("the session start", () => {
         ["another agent", { more: { KHALA_CLIENT_AGENT: "codex" } }],
     ])("does not give it: %s", async (_name, options) => {
         expect(JSON.stringify(await start(options))).not.toContain(TITLE);
+    });
+
+    it("does not give it in the control group of a project whose access this machine does not know", async () => {
+        // This group asks the API for no digest: nothing says the project is open to the account.
+        expect(await start({ more: { CONTROL_GROUP: "1" } })).toBeNull();
     });
 
     it("does not give it in the control group of a project already known as restricted", async () => {

@@ -155,8 +155,8 @@ uma linha, cerca de 70 tokens: se a sessão criar ou mudar um documento, ofereç
 de integrado, com o `khala:doc`, que pergunta Sim ou Não à pessoa. A linha diz o projeto, a não ser que o
 nome dele não seja um id simples, e não muda entre sessões, então o cache do prompt continua valendo.
 
-- **Onde aparece.** Com um resumo, mesmo vazio, e no grupo de controle de memória: ele não é memória, e os
-  dois grupos só podem diferir na memória.
+- **Onde aparece.** Com um resumo, mesmo vazio, e no grupo de controle de memória, porque ele não é
+  memória. Esse grupo não pede o resumo, então a máquina precisa já saber que o projeto é aberto.
 - **Onde não aparece.** Sem chave ou sem projeto, em projeto restrito para a conta, quando o Khala recusa
   ou está fora do ar sem cópia local, com `KHALA_SESSION_CONTEXT=none`, em `claude -p` e no Agent SDK, nos
   outros agentes e nos subagentes.

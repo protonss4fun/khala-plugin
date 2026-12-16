@@ -20,7 +20,7 @@
 
 const fs = require("fs");
 const path = require("path");
-const { agentOf, isNewer, pluginVersion } = require("./client-version");
+const { hasReader, isNewer, pluginVersion } = require("./client-version");
 const { translator } = require("./i18n");
 const { credentialsPathFor } = require("./machine-credentials");
 const messages = require("./messages/update-notice");
@@ -71,9 +71,6 @@ function updateCopy(env, changes) {
         return false;
     }
 }
-
-/** Is it Claude Code with a person in front of it? `sdk-cli` is `claude -p`; `sdk-ts` and `sdk-py`, the SDK. */
-const hasReader = (env) => agentOf(env) === "claude-code" && !String(env.CLAUDE_CODE_ENTRYPOINT || "").startsWith("sdk-");
 
 /** The same day on this machine's calendar: 24 hours would skip the day of who starts a little earlier. */
 const isSameDay = (time, now) => new Date(time).toDateString() === new Date(now).toDateString();
@@ -150,7 +147,7 @@ function updateNotice(env, now = Date.now()) {
     return updateCopy(env, { shownAt: now }) ? translator(messages, env)("available", { latest, installed: pluginVersion() }) : "";
 }
 
-module.exports = { hasReader, refreshLatestVersion, updateNotice };
+module.exports = { refreshLatestVersion, updateNotice };
 
 if (require.main === module) {
     refreshLatestVersion(process.env).finally(() => {

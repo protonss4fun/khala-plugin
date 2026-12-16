@@ -10,9 +10,10 @@
 // nobody to say yes or no such command. Subagents never get it (session-start.js leaves it out of the
 // text it records for them). The text is stable, so the prompt cache stays warm. Never throws.
 
-const { hasReader } = require("./update-notice");
+const { hasReader } = require("./client-version");
 
-// The folder's name may come from a cloned repository: only a plain id goes to the model.
+// The folder's name may come from a cloned repository: only a plain id, with no spaces, goes to the
+// model. It already sees that name in the path of its working directory.
 const PLAIN_PROJECT = /^[\p{L}\p{N}._@/:-]{1,80}$/u;
 
 /**

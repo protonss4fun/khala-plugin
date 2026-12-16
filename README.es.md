@@ -174,7 +174,8 @@ Hay dos formas de empezar:
   `KHALA_SESSION_CONTEXT=none`.
 - **Permiso para enviar:** el comando siempre pregunta antes en la conversación. No deja el envío
   preaprobado: que Claude Code también pregunte depende de tu configuración de permisos. Recomendamos
-  no preaprobar el envío.
+  no preaprobar el envío: en una sesión con todos los permisos concedidos y nadie mirando, la pregunta es
+  una instrucción para la IA, no un bloqueo.
 - **Copia local:** el prompt de lectura y los conceptos del proyecto se guardan en `~/.khala/` por
   24 horas (hasta 7 días si Khala está caído). `--refresh` los busca de nuevo.
 - Un documento retenido por el filtro de contenido se informa como retenido, no como buscable.

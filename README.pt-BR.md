@@ -172,7 +172,8 @@ Há dois jeitos de começar:
   `claude -p`, em subagente, em projeto a que você não tem acesso, nem com `KHALA_SESSION_CONTEXT=none`.
 - **Permissão para enviar:** o comando sempre pergunta antes na conversa. Ele não deixa o envio
   pré-aprovado: se o Claude Code também pergunta, depende das suas configurações de permissão.
-  Recomendamos não pré-aprovar o envio.
+  Recomendamos não pré-aprovar o envio: numa sessão com todas as permissões liberadas e ninguém
+  olhando, a pergunta é uma instrução para a IA, não uma trava.
 - **Cópia local:** o prompt de leitura e os conceitos do projeto ficam em `~/.khala/` por 24 horas
   (até 7 dias se o Khala estiver fora do ar). `--refresh` busca de novo.
 - Um documento retido pelo filtro de conteúdo é informado como retido, não como pesquisável.

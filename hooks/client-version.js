@@ -76,6 +76,11 @@ function agentOf(env = process.env) {
     return Object.prototype.hasOwnProperty.call(AGENT_IDS, adapter) ? AGENT_IDS[adapter] : null;
 }
 
+/** Is it Claude Code with a person in front of it? `sdk-cli` is `claude -p`; `sdk-ts` and `sdk-py`, the SDK. */
+function hasReader(env = process.env) {
+    return agentOf(env) === "claude-code" && !String(env.CLAUDE_CODE_ENTRYPOINT || "").startsWith("sdk-");
+}
+
 /**
  * The header naming this plugin build and agent, to spread into a request's headers.
  * @param {object} [env=process.env]
@@ -88,4 +93,4 @@ function clientHeader(env = process.env) {
     return { [HEADER]: agent ? `khala-plugin/${cached} (${agent})` : `khala-plugin/${cached}` };
 }
 
-module.exports = { HEADER, AGENT_ENV, pluginVersion, parseVersion, isNewer, clientHeader, agentOf };
+module.exports = { HEADER, AGENT_ENV, pluginVersion, parseVersion, isNewer, clientHeader, agentOf, hasReader };

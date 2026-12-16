@@ -173,7 +173,8 @@ There are two ways to start it:
   in a subagent, in a project you have no access to, or with `KHALA_SESSION_CONTEXT=none`.
 - **Permission to send:** the command always asks you in the conversation first. It does not
   pre-approve the send: whether Claude Code also asks depends on your permission settings. We
-  recommend that you do not pre-approve it.
+  recommend that you do not pre-approve it: in a session with every permission granted and nobody
+  watching, the question is an instruction to the AI, not a lock.
 - **Local copy:** the reading prompt and the project's concepts are kept in `~/.khala/` for 24 hours
   (up to 7 days if Khala is down). `--refresh` fetches them again.
 - A document held by the content filter is reported as held, not as searchable.

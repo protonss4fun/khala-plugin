@@ -758,7 +758,7 @@ describe("session-start hook — a session of the memory control group", () => {
         return { printed: sink.write.mock.calls.map(([text]) => JSON.parse(text)), saved: contextStore.saveSessionContext.mock.calls };
     }
 
-    it("asks the API for no memory and gives the model none, only the reminder to offer a document; the subagents get nothing", async () => {
+    it("asks the API for no memory and gives the model none; the subagents get nothing either", async () => {
         // Arrange
         const session = sessionIn("control");
         const refreshSettings = jest.fn(async () => null);
@@ -768,7 +768,7 @@ describe("session-start hook — a session of the memory control group", () => {
 
         // Assert
         expect(global.fetch).not.toHaveBeenCalled();
-        expect(printed).toEqual([{ hookSpecificOutput: { hookEventName: "SessionStart", additionalContext: OFFER } }]);
+        expect(printed).toEqual([]);
         expect(saved).toEqual([[session, ""]]);
         // The org's settings are still refreshed: the other hooks of the session read them.
         expect(refreshSettings).toHaveBeenCalledTimes(1);
@@ -784,7 +784,7 @@ describe("session-start hook — a session of the memory control group", () => {
 
         // Assert
         expect(global.fetch).not.toHaveBeenCalled();
-        expect(printed).toEqual([{ hookSpecificOutput: { hookEventName: "SessionStart", additionalContext: `${MAP}\n\n${OFFER}` } }]);
+        expect(printed).toEqual([{ hookSpecificOutput: { hookEventName: "SessionStart", additionalContext: MAP } }]);
         expect(saved).toEqual([[session, MAP]]);
     });
 
@@ -844,7 +844,7 @@ describe("session-start hook — a session of the memory control group", () => {
 
         // Assert
         expect(global.fetch).not.toHaveBeenCalled();
-        expect(again.printed).toEqual([{ hookSpecificOutput: { hookEventName: "SessionStart", additionalContext: OFFER } }]);
+        expect(again.printed).toEqual([]);
     });
 });
 

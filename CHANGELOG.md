@@ -14,7 +14,8 @@
   document, a page, a tool or another session.
 - When you type the command, it works as before: you see the reading and then it asks.
 - The command still does not pre-approve the send: whether Claude Code also asks depends on your permission
-  settings.
+  settings. Do not pre-approve it: with every permission granted and nobody watching, the question is an
+  instruction to the AI, not a lock.
 
 ### The session remembers to offer it, and knows how to write a document
 
