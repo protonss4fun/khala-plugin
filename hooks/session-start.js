@@ -47,6 +47,8 @@ const { viewFor, markerFor } = require("./session-view");
 const { formatTimeline, formatSummary, formatAppSummary, isTerminal, mostRecent } = require("./session-summary");
 
 const REQUEST_TIMEOUT_MS = 4000;
+// With the answer written, how long the process may take to end by itself.
+const EXIT_GRACE_MS = 500;
 
 // The model always reads English, whatever the person's locale.
 const MODEL_ENV = Object.freeze({ KHALA_LANG: "en" });
@@ -688,7 +690,9 @@ if (require.main === module) {
     input
         .then((input) => run(process.env, process.stdout, { input }))
         .catch(() => undefined)
-        // A request that timed out may leave its connection open for seconds more (a firewall that drops
-        // the packets), and the session would wait for it. The callback runs once the answer is written.
-        .finally(() => process.stdout.write("", () => process.exit(0)));
+        // The process ends by itself. A request that timed out may leave its connection open for seconds
+        // more (a firewall that drops the packets), and the session would wait for it: only then it is
+        // forced, after the answer is written. Never at once: on Windows, `process.exit` right after a
+        // `fetch` can abort Node (nodejs/node#56645).
+        .finally(() => process.stdout.write("", () => setTimeout(() => process.exit(0), EXIT_GRACE_MS).unref()));
 }
