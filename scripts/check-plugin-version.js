@@ -18,6 +18,7 @@
 // not service logging. Native modules only.
 
 const { execFileSync } = require("node:child_process");
+const { isNewer, parseVersion } = require("../hooks/client-version");
 
 const MANIFEST = ".claude-plugin/plugin.json";
 
@@ -43,23 +44,6 @@ const PLUGIN_PATHS = Object.freeze([
 /** The files in the diff that the installed plugin uses. */
 function pluginChanges(files) {
     return files.filter((file) => PLUGIN_PATHS.some((p) => (p.endsWith("/") ? file.startsWith(p) : file === p)));
-}
-
-/** `x.y.z` → [x, y, z]; any other form → null. */
-function parseVersion(version) {
-    const m = /^(\d+)\.(\d+)\.(\d+)$/.exec(String(version || "").trim());
-    return m ? m.slice(1).map(Number) : null;
-}
-
-/** Is `head` strictly greater than `base`? An invalid version is never greater. */
-function isNewer(head, base) {
-    const h = parseVersion(head);
-    const b = parseVersion(base);
-    if (!h || !b) return false;
-    for (let i = 0; i < 3; i += 1) {
-        if (h[i] !== b[i]) return h[i] > b[i];
-    }
-    return false;
 }
 
 /**

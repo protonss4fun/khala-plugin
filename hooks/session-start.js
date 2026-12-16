@@ -42,6 +42,7 @@ const privateTmp = require("./private-tmp");
 const sessionContext = require("./session-context");
 const projectMap = require("./project-map");
 const { localFailureNotice } = require("./distill-notice");
+const { refreshLatestVersion, updateNotice } = require("./update-notice");
 const { viewFor, markerFor } = require("./session-view");
 const { formatTimeline, formatSummary, formatAppSummary, isTerminal, mostRecent } = require("./session-summary");
 
@@ -484,9 +485,9 @@ async function repoObservations({ url, apiKey, event, env, root, store }) {
 }
 
 /**
- * The digest, the org's memory settings and its alert settings, for the other hooks of this session:
- * fetched together, so the start does not wait twice. A failed refresh keeps the copy saved before. A session of the
- * memory control group fetches no digest. A session the draw puts in the control group waits for
+ * The digest, the org's memory settings and its alert settings, for the other hooks of this session,
+ * and the latest plugin version: fetched together, so the start does not wait twice. A failed refresh
+ * keeps the copy saved before. A session of the memory control group fetches no digest. A session the draw puts in the control group waits for
  * the refresh before its group is decided (and kept): an org that just turned the control group
  * off must not cost it a session without memory. The other nine in ten never wait.
  * @returns {Promise<{ control: boolean, loaded: (object|null) }>} `loaded`: what `loadDigest` returned
@@ -501,6 +502,7 @@ async function loadWithSettings({ url, apiKey, projectId, event, root }, env, de
     const refreshingAlerts = Promise.resolve()
         .then(() => (deps.refreshAlertSettings || refreshAlertSettings)({ url, apiKey }, projectId, env, { store }))
         .catch(() => null);
+    const refreshingVersion = refreshLatestVersion(env).catch(() => null);
     if (memoryArm.drawnIntoControl(sessionId)) await refreshing;
     const control = memoryArm.isControl(sessionId, env, { url, apiKey });
     const [loaded, others] = await Promise.all([
@@ -508,6 +510,7 @@ async function loadWithSettings({ url, apiKey, projectId, event, root }, env, de
         control ? [] : repoObservations({ url, apiKey, event, env, root, store }),
         refreshing,
         refreshingAlerts,
+        refreshingVersion,
     ]);
     if (!loaded || !loaded.digest || others.length === 0) return { control, loaded };
     return { control, loaded: { ...loaded, digest: { ...loaded.digest, observations: [...loaded.digest.observations, ...others] } } };
@@ -528,12 +531,13 @@ function startWithoutMemory(env, out, deps, { sessionId, projectId, root, sessio
     if (projectId && loadKnownAccess(store, projectId, store.ownerOf(auth)) === RESTRICTED) {
         recordAccessForBar(sessionId, { restricted: true }, deps);
         contextStore.saveSessionContext(sessionId, "");
+        print(out, {}, [updateNotice(env)]);
         return;
     }
     const given = outputOptions(env, deps, { root, sessionRoot, offline: null, auth }).projectMap || "";
     contextStore.saveSessionContext(sessionId, given);
     const output = withLastSession(given ? { hookSpecificOutput: { hookEventName: "SessionStart", additionalContext: given } } : {}, lastSession);
-    if (Object.keys(output).length > 0) out.write(`${JSON.stringify(output)}\n`);
+    print(out, output, [updateNotice(env)]);
 }
 
 /**
@@ -563,24 +567,28 @@ function withLastSession(output, notice) {
     };
 }
 
-/**
- * Prints the output with the local distillation's notice, for the person only: the model can do
- * nothing about it. Nothing is printed when there is neither.
- */
-function writeOutput(out, env, output = {}) {
-    const systemMessage = [output.systemMessage, localFailureNotice(env)].filter(Boolean).join("\n");
+/** Prints the output with the notices under it, for the person only. Nothing is printed when there is neither. */
+function print(out, output, notices) {
+    const systemMessage = [output.systemMessage, ...notices].filter(Boolean).join("\n");
     if (!systemMessage && !output.hookSpecificOutput) return;
-    out.write(`${JSON.stringify({ ...output, systemMessage })}\n`);
+    out.write(`${JSON.stringify({ ...output, ...(systemMessage ? { systemMessage } : {}) })}\n`);
+}
+
+/** Prints the output with what the model can do nothing about: the local distillation's notice and the newer plugin's. */
+function writeOutput(out, env, output = {}) {
+    print(out, output, [localFailureNotice(env), updateNotice(env)]);
 }
 
 /**
  * The start with no digest. Down with no copy / not authorized / unexpected body: the model gets
  * nothing, and neither do this session's subagents (a resumed session drops what it recorded
- * before). A restricted project prints nothing at all; the bar warns.
+ * before). A restricted project prints nothing of its own; the bar warns. A newer plugin is still told:
+ * it is about this machine, says nothing of the project, and the person may only have this one.
  */
 function startWithoutDigest(env, out, { sessionId, loaded, contextStore, lastSession }) {
     contextStore.saveSessionContext(sessionId, "");
-    if (!loaded?.restricted) writeOutput(out, env, withLastSession({}, lastSession));
+    if (loaded?.restricted) print(out, {}, [updateNotice(env)]);
+    else writeOutput(out, env, withLastSession({}, lastSession));
 }
 
 /**
@@ -627,7 +635,7 @@ async function run(env = process.env, out = process.stdout, deps = {}) {
             startWithoutMemory(env, out, deps, { sessionId: event.session_id, projectId, root, sessionRoot, auth: { url, apiKey }, contextStore, lastSession });
             return;
         }
-        // Restricted for this person: nothing for the model, nothing printed; the bar warns.
+        // Restricted for this person: nothing for the model, nothing of the project printed; the bar warns.
         recordAccessForBar(event.session_id, loaded, deps);
         if (!loaded?.digest) {
             startWithoutDigest(env, out, { sessionId: event.session_id, loaded, contextStore, lastSession });

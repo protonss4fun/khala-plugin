@@ -28,7 +28,7 @@ O `hooks.json` registra estes hooks e um módulo:
 
 | Evento | Matcher | Script | Timeout | O que faz |
 | --- | --- | --- | --- | --- |
-| `SessionStart` | `startup`, `resume`, `clear`, `compact` | `session-start.js` | 10 s | Mostra o resumo da memória; entrega ao modelo os fatos recentes. |
+| `SessionStart` | `startup`, `resume`, `clear`, `compact` | `session-start.js` | 10 s | Mostra o resumo da memória; entrega ao modelo os fatos recentes; avisa quando há versão nova do plugin. |
 | `SubagentStart` | qualquer subagente | `subagent-start.js` | 5 s | Entrega a cada subagente os fatos que a sessão recebeu. Ligado por padrão. |
 | `UserPromptSubmit` | todo pedido | `prompt-context.js` | 8 s | Injeta trechos relacionados. Desligado por padrão. |
 | `UserPromptSubmit` | todo pedido | `memory-answer.js` | 5 s | Injeta um fato verificado que responde ao pedido. Ligado por padrão. |
@@ -133,6 +133,18 @@ nomes de pasta simples (até 80) chegam ao prompt, e só de arquivos comuns dent
 gera o mesmo texto, então o cache do prompt continua valendo. Fora do git, ou com
 `KHALA_SESSION_CONTEXT=none`, não há mapa. Os subagentes também recebem o mapa, então cada um paga
 por ele uma vez. Fica desligado até o benchmark mostrar que economiza mais do que custa.
+
+**Versão nova (só no Claude Code).** O `update-notice.js` lê o `version` do manifesto público do plugin
+no GitHub, em paralelo com os outros pedidos e por no máximo 2 segundos, e põe um aviso no fim do
+`systemMessage` quando a versão instalada é mais antiga. O modelo nunca o recebe.
+
+- **Com que frequência.** Um pedido por dia e um aviso por dia por máquina, até você atualizar. Depois de
+  uma falha, nenhum pedido sai por uma hora e não há aviso: a atualização também precisa do GitHub.
+- **No que confia.** Só uma versão no formato `x.y.z` é mostrada; o corpo é lido até 64 KB.
+- **Cópia.** `~/.khala/plugin-version.json` (`0600`). Quando ela não pode ser gravada, nada é pedido nem
+  mostrado.
+- **Onde aparece.** Com ou sem resumo, no grupo de controle de memória e em projeto restrito, onde o hook
+  não mostra mais nada: o aviso é sobre esta máquina, não sobre o projeto.
 
 **Depois do `/clear`.** O hook também roda quando o `/clear` começa uma conversa nova, para o modelo
 receber a memória de novo. Não roda num fork: a sessão nova já traz o contexto da sessão de origem.

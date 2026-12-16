@@ -28,7 +28,7 @@ the [main README](../README.md).
 
 | Event | Matcher | Script | Timeout | What it does |
 | --- | --- | --- | --- | --- |
-| `SessionStart` | `startup`, `resume`, `clear`, `compact` | `session-start.js` | 10 s | Shows the memory summary; gives the model recent facts. |
+| `SessionStart` | `startup`, `resume`, `clear`, `compact` | `session-start.js` | 10 s | Shows the memory summary; gives the model recent facts; tells you when there is a newer plugin. |
 | `SubagentStart` | any subagent | `subagent-start.js` | 5 s | Gives each subagent the facts the session got. On by default. |
 | `UserPromptSubmit` | any prompt | `prompt-context.js` | 8 s | Injects matching snippets. Off by default. |
 | `UserPromptSubmit` | any prompt | `memory-answer.js` | 5 s | Injects one verified fact that answers the prompt. On by default. |
@@ -152,6 +152,17 @@ and only from regular files inside the repository (no symlinks). Reading stops a
 then says it is partial. The same tree gives the same text, so the prompt cache stays warm. Outside
 git, or with `KHALA_SESSION_CONTEXT=none`, there is no map. Subagents get it too, so each one pays
 for it once. It is off until the benchmark shows it saves more than it costs.
+
+**Newer version (Claude Code only).** `update-notice.js` reads the `version` of the plugin's public
+manifest on GitHub, in parallel with the other requests and for 2 seconds at most, and adds a notice to
+the end of `systemMessage` when the installed one is older. The model never gets it.
+
+- **How often.** One request a day and one notice a day per machine, until you update. After a failure
+  no request goes out for an hour, and there is no notice: the update needs GitHub too.
+- **What it trusts.** Only a version in the `x.y.z` form is ever shown; the body is read up to 64 KB.
+- **Copy.** `~/.khala/plugin-version.json` (`0600`). When it cannot be written, nothing is asked or shown.
+- **Where it shows.** With or without a digest, in the memory control group and in a restricted project,
+  where the hook shows nothing else: the notice is about this machine, not the project.
 
 **After `/clear`.** The hook also runs when `/clear` starts a new conversation, so the model gets
 the memory again. It does not run on a fork: the new session already carries the parent's context.

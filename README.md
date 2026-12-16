@@ -95,7 +95,7 @@ done in one session reaches the others: the hooks on their next event, the sessi
 
 | Piece | When it runs | What it does |
 | --- | --- | --- |
-| `SessionStart` | start, resume, `/clear` and compaction | Shows you a summary of the project's memory and gives the model up to 8 recent facts. With the project map on (your org's setting, off by default), also gives the model what the repository already exports, one line per folder, read on your machine. |
+| `SessionStart` | start, resume, `/clear` and compaction | Shows you a summary of the project's memory and gives the model up to 8 recent facts. With the project map on (your org's setting, off by default), also gives the model what the repository already exports, one line per folder, read on your machine. In Claude Code, tells you once a day when there is a newer plugin. |
 | `SubagentStart` | a subagent starts | Gives the subagent the same facts the model got at session start (no request). |
 | `UserPromptSubmit` | every prompt | Answers from memory when one fact covers the prompt with high confidence. The per-prompt snippet search (`KHALA_CONTEXT_ON_PROMPT=1`) is off by default. |
 | `PreToolUse` (`Read`, `Bash`) | before a file is read | **Prism**: before a large file is read whole, hands over its outline and, when memory covers the file as it is, what memory knows about it. |
@@ -221,10 +221,15 @@ reason. The query tools work on every plan.
 
 ## What leaves your machine
 
-The plugin talks only to the Khala API (`https://console.khala.p4f.app/api`, or the `KHALA_URL`
+Your data goes only to the Khala API (`https://console.khala.p4f.app/api`, or the `KHALA_URL`
 paired with your key), authenticated by your key in the `x-api-key` header (the MCP tools send it
 as `Authorization: Bearer`). Without a credential, no hook sends anything; only the login talks to
 the API.
+
+The one request to another address is the version check: in Claude Code, once a day, session start
+reads the plugin's public manifest on GitHub (`raw.githubusercontent.com`) to tell you when there
+is a newer version. It carries no key and nothing about you, your org or the project; GitHub sees your
+IP address, as in any request.
 
 How Khala handles this data: [Privacy Policy](https://console.khala.p4f.app/privacy/).
 
@@ -322,6 +327,7 @@ The plugin keeps its state under `~/.khala/` (directory `0700`, files `0600`):
 | `bar/<session>.json` | Session bar state (project, memory hits, tokens saved). No secret and no text you wrote; removed after 7 days. |
 | `audit.log` | One line per step of the capture (local distillation, upload, server fallback), per Prism report and per document sent with `/khala:doc` and per session alert, with how it ended and why: no transcript, observation, file name, document content, key or URL. Written before you sign in too, so a missing login shows up. Rotates to `audit.log.1` at 256 KB. Read it with `/khala:audit`. |
 | `repository-projects-<account>.json` | The project of each Git address the plugin asked about, fetched again after 24 hours and used for up to 30 days when the API is down. After a failure it waits 5 minutes to ask again. `<account>` is a fingerprint, never the key. |
+| `plugin-version.json` | The latest plugin version published on GitHub, when it was checked (once a day; an hour after a failure) and when the notice last showed. One per machine, nothing about you. |
 | `memory-settings.json` | Your org's memory settings (which hooks act in a session), fetched at session start and kept for the account that fetched them. No secret: a fingerprint of the account, never the key. |
 | `reading-prompt-<account>.json` | The instructions `/khala:doc` reads documents with. `<account>` is a fingerprint, never the key. Same deadlines: 24 hours, up to 7 days when the API is down. |
 | `tmp/doc-reading-*/` | The reading `/khala:doc` wrote, with the project and a hash of the file it came from. Deleted after a successful send; if the send fails or you say no, it stays for up to 7 days. |

@@ -1,5 +1,20 @@
 # Changelog
 
+## 0.15.0
+
+### The plugin tells you when there is a newer version
+
+- At session start in Claude Code, a plugin older than the published one shows the new version, yours
+  and the command to update. Once a day, until you update. Only you see it: nothing goes to the model.
+- Nothing is updated for you, and there is nothing to set up. Whoever is on an older version only gets
+  the notice after updating to this one.
+- **What leaves your machine:** one request a day to GitHub for the plugin's public manifest. It carries
+  no key and nothing about you, your org or the project.
+- The answer is kept in `~/.khala/plugin-version.json`. With GitHub down there is no notice, the session
+  starts as always, and the plugin waits an hour to ask again.
+- The other agents (Codex, GitHub Copilot, Devin, Grok Build, Antigravity and OpenClaw) neither ask nor
+  show it: they update in another way.
+
 ## 0.14.0
 
 ### Two repositories with the same name no longer share a memory
