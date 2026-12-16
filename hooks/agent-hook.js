@@ -41,6 +41,7 @@ const HOOKS = {
     "memory-answer": { module: "./memory-answer", event: "UserPromptSubmit", mainOnly: true },
     "read-gate": { module: "./read-gate", event: "PreToolUse" },
     "error-recall": { module: "./error-recall", event: "PostToolUseFailure" },
+    "secret-alert": { module: "./secret-alert", event: "PostToolUse" },
     "mcp-freshness": { module: "./mcp-freshness", event: "PostToolUse" },
     capture: { event: "Stop", mainOnly: true },
     usage: { event: "Stop", mainOnly: true },

@@ -350,6 +350,10 @@ describe("parseEnvContent", () => {
         expect(vars).toEqual({ KHALA_PROJECT: "acme", KHALA_READ_GATE: "0", KHALA_SESSION_CONTEXT: "none" });
     });
 
+    it("keeps the session alerts switch", () => {
+        expect(parseEnvContent("KHALA_SESSION_ALERTS=0\n")).toEqual({ KHALA_SESSION_ALERTS: "0" });
+    });
+
     it("keeps the memory control group switch", () => {
         // Act
         const vars = parseEnvContent("KHALA_MEMORY_CONTROL=0\n");
@@ -399,10 +403,10 @@ describe("parseEnvContent", () => {
         expect(env.KHALA_AUDIT).toBe("0");
     });
 
-    it("turns the session usage report off from a file even when the key comes from the environment", () => {
+    it("turns the session usage report and the session alerts off from a file even when the key comes from the environment", () => {
         // Arrange
         const file = path.join(require("node:os").tmpdir(), `khala-usage-switch-${process.pid}.env`);
-        fs.writeFileSync(file, "KHALA_SESSION_USAGE=0\nKHALA_READ_GATE=0\n");
+        fs.writeFileSync(file, "KHALA_SESSION_USAGE=0\nKHALA_SESSION_ALERTS=0\nKHALA_READ_GATE=0\n");
         const env = { KHALA_API_KEY: "p4f_live_env" };
 
         // Act
@@ -414,6 +418,7 @@ describe("parseEnvContent", () => {
 
         // Assert: the off switch is honoured; nothing else of the file is (the key is the environment's)
         expect(env.KHALA_SESSION_USAGE).toBe("0");
+        expect(env.KHALA_SESSION_ALERTS).toBe("0");
         expect(env.KHALA_READ_GATE).toBeUndefined();
     });
 

@@ -35,6 +35,7 @@ O `hooks.json` registra estes hooks e um módulo:
 | `PreToolUse` | `Read`, `Bash` | `read-gate.js` | 5 s | Troca a leitura do arquivo inteiro pelo resumo da memória quando ela está fresca. Ligado por padrão. Com o custo por branch ligado, também marca a chamada Bash que pode fazer commit ou abrir pull request. |
 | `PostToolUseFailure` | toda ferramenta | `error-recall.js` | 5 s | Lembra como o time corrigiu este erro antes. Desligado por padrão. Também anota os commits de uma chamada Bash marcada que falhou. |
 | `PostToolUse` | `Bash` | `error-recall.js` | 5 s | O mesmo recall, para um teste ou build com pipe que saiu com 0 mas imprimiu uma falha. Desligado por padrão. Também anota os commits e o pull request de uma chamada Bash marcada. |
+| `PostToolUse`, `PostToolUseFailure` | `Bash`, `Read`, `Grep`, toda ferramenta MCP | `secret-alert.js` | 5 s | Avisa sobre uma credencial com valor real no que a ferramenta respondeu. Desligado por padrão. |
 | `SessionEnd` | todo | `session-distill.js` | 60 s | Entrega a sessão a um processo destacado que a destila. |
 | `PreCompact` | `manual`, `auto` | `session-distill.js` | 60 s | O mesmo, antes da compactação. |
 | `Stop` | todo | `capture-parts.js` | 5 s | O mesmo, para uma parte da sessão ainda em curso, quando uma está pronta. Desligado por padrão. |
@@ -275,6 +276,42 @@ Limites conhecidos (o hook prefere perder um recall a injetar ruído):
 - Um script com pipe que loga `Error: …` sem falhar conta como falha. A busca roda uma vez por falha
   e só injeta acima do sharp, o que limita o ruído.
 - Uma linha que começa com aviso (`Warning: Test failed…`) ou com `error` sem dois-pontos não conta.
+
+## Alertas da sessão — `secret-alert.js` e a destilação (desligados por padrão)
+
+A org liga e escolhe as opções no console do Khala (**Alertas → O que alertar**).
+`KHALA_SESSION_ALERTS` na máquina vence: `1` liga, `0` desliga e não faz requisição. Eles não são
+memória, então a sessão do grupo de controle de memória também os tem.
+
+**Um segredo na resposta de uma ferramenta.**
+
+1. O `secret-rules.js` procura, nesta máquina, uma credencial com valor nos primeiros 512 mil caracteres
+   da resposta. As regras são as da API, e os dois repositórios as testam com o mesmo arquivo
+   (`tests/fixtures/secret-cases.json`).
+2. O `secret-noise.js` deixa de fora o que claramente não é credencial exposta: uma referência, um ARN,
+   uma versão, uma chave de cache, um valor que se diz inventado. Arquivos de teste e de exemplo também
+   ficam de fora, assim como o código de um teste impresso sem nada que diga o arquivo.
+3. O que sobra é avisado, até 20 por vez, uma vez por sessão para cada regra, arquivo e campo, com os subagentes juntos, e
+   só para uma opção que a org deixou ligada e um lugar que o time não marcou como errado.
+4. A pessoa lê o aviso (`systemMessage`), e o modelo o recebe com a ordem de abrir a próxima resposta com
+   ele: alguns apps escondem o primeiro.
+5. O `POST /alerts/session` recebe a regra, o campo e o arquivo: **nunca o valor**, que também não vai
+   para o disco nem para a trilha. Nada é enviado com o compartilhamento da pessoa desligado ou com os
+   alertas da org desligados. Com a API fora do ar, espera na fila do projeto.
+
+**O resto.** A instrução da org (`prompt` de `GET /alerts/session/settings`) vai junto com a destilação
+local, e o modelo responde com as observations e até 3 alertas. O `distill-alerts.js` confere cada um:
+uma opção ligada pela org, frases mascaradas pelas mesmas regras, nenhum segredo já avisado na sessão,
+nada sobre um projeto a que a conta perdeu o acesso. Quando é o servidor que destila, ele mesmo procura
+os alertas (`alerts: true` no `POST /observations/infer`). No fim da sessão não há quem leia, então o
+`alert-notices.js` guarda, e o próximo início de sessão no projeto mostra uma vez, em todo modo de
+contexto. Uma compactação não mostra.
+
+**A cópia.** As configurações ficam em `~/.khala/projects/<projeto>/alerts.json`, por conta: o início de
+sessão renova uma vez por dia e, com a API fora do ar, elas respondem por até 7 dias.
+
+`node scripts/measure-secret-rules.js <relatorio.md>` roda as regras nas sessões desta máquina e grava os
+achados, mascarados, para uma pessoa julgar. Nunca faça commit do relatório: ele cita os seus arquivos.
 
 ## Destilação — `session-distill.js` (`SessionEnd` e `PreCompact`)
 

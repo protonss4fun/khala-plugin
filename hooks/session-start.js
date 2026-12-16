@@ -33,6 +33,9 @@ const localStore = require("./local-store");
 const { ACCESS_VALUES, RESTRICTED } = require("./access-values");
 const memorySettings = require("./memory-settings");
 const memoryArm = require("./memory-arm");
+const { refreshAlertSettings } = require("./alert-settings");
+const { takeNotices, lastSessionNotice } = require("./alert-notices");
+const { withInstruction } = require("./session-alerts");
 const { DEFAULT_URL } = require("./default-url");
 const { cleanLine, cleanList } = require("./sanitize");
 const privateTmp = require("./private-tmp");
@@ -481,8 +484,8 @@ async function repoObservations({ url, apiKey, event, env, root, store }) {
 }
 
 /**
- * The digest and the org's memory settings, for the other hooks of this session: fetched together,
- * so the start does not wait twice. A failed refresh keeps the copy saved before. A session of the
+ * The digest, the org's memory settings and its alert settings, for the other hooks of this session:
+ * fetched together, so the start does not wait twice. A failed refresh keeps the copy saved before. A session of the
  * memory control group fetches no digest. A session the draw puts in the control group waits for
  * the refresh before its group is decided (and kept): an org that just turned the control group
  * off must not cost it a session without memory. The other nine in ten never wait.
@@ -494,12 +497,17 @@ async function loadWithSettings({ url, apiKey, projectId, event, root }, env, de
     const refreshing = Promise.resolve()
         .then(() => (deps.refreshSettings || memorySettings.refreshSettings)({ url, apiKey }, env))
         .catch(() => null);
+    // An alert is not memory: the control group renews these settings too.
+    const refreshingAlerts = Promise.resolve()
+        .then(() => (deps.refreshAlertSettings || refreshAlertSettings)({ url, apiKey }, projectId, env, { store }))
+        .catch(() => null);
     if (memoryArm.drawnIntoControl(sessionId)) await refreshing;
     const control = memoryArm.isControl(sessionId, env, { url, apiKey });
     const [loaded, others] = await Promise.all([
         control ? null : loadDigest({ url, apiKey, projectId, sessionId, store }),
         control ? [] : repoObservations({ url, apiKey, event, env, root, store }),
         refreshing,
+        refreshingAlerts,
     ]);
     if (!loaded || !loaded.digest || others.length === 0) return { control, loaded };
     return { control, loaded: { ...loaded, digest: { ...loaded.digest, observations: [...loaded.digest.observations, ...others] } } };
@@ -513,9 +521,9 @@ async function loadWithSettings({ url, apiKey, projectId, event, root }, env, de
  * @param {object} env
  * @param {{ write: Function }} out
  * @param {object} deps
- * @param {{ sessionId: string, projectId: (string|null), root: string, sessionRoot: string, auth: { url: string, apiKey: string }, contextStore: object }} session
+ * @param {{ sessionId: string, projectId: (string|null), root: string, sessionRoot: string, auth: { url: string, apiKey: string }, contextStore: object, lastSession: string }} session
  */
-function startWithoutMemory(env, out, deps, { sessionId, projectId, root, sessionRoot, auth, contextStore }) {
+function startWithoutMemory(env, out, deps, { sessionId, projectId, root, sessionRoot, auth, contextStore, lastSession }) {
     const store = deps.store || localStore;
     if (projectId && loadKnownAccess(store, projectId, store.ownerOf(auth)) === RESTRICTED) {
         recordAccessForBar(sessionId, { restricted: true }, deps);
@@ -524,7 +532,35 @@ function startWithoutMemory(env, out, deps, { sessionId, projectId, root, sessio
     }
     const given = outputOptions(env, deps, { root, sessionRoot, offline: null, auth }).projectMap || "";
     contextStore.saveSessionContext(sessionId, given);
-    if (given) out.write(`${JSON.stringify({ hookSpecificOutput: { hookEventName: "SessionStart", additionalContext: given } })}\n`);
+    const output = withLastSession(given ? { hookSpecificOutput: { hookEventName: "SessionStart", additionalContext: given } } : {}, lastSession);
+    if (Object.keys(output).length > 0) out.write(`${JSON.stringify(output)}\n`);
+}
+
+/**
+ * What the last session in this project exposed (alert-notices.js), taken once; "" when there is
+ * nothing. A compaction is the same session going on: it waits for the next start.
+ */
+function lastSessionOf(event, { projectId, loaded, auth }, env, deps) {
+    if ((loaded && loaded.restricted) || event.source === "compact" || env.KHALA_SESSION_ALERTS === "0") return "";
+    try {
+        return lastSessionNotice(takeNotices(auth, projectId, { store: deps.store }), env);
+    } catch {
+        return "";
+    }
+}
+
+/**
+ * Puts that notice before everything else: for the person, and for the model with the order to open
+ * its first reply with it. It goes in every context mode, `none` included: it is no memory.
+ */
+function withLastSession(output, notice) {
+    if (!notice) return output;
+    const given = output.hookSpecificOutput ? output.hookSpecificOutput.additionalContext : "";
+    return {
+        ...output,
+        systemMessage: [notice, output.systemMessage].filter(Boolean).join("\n"),
+        hookSpecificOutput: { hookEventName: "SessionStart", additionalContext: [withInstruction(notice), given].filter(Boolean).join("\n\n") },
+    };
 }
 
 /**
@@ -542,9 +578,9 @@ function writeOutput(out, env, output = {}) {
  * nothing, and neither do this session's subagents (a resumed session drops what it recorded
  * before). A restricted project prints nothing at all; the bar warns.
  */
-function startWithoutDigest(env, out, { sessionId, loaded, contextStore }) {
+function startWithoutDigest(env, out, { sessionId, loaded, contextStore, lastSession }) {
     contextStore.saveSessionContext(sessionId, "");
-    if (!loaded?.restricted) writeOutput(out, env);
+    if (!loaded?.restricted) writeOutput(out, env, withLastSession({}, lastSession));
 }
 
 /**
@@ -586,14 +622,15 @@ async function run(env = process.env, out = process.stdout, deps = {}) {
         // saved before this start; the decision is kept for the session.
         const { control, loaded } = await loadWithSettings({ url, apiKey, projectId, event, root }, env, deps);
         const contextStore = deps.contextStore || sessionContext;
+        const lastSession = lastSessionOf(event, { projectId, loaded, auth: { url, apiKey } }, env, deps);
         if (control) {
-            startWithoutMemory(env, out, deps, { sessionId: event.session_id, projectId, root, sessionRoot, auth: { url, apiKey }, contextStore });
+            startWithoutMemory(env, out, deps, { sessionId: event.session_id, projectId, root, sessionRoot, auth: { url, apiKey }, contextStore, lastSession });
             return;
         }
         // Restricted for this person: nothing for the model, nothing printed; the bar warns.
         recordAccessForBar(event.session_id, loaded, deps);
         if (!loaded?.digest) {
-            startWithoutDigest(env, out, { sessionId: event.session_id, loaded, contextStore });
+            startWithoutDigest(env, out, { sessionId: event.session_id, loaded, contextStore, lastSession });
             return;
         }
         const options = outputOptions(env, deps, { root, sessionRoot, offline: loaded.offline, auth: { url, apiKey } });
@@ -601,7 +638,7 @@ async function run(env = process.env, out = process.stdout, deps = {}) {
         // What the model got, for this session's subagents (`subagent-start.js`): the same text.
         const given = output.hookSpecificOutput ? output.hookSpecificOutput.additionalContext : "";
         contextStore.saveSessionContext(event.session_id, given);
-        writeOutput(out, env, output);
+        writeOutput(out, env, withLastSession(output, lastSession));
     } catch {
         // Fail silently — NEVER break the session start.
     }

@@ -35,6 +35,7 @@ the [main README](../README.md).
 | `PreToolUse` | `Read`, `Bash` | `read-gate.js` | 5 s | Replaces a whole-file read with memory's summary when memory is fresh. On by default. With the cost by branch on, also marks a Bash call that may commit or open a pull request. |
 | `PostToolUseFailure` | any tool | `error-recall.js` | 5 s | Recalls how the team fixed this error before. Off by default. Also notes the commits of a marked Bash call that failed. |
 | `PostToolUse` | `Bash` | `error-recall.js` | 5 s | The same recall, for a piped test or build run that exited 0 but printed a failure. Off by default. Also notes the commits and the pull request of a marked Bash call. |
+| `PostToolUse`, `PostToolUseFailure` | `Bash`, `Read`, `Grep`, any MCP tool | `secret-alert.js` | 5 s | Warns about a credential with a real value in what the tool answered. Off by default. |
 | `PostToolUse` | `search_memory`, `get_context` of the `khala` MCP server | `mcp-freshness.js` | 5 s | Takes out of the MCP answer the facts of this project whose files changed after they were written. On by default. |
 | `SessionEnd` | any | `session-distill.js` | 60 s | Hands the session to a detached distillation worker. |
 | `PreCompact` | `manual`, `auto` | `session-distill.js` | 60 s | The same, before compaction. |
@@ -294,6 +295,42 @@ Known limits (the hook prefers missing a recall to injecting noise):
   failure and injects only above the sharp score, which limits the noise.
 - A line that starts with a warning (`Warning: Test failed…`) or with `error` without a colon does
   not count.
+
+## Session alerts — `secret-alert.js` and the distillation (off by default)
+
+The org turns them on and chooses the options in the Khala console (**Alerts → What to flag**).
+`KHALA_SESSION_ALERTS` on the machine wins: `1` on, `0` off and no request. They are no memory, so a
+session of the memory control group has them too.
+
+**A secret in a tool's answer.**
+
+1. `secret-rules.js` looks, on this machine, for a credential with a value in the first 512 K
+   characters of the answer. The rules are the API's, and both repositories test them with the same
+   file (`tests/fixtures/secret-cases.json`).
+2. `secret-noise.js` leaves out what is plainly no exposed credential: a reference, an ARN, a version, a
+   cache key, a value that says it is made up. Test and example files stay out too, and so does the code
+   of a test printed with nothing that says its file.
+3. What is left is told, 20 at a time, once per session for each rule, file and field, subagents included, and only for an
+   option the org left on and a place the team did not mark as wrong.
+4. The person reads the notice (`systemMessage`), and the model gets it with the order to open its next
+   reply with it: some apps hide the first one.
+5. `POST /alerts/session` gets the rule, the field and the file: **never the value**, which is not
+   written to the disk or to the audit trail either. Nothing is sent when the person's sharing is off or
+   the org's alerts are. With the API down, it waits in the project's queue.
+
+**The rest.** The org's instruction (`prompt` of `GET /alerts/session/settings`) goes with the local
+distillation, and the model answers with the observations and up to 3 alerts. `distill-alerts.js` checks
+each one: an option the org left on, sentences masked by the same rules, no secret already told in the
+session, nothing about a project the account lost access to. When the server distills, it looks for the
+alerts itself (`alerts: true` in `POST /observations/infer`). Nobody is there to read it at the end of a
+session, so `alert-notices.js` keeps it and the next start of a session in the project shows it once, in
+every context mode. A compaction does not show it.
+
+**The copy.** The settings stay in `~/.khala/projects/<project>/alerts.json`, per account: session start
+renews them once a day, and with the API down they answer for up to 7 days.
+
+`node scripts/measure-secret-rules.js <report.md>` runs the rules over this machine's own sessions and
+writes the findings, masked, for a person to judge. Never commit the report: it names your files.
 
 ## Distillation — `session-distill.js` (`SessionEnd` and `PreCompact`)
 

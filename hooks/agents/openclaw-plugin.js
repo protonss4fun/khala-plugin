@@ -12,7 +12,7 @@
 //     spawned as a subagent), prompt-context and memory-answer, and the kept error notices →
 //     `prependContext`;
 //   - before_tool_call on `read` and `exec` → read-gate → `{ block, blockReason }`;
-//   - after_tool_call → error-recall → a notice kept for the session's next turn (with the
+//   - after_tool_call → error-recall and secret-alert → a notice kept for the session's next turn (with the
 //     `claude-cli` runtime the tool results reach the model inside the same CLI turn);
 //   - llm_output → usage (PostModelRequest);
 //   - before_message_write → the session's transcript, one `{ role, content }` per line: the
@@ -213,9 +213,9 @@ function createPlugin(deps = {}) {
     async function afterToolCall(event, ctx) {
         if (!event || !ctx || !ctx.sessionId) return;
         if (event.toolCallId && blocked.delete(event.toolCallId)) return;
-        const answer = await runHook("error-recall", { ...base(ctx), ...toolResultOf(event) });
-        const text = contextOf(answer);
-        if (text) remember(pending, ctx.sessionId, [...(pending.get(ctx.sessionId) || []), text]);
+        const payload = { ...base(ctx), ...toolResultOf(event) };
+        const texts = (await Promise.all([runHook("error-recall", payload), runHook("secret-alert", payload)])).map(contextOf).filter(Boolean);
+        if (texts.length) remember(pending, ctx.sessionId, [...(pending.get(ctx.sessionId) || []), ...texts]);
     }
 
     function llmOutput(event, ctx) {

@@ -47,6 +47,16 @@
         ]
       },
       {
+        "matcher": "^(read_file|run_terminal_command|.+__.+)$",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "node \"${GROK_PLUGIN_ROOT}/hooks/agent-hook.js\" secret-alert --agent grok-tui",
+            "timeout": 5
+          }
+        ]
+      },
+      {
         "matcher": "^khala__(search_memory|get_context)$",
         "hooks": [
           {

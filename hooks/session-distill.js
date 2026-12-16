@@ -26,9 +26,12 @@ const path = require("path");
 const { spawn } = require("child_process");
 
 const capture = require("./session-capture");
+const { OUTCOME, outcomeOfStatus } = require("./api-outcome");
 const files = require("./session-files");
 const sessionRepos = require("./session-repos");
 const localStore = require("./local-store");
+const { sendAlerts } = require("./session-alerts");
+const { watchSession } = require("./distill-alerts");
 const { privateTmpDir, ensurePrivateTmpDir } = require("./private-tmp");
 const distillLocal = require("./distill-local");
 const distillTranscript = require("./distill-transcript");
@@ -62,14 +65,9 @@ const LOCK_WAIT_HOLDERS = 3;
 // were cut on one machine (15/12/2026).
 const SERVER_INFERENCE_TIMEOUT_MS = 45 * 1000;
 
-// Outcome of a send to `/observations/ingest`:
-//   ACCEPTED → 2xx, stored;
-//   RETRY    → network down, timeout, 5xx, 408/429, 401/403 (the server or the key come back): queued;
-//   REJECTED → any other 4xx: the server said the PAYLOAD is no good, and resending does not change that;
-//   RESTRICTED → 404 PROJECT_RESTRICTED: the account has no access to the project; nothing is queued
-//                and what the machine kept for it is deleted.
-const INGEST = Object.freeze({ ACCEPTED: "accepted", RETRY: "retry", REJECTED: "rejected", RESTRICTED: "restricted" });
-const RETRYABLE_STATUS = new Set([401, 403, 408, 429]);
+// Outcome of a send to `/observations/ingest`: RETRY is queued, RESTRICTED deletes what the machine
+// kept of the project (api-outcome.js).
+const INGEST = OUTCOME;
 
 /**
  * The audit trail of one run (see `audit-log.js`): each call writes one line with the hook, the
@@ -79,13 +77,6 @@ const RETRYABLE_STATUS = new Set([401, 403, 408, 429]);
 function trailOf(env, deps, sessionId) {
     const record = deps.audit || ((entry) => audit.record(entry, env));
     return (step, fields = {}) => record({ hook: "distill", step, session: sessionId, ...fields });
-}
-
-/** Outcome of an HTTP response (see INGEST). */
-function outcomeOfStatus(status) {
-    if (status >= 200 && status < 300) return INGEST.ACCEPTED;
-    if (status >= 500 || RETRYABLE_STATUS.has(status)) return INGEST.RETRY;
-    return INGEST.REJECTED;
 }
 
 /**
@@ -128,18 +119,21 @@ async function postIngest({ url, apiKey, projectId, observations, sessionId, onR
  * stopping at the first one that still does not go in. A REJECTED item (payload 4xx) leaves the
  * queue: resending it will never work, and keeping it would block everything behind it forever.
  */
-async function drainPending({ store, projectIds: ids, auth, send, trail = () => undefined }) {
+async function drainPending({ store, projectIds: ids, auth, send, sendFindings = sendAlerts, trail = () => undefined }) {
     // Only resends what THIS account queued (fingerprint of url + key, never the key).
     const owner = localStore.ownerOf(auth);
     const resend = async (payload) => {
         // Turned restricted during this drain (an earlier item got the 404): the rest is not resent.
         if (isProjectBlocked(payload.projectId, { store, owner })) return true;
         let result = {};
-        const outcome = outcomeOf(await send({ ...auth, ...payload, onResult: (seen) => (result = seen) }));
+        const onResult = (seen) => (result = seen);
+        // The queue holds two kinds: the observations of a session, and its alerts (session-alerts.js).
+        const isAlerts = payload.type === "alerts";
+        const outcome = isAlerts ? await sendFindings({ ...auth, ...payload, onResult }) : outcomeOf(await send({ ...auth, ...payload, onResult }));
         if (outcome === INGEST.RESTRICTED) markRestricted(payload.projectId, { store, owner });
         // A REJECTED item leaves the queue for good: this line is the only trace of it.
         // Tagged with the session that QUEUED it: that is the session someone investigates.
-        const how = { outcome: outcome === INGEST.RETRY ? "still queued" : outcome, project: payload.projectId, count: (payload.observations || []).length };
+        const how = { outcome: outcome === INGEST.RETRY ? "still queued" : outcome, project: payload.projectId, count: ((isAlerts ? payload.findings : payload.observations) || []).length };
         trail("drain", { ...how, ...result, session: payload.sessionId });
         return outcome !== INGEST.RETRY;
     };
@@ -513,11 +507,14 @@ async function distillAndIngest({ env, deps, event, transcript, auth, groups, er
     const closingBlock = reposPromptBlock(groups);
     const errorsBlock = errorsPromptBlock(errors);
     const report = (how) => trail("local", { project: groups[0].projectId, ...how });
-    const distilled = (deps.distill || distillLocally)({ transcript, env, exec: deps.exec, filesBlock, errorsBlock, ...(closingBlock ? { closingBlock } : {}), report });
-    keepAlive();
-    const blocked = groups.some((group) => group.blocked);
     // The server infers for ONE project: the only repository of a folder session, when there is one.
     const only = defaultGroup(groups);
+    const watch = watchSession({ auth, env, store, groups, home: groups[only].projectId, cwd: files.projectRoot(event, env), sessionId: event.session_id, deps, trail });
+    const distilled = (deps.distill || distillLocally)({ transcript, env, exec: deps.exec, filesBlock, errorsBlock, ...(closingBlock ? { closingBlock } : {}), ...watch.ask, report });
+    keepAlive();
+    // Before anything that ends the work: a session may have an alert and no observation.
+    await watch.report();
+    const blocked = groups.some((group) => group.blocked);
     const toServer = () => handOff(only ? { projectId: groups[only].projectId } : {});
     // The distillation failed (no CLI, no subscription, timeout) → old path (the server's LLM).
     // Not when the session touched a blocked repo: the raw transcript carries it.

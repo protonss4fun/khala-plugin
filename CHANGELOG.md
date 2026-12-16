@@ -1,5 +1,26 @@
 # Changelog
 
+## 0.13.0
+
+### Session alerts: you are warned when something exposed shows up
+
+Off by default: an org admin turns them on and chooses what to watch in the Khala console (**Alerts →
+What to flag**).
+
+- A credential with a real value in what a tool answers (`Bash`, `Read`, `Grep` and MCP tools) warns you
+  at once, and the model opens its next reply with the warning. The rules run on your machine. The org's
+  admins get the classification, the field name and the file, never the value.
+- The model that distills the session also looks for what the org chose, such as an open route or a
+  customer's data. The next session start in the project shows you, once, what it found.
+- It also works in Codex, GitHub Copilot, Grok Build, Antigravity and OpenClaw, where the server looks
+  for the second part. In Devin only the warning about a secret works.
+- `KHALA_SESSION_ALERTS` on your machine wins over the org: `0` turns the alerts off, `1` turns them on.
+  With the org's off, `1` warns only you.
+- With your sharing off, only you are warned.
+- While they are on, the server fallback of the other agents waits up to 45 s instead of 8 s.
+- The org's settings are fetched once a day per project and kept in
+  `~/.khala/projects/<project>/alerts.json`.
+
 ## 0.12.3
 
 ### `/khala:doc`: what to do when the content filter blocks the file

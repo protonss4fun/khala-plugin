@@ -66,6 +66,27 @@ describe("run — local queue when the API is down", () => {
         expect(store.queueSize("khala")).toBe(0);
     });
 
+    it("sends each queued item to its own route: alerts and observations", async () => {
+        // Arrange
+        const store = freshStore();
+        const findings = [{ origin: "rule", category: "secret", option: "api_key", ruleId: "jwt" }];
+        store.enqueueIngest("khala", { type: "alerts", projectId: "khala", sessionId: "s0", findings }, { owner });
+        store.enqueueIngest("khala", { projectId: "khala", sessionId: "s1", observations: [{ type: "bugfix", title: "x" }] }, { owner });
+        const urls = [];
+        const fetchSpy = jest.spyOn(global, "fetch").mockImplementation(async (url, request) => {
+            urls.push([url.replace("http://localhost:5001", ""), JSON.parse(request.body).sessionId]);
+            return { status: 201, ok: true, json: async () => ({ data: { created: 1 } }) };
+        });
+
+        // Act
+        await hook.run(env, { ...deps(store, { fallback: jest.fn() }), input: nextSession });
+        fetchSpy.mockRestore();
+
+        // Assert
+        expect(urls).toEqual([["/alerts/session", "s0"], ["/observations/ingest", "s1"], ["/observations/ingest", "s2"]]);
+        expect(store.queueSize("khala")).toBe(0);
+    });
+
     it("keeps the queue when the API is still down, and the new session joins it at the end", async () => {
         // Arrange
         const store = freshStore();
@@ -125,7 +146,7 @@ describe("run — local queue when the API is down", () => {
 
     it("falls back when the queue cannot be written either (nothing was kept)", async () => {
         // Arrange
-        const store = { drainQueue: async () => ({ sent: 0, remaining: 0 }), enqueueIngest: () => false };
+        const store = { drainQueue: async () => ({ sent: 0, remaining: 0 }), enqueueIngest: () => false, loadAlerts: () => null };
         const fallback = jest.fn();
 
         // Act

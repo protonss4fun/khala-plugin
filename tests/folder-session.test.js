@@ -14,6 +14,7 @@ jest.mock("../hooks/local-store", () => {
     return { ...actual, ...actual.createLocalStore({ baseDir: mockStoreDir }) };
 });
 jest.mock("../hooks/memory-settings", () => ({ ...jest.requireActual("../hooks/memory-settings"), refreshSettings: jest.fn(async () => null) }));
+jest.mock("../hooks/alert-settings", () => ({ ...jest.requireActual("../hooks/alert-settings"), refreshAlertSettings: jest.fn(async () => null) }));
 
 const { git, tempDir, createRepository } = require("./git-kit");
 const { clearProjectIdCache } = require("../hooks/project-id");

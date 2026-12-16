@@ -103,6 +103,7 @@ done in one session reaches the others: the hooks on their next event, the sessi
 | `Stop` | end of a turn | With the capture in parts on (your org's setting, off by default), distills the session while it runs, every 30,000 characters of conversation or 15 minutes, so a long session does not lose its beginning. |
 | `Stop`, `PreCompact` and `SessionEnd` | end of a turn (at most every 10 minutes), compaction and end of session | Reports what the session really spent: token counts per day and model, numbers only. |
 | `PostToolUseFailure` and `PostToolUse` (`Bash`) | a tool fails, or a piped test or build run prints a failure | Looks up how the team fixed that error before. Off by default (`KHALA_ERROR_RECALL=1`). |
+| `PostToolUse` and `PostToolUseFailure` (`Bash`, `Read`, `Grep`, MCP) | a tool answers | Warns you when the answer holds a credential with a real value. See [Session alerts](#session-alerts). Off by default (your org's setting). |
 | `PostToolUse` (`search_memory`, `get_context`) | the model queries memory through MCP | Takes out of the answer the facts of this project whose files changed on your machine after they were written. |
 | Session bar | always | Who is signed in, the project, cache, next-message cost and tokens saved, in one of 11 styles. Buttons: **summarize** (`/compact`), **restart** (clean chat with a summary) and **fork** (a new session with a summary). Without a login, **connect** signs you in. |
 | MCP server `khala` | on demand | Six tools served by the Khala API; see [MCP tools](#mcp-tools). |
@@ -238,6 +239,7 @@ How Khala handles this data: [Privacy Policy](https://console.khala.p4f.app/priv
 | Distilled observations | Title, subtitle, text, facts, narrative, type, a one-line summary of the request, the paths of files read and changed, and the session id | End of session and compaction; with the capture in parts on, also during the session (every 30,000 characters of conversation or 15 minutes) | On |
 | Session transcript | Your messages and the assistant's (up to 48,000 characters) | Only when local distillation does not run or fails (no `claude` CLI, no subscription, timeout, unreadable output) or when the API refuses the distilled observations. The server distills and stores the observations | On |
 | Error | The error message, with common secrets and personal data masked | A tool failure, at its first occurrence in the session | Off (your org's setting; `KHALA_ERROR_RECALL=1` turns it on) |
+| Session alerts | For a secret: the rule, the field name and the file. For the rest: the option, a title, why it matters and what to do, masked by the local rules, and the file. Never the value; of your own life, only the category. With them, the project and session ids | When a tool's answer holds a secret, and when the session is distilled | Off (your org's setting; not sent when your sharing is off) |
 | Context snippet query | The prompt text | Every prompt | Off (your org's setting; `KHALA_CONTEXT_ON_PROMPT=1` turns it on) |
 | Session bar | No data; the key goes in the header of `/me` and `/ranking` | Health (`/health/ready`, no key), preferences (`/me`) and ranking (`/ranking`) | On |
 | MCP `khala` | The tool arguments the model writes (a query, a project or developer id), with the key from `/khala:login` | When the model calls a tool | On demand |
@@ -260,6 +262,27 @@ organization's content filter before storing them.
 > An observation joins your organization's memory: everyone with access to the project in the
 > console can see it. Run `/khala:share` to check or turn off sharing for your user. When it is
 > off, the server discards what the capture sends; the upload itself still leaves the machine.
+
+### Session alerts
+
+Off by default. An org admin turns them on and chooses what to watch in the Khala console
+(**Alerts → What to flag**).
+
+- **A secret in what a tool answers** (a password, a key, a database address): the rules run on your
+  machine, you read the notice at once and the model is told to open its next reply with it. Once per
+  session for each file and field. Test and example files stay out.
+- **The rest** (an open route, a customer's data, a secret someone typed): the model that distills the
+  session looks for it, and the next session start in the project shows it to you once. A session
+  that is not distilled (no file touched and nothing recorded) is not looked at.
+- **Who is told.** You, and the org's admins, who get the classification and the place, never the
+  value. With your sharing off, or with the org's alerts off and `KHALA_SESSION_ALERTS=1` on your
+  machine, only you. The plugin reads both settings once a day: an alert sent in the meantime is
+  dropped by the server.
+- The notice of the last session shows up even with `KHALA_SESSION_CONTEXT=none`: it is no memory.
+
+> [!WARNING]
+> The rules are **best-effort**: they miss formats they do not know and may flag a made-up value.
+> A session with no notice is no proof that nothing was exposed.
 
 ### Restricted projects
 
@@ -293,8 +316,9 @@ The plugin keeps its state under `~/.khala/` (directory `0700`, files `0600`):
 | `projects/<project>/concepts.json` | The concepts the project already uses, per account, for `/khala:doc`. Fetched again after 24 hours, used for up to 7 days when the API is down, and deleted when the account loses access to the project. |
 | `projects/<project>/queue.json` | Up to 200 uploads that did not reach the API, sent again at the next distillation by the same account. Never holds the key or the URL. |
 | `projects/<project>/access.json` | The last access the API reported for each account on the project (`open`, `member` or `none`), keyed by a fingerprint of the account, never the key. Keeps a restricted project blocked while the API is down. When a project is forgotten for your account, the digest and queue entries of accounts with no entry here (an old key, for example) or with access `none` are deleted too. |
+| `projects/<project>/alerts.json` | What the org asked your session to watch in the project, per account, fetched again after 24 hours and used for up to 7 days when the API is down; and what the last session exposed, until the next start shows it (at most 7 days). Masked, never the value. Deleted when the account loses access to the project. |
 | `bar/<session>.json` | Session bar state (project, memory hits, tokens saved). No secret and no text you wrote; removed after 7 days. |
-| `audit.log` | One line per step of the capture (local distillation, upload, server fallback), per Prism report and per document sent with `/khala:doc`, with how it ended and why: no transcript, observation, file name, document content, key or URL. Written before you sign in too, so a missing login shows up. Rotates to `audit.log.1` at 256 KB. Read it with `/khala:audit`. |
+| `audit.log` | One line per step of the capture (local distillation, upload, server fallback), per Prism report and per document sent with `/khala:doc` and per session alert, with how it ended and why: no transcript, observation, file name, document content, key or URL. Written before you sign in too, so a missing login shows up. Rotates to `audit.log.1` at 256 KB. Read it with `/khala:audit`. |
 | `memory-settings.json` | Your org's memory settings (which hooks act in a session), fetched at session start and kept for the account that fetched them. No secret: a fingerprint of the account, never the key. |
 | `reading-prompt-<account>.json` | The instructions `/khala:doc` reads documents with. `<account>` is a fingerprint, never the key. Same deadlines: 24 hours, up to 7 days when the API is down. |
 | `tmp/doc-reading-*/` | The reading `/khala:doc` wrote, with the project and a hash of the file it came from. Deleted after a successful send; if the send fails or you say no, it stays for up to 7 days. |
@@ -346,6 +370,7 @@ at the plugin root.
 | `KHALA_MEMORY_CONTROL` | your org's setting (on) | The memory control group: in about one session in ten the hooks give the model no memory (no observations at session start, nothing per prompt, from the error recall or to subagents), so the console measures what memory really saves. Nothing on the session bar says which group a session is in. `0` or `false` turns it off, whatever the org set; `1` or `true` turns it on; any other value leaves it to the org. A session keeps what it decided at its first hook. | yes |
 | `KHALA_COST_BY_BRANCH` | your org's setting (off) | `1` adds to the usage report the usage split by git branch, the commits the session made on each branch and the pull request it opened: branch names and that address leave the machine. `0` turns it off, whatever the org set. | yes |
 | `KHALA_ERROR_RECALL` | your org's setting (off) | `1` turns on the recall of fixes for repeated errors, `0` turns it off, whatever the org set. | yes |
+| `KHALA_SESSION_ALERTS` | your org's setting (off) | `1` turns on the [session alerts](#session-alerts) on this machine, `0` turns them off, whatever the org set. With the org's off, `1` warns only you. | yes |
 | `KHALA_ERROR_RECALL_SHARP` | `0.78` | Score from which the fix is injected. `KHALA_ERROR_RECALL_MIN_SCORE` is the old name. | yes |
 | `KHALA_ERROR_RECALL_SPLIT` | `0.71` | Score from which, below sharp, only a hint to consult the MCP is injected. | yes |
 | `KHALA_ERROR_RECALL_TIMEOUT_MS` | `3000` | Time limit of the error-fix lookup. | yes |
@@ -491,6 +516,7 @@ bearer_token_env_var = "KHALA_API_KEY"
 | Answer from memory, per-prompt snippets | `UserPromptSubmit` | Yes. |
 | Prism | `PreToolUse` (`Bash`) | Yes. Codex reads files through the shell (`cat`, `sed`...), which Prism already covers. |
 | Error recall | `PostToolUse` (`Bash`) | Partly. Codex does not tell a hook the command's exit code, so only a failure printed by a piped build or test run (`npm test 2>&1 \| tail`) is recalled. Off by default (`KHALA_ERROR_RECALL=1`). |
+| Session alerts | `PostToolUse` (`Bash`, MCP) | Yes, for a secret in what a tool answers. The rest is looked for on the server, in the conversation the capture sends, and you read it at the next session start. Off by default (your org's setting). |
 | Capture | `Stop`, `PreCompact`, `SessionEnd` | Yes, on the server. There is no local distillation (`claude -p`): the hook sends your messages and the agent's answers, read from the session's rollout file, to the server's inference, in parts of 30,000 characters or after 15 minutes, and what is left at the end. Codex calls that file format unstable. |
 | Session usage | `PostModelRequest`, then `Stop`, `PreCompact`, `SessionEnd` | Yes, on a Codex version that sends `PostModelRequest` (codex-cli 0.144.6 does not). The console counts the tokens of OpenAI models but has no price for them. |
 | Fresh MCP answers | none | No. Codex fails a hook that rewrites an MCP answer, and its other way out (`decision: "block"`) replaces the answer with the hook's message, so the model would read a block instead of the facts. MCP answers arrive as the server sent them. |
@@ -578,6 +604,7 @@ Name the server `khala`: the freshness check below acts only on `mcp__khala__*` 
 | Answer from memory, per-prompt snippets | `UserPromptSubmit` | Yes. |
 | Prism | `PreToolUse` (`read`, `exec`, `shell_command`) | Yes. The shell (`cat`, `sed`...) and `read` (`file_path`, a slice with `offset`/`limit` passes) are covered as in Claude Code; the denial goes out as `decision: "block"`, and the model reads the file's map. A subagent fires the hooks under its parent's session, so Prism acts in subagents too (in Claude Code, only with `KHALA_READ_GATE_SUBAGENTS=1`). |
 | Error recall | `PostToolUse` (`exec`, `shell_command`) | Yes, for the shell. Devin reports a command that exits non-zero as a success whose output ends in `Exit code: <n>`: the hook recalls it from that output, and a failure printed by a piped build or test run (`npm test 2>&1 \| tail`) too. Off by default (`KHALA_ERROR_RECALL=1`). |
+| Session alerts | `PostToolUse` (`read`, `exec`, `shell_command`, MCP) | Yes, for a secret in what a tool answers. The rest of what the org watches is not looked for: the plugin does not send Devin's conversation. Off by default (your org's setting). |
 | Fresh MCP answers | `PostToolUse` (`mcp__khala__search_memory`, `mcp__khala__get_context`) | Yes, through `updatedToolOutput`. Devin cuts a tool answer at about 10,000 characters and names a file with the whole one: the hook reads that file, takes the stale facts out and puts its notice first, since Devin cuts the new answer at the same size (with no file this time). |
 | Capture | none | No. Devin gives hooks no transcript; it keeps the conversation in a database of its own, which Khala does not read yet. Devin sessions do not become observations. |
 | Session usage | none | No. Hooks get no token counts; Devin keeps them in that same database. |
@@ -686,6 +713,7 @@ After you rotate or revoke the key, sign in again and export the new one.
 | Answer from memory, per-prompt snippets | `UserPromptSubmit` | Yes. Copilot's documentation says a hook file's answer is dropped here, but the CLI and VS Code add the flat `additionalContext` to the end of your message, where the model reads it. A subagent's prompt, which Copilot sends through the same event, gets nothing. |
 | Prism | `PreToolUse` (`Bash`, `Read`) | Yes. The shell (`bash` and PowerShell, both `Bash` to Copilot) and the `view` tool (`path`) are covered as in Claude Code, and the denial goes out as `permissionDecision: "deny"`. A `view` with `forceReadLargeFiles`, which the model adds after Copilot refuses a large file, is a whole read; a `view` with `view_range` is a slice and goes through. |
 | Error recall | `PostToolUseFailure`, `PostToolUse` (shell) | Yes. A failed call is recalled from its `error`. Copilot reports every shell command as a success, so the hook reads the exit code Copilot appends to its output (`<shellId: N completed with exit code X>`): any code but 0 is a failure. Off by default (`KHALA_ERROR_RECALL=1`). |
+| Session alerts | `PostToolUse`, `PostToolUseFailure` (shell, `view`, MCP) | Yes, for a secret in what a tool answers. The rest is looked for on the server, in the conversation the capture sends, and you read it at the next session start. Off by default (your org's setting). |
 | Fresh MCP answers | `PostToolUse` (`khala-search_memory`, `khala-get_context`) | Yes, up to 20 KB. Copilot names a server's tools `<server>-<tool>`, so the server must be called `khala` in `mcp-config.json`; the hook rewrites the answer with `modifiedResult`. Copilot saves an answer over 20 KB to a file and hands the hook only a notice, so that answer arrives as the server sent it. |
 | Capture | `Stop`, `PreCompact`, `SessionEnd` | Yes, on the server. The hook sends your messages and the agent's answers, read from the session's `events.jsonl` (`user.message`, `assistant.message`), to the server's inference, in parts of 30,000 characters or after 15 minutes, and what is left at a compaction or at the session's end. `SessionEnd` carries no transcript path, so the hook takes the file from `$COPILOT_HOME/session-state/<session>/` (`~/.copilot` without `COPILOT_HOME`). A subagent's turns, which Copilot writes to the same file, are left out, and its `Stop` captures nothing. |
 | Session usage | `Stop`, `PreCompact`, `SessionEnd` | Yes. The hook reads each request's usage (`session.usage_record`) from `events.jsonl` and sends the session's totals by day and model. Copilot gives cache writes as one number, counted as 5-minute writes. |
@@ -761,6 +789,7 @@ way in.
 | Answer from memory, per-prompt snippets | none | No. The TUI drops what a `UserPromptSubmit` hook says, so these hooks are not wired: they would only cost a request per prompt. |
 | Prism | `PostToolUse` (`read_file`, `run_terminal_command`) | Yes, after the read. The TUI cuts a denial's reason at 256 characters, which would lose the map, so Prism lets a whole read of a large file run and replaces what the model reads with the memory and the map (`updatedToolOutput`). The rules are Claude Code's: a slice (`offset`/`limit`) passes, and repeating the read passes. In the terminal the output is replaced only when every command of the line only reads (`wc -l big.js && cat big.js`) and the line succeeded; a subagent's reads pass. |
 | Error recall | `PostToolUse` (`run_terminal_command`) | Yes. The TUI reports a command that exits non-zero as a finished call with its `exit_code`: the hook recalls it from the output the model read, and a failure printed by a piped build or test run (`npm test 2>&1 \| tail`) too. Off by default (`KHALA_ERROR_RECALL=1`). |
+| Session alerts | `PostToolUse` (`read_file`, `run_terminal_command`, MCP) | Yes, for a secret in what a tool answers. The rest is looked for on the server, in the conversation the capture sends, and you read it at the next session start. Off by default (your org's setting). |
 | Fresh MCP answers | `PostToolUse` (`khala__search_memory`, `khala__get_context`) | Yes. The stale facts leave the answer through `updatedToolOutput`. |
 | Capture | `Stop`, `PreCompact`, `SessionEnd` | Yes, on the server. The hook sends your messages and the agent's answers, read from the transcript, to the server's inference, in parts of 30,000 characters or after 15 minutes, and what is left at the end. |
 | Session usage | `Stop`, `PreCompact`, `SessionEnd` | Yes. Hooks get no token counts, so a worker reads each turn's usage from `agent-host/sessions/<session>/usage.json`. Grok does not document that file; `grok usage <session>` shows the same numbers. |
@@ -851,6 +880,7 @@ After you rotate or revoke the key, sign in again and export the new one.
 | Answer from memory, per-prompt snippets | none | No. `beforeSubmitPrompt` can only block a prompt; it takes no context. |
 | Prism | `preToolUse` (`Shell`, `Read`) | Partly. The shell (`cat`, `sed`...) is covered as in Claude Code, and the denial goes out as `permission: "deny"`, with the map in `agent_message` for the model. Grok does not document the `Read` tool's arguments: the hook takes `file_path`, `path` or `target_file` with `offset`/`limit`, and lets through a `Read` with any other argument, so it never mistakes a slice for a whole read. |
 | Error recall | `postToolUseFailure`, `postToolUse` (`Shell`) | Yes. A failed call is recalled from its `error_message`; a shell that exited non-zero, from its output (Grok does not say which of the two events such a call fires, so both are covered); a failure printed by a piped build or test run (`npm test 2>&1 \| tail`), from its output. A call that was denied (`failure_type: "permission_denied"`, Prism's own denials among them) is never looked up. Off by default (`KHALA_ERROR_RECALL=1`). |
+| Session alerts | `postToolUse`, `postToolUseFailure` (`Shell`, `Read`, MCP) | Yes, for a secret in what a tool answers. The rest is looked for on the server, in the conversation the capture sends, and you read it at the next session start. Off by default (your org's setting). |
 | Fresh MCP answers | `postToolUse` (`MCP:search_memory`, `MCP:get_context`) | Yes, untested. The stale facts leave the answer through `updated_mcp_tool_output`. Grok does not document an MCP tool's `tool_output`: the hook reads it as MCP content or as the tool's text, and leaves anything else as it came. `MCP:<tool>` does not name the server, so a `search_memory` of another server goes through the same check, which only drops facts of this project. In cloud agents the output arrives redacted and is left alone. |
 | Capture | `stop`, `preCompact`, `sessionEnd` | Partly, on the server, unconfirmed. The hook sends your messages and the agent's answers, read from `transcript_path`, to the server's inference, in parts of 30,000 characters or after 15 minutes, and what is left at the end. Grok does not document the transcript's format: the parser takes JSONL lines with a `user` or `assistant` role and the text of their content (the format of the Terminal UI's transcripts, where it works), and a transcript in any other format sends nothing. With transcripts turned off, `transcript_path` is null and nothing is sent. |
 | Session usage | none | No. Hooks get no token counts. |
@@ -930,6 +960,7 @@ agy mcp add --type http -H "Authorization: Bearer $(sed -n 's/^KHALA_API_KEY=//p
 | Answer from memory, per-prompt snippets | `PreInvocation` | Yes. Antigravity has no prompt event: the hook runs before the model's request when the turn's `lastUserInput` is new, so once per prompt. |
 | Prism | `PreToolUse` (`run_command`, `read_file`) | Yes. The shell and a whole `read_file` are covered as in Claude Code; a `read_file` with `StartLine`/`EndLine` is a slice and goes through. The denial goes out as `decision: "deny"`, and the model reads the file's map. |
 | Error recall | `PostToolUse` (`run_command`) | Yes. Antigravity leaves `error` empty when a command exits non-zero, so the hook reads the exit code from the output it hands the hook (`Command exited with code <n>`). PostToolUse answers nothing, so the notice goes to the model before its next request. Off by default (`KHALA_ERROR_RECALL=1`). |
+| Session alerts | `PostToolUse` (`run_command`) | Yes, for a secret in what a tool answers. The notice goes to the model before its next request. The rest is looked for on the server, in the conversation the capture sends, and you read it at the next session start. Off by default (your org's setting). |
 | Fresh MCP answers | none | No. Antigravity's `PostToolUse` cannot change a tool's answer. |
 | Capture | `Stop` | Yes, on the server. The hook sends your messages and the model's answers, read from the conversation's `transcript.jsonl`, to the server's inference, in parts of 30,000 characters or after 15 minutes. Antigravity has no session end: the last part goes at a later `Stop`. |
 | Session usage | `Stop` | Yes. The hook reads each request's usage from the transcript and sends the session's totals by day and model. The transcript has no per-request thinking tokens, and a subagent's requests are left out. |
@@ -1029,6 +1060,7 @@ OpenClaw names the tools `khala__search_memory` and `khala__get_context`.
 | Answer from memory, per-prompt snippets | `before_prompt_build` | Yes. |
 | Prism | `before_tool_call` (`read`, `exec`) | Yes. The shell and a whole `read` are covered as in Claude Code; the call is blocked with the file's map as the reason, which the model reads. |
 | Error recall | `after_tool_call` | Yes, on the next turn: OpenClaw hooks cannot add to a tool's result, so the notice goes with your next prompt. Off by default (`KHALA_ERROR_RECALL=1`). |
+| Session alerts | `after_tool_call` | Yes, for a secret in what a tool answers. The notice goes with your next prompt. The rest is looked for on the server, in the conversation the capture sends, and you read it at the next session start. Off by default (your org's setting). |
 | Fresh MCP answers | none | No. With the `claude-cli` runtime no hook can change a tool's result. |
 | Capture | `agent_end`, `session_end`, `before_compaction` | Yes, on the server. The plugin writes your messages and the model's answers as OpenClaw stores them (`before_message_write`) to a transcript under `~/.khala/tmp`, removed after a week, and the hook sends it to the server's inference in parts of 30,000 characters or after 15 minutes, and what is left when the session ends (`/new`) or is compacted. |
 | Session usage | `llm_output` | Yes. Each request's usage, with 1-hour cache writes apart. |

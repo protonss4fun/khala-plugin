@@ -38,6 +38,7 @@ const FILE_SETTABLE = new Set([
     "KHALA_READ_GATE_CONTROL",
     "KHALA_MEMORY_CONTROL",
     "KHALA_COST_BY_BRANCH",
+    "KHALA_SESSION_ALERTS",
     "KHALA_SESSION_USAGE",
     // documented tuning knobs: harmless to take from a file (they change what is shown, not where
     // anything is sent)
@@ -124,7 +125,8 @@ function machineCredentialsFor(env) {
 // audit trail off; it never changes where anything is sent. `KHALA_SESSION_USAGE` is here so that
 // `=0` in a file always stops the usage report: a switch that turns an upload OFF must not be
 // ignored because the key happens to be in the environment (any other value is the default, on).
-const DISPLAY_ONLY = Object.freeze(["KHALA_LANG", "KHALA_AUDIT", "KHALA_SESSION_USAGE"]);
+// `KHALA_SESSION_ALERTS` too: `=1` in a file only adds a notice for the person, it sends nothing by itself.
+const DISPLAY_ONLY = Object.freeze(["KHALA_LANG", "KHALA_AUDIT", "KHALA_SESSION_USAGE", "KHALA_SESSION_ALERTS"]);
 
 /** Fills the display preferences the environment lacks from the first file that has them. */
 function fillDisplayOnly(env, files) {

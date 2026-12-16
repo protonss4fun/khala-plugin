@@ -11,7 +11,9 @@
 //   queue.json  → the retry QUEUE of ingests that failed on network/5xx, in order;
 //   access.json → the last access the API reported, per account (map by owner), ("open" | "member" | "none"),
 //                 so a project RESTRICTED to the person stays blocked while the API is down;
-//   concepts.json → the project's concepts, per account (map by owner), for /khala:doc (`doc-cache.js`).
+//   concepts.json → the project's concepts, per account (map by owner), for /khala:doc (`doc-cache.js`);
+//   alerts.json → the org's alert settings and the notices to show at the next start, per account
+//                 (map by owner; `alert-settings.js` and `session-alerts.js`). Never a secret's value.
 //
 // Rules:
 //   · dir 0700, files 0600 — it is engineering memory, not for another user to read;
@@ -39,6 +41,7 @@ const QUEUE_FILE = "queue.json";
 const ACCESS_FILE = "access.json";
 const ACCESS_LOCK = "access.lock";
 const CONCEPTS_FILE = "concepts.json";
+const ALERTS_FILE = "alerts.json";
 const DAY_MS = 24 * 60 * 60 * 1000;
 // Queue cap: a server down for weeks cannot fill the disk. The oldest entry is dropped.
 const MAX_QUEUE_ENTRIES = 200;
@@ -114,8 +117,8 @@ function ownersOf(value) {
     return value && typeof value.owners === "object" && value.owners ? value.owners : {};
 }
 
-/** This account's concepts when they are of this project; null otherwise. */
-function conceptsEntry(owners, projectId, owner) {
+/** This account's entry when it is of this project (`a/b` and `a_b` share a folder); null otherwise. */
+function ownEntry(owners, projectId, owner) {
     const entry = owners[ownerKey(owner)];
     return entry && entry.projectId === projectId ? entry : null;
 }
@@ -448,37 +451,40 @@ function createLocalStore({ baseDir = defaultBaseDir(), legacyDir = null, now = 
     }
 
     /**
-     * This account's entry in `concepts.json`, as written by `updateConcepts`. Missing, corrupt, only
-     * known for another account or of another project (`a/b` and `a_b` share a folder) → null. The reader (`doc-cache.js`) checks its date and shape.
+     * This account's entry in a file kept as a map by account, as written by `updateEntry`. Missing,
+     * corrupt, only known for another account or of another project → null. The reader checks its
+     * dates and shape.
+     * @param {string} fileName
      * @param {string} projectId
      * @param {{ owner?: string }} [options] - account fingerprint (`ownerOf`)
      * @returns {(object|null)}
      */
-    function loadConcepts(projectId, { owner } = {}) {
+    function loadEntry(fileName, projectId, { owner } = {}) {
         try {
             const dir = projectDir(projectId);
             if (!dir) return null;
-            return conceptsEntry(ownersOf(readJson(path.join(dir, CONCEPTS_FILE)).value), projectId, owner);
+            return ownEntry(ownersOf(readJson(path.join(dir, fileName)).value), projectId, owner);
         } catch {
             return null;
         }
     }
 
     /**
-     * Read-modify-write of this account's entry in `concepts.json`; the other accounts' stay.
+     * Read-modify-write of this account's entry in `fileName`; the other accounts' stay.
+     * @param {string} fileName
      * @param {string} projectId
      * @param {(entry: (object|null)) => (object|null)} update - the new entry; null writes nothing
      * @param {{ owner?: string }} [options] - account fingerprint (`ownerOf`)
      * @returns {boolean} true when it wrote
      */
-    function updateConcepts(projectId, update, { owner } = {}) {
+    function updateEntry(fileName, projectId, update, { owner } = {}) {
         try {
             const dir = projectDir(projectId, { create: true });
             if (!dir) return false;
-            const file = path.join(dir, CONCEPTS_FILE);
+            const file = path.join(dir, fileName);
             return withLock(path.join(dir, WRITE_LOCK), () => {
                 const owners = ownersOf(readJson(file).value);
-                const entry = update(conceptsEntry(owners, projectId, owner));
+                const entry = update(ownEntry(owners, projectId, owner));
                 if (!entry) return false;
                 writeJson(file, { owners: { ...owners, [ownerKey(owner)]: { ...entry, projectId } } });
                 return true;
@@ -488,14 +494,19 @@ function createLocalStore({ baseDir = defaultBaseDir(), legacyDir = null, now = 
         }
     }
 
+    const loadConcepts = (...args) => loadEntry(CONCEPTS_FILE, ...args);
+    const updateConcepts = (...args) => updateEntry(CONCEPTS_FILE, ...args);
+    const loadAlerts = (...args) => loadEntry(ALERTS_FILE, ...args);
+    const updateAlerts = (...args) => updateEntry(ALERTS_FILE, ...args);
+
     /**
-     * Deletes this account's concepts; the file goes when no account is left or it is corrupt.
-     * Never throws: what comes after it in the clean-up must still run.
-     * @returns {boolean} false when they could not be deleted
+     * Deletes this account's entry in `fileName`; the file goes when no account is left or it is
+     * corrupt. Never throws: what comes after it in the clean-up must still run.
+     * @returns {boolean} false when it could not be deleted
      */
-    function forgetConcepts(dir, owner) {
+    function forgetEntry(dir, fileName, owner) {
         try {
-            const file = path.join(dir, CONCEPTS_FILE);
+            const file = path.join(dir, fileName);
             const read = readJson(file);
             if (read.missing) return true;
             const { [ownerKey(owner)]: _gone, ...rest } = ownersOf(read.value);
@@ -557,7 +568,7 @@ function createLocalStore({ baseDir = defaultBaseDir(), legacyDir = null, now = 
 
     /**
      * Deletes what the project keeps on this machine FOR THIS ACCOUNT: its digest copy, its
-     * concepts (only its own entry) and its retry-queue entries. The digest and queue entries of a
+     * concepts and alert settings (only its own entries) and its retry-queue entries. The digest and queue entries of a
      * stale owner (no entry in `access.json`, e.g. an old key) and a corrupt or ownerless digest go too; another account WITH an entry keeps its digest and entries.
      * `access.json` stays: it is what keeps the project blocked. A queue set aside as corrupt
      * (`queue.json.corrupt-*`) goes when it names this account and no account that keeps its data.
@@ -573,21 +584,21 @@ function createLocalStore({ baseDir = defaultBaseDir(), legacyDir = null, now = 
             return withLock(path.join(dir, WRITE_LOCK), () => {
                 const keep = keeperOf(dir, owner);
                 forgetDigest(dir, keep);
-                const conceptsGone = forgetConcepts(dir, owner);
+                const entriesGone = [CONCEPTS_FILE, ALERTS_FILE].map((file) => forgetEntry(dir, file, owner)).every(Boolean);
                 const queue = readQueue(dir);
                 sweepCorruptQueues(dir, owner, keep);
                 const rest = queue.filter((entry) => entry && keep(entry.owner));
-                if (rest.length === queue.length) return conceptsGone;
+                if (rest.length === queue.length) return entriesGone;
                 if (rest.length === 0) fs.rmSync(path.join(dir, QUEUE_FILE), { force: true });
                 else writeJson(path.join(dir, QUEUE_FILE), rest);
-                return conceptsGone;
+                return entriesGone;
             });
         } catch {
             return false;
         }
     }
 
-    return { saveDigest, loadDigest, clearDigest, saveAccess, loadAccess, clearAccess, forgetProject, loadConcepts, updateConcepts, enqueueIngest, drainQueue, queueSize, baseDir };
+    return { saveDigest, loadDigest, clearDigest, saveAccess, loadAccess, clearAccess, forgetProject, loadConcepts, updateConcepts, loadAlerts, updateAlerts, enqueueIngest, drainQueue, queueSize, baseDir };
 }
 
 // Default instance (`~/.khala/projects`, migrating folders left in `~/.khala` by older versions).
@@ -605,6 +616,8 @@ module.exports = {
     forgetProject: (...args) => defaultStore.forgetProject(...args),
     loadConcepts: (...args) => defaultStore.loadConcepts(...args),
     updateConcepts: (...args) => defaultStore.updateConcepts(...args),
+    loadAlerts: (...args) => defaultStore.loadAlerts(...args),
+    updateAlerts: (...args) => defaultStore.updateAlerts(...args),
     ownerOf,
     writeJson,
     enqueueIngest: (...args) => defaultStore.enqueueIngest(...args),

@@ -139,6 +139,7 @@ describe("parseDistillation — the session request (claude-mem's #S line)", () 
         expect(parsed).toEqual({
             request: "Make the summary relative to the project, delivered in PR #30",
             observations: [{ type: "change", title: "Z" }],
+            alerts: [],
         });
     });
 
@@ -150,7 +151,7 @@ describe("parseDistillation — the session request (claude-mem's #S line)", () 
         const parsed = hook.parseDistillation(out);
 
         // Assert
-        expect(parsed).toEqual({ request: "Cores no resumo", observations: [{ type: "feature", title: "A" }] });
+        expect(parsed).toEqual({ request: "Cores no resumo", observations: [{ type: "feature", title: "A" }], alerts: [] });
     });
 
     it("still reads the old plain array, with no request", () => {
@@ -158,7 +159,7 @@ describe("parseDistillation — the session request (claude-mem's #S line)", () 
         const parsed = hook.parseDistillation('[{"type":"bugfix","title":"Y"}]');
 
         // Assert
-        expect(parsed).toEqual({ request: "", observations: [{ type: "bugfix", title: "Y" }] });
+        expect(parsed).toEqual({ request: "", observations: [{ type: "bugfix", title: "Y" }], alerts: [] });
     });
 
     it("caps the request at one line's worth (240 chars)", () => {

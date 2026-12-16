@@ -667,6 +667,26 @@ describe("session-start hook — org memory settings", () => {
         expect(memorySettings.refreshSettings).toHaveBeenCalledWith({ url: "http://k", apiKey: "p4f_live_abc" }, process.env);
     });
 
+    it("renews the project's alert settings, and a failure there does not cost the digest", async () => {
+        // Arrange
+        process.env.KHALA_API_KEY = "p4f_live_abc";
+        process.env.KHALA_URL = "http://k";
+        const sink = { write: jest.fn() };
+        const refreshAlertSettings = jest.fn().mockRejectedValue(new Error("boom"));
+        global.fetch = jest.fn().mockResolvedValue({
+            ok: true,
+            status: 200,
+            json: async () => ({ observations: [{ id: "o1", title: "A decision", type: "decision", createdAt: "2026-12-01T10:00:00Z" }] }),
+        });
+
+        // Act
+        await hook.run(process.env, sink, { input: JSON.stringify({ cwd: "/repos/khala" }), refreshAlertSettings });
+
+        // Assert
+        expect(refreshAlertSettings).toHaveBeenCalledWith({ url: "http://k", apiKey: "p4f_live_abc" }, "khala", process.env, expect.any(Object));
+        expect(sink.write).toHaveBeenCalledTimes(1);
+    });
+
     it("still writes the digest when the settings refresh fails", async () => {
         // Arrange
         process.env.KHALA_API_KEY = "p4f_live_abc";
