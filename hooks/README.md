@@ -161,6 +161,7 @@ the end of `systemMessage` when the installed one is older. The model never gets
   no request goes out for an hour, and there is no notice: the update needs GitHub too.
 - **What it trusts.** Only a version in the `x.y.z` form is ever shown; the body is read up to 64 KB.
 - **Copy.** `~/.khala/plugin-version.json` (`0600`). When it cannot be written, nothing is asked or shown.
+- **Sessions nobody watches.** `claude -p` and the Agent SDK neither ask nor spend the notice of the day.
 - **Where it shows.** With or without a digest, in the memory control group and in a restricted project,
   where the hook shows nothing else: the notice is about this machine, not the project.
 

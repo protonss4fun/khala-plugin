@@ -9,7 +9,8 @@
 // the person is told once a day until they update. The attempt is written down before the request:
 // with GitHub down no other goes out for RETRY_MS, and with a copy that cannot be written none does.
 //
-// Claude Code only: the command in the notice is its own. Never throws, and nothing from the answer
+// Claude Code only: the command in the notice is its own. Not in a session nobody is watching
+// (`claude -p`, the SDK): it would spend the notice of the day. Never throws, and nothing from the answer
 // is ever shown but a version in the x.y.z form.
 //
 // Native modules only (the hooks/ directory has no node_modules).
@@ -23,7 +24,7 @@ const messages = require("./messages/update-notice");
 
 const MANIFEST_URL = "https://raw.githubusercontent.com/protonss4fun/khala-plugin/main/.claude-plugin/plugin.json";
 const HOUR_MS = 60 * 60 * 1000;
-// How long the answer holds, and how long until the person is told again.
+// How long the answer holds.
 const DAY_MS = 24 * HOUR_MS;
 // After a failure, how long no request goes out: a session start must not wait for it every time.
 const RETRY_MS = HOUR_MS;
@@ -66,6 +67,12 @@ function updateCopy(env, changes) {
     }
 }
 
+/** Is it Claude Code with a person in front of it? `sdk-cli` is `claude -p`; `sdk-ts` and `sdk-py`, the SDK. */
+const hasReader = (env) => agentOf(env) === "claude-code" && !String(env.CLAUDE_CODE_ENTRYPOINT || "").startsWith("sdk-");
+
+/** The same day on this machine's calendar: 24 hours would skip the day of who starts a little earlier. */
+const isSameDay = (time, now) => new Date(time).toDateString() === new Date(now).toDateString();
+
 /** Was it less than `maxAge` ago? A time in the future does not count. */
 function isWithin(time, maxAge, now) {
     const age = now - time;
@@ -105,7 +112,7 @@ async function fetchLatestVersion(fetchImpl) {
  * @returns {Promise<void>}
  */
 async function refreshLatestVersion(env, { fetchImpl = fetch, now = Date.now() } = {}) {
-    if (agentOf(env) !== "claude-code") return;
+    if (!hasReader(env)) return;
     const { checkedAt, triedAt } = readCopy(env);
     if (isWithin(checkedAt, DAY_MS, now) || isWithin(triedAt, RETRY_MS, now)) return;
     if (!updateCopy(env, { triedAt: now })) return;
@@ -114,17 +121,17 @@ async function refreshLatestVersion(env, { fetchImpl = fetch, now = Date.now() }
 }
 
 /**
- * The notice to show now. Asking counts as showing: it is not returned again for a day. An answer
+ * The notice to show now. Asking counts as showing: it is not returned again that day. An answer
  * older than a day gives none: the update needs GitHub too.
  * @param {object} env
  * @param {number} [now] - clock in ms (tests)
  * @returns {string} the notice in the person's language, or "" when there is nothing to tell
  */
 function updateNotice(env, now = Date.now()) {
-    if (agentOf(env) !== "claude-code") return "";
+    if (!hasReader(env)) return "";
     const { latest, checkedAt, shownAt } = readCopy(env);
     const installed = pluginVersion();
-    if (!isWithin(checkedAt, DAY_MS, now) || isWithin(shownAt, DAY_MS, now) || !isNewer(latest, installed)) return "";
+    if (!isWithin(checkedAt, DAY_MS, now) || isSameDay(shownAt, now) || !isNewer(latest, installed)) return "";
     return updateCopy(env, { shownAt: now }) ? translator(messages, env)("available", { latest, installed }) : "";
 }
 

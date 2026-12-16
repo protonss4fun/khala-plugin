@@ -687,5 +687,8 @@ if (require.main === module) {
     const input = process.stdin.isTTY ? Promise.resolve("") : readStdin(process.stdin);
     input
         .then((input) => run(process.env, process.stdout, { input }))
-        .catch(() => undefined);
+        .catch(() => undefined)
+        // A request that timed out may leave its connection open for seconds more (a firewall that drops
+        // the packets), and the session would wait for it. The callback runs once the answer is written.
+        .finally(() => process.stdout.write("", () => process.exit(0)));
 }

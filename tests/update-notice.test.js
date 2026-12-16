@@ -7,6 +7,7 @@
 const fs = require("fs");
 const os = require("os");
 const path = require("path");
+const { spawn } = require("child_process");
 // The group is a draw kept on the machine: here the test decides.
 jest.mock("../hooks/memory-arm", () => ({ ...jest.requireActual("../hooks/memory-arm"), drawnIntoControl: () => false, isControl: (_id, env) => env.CONTROL_GROUP === "1" }));
 
@@ -64,10 +65,23 @@ describe("the notice", () => {
 
     it("comes back the next day, until the person updates", async () => {
         expect(await open()).toContain(NEWER);
-        expect(await open({ now: NOW + DAY - 1 })).toBe("");
+        expect(await open({ now: NOW + 2 * HOUR })).toBe("");
         expect(await open({ now: NOW + DAY })).toContain(NEWER);
         // Updated: GitHub now has the version of this machine.
         expect(await open({ now: NOW + 2 * DAY, fetchImpl: github(INSTALLED) })).toBe("");
+    });
+
+    it("does not skip the day of who opens the session a little earlier than the day before", async () => {
+        expect(await open()).toContain(NEWER);
+        expect(await open({ now: NOW + DAY - 60_000 })).toContain(NEWER);
+    });
+
+    it.each(["sdk-cli", "sdk-ts", "sdk-py"])("a session nobody is watching (%s) neither asks nor spends the notice of the day", async (entrypoint) => {
+        const fetchImpl = github();
+
+        expect(await open({ fetchImpl, more: { CLAUDE_CODE_ENTRYPOINT: entrypoint } })).toBe("");
+        expect(fetchImpl).not.toHaveBeenCalled();
+        expect(await open({ more: { CLAUDE_CODE_ENTRYPOINT: "claude-desktop" } })).toContain(NEWER);
     });
 
     it("goes away right after the update, with the copy still fresh", async () => {
@@ -108,7 +122,7 @@ describe("the request", () => {
         expect(fetchImpl).toHaveBeenCalledTimes(2);
     });
 
-    it("two sessions opened together make one request", async () => {
+    it("a start that comes while another one is asking makes no request of its own", async () => {
         const fetchImpl = github();
 
         await Promise.all([open({ fetchImpl }), open({ fetchImpl })]);
@@ -281,5 +295,33 @@ describe("the session start", () => {
         const started = start({ respond: () => waiting, fetchManifest: async () => { answerDigest(digest()); return manifest(NEWER); } });
 
         expect((await started).systemMessage).toContain(TITLE);
+    });
+});
+
+describe("the hook process", () => {
+    // What a firewall that drops GitHub leaves behind: the request ends on time, its connection does not.
+    const PRELOAD = `
+        global.fetch = async (url) => {
+            if (!String(url).includes("githubusercontent")) return new Response(JSON.stringify({ observations: [] }));
+            setTimeout(() => undefined, 60_000);
+            throw new Error("timeout");
+        };`;
+
+    it("ends as soon as it has answered, with a connection to GitHub still open", async () => {
+        const preload = path.join(dir, "preload.js");
+        fs.writeFileSync(preload, PRELOAD);
+        const child = spawn(process.execPath, ["--require", preload, path.join(__dirname, "..", "hooks", "session-start.js")], {
+            env: { ...env, PATH: process.env.PATH, HOME: dir, KHALA_API_KEY: "p4f_fake", KHALA_PROJECT: "shop", KHALA_MEMORY_CONTROL: "0" },
+            stdio: ["pipe", "pipe", "ignore"],
+            timeout: 5000,
+        });
+        let text = "";
+        child.stdout.on("data", (chunk) => { text += chunk; });
+        child.stdin.end(JSON.stringify({ session_id: "s1", cwd: dir }));
+
+        const code = await new Promise((resolve) => { child.on("close", resolve); });
+
+        expect(code).toBe(0);
+        expect(JSON.parse(text).systemMessage).toContain("No observations in this project yet");
     });
 });

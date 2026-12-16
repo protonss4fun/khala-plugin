@@ -143,6 +143,7 @@ no GitHub, em paralelo com os outros pedidos e por no máximo 2 segundos, e põe
 - **No que confia.** Só uma versão no formato `x.y.z` é mostrada; o corpo é lido até 64 KB.
 - **Cópia.** `~/.khala/plugin-version.json` (`0600`). Quando ela não pode ser gravada, nada é pedido nem
   mostrado.
+- **Sessões sem ninguém olhando.** O `claude -p` e o Agent SDK não pedem nem gastam o aviso do dia.
 - **Onde aparece.** Com ou sem resumo, no grupo de controle de memória e em projeto restrito, onde o hook
   não mostra mais nada: o aviso é sobre esta máquina, não sobre o projeto.
 
