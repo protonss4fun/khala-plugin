@@ -73,7 +73,7 @@ describe("session-distill — where an observation is stored", () => {
         await distillHook.run(env, { input: JSON.stringify(event), distill, postIngest, fallback, audit: jest.fn(), tmpDir: stateDir, seenOpts: { dir: stateDir }, ...(store ? { store } : {}) });
         const sent = Object.fromEntries(postIngest.mock.calls.map(([body]) => [body.projectId, body.observations]));
         const [given = {}] = distill.mock.calls[0] || [];
-        return { sent, prompt: given.filesBlock, closing: given.closingBlock };
+        return { sent, distilled: distill.mock.calls.length, prompt: given.filesBlock, closing: given.closingBlock };
     }
 
     it("an observation with no file goes to the repository the model names", async () => {
@@ -100,6 +100,53 @@ describe("session-distill — where an observation is stored", () => {
         const event = sessionOf(say(DECISION), bash("mvn test", core));
         const { sent } = await stored(event, [{ type: "decision", title: "Retry three times", files: [] }]);
         expect(Object.keys(sent)).toEqual(["core"]);
+    });
+
+    it("a session of commands only becomes memory of the repository they ran in, from 10 commands on", async () => {
+        // Arrange — nobody asked to record anything and no file tool was used
+        const look = (count) => sessionOf(say("why does the retry fail?"), ...Array.from({ length: count }, (_, i) => bash(`cd core && grep -n retry${i} Order.java`, folder)));
+        const found = [{ type: "discovery", title: "The retry gives up early", files: [] }];
+
+        // Act
+        const enough = await stored(look(10), found);
+        const few = await stored(look(9), found);
+
+        // Assert
+        expect(enough.sent).toEqual({ core: [{ type: "discovery", title: "The retry gives up early" }] });
+        expect(few.sent).toEqual({});
+    });
+
+    it("commands out of any repository do not count", async () => {
+        // Arrange — 9 in a repository, the others in the folder itself
+        const inRepo = Array.from({ length: 9 }, () => bash("git log", core));
+        const outside = Array.from({ length: 20 }, () => bash("ls -la", folder));
+
+        // Act
+        const { sent } = await stored(sessionOf(say("what is here?"), ...inRepo, ...outside), [{ type: "discovery", title: "X", files: [] }]);
+
+        // Assert
+        expect(sent).toEqual({});
+    });
+
+    it.each([
+        ["opened in the folder, only in it", () => folder, []],
+        ["opened in the folder, and in an open repository too", () => folder, Array(12).fill("payment")],
+        ["opened in an open repository", () => payment, []],
+    ])("commands in a restricted repository never make a session worth distilling: %s", async (_label, cwdOf, others) => {
+        // Arrange — the account has no access to `core`; an observation with no file could be about it
+        const store = localStore.createLocalStore({ baseDir: tempDir("khala-restricted-") });
+        store.saveAccess("core", "none", { owner: localStore.ownerOf({ url: URL, apiKey: ENV.KHALA_API_KEY }) });
+        const fallback = jest.fn();
+        const commands = [...Array(12).fill("core"), ...others].map((name) => bash(`git -C ${path.join(folder, name)} log`, cwdOf()));
+        const event = { ...sessionOf(say("why does the retry fail?"), ...commands), cwd: cwdOf() };
+
+        // Act
+        const { sent, distilled } = await stored(event, [{ type: "discovery", title: "X", files: [] }], { store, fallback });
+
+        // Assert
+        expect(distilled).toBe(0);
+        expect(sent).toEqual({});
+        expect(fallback).not.toHaveBeenCalled();
     });
 
     it("the files still decide first, whatever the model names", async () => {

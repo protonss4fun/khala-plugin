@@ -99,7 +99,7 @@ nueva, o reconectar `khala` en `/mcp`).
 | `SubagentStart` | empieza un subagente | Entrega al subagente los mismos hechos que el modelo recibió al inicio de la sesión (sin solicitud a la API). |
 | `UserPromptSubmit` | en cada solicitud | Responde desde la memoria cuando un hecho cubre la solicitud con alta confianza. La búsqueda de fragmentos por solicitud (`KHALA_CONTEXT_ON_PROMPT=1`) viene desactivada. |
 | `PreToolUse` (`Read`, `Bash`) | antes de leer un archivo | **Prism**: antes de que un archivo grande se lea completo, entrega su esbozo y, cuando la memoria cubre el archivo tal como está, lo que ella sabe de él. |
-| `SessionEnd` y `PreCompact` | fin de la sesión y compactación | Destila la sesión en observaciones y las envía. |
+| `SessionEnd` y `PreCompact` | fin de la sesión y compactación | Destila la sesión en observaciones y las envía. Una sesión que no tocó archivos, ejecutó menos de 10 comandos en repositorios, no repitió un error de herramienta y no registró nada se omite. |
 | `Stop` | fin de un turno | Con la captura por partes activada (configuración de tu org, desactivada por defecto), destila la sesión mientras corre, cada 30.000 caracteres de conversación o 15 minutos, para que una sesión larga no pierda el comienzo. |
 | `Stop`, `PreCompact` y `SessionEnd` | fin de un turno (como máximo cada 10 minutos), compactación y fin de la sesión | Informa lo que la sesión realmente gastó: conteo de tokens por día y modelo, solo números. |
 | `PostToolUseFailure` y `PostToolUse` (`Bash`) | una herramienta falla, o una prueba o build con pipe imprime una falla | Busca cómo el equipo corrigió ese error antes. Desactivado por defecto (`KHALA_ERROR_RECALL=1`). |
@@ -282,7 +282,8 @@ Desactivadas por defecto. Un admin de la org las activa y elige qué vigilar en 
   ejemplo quedan fuera.
 - **El resto** (una ruta abierta, datos de un cliente, un secreto que alguien escribió): el modelo
   que destila la sesión lo busca, y el próximo inicio de sesión en el proyecto te lo muestra una vez.
-  Una sesión que no se destila (ningún archivo tocado y nada registrado) no se revisa.
+  Una sesión que no se destila (ningún archivo tocado, menos de 10 comandos en repositorios, ningún
+  error de herramienta repetido y nada registrado) no se revisa.
 - **Quién se entera.** Tú y los admins de la org, que reciben la clasificación y el lugar, nunca el
   valor. Con tu uso compartido desactivado, o con las alertas de la org desactivadas y
   `KHALA_SESSION_ALERTS=1` en tu máquina, solo tú. El plugin lee las dos configuraciones una vez al
