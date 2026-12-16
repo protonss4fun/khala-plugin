@@ -1,5 +1,20 @@
 # Changelog
 
+## 0.15.1
+
+### Long sessions done only with commands become memory
+
+- A session was distilled when it read or changed a file with the file tools, repeated a tool error, or
+  when you asked to record something. Work done only through Bash (an investigation, a deploy, a merge
+  request) was dropped, however long it was.
+- Now 10 or more commands run in repositories are enough. They are counted over the conversation not
+  distilled yet, and a subagent's commands do not count. A short question still makes no call.
+- **Cost:** each of these sessions is one more `claude -p` under your subscription.
+- **What leaves your machine:** the same as for any other distilled session, including the transcript when
+  the local distillation fails and the session alerts when your org has them on.
+- An observation that cites no file shows up in the search, but not in the answer from memory, which
+  needs files to check that the fact is still current.
+
 ## 0.15.0
 
 ### The plugin tells you when there is a newer version

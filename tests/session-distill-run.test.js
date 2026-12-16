@@ -242,6 +242,24 @@ describe("run — orchestration and fallback", () => {
         expect(distill).not.toHaveBeenCalled();
     });
 
+    it("the commands of a subagent do not count either", async () => {
+        // Arrange — a real repository (this one), so that only the author of the commands differs
+        const cwd = path.join(__dirname, "..");
+        const commands = Array.from({ length: 15 }, () => JSON.stringify({ type: "assistant", cwd, message: { content: [{ type: "tool_use", name: "Bash", input: { command: "git log" } }] } })).join("\n");
+        const talk = JSON.stringify({ type: "user", message: { content: "hi" } });
+        const input = JSON.stringify({ transcript_path: "/tmp/t.jsonl", cwd, session_id: "s1" });
+        const distilled = async (main, subagent) => {
+            const distill = jest.fn(() => []);
+            const readFile = (f) => (f === "/tmp/t/subagents/agent-x.jsonl" ? subagent : main);
+            await hook.run(env, { input, readFile, readdir: () => ["agent-x.jsonl"], stat: SMALL, distill, postIngest: jest.fn(), fallback: jest.fn() });
+            return distill.mock.calls.length;
+        };
+
+        // Act and Assert
+        expect(await distilled(talk, commands)).toBe(0);
+        expect(await distilled(`${talk}\n${commands}`, talk)).toBe(1);
+    });
+
     it("drains and enqueues with the account fingerprint, never the key", async () => {
         // Arrange
         const store = { drainQueue: jest.fn(async () => ({ sent: 0, remaining: 0 })), enqueueIngest: jest.fn(() => true) };

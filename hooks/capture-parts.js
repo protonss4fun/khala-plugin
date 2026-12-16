@@ -18,7 +18,7 @@
 //     (KHALA_CAPTURE_PART_MINUTES): a session that dies before its SessionEnd loses at most that.
 // A part that was tried and did not move the offset waits before it is tried again, never one
 // `claude -p` per turn: after a failure (local and server distillation both failed), for the
-// interval or another part's worth of text; after a deferral (no file, nothing recorded), for
+// interval or another part's worth of text; after a deferral (no file, few commands, nothing recorded), for
 // MIN_PART_CHARS more, since checking again costs no `claude -p`.
 // PreCompact and SessionEnd keep distilling what is left, from the same offset: a part is never
 // distilled twice (the worker holds a per-session lock and checks again under it).

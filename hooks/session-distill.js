@@ -352,7 +352,7 @@ async function sendBatch({ batch, auth, send, store, owner, sessionId }) {
     return { resolved: Boolean(queued), outcome: queued ? "queued" : outcome, result };
 }
 
-// ── A session WITHOUT files: distill only when the person recorded something ───────────
+// ── A session WITHOUT files: distill when the person recorded something, or on long work ──
 //
 // A decision made only in the conversation ("retention becomes 180 days") touches no file and
 // used to be lost. But distilling EVERY session without files would bring back the noise of
@@ -362,7 +362,15 @@ async function sendBatch({ batch, auth, send, store, owner, sessionId }) {
 //   · some user message carries an explicit "record this" marker (pt-BR or English), and
 //   · the user's text adds up to at least MIN_CONVERSATION_CHARS: "ok, agreed" alone is nobody's
 //     decision.
-// A session with no file and no marker still makes no call at all (zero cost).
+//
+// Long work done only with commands counts too: an agent may read and search a whole repository
+// through Bash and never use a file tool. Measured on 16/12/2026 over the 36 sessions of one
+// machine that only ran commands in repositories: 9 had 1 to 7 of them, nearly all short questions
+// or tests; the other 27 had 14 or more, nearly all long work, and were dropped.
+// A session with no file, no marker and few commands still makes no call at all (zero cost).
+
+// Commands in a repository from which a session without files is worth distilling.
+const MIN_REPO_COMMANDS = 10;
 
 // Floor of user text (sum of their messages) for a session without files to be worth distilling.
 const MIN_CONVERSATION_CHARS = 60;
@@ -428,9 +436,16 @@ function conversationWorthDistilling(jsonl) {
     });
 }
 
-/** Touched a file, or recorded something in the conversation? Only then a `claude -p` is worth it. */
-function sessionWorthDistilling(groups, jsonl) {
-    return groups.some((group) => files.touchedAny(group.touched)) || conversationWorthDistilling(jsonl);
+/** Did the session run enough commands in repositories to be long work, not a short question? */
+function commandsWorthDistilling({ jsonl, cwd, env, deps }) {
+    const rootOf = deps.rootOf || files.findRepoRoot;
+    const folder = sessionRepos.isFolderSession(cwd, env, rootOf) ? { folder: cwd } : {};
+    return sessionRepos.countRepoCommands(jsonl, cwd, { rootOf, ...folder }) >= MIN_REPO_COMMANDS;
+}
+
+/** Touched a file, recorded something, or worked at length with commands? Only then a `claude -p` is worth it. */
+function sessionWorthDistilling(groups, { jsonl, cwd, env, deps }) {
+    return groups.some((group) => files.touchedAny(group.touched)) || conversationWorthDistilling(jsonl) || commandsWorthDistilling({ jsonl, cwd, env, deps });
 }
 
 /**
@@ -489,7 +504,8 @@ async function distillSession({ env, deps, event, jsonl, transcript, auth, readF
     // measured on 16/10, each one produced 1–2 nearly identical observations, and an ambiguous
     // answer ("40") became a "fact" that fed the following answers.
     // EXCEPT when the person recorded something in the conversation (see `conversationWorthDistilling`):
-    // the benchmark of 20/10 lost a retention decision that never touched a file.
+    // the benchmark of 20/10 lost a retention decision that never touched a file. And EXCEPT when
+    // it ran many commands in repositories (see MIN_REPO_COMMANDS).
     // Only the MAIN agent decides whether distilling is worth it: what a subagent read widens the
     // file list, but alone it does not pay for a `claude -p` (not measured).
     // A repeated error counts too: it is what the error recall needs to find later.
@@ -498,7 +514,7 @@ async function distillSession({ env, deps, event, jsonl, transcript, auth, readF
     // and repeat the same block in each prompt.
     const errors = sessionErrors(event.session_id, deps, jsonl, { stretchOnly: Boolean(part.active) });
     const mainGroups = repoGroups({ jsonl, cwd, projectId, env, deps });
-    if (!sessionWorthDistilling(mainGroups, jsonl) && !errorAloneWorthDistilling(errors)) return skipUnworthy({ part, trail, projectId });
+    if (!sessionWorthDistilling(mainGroups, { jsonl, cwd, env, deps }) && !errorAloneWorthDistilling(errors)) return skipUnworthy({ part, trail, projectId });
     return distillAndIngest({ env, deps, event, transcript, auth, groups, errors, send, store, handOff, trail, keepAlive });
 }
 
@@ -507,7 +523,7 @@ async function distillSession({ env, deps, event, jsonl, transcript, auth, readF
  * the files it leads to in the next turns): its stretch stays for the next part or for SessionEnd.
  */
 function skipUnworthy({ part, trail, projectId }) {
-    const reason = "no file touched, nothing recorded";
+    const reason = "no file touched, few commands, nothing recorded";
     if (!part.active) {
         trail("skip", { outcome: "not worth", project: projectId, reason });
         return undefined;

@@ -102,6 +102,47 @@ describe("session-distill — where an observation is stored", () => {
         expect(Object.keys(sent)).toEqual(["core"]);
     });
 
+    it("a session of commands only becomes memory of the repository they ran in, from 10 commands on", async () => {
+        // Arrange — nobody asked to record anything and no file tool was used
+        const look = (count) => sessionOf(say("why does the retry fail?"), ...Array.from({ length: count }, (_, i) => bash(`cd core && grep -n retry${i} Order.java`, folder)));
+        const found = [{ type: "discovery", title: "The retry gives up early", files: [] }];
+
+        // Act
+        const enough = await stored(look(10), found);
+        const few = await stored(look(9), found);
+
+        // Assert
+        expect(enough.sent).toEqual({ core: [{ type: "discovery", title: "The retry gives up early" }] });
+        expect(few.sent).toEqual({});
+    });
+
+    it("commands out of any repository do not count", async () => {
+        // Arrange — 9 in a repository, the others in the folder itself
+        const inRepo = Array.from({ length: 9 }, () => bash("git log", core));
+        const outside = Array.from({ length: 20 }, () => bash("ls -la", folder));
+
+        // Act
+        const { sent } = await stored(sessionOf(say("what is here?"), ...inRepo, ...outside), [{ type: "discovery", title: "X", files: [] }]);
+
+        // Assert
+        expect(sent).toEqual({});
+    });
+
+    it("a restricted repository stays out of memory, however many commands ran in it", async () => {
+        // Arrange — the account has no access to `core`
+        const store = localStore.createLocalStore({ baseDir: tempDir("khala-restricted-") });
+        store.saveAccess("core", "none", { owner: localStore.ownerOf({ url: URL, apiKey: ENV.KHALA_API_KEY }) });
+        const fallback = jest.fn();
+        const event = sessionOf(say("why does the retry fail?"), ...Array.from({ length: 12 }, () => bash("git log", core)));
+
+        // Act
+        const { sent } = await stored(event, [{ type: "discovery", title: "X", files: [] }], { store, fallback });
+
+        // Assert
+        expect(sent).toEqual({});
+        expect(fallback).not.toHaveBeenCalled();
+    });
+
     it("the files still decide first, whatever the model names", async () => {
         const event = sessionOf(say(DECISION), edit(`${core}/Order.java`), bash("ls", payment));
         const { sent } = await stored(event, [{ type: "change", title: "Order", files: [`${core}/Order.java`], repos: ["payment"] }]);

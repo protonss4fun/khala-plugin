@@ -198,6 +198,24 @@ function workedRepos(jsonl, cwd, { folder, rootOf = files.findRepoRoot } = {}) {
 }
 
 /**
+ * How many commands of a transcript worked in a repository (any of them).
+ * @param {string} jsonl
+ * @param {string} cwd - for lines that do not say where they ran
+ * @param {{ folder?: string, rootOf?: (absPath: string) => (string|null) }} [options] - see `reposOfCall`
+ * @returns {number}
+ */
+function countRepoCommands(jsonl, cwd, { folder, rootOf = files.findRepoRoot } = {}) {
+    if (typeof jsonl !== "string") return 0;
+    const options = { folder, rootOf: cached(rootOf) };
+    let count = 0;
+    for (const line of jsonl.split("\n")) {
+        const ran = callsOf(line, cwd);
+        count += ran.calls.filter((call) => call.name === "Bash" && reposOfCall(call, ran.cwd, options).length > 0).length;
+    }
+    return count;
+}
+
+/**
  * projectId of a repository that is not home. `KHALA_PROJECT` does NOT apply: the override names
  * the session's project, and would send the other repository to the wrong one.
  * @param {string} root
@@ -324,4 +342,4 @@ function shownPath(sessionRoot, repoRoot, rel) {
     return files.toRelative(abs, sessionRoot) || abs.split(path.sep).join("/");
 }
 
-module.exports = { commandPaths, filesOfCommand, isFile, repoRootOf, isFolderSession, reposOfCall, workedRepos, foreignProjectId, recentRoots, recentRepos, rootsOfProjects, projectOfFile, shownPath, MAX_LOOKUP_REPOS };
+module.exports = { commandPaths, filesOfCommand, isFile, repoRootOf, isFolderSession, reposOfCall, workedRepos, countRepoCommands, foreignProjectId, recentRoots, recentRepos, rootsOfProjects, projectOfFile, shownPath, MAX_LOOKUP_REPOS };
