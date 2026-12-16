@@ -26,6 +26,7 @@ const path = require("path");
 const { spawn } = require("child_process");
 
 const capture = require("./session-capture");
+const { learnProjects } = require("./project-id");
 const { OUTCOME, outcomeOfStatus } = require("./api-outcome");
 const files = require("./session-files");
 const sessionRepos = require("./session-repos");
@@ -171,21 +172,37 @@ async function drainPending({ store, projectIds: ids, auth, send, sendFindings =
 //     projects. It stays out of the prompt too: an observation about it has no file and falls
 //     to the home project, as before.
 
+/** The repositories, besides home, whose files the session touched or where its commands ran. */
+function foreignRoots({ jsonl, cwd, env, deps }) {
+    const rootOf = deps.rootOf || files.findRepoRoot;
+    // `findRepoRoot` starts from the directory of the path it gets, hence the made-up child.
+    const homeRoot = (cwd && rootOf(path.join(cwd, "_"))) || cwd;
+    const folder = sessionRepos.isFolderSession(cwd, env, rootOf) ? { folder: cwd } : {};
+    const worked = sessionRepos.workedRepos(jsonl, cwd, { rootOf, ...folder });
+    return [...new Set([...Object.keys(files.touchedFilesByRepo(jsonl, cwd, { rootOf })), ...worked])]
+        // The home root stays out: what lies in it but outside the cwd is still dropped, as before.
+        .filter((root) => root !== files.NO_REPO && root !== homeRoot && root !== cwd);
+}
+
+/**
+ * Asks the API which project each repository of the session is, before any of them is named: two
+ * repositories of the same name are two projects.
+ * @returns {Promise<string>} the session's own project
+ */
+async function learnSessionProjects({ jsonl, cwd, env, deps }) {
+    await learnProjects({ home: cwd, others: foreignRoots({ jsonl, cwd, env, deps }) }, env, { patient: true, ...(deps.gitExec ? { exec: deps.gitExec } : {}) });
+    return capture.resolveProjectId(cwd, env);
+}
+
 /** The session's groups: home first, then one per foreign repository. */
 function repoGroups({ jsonl, cwd, projectId, env, deps }) {
     const rootOf = deps.rootOf || files.findRepoRoot;
-    // `findRepoRoot` starts from the directory of the path it gets, hence the made-up child.
-    const repoRoot = cwd && rootOf(path.join(cwd, "_"));
-    const homeRoot = repoRoot || cwd;
     const isFolder = sessionRepos.isFolderSession(cwd, env, rootOf);
     const byRepo = files.touchedFilesByRepo(jsonl, cwd, { rootOf });
     // A folder keeps only the files of no repository: one of a repository under it is that repository's alone.
     const touched = isFolder ? byRepo[cwd] || { read: [], modified: [] } : files.touchedFiles(jsonl, cwd);
     const home = { projectId, prefix: "", touched, ...(isFolder ? { isFolder } : {}) };
-    const worked = sessionRepos.workedRepos(jsonl, cwd, { rootOf, ...(isFolder ? { folder: cwd } : {}) });
-    const foreign = [...new Set([...Object.keys(byRepo), ...worked])]
-        // The home root stays out: what lies in it but outside the cwd is still dropped, as before.
-        .filter((root) => root !== files.NO_REPO && root !== homeRoot && root !== cwd)
+    const foreign = foreignRoots({ jsonl, cwd, env, deps })
         .map((root) => ({ projectId: sessionRepos.foreignProjectId(root, env, deps), prefix: root, ...(isFolder ? { folder: cwd } : {}), touched: byRepo[root] || { read: [], modified: [] } }))
         .filter((group) => group.projectId);
     return [home, ...foreign];
@@ -450,7 +467,8 @@ function skipIfBlocked(projectId, { store, owner, trail }) {
  */
 async function distillSession({ env, deps, event, jsonl, transcript, auth, readFile, handOff, trail, part = {} }) {
     const cwd = files.projectRoot(event, env);
-    const projectId = capture.resolveProjectId(cwd, env);
+    const withSubagents = [jsonl, ...subagentTranscripts(event.transcript_path, { readdir: deps.readdir, readFile, stat: deps.stat })].join("\n");
+    const projectId = await learnSessionProjects({ jsonl: withSubagents, cwd, env, deps });
     if (!projectId || !auth) {
         trail("skip", { outcome: "handoff", reason: projectId ? "no credential" : "no project" });
         return handOff();
@@ -462,7 +480,6 @@ async function distillSession({ env, deps, event, jsonl, transcript, auth, readF
 
     // The files the session touched, PER REPOSITORY: the model attributes each observation to
     // some of them, and `attachFiles` drops any path outside the list (it is the read gate's key).
-    const withSubagents = [jsonl, ...subagentTranscripts(event.transcript_path, { readdir: deps.readdir, readFile, stat: deps.stat })].join("\n");
     const groups = markBlocked(repoGroups({ jsonl: withSubagents, cwd, projectId, env, deps }), { store, owner });
     const send = deps.postIngest || postIngest;
     if (await drainOrSkip({ store, owner, projectId, groups, auth, send, trail })) return undefined;

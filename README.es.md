@@ -246,6 +246,7 @@ Cómo trata Khala esos datos: [Política de Privacidad](https://console.khala.p4
 | `/khala:share` | El interruptor de la compartición (`PATCH /me`) | Cuando ejecutas el comando | Bajo demanda |
 | `/khala:doc` | El archivo original (.md, .markdown o .pdf, hasta 20 MB), la lectura que tu sesión hizo de él (resumen y secciones) y el nombre del archivo. Visibles para todos los que tienen acceso al proyecto | Solo después de tu sí, cuando ejecutas el comando | Bajo demanda |
 | Identificación | El nombre del repositorio (o `KHALA_PROJECT`) y el id de la sesión de Claude Code | En cada llamada | Activado |
+| Dirección Git del repositorio | `host/dueño/nombre` del repositorio de la sesión (no con `KHALA_PROJECT`) y de los que trabajó, para que dos repositorios con el mismo nombre no compartan la memoria. Nunca el usuario, la contraseña, el token, el puerto ni la query de la dirección, ni una ruta de tu máquina | Como máximo una vez al día por repositorio | Activado |
 
 La destilación local ejecuta el CLI `claude` de tu propia suscripción, en tu máquina, sin herramientas
 y sin servidores MCP. Las solicitudes, transcripciones y observaciones se envían tal cual; el servidor
@@ -298,7 +299,8 @@ Sin acceso (`none`):
 - la barra de la sesión muestra `restringido · sin acceso: pide a un admin · nada de esta sesión se guarda`;
 - nada de la sesión sale de la máquina: ni captura, destilación, transcripción, informe de uso,
   prompt, error o ruta de archivo de ese proyecto; las observaciones sobre un repositorio
-  restringido tocado desde otro proyecto se descartan, nunca se mueven a ese proyecto;
+  restringido tocado desde otro proyecto se descartan, nunca se mueven a ese proyecto. Solo la
+  dirección Git del repositorio se envía, para que la API diga qué proyecto es;
 - nada se guarda localmente: la copia del resumen y la cola de reenvío de tu cuenta en el proyecto
   se borran, y la sesión no recibe memoria. La única excepción: un archivo de cola apartado como
   corrupto (`queue.json.corrupt-*`) que mezcla tu cuenta con otra cuenta que aún tiene acceso se
@@ -322,6 +324,7 @@ El plugin guarda su estado en `~/.khala/` (directorio `0700`, archivos `0600`):
 | `projects/<proyecto>/alerts.json` | Lo que la org pidió que tu sesión vigile en el proyecto, por cuenta, obtenido de nuevo después de 24 horas y usado por hasta 7 días con la API caída; y lo que expuso la última sesión, hasta que el próximo inicio lo muestre (7 días como máximo). Enmascarado, nunca el valor. Se borra cuando la cuenta pierde el acceso al proyecto. |
 | `bar/<sesión>.json` | El estado de la barra de sesión (proyecto, aciertos de la memoria, tokens ahorrados). Sin secretos y sin texto tuyo; se borra después de 7 días. |
 | `audit.log` | Una línea por paso de la captura (destilación local, envío, fallback en el servidor), por envío de Prism y por documento enviado con `/khala:doc` y por alerta de la sesión, con cómo terminó y por qué: sin transcripción, observación, nombre de archivo, contenido del documento, clave ni URL. También escribe antes del login, para que se vea su ausencia. Rota a `audit.log.1` a los 256 KB. Léelo con `/khala:audit`. |
+| `repository-projects-<cuenta>.json` | El proyecto de cada dirección Git que el plugin consultó, obtenido de nuevo tras 24 horas y usado hasta 30 días con la API caída. Tras un fallo, espera 5 minutos para volver a preguntar. `<cuenta>` es una huella, nunca la clave. |
 | `memory-settings.json` | Las configuraciones de memoria de tu org (qué hooks actúan en la sesión), obtenidas al inicio de la sesión y guardadas para la cuenta que las obtuvo. Sin secretos: una huella digital de la cuenta, nunca la clave. |
 | `reading-prompt-<cuenta>.json` | Las instrucciones con que `/khala:doc` lee documentos. `<cuenta>` es una huella digital, nunca la clave. Los mismos plazos: 24 horas, hasta 7 días con la API caída. |
 | `tmp/doc-reading-*/` | La lectura que escribió `/khala:doc`, con el proyecto y un hash del archivo de origen. Se borra después de un envío aceptado; si el envío falla o dices que no, queda hasta por 7 días. |
@@ -351,7 +354,7 @@ raíz del plugin.
 | `KHALA_API_KEY` | la clave del `/khala:login` | Tu clave de API. En el entorno, prevalece sobre todas las demás fuentes. | sí |
 | `KHALA_URL` | `https://console.khala.p4f.app/api` | La base de la API para hooks, login y `/khala:share`. Expórtala antes de `/khala:login` para usar un servidor propio. | sí, junto con la clave en el mismo archivo |
 | `KHALA_PROJECT_ENV` | desactivado | `1` o `true` permite que el plugin lea `KHALA_*` del `.env` del proyecto abierto. | no |
-| `KHALA_PROJECT` | el nombre del repositorio | Fuerza el proyecto al que van las observaciones y del que los hooks leen la memoria (las herramientas MCP buscan en el proyecto que indique el modelo, o si no en todos los proyectos a los que tienes acceso). Por defecto: el nombre del repositorio del remote `origin`, si no el nombre de la carpeta raíz de git, si no el nombre de la carpeta actual. El trabajo en otro repositorio durante la sesión siempre va a ese repositorio. | sí |
+| `KHALA_PROJECT` | el nombre del repositorio | Fuerza el proyecto al que van las observaciones y del que los hooks leen la memoria (las herramientas MCP buscan en el proyecto que indique el modelo, o si no en todos los proyectos a los que tienes acceso). Por defecto: el nombre del repositorio del remote `origin` (cuando otro repositorio de la organización ya tiene ese nombre, `nombre@dueño`, según responde la API), si no el nombre de la carpeta raíz de git, si no el nombre de la carpeta actual. El trabajo en otro repositorio durante la sesión siempre va a ese repositorio. | sí |
 | `KHALA_LANG` | el locale del sistema | Idioma de todo lo que el plugin te muestra: `en`, `pt-BR` o `es`. Consulta [Idioma](#idioma). | sí |
 | `KHALA_SESSION_CONTEXT` | `compact` | Lo que el inicio de sesión entrega al modelo: `compact` (hasta 8 hechos recientes, máximo 1.200 caracteres), `none` o `full`. | sí |
 | `KHALA_PROJECT_MAP` | configuración de tu org (desactivado) | `1` agrega un mapa del proyecto a lo que el inicio de sesión entrega al modelo: lo que exporta el repositorio, una línea por carpeta, leído de los archivos rastreados en tu máquina. `0` o `false` lo desactiva, sea cual sea la configuración de la org; otro valor deja la decisión a la org. | sí |

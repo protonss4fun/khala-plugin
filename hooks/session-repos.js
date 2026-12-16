@@ -33,6 +33,8 @@ const MAX_COMMAND_CHARS = 64 * 1024;
 const RECENT_BYTES = 1024 * 1024;
 // How many repositories, besides home, a lookup covers. Each one is a request.
 const MAX_LOOKUP_REPOS = 2;
+// Repositories in folders of another name that `rootsOfProjects` asks git about: the person waits.
+const MAX_UNNAMED_REPOS = 20;
 
 // The words of a command: a quoted text is one word, and shell operators are left out. Not a shell
 // parser: a word that is no path leads to no repository, and is dropped there. A miss only means
@@ -229,26 +231,77 @@ function recentTranscript(event) {
 }
 
 /**
- * The repositories inside the folder the session worked in lately, the most recent first: what a
- * lookup must cover besides the folder's name. None when the session has a project of its own.
+ * The roots of the repositories inside the folder the session worked in lately, the most recent
+ * first. None when the session has a project of its own.
+ * @param {object} event - the hook event (`transcript_path`, `cwd`)
+ * @param {object} env
+ * @returns {string[]}
+ */
+function recentRoots(event, env) {
+    const folder = files.projectRoot(event, env);
+    if (!isFolderSession(folder, env)) return [];
+    // The folder the session is in now counts too: a `cd` may be older than the tail read.
+    const roots = [...workedRepos(recentTranscript(event), folder, { folder }), repoRootOf(event.cwd)];
+    return [...new Set(roots)].filter((root) => root && isInside(root, folder));
+}
+
+/**
+ * The repositories of `recentRoots` with their projects: what a lookup must cover besides the
+ * folder's name.
  * @param {object} event - the hook event (`transcript_path`, `cwd`)
  * @param {object} env
  * @returns {Array<{ root: string, projectId: string }>} at most MAX_LOOKUP_REPOS
  */
 function recentRepos(event, env) {
-    const folder = files.projectRoot(event, env);
-    if (!isFolderSession(folder, env)) return [];
-    // The folder the session is in now counts too: a `cd` may be older than the tail read.
-    const roots = [...workedRepos(recentTranscript(event), folder, { folder }), repoRootOf(event.cwd)];
     const found = new Map();
-    for (const root of new Set(roots)) {
-        if (!root || !isInside(root, folder)) continue;
+    for (const root of recentRoots(event, env)) {
         const projectId = foreignProjectId(root, env);
         // Two worktrees of one repository are one project.
         if (projectId && !found.has(projectId)) found.set(projectId, { root, projectId });
         if (found.size === MAX_LOOKUP_REPOS) break;
     }
     return [...found.values()];
+}
+
+/** The folders right inside a folder, hidden ones and `node_modules` out; [] when it cannot be read. */
+function foldersIn(folder) {
+    try {
+        return fs
+            .readdirSync(folder, { withFileTypes: true })
+            .filter((entry) => entry.isDirectory() && !entry.name.startsWith(".") && entry.name !== "node_modules")
+            .map((entry) => path.join(folder, entry.name));
+    } catch {
+        return [];
+    }
+}
+
+/**
+ * Where the repositories of some projects are, inside a folder that holds repositories: directly in
+ * it or one folder below. Two repositories that answer by the same name (the API has not told them
+ * apart yet) are nobody's: a fact would be checked against the files of the wrong one.
+ * @param {string} folder
+ * @param {string[]} wanted
+ * @param {object} env
+ * @returns {Map<string, string>} projectId → root; a project with no repository there is left out
+ */
+function rootsOfProjects(folder, wanted, env) {
+    const isRepo = (dir) => fs.existsSync(path.join(dir, ".git"));
+    const near = foldersIn(folder);
+    const roots = near.flatMap((dir) => (isRepo(dir) ? [dir] : foldersIn(dir).filter(isRepo)));
+    // The folder usually has the repository's name: looked at first, the others need no git call.
+    const named = new Set(wanted.map((id) => id.split("@")[0]));
+    const isNamed = (root) => named.has(path.basename(root));
+    const found = new Map();
+    const ambiguous = new Set();
+    for (const root of [...roots.filter(isNamed), ...roots.filter((dir) => !isNamed(dir)).slice(0, MAX_UNNAMED_REPOS)]) {
+        if (found.size === wanted.length && !isNamed(root)) break;
+        const projectId = foreignProjectId(root, env);
+        if (!wanted.includes(projectId)) continue;
+        if (!found.has(projectId)) found.set(projectId, root);
+        else if (projectIds.repositoryAddress(root) !== projectIds.repositoryAddress(found.get(projectId))) ambiguous.add(projectId);
+    }
+    ambiguous.forEach((projectId) => found.delete(projectId));
+    return found;
 }
 
 /**
@@ -271,4 +324,4 @@ function shownPath(sessionRoot, repoRoot, rel) {
     return files.toRelative(abs, sessionRoot) || abs.split(path.sep).join("/");
 }
 
-module.exports = { commandPaths, filesOfCommand, isFile, repoRootOf, isFolderSession, reposOfCall, workedRepos, foreignProjectId, recentRepos, projectOfFile, shownPath, MAX_LOOKUP_REPOS };
+module.exports = { commandPaths, filesOfCommand, isFile, repoRootOf, isFolderSession, reposOfCall, workedRepos, foreignProjectId, recentRoots, recentRepos, rootsOfProjects, projectOfFile, shownPath, MAX_LOOKUP_REPOS };

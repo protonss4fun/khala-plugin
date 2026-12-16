@@ -104,6 +104,7 @@ describe("permissions and secrets", () => {
     it("refuses a projectId that would escape the base dir", () => {
         const { store, baseDir } = makeStore();
         expect(safeProjectDir("..")).toBe("");
+        expect(safeProjectDir("core@beta")).not.toBe(safeProjectDir("core_beta"));
         expect(safeProjectDir("../../etc")).toBe(".._.._etc");
         expect(store.saveDigest("..", [])).toBe(false);
         expect(store.saveDigest("", [])).toBe(false);

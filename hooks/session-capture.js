@@ -23,7 +23,7 @@
 const fs = require("node:fs");
 const envFallback = require("./env-fallback");
 const audit = require("./audit-log");
-const { projectIdForPath } = require("./project-id");
+const { projectIdForPath, learnProjects } = require("./project-id");
 const { isProjectBlocked, isRestrictedResponse, markRestricted } = require("./project-access");
 
 const { DEFAULT_URL } = require("./default-url");
@@ -100,13 +100,26 @@ function extractTranscript(jsonl, maxChars = MAX_TRANSCRIPT_CHARS) {
 }
 
 /**
+ * `resolveProjectId` for a hook that may wait: asks the API first, when the copy on this machine
+ * does not say, which project this repository is.
+ * @param {string} cwd
+ * @param {object} env
+ * @returns {Promise<string>}
+ */
+async function learnProjectId(cwd, env) {
+    await learnProjects({ home: cwd }, env);
+    return resolveProjectId(cwd, env);
+}
+
+/**
  * Derives the projectId: project = REPOSITORY, not the folder the session was opened from.
  * Delegates to `projectIdForPath` (hooks/project-id.js), in this order:
  *   1. `env.KHALA_PROJECT` (explicit override);
- *   2. slug of the `origin` remote of the git root that holds `cwd` (repo subfolder → repo name);
- *   3. basename of the git root (repo without a remote);
- *   4. basename of `cwd` (outside git), the old behaviour;
- *   5. empty `cwd` → "".
+ *   2. the project the API gave the repository's Git address (two of the same name are two projects);
+ *   3. slug of the `origin` remote of the git root that holds `cwd` (repo subfolder → repo name);
+ *   4. basename of the git root (repo without a remote);
+ *   5. basename of `cwd` (outside git), the old behaviour;
+ *   6. empty `cwd` → "".
  * Never throws: a git error or timeout falls to the next step.
  * Every hook (session-start, session-distill, read-gate, prompt-context, memory-answer) goes
  * through here, so they change together.
@@ -263,7 +276,7 @@ async function attemptInference(auth, env, deps) {
         const transcript = loadTranscript(event, readFile);
         if (transcript.length === 0) return skipped("empty transcript", session); // nothing readable → nothing to send
 
-        const projectId = deps.projectId || resolveProjectId(event.cwd, env);
+        const projectId = deps.projectId || (await learnProjectId(event.cwd, env));
         if (!projectId) return skipped("no project", session); // no project, nowhere to store it
         // No access to a restricted project: nothing of the session leaves the machine.
         if (isProjectBlocked(projectId, { ...auth, store: deps.store })) return skipped("restricted", session);
@@ -284,6 +297,7 @@ module.exports = {
     textFromMessage,
     extractTranscript,
     resolveProjectId,
+    learnProjectId,
     buildAuthHeaders,
     readStdin,
     postInference,

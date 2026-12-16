@@ -33,7 +33,7 @@ const { safeProjectDir, writeJson } = require("../hooks/local-store");
 const messages = require("../hooks/messages/khala-doc");
 const { ensurePrivateTmpDir, privateTmpDir, pruneOld } = require("../hooks/private-tmp");
 const { isProjectBlocked, markRestricted, RESTRICTED_CODE } = require("../hooks/project-access");
-const { projectIdForPath } = require("../hooks/project-id");
+const { projectIdForPath, learnProjects } = require("../hooks/project-id");
 const { cleanLine } = require("../hooks/sanitize");
 
 // The send's deadline: a base, plus the time to upload at the slowest rate we wait for.
@@ -132,7 +132,8 @@ function pathOf(arg, cwd) {
  * may have `/`, `:`, spaces and accents (the API has such projects); a control character is never
  * in one, and `.` or `..`, which `safeProjectDir` empties, would change the route.
  */
-function projectOf(chosen, cwd, env, auth) {
+async function projectOf(chosen, cwd, env, auth, fetchImpl) {
+    if (!chosen) await learnProjects({ home: cwd }, { ...env, KHALA_API_KEY: auth.apiKey, KHALA_URL: auth.url }, { fetchImpl });
     const projectId = chosen || projectIdForPath(cwd, { env });
     if (!safeProjectDir(projectId) || CONTROL_CHARS.test(projectId)) throw refuse("noProject");
     if (isProjectBlocked(projectId, auth)) throw refuse("projectRestricted");
@@ -501,7 +502,7 @@ async function run(argv = process.argv.slice(2), env = process.env, out = proces
     try {
         const args = parseArgs(argv);
         const auth = authOf(env);
-        const projectId = projectOf(args.project, cwd, env, auth);
+        const projectId = await projectOf(args.project, cwd, env, auth, fetchImpl);
         const document = documentOf(pathOf(args.files[0], cwd));
         await COMMANDS[args.command].handler({ args, flag: args.flag, auth, projectId, document, env, cwd, now, fetchImpl, t, out, errOut });
         return 0;

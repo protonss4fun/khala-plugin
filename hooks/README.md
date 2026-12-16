@@ -75,6 +75,26 @@ because a key only works on the server that issued it. To switch servers, export
 > [credential warning](../README.md#where-the-credential-comes-from) first: a key in the environment
 > goes to the environment's `KHALA_URL`.
 
+## Which project — `project-id.js` and `repository-projects.js`
+
+The project of a path is, in this order: `KHALA_PROJECT`, the project the API gave the repository's Git
+address, the name in the `origin` URL, the Git root's folder name, and the folder's name.
+
+- **Address.** `host/owner/name` of `origin`, or of `upstream` when it has the same name (a fork). Never
+  the user, password, token, port or query. A local path has no address, and nothing is asked.
+- **Who asks.** Session start, the distillation, the server fallback, the usage report, the other
+  agents' capture and `/khala:doc` call `POST /projects/resolve` before they name a project, for the
+  session's repository and the ones it worked in. The request waits 2 seconds at most.
+- **Who only reads.** The other hooks run while you wait: they read
+  `~/.khala/repository-projects-<account>.json` and never make that request.
+- **Copy.** One file per account, `0600`. An answer is fresh for 24 hours and holds for 30 days when
+  the API is down. After a failure no request goes out for 5 minutes.
+
+In a folder that only holds repositories, `memory-answer.js`, `prompt-context.js` and
+`error-recall.js` (when the failed command names no repository) send `includeGroup`: the API also
+looks in the other projects of the folder's group. `memory-answer.js` gives a fact of another project
+only when its repository is in the folder, at most one folder down, and the fact's files did not change.
+
 ## Session start — `session-start.js`
 
 The hook calls `GET /context/session-start` for the session's project (`KHALA_PROJECT`, else the
@@ -356,7 +376,7 @@ sequenceDiagram
   (`node session-distill.js`) that outlives Claude Code.
 - **Worth distilling.** The worker runs `claude -p` only when the session touched a file, or when you
   wrote an explicit "record this" marker (such as "we decided" or "from now on") and enough text.
-  Otherwise nothing runs and nothing leaves the machine.
+  Otherwise nothing runs and nothing of the session leaves the machine.
 - **Isolated child.** The distiller runs with `--model $KHALA_DISTILL_MODEL` (default `haiku`), no
   tools, no MCP servers, and without any `KHALA_*` variable or credential in its environment. It
   stops after `KHALA_DISTILL_TIMEOUT_MS` (45 s). `CLAUDE_CODE_PATH` points at the binary when it is

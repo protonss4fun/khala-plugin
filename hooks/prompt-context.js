@@ -30,6 +30,7 @@
 const { positiveIntEnv } = require("./env-int");
 const capture = require("./session-capture");
 const sessionRepos = require("./session-repos");
+const { projectRoot } = require("./session-files");
 const { isProjectBlocked } = require("./project-access");
 const { cleanBlock } = require("./sanitize");
 const memorySettings = require("./memory-settings");
@@ -75,12 +76,12 @@ function minScoreOf(env) {
  * @param {object} params
  * @returns {Promise<(object|null)>} payload of `POST /knowledge/context`
  */
-async function fetchContext({ url, apiKey, prompt, projectId, minScore = DEFAULT_MIN_SCORE, sessionId }) {
+async function fetchContext({ url, apiKey, prompt, projectId, includeGroup, minScore = DEFAULT_MIN_SCORE, sessionId }) {
     try {
         const response = await fetch(`${url.replace(/\/+$/, "")}/knowledge/context`, {
             method: "POST",
             headers: { "Content-Type": "application/json", ...capture.buildAuthHeaders({ apiKey }) },
-            body: JSON.stringify({ query: prompt, projectId, limit: maxSnippets(), minScore, ...(sessionId ? { sessionId } : {}) }),
+            body: JSON.stringify({ query: prompt, projectId, ...(includeGroup ? { includeGroup } : {}), limit: maxSnippets(), minScore, ...(sessionId ? { sessionId } : {}) }),
             signal: AbortSignal.timeout(requestTimeoutMs()),
         });
         if (!response.ok) return null;
@@ -155,7 +156,9 @@ async function run(env = process.env, out = process.stdout, deps = {}) {
         if (memoryArm.isControl(event.session_id, env, auth, { dir: deps.stateDir, readFile: deps.readFile, writeFile: deps.writeFile })) return;
 
         const minScore = minScoreOf(env);
-        const payload = await (deps.fetchContext || fetchContext)({ ...auth, prompt, projectId, minScore, sessionId: event.session_id });
+        // In a folder that only holds repositories, the question may be about any of them.
+        const group = sessionRepos.isFolderSession(projectRoot(event, env), env) ? { includeGroup: true } : {};
+        const payload = await (deps.fetchContext || fetchContext)({ ...auth, prompt, projectId, ...group, minScore, sessionId: event.session_id });
         const text = formatContext(payload, minScore);
         if (!text) return;
 
