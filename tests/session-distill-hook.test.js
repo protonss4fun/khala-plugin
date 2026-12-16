@@ -62,8 +62,9 @@ describe("PROMPT", () => {
         const prompt = hook.PROMPT;
 
         // Assert
-        expect(prompt).toMatch(/only read in Khala's memory[\s\S]*is already recorded: never record it again/);
-        expect(prompt).toMatch(/Record only what the session then confirmed in the code, changed or decided/);
+        expect(prompt).toMatch(/what the agent says it read there \([^)]*\) is already recorded/);
+        expect(prompt).toMatch(/Do not create an observation with those facts or about the search/);
+        expect(prompt).toMatch(/a fix, a change or a decision of the session itself still becomes an observation/);
     });
 
     it("asks for the request and insists on files", () => {

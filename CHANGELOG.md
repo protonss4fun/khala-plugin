@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.18.1
+
+### A search on Khala is not recorded again
+
+- When a session only reads something in Khala, the plugin no longer records it as new memory, nor a note that
+  the search worked. What the session finds, fixes, changes or decides is still recorded.
+- It changes new sessions only. Repeated memories that already exist stay.
+
 ## 0.18.0
 
 ### Pick up where you stopped
