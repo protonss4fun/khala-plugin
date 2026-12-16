@@ -48,6 +48,23 @@ function pluginVersion(read = () => fs.readFileSync(MANIFEST, "utf8")) {
     }
 }
 
+/** `x.y.z` → [x, y, z]; any other form → null. */
+function parseVersion(version) {
+    const m = /^(\d+)\.(\d+)\.(\d+)$/.exec(String(version || "").trim());
+    return m ? m.slice(1).map(Number) : null;
+}
+
+/** Is `head` strictly greater than `base`? An invalid version is never greater. */
+function isNewer(head, base) {
+    const h = parseVersion(head);
+    const b = parseVersion(base);
+    if (!h || !b) return false;
+    for (let i = 0; i < 3; i += 1) {
+        if (h[i] !== b[i]) return h[i] > b[i];
+    }
+    return false;
+}
+
 /**
  * The agent running this process: the adapter agent-hook.js names, or Claude Code when none does.
  * @param {object} [env=process.env]
@@ -57,6 +74,11 @@ function agentOf(env = process.env) {
     const adapter = env[AGENT_ENV];
     if (!adapter) return "claude-code";
     return Object.prototype.hasOwnProperty.call(AGENT_IDS, adapter) ? AGENT_IDS[adapter] : null;
+}
+
+/** Is it Claude Code with a person in front of it? `sdk-cli` is `claude -p`; `sdk-ts` and `sdk-py`, the SDK. */
+function hasReader(env = process.env) {
+    return agentOf(env) === "claude-code" && !String(env.CLAUDE_CODE_ENTRYPOINT || "").startsWith("sdk-");
 }
 
 /**
@@ -71,4 +93,4 @@ function clientHeader(env = process.env) {
     return { [HEADER]: agent ? `khala-plugin/${cached} (${agent})` : `khala-plugin/${cached}` };
 }
 
-module.exports = { HEADER, AGENT_ENV, pluginVersion, clientHeader, agentOf };
+module.exports = { HEADER, AGENT_ENV, pluginVersion, parseVersion, isNewer, clientHeader, agentOf, hasReader };

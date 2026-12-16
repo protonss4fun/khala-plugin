@@ -31,9 +31,9 @@ function citedFiles(observation) {
 }
 
 /** Absolute path of the file under the root; `null` if it escapes it (`../outside`). */
-function resolveUnder(root, file) {
+function resolveUnder(root, file, base = root) {
     const abs = path.resolve(root, file);
-    return abs === root || abs.startsWith(root + path.sep) ? abs : null;
+    return abs === base || abs.startsWith(base + path.sep) ? abs : null;
 }
 
 /**
@@ -41,7 +41,8 @@ function resolveUnder(root, file) {
  *   - `fresh`: cites files, all exist under `root` and none has an `mtime` after `createdAt`.
  *   - `stale`: some file changed later, vanished, could not be read or lies outside `root`.
  *   - `unverifiable`: cites no file (or lacks a valid `root`/`createdAt` to check against).
- * @param {object} observation - a digest item (`files`, `createdAt`)
+ * @param {object} observation - a digest item (`files`, `createdAt`); `repoRoot` when its files live in another
+ *   repository than `root` (they still resolve against `root`, and must lie under `repoRoot`)
  * @param {{ root?: string, stat?: Function }} [options] - `stat` defaults to `fs.statSync`
  * @returns {"fresh"|"stale"|"unverifiable"}
  */
@@ -51,7 +52,7 @@ function checkFreshness(observation, { root, stat = fs.statSync } = {}) {
     if (files.length === 0 || !root || !Number.isFinite(created)) return UNVERIFIABLE;
     const base = path.resolve(root);
     for (const file of files) {
-        const abs = resolveUnder(base, file);
+        const abs = resolveUnder(base, file, observation.repoRoot);
         if (!abs) return STALE;
         try {
             if (!(stat(abs).mtimeMs <= created)) return STALE;

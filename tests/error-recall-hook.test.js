@@ -307,11 +307,10 @@ describe("error-recall — registro no hooks.json do plugin", () => {
         const entries = manifest.hooks.PostToolUseFailure || [];
 
         // Act
-        const commands = entries.flatMap((entry) => entry.hooks || []);
+        const commands = entries.flatMap((entry) => entry.hooks || []).filter((hook) => hook.command.includes("hooks/error-recall.js"));
 
         // Assert
         expect(commands).toHaveLength(1);
-        expect(commands[0].command).toContain("hooks/error-recall.js");
         expect(commands[0].timeout).toBeLessThanOrEqual(5);
     });
 

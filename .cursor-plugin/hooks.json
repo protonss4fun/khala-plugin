@@ -9,10 +9,12 @@
     ],
     "postToolUse": [
       { "matcher": "^Shell$", "command": "node \"${CURSOR_PLUGIN_ROOT}/hooks/agent-hook.js\" error-recall --agent grok", "timeout": 5 },
+      { "matcher": "^(Shell|Read|MCP:.*)$", "command": "node \"${CURSOR_PLUGIN_ROOT}/hooks/agent-hook.js\" secret-alert --agent grok", "timeout": 5 },
       { "matcher": "^MCP:(search_memory|get_context)$", "command": "node \"${CURSOR_PLUGIN_ROOT}/hooks/agent-hook.js\" mcp-freshness --agent grok", "timeout": 5 }
     ],
     "postToolUseFailure": [
-      { "command": "node \"${CURSOR_PLUGIN_ROOT}/hooks/agent-hook.js\" error-recall --agent grok", "timeout": 5 }
+      { "command": "node \"${CURSOR_PLUGIN_ROOT}/hooks/agent-hook.js\" error-recall --agent grok", "timeout": 5 },
+      { "matcher": "^(Shell|Read|MCP:.*)$", "command": "node \"${CURSOR_PLUGIN_ROOT}/hooks/agent-hook.js\" secret-alert --agent grok", "timeout": 5 }
     ],
     "stop": [
       { "command": "node \"${CURSOR_PLUGIN_ROOT}/hooks/agent-hook.js\" capture --agent grok", "timeout": 5 }

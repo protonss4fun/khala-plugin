@@ -173,7 +173,7 @@ async function report(event, adapter, env = process.env, deps = {}) {
 async function sendTotals(event, env, deps) {
     const auth = capture.resolveAuth(env);
     if (!auth) return { outcome: "skipped", reason: "no credential" };
-    const projectId = capture.resolveProjectId(event.cwd, env);
+    const projectId = await capture.learnProjectId(event.cwd, env);
     if (!projectId) return { outcome: "skipped", reason: "no project" };
     if (isProjectBlocked(projectId, { ...auth, store: deps.store })) return { project: projectId, outcome: "skipped", reason: "restricted" };
     const buckets = bucketsOf(event.session_id, deps.seenOpts);

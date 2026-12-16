@@ -522,7 +522,7 @@ describe("grok Agents Window plugin (.cursor-plugin/)", () => {
         const all = handlers();
 
         // Assert
-        expect(all.length).toBe(8);
+        expect(all.length).toBe(10);
         for (const { hook } of all) {
             const match = /^node "\$\{CURSOR_PLUGIN_ROOT\}\/hooks\/agent-hook\.js" ([a-z-]+) --agent grok$/.exec(hook.command);
             expect(match).not.toBeNull();

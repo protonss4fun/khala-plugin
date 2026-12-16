@@ -34,6 +34,7 @@ const capture = require("./session-capture");
 const { isProjectBlocked } = require("./project-access");
 const { runNoting } = require("./usage-deliveries");
 const files = require("./session-files");
+const sessionRepos = require("./session-repos");
 const sessionSeen = require("./session-seen");
 const { describeFailure, describeOutputFailure, ERROR_STATE_KIND } = require("./error-signature");
 const gate = require("./confidence-gate");
@@ -84,15 +85,15 @@ function isEnabled(env, auth = null) {
 
 /**
  * `POST /knowledge/search`, project observations only. `null` on any failure.
- * @param {{ url: string, apiKey: string, query: string, projectId?: string, minScore?: number, fetchImpl?: Function }} params
+ * @param {{ url: string, apiKey: string, query: string, projectId?: string, includeGroup?: boolean, minScore?: number, fetchImpl?: Function }} params
  * @returns {Promise<(Array<object>|null)>}
  */
-async function searchFixes({ url, apiKey, query, projectId, minScore = liveMinScore(), sessionId, fetchImpl = fetch }) {
+async function searchFixes({ url, apiKey, query, projectId, includeGroup, minScore = liveMinScore(), sessionId, fetchImpl = fetch }) {
     try {
         const response = await fetchImpl(`${String(url).replace(/\/+$/, "")}/knowledge/search`, {
             method: "POST",
             headers: { "Content-Type": "application/json", ...capture.buildAuthHeaders({ apiKey }) },
-            body: JSON.stringify({ query, projectId, kind: "observation", limit: CANDIDATES, minScore, ...(sessionId ? { sessionId } : {}) }),
+            body: JSON.stringify({ query, projectId, ...(includeGroup ? { includeGroup } : {}), kind: "observation", limit: CANDIDATES, minScore, ...(sessionId ? { sessionId } : {}) }),
             signal: AbortSignal.timeout(requestTimeoutMs()),
         });
         if (!response.ok) return null;
@@ -108,10 +109,11 @@ async function searchFixes({ url, apiKey, query, projectId, minScore = liveMinSc
  * The injected text: the fix as EVIDENCE, with the files to check.
  * @param {object} hit - observation returned by the search
  * @param {{ tool: string, normalized: string }} failure
+ * @param {(rel: string, hit: object) => string} [show] - how the model should see a file of the fix
  * @returns {string}
  */
-function formatRecall(hit, failure) {
-    const fileList = [...new Set([...cleanList(hit.filesModified), ...cleanList(hit.filesRead)])].slice(0, MAX_FILES);
+function formatRecall(hit, failure, show = (rel) => rel) {
+    const fileList = [...new Set([...cleanList(hit.filesModified), ...cleanList(hit.filesRead)])].slice(0, MAX_FILES).map((rel) => show(rel, hit));
     const body = cleanLine(hit.text, MAX_CHARS);
     return [
         `Khala: this error (${failure.tool}) has been seen in this project before. The team recorded a fix`,
@@ -155,21 +157,39 @@ function failureAtSearch(event, deps) {
 }
 
 /**
- * Looks up the failure's fix in the session's project and decides by the gate: the fix text
+ * The project to ask: the session's own; in a folder of repositories, the one the tool worked in,
+ * else the last one the session did.
+ * @returns {{ projectId: string, show: (rel: string, hit: object) => string, includeGroup?: boolean }} `show`: a
+ *   file of that project as the model should see it; `includeGroup`: no repository is known, so the
+ *   error may be of any project of the folder's group
+ */
+function projectOfFailure(event, env) {
+    const root = path.resolve(files.projectRoot(event, env));
+    const home = { projectId: capture.resolveProjectId(root, env), show: (rel) => rel };
+    if (!sessionRepos.isFolderSession(root, env)) return home;
+    const [used] = sessionRepos.reposOfCall({ name: event.tool_name, input: event.tool_input }, event.cwd || root, { folder: root });
+    const repo = used ? { root: used, projectId: sessionRepos.foreignProjectId(used, env) } : sessionRepos.recentRepos(event, env)[0];
+    // A fix of another project of the group: its files are told with that project's name.
+    const inProject = (rel, hit) => (hit.projectId && hit.projectId !== home.projectId ? `${cleanLine(hit.projectId)}/${rel}` : rel);
+    if (!repo) return { projectId: home.projectId, show: inProject, includeGroup: true };
+    return { projectId: repo.projectId, show: (rel) => sessionRepos.shownPath(root, repo.root, rel) };
+}
+
+/**
+ * Looks up the failure's fix in the project it happened in and decides by the gate: the fix text
  * (sharp), the hint to consult the MCP (split) or null.
  * @returns {Promise<({ text: string, id?: string }|null)>} `id`: the observation injected (the fix, never the hint)
  */
 async function findFix({ event, env, auth, failure, deps }) {
-    const root = path.resolve(files.projectRoot(event, env));
-    const projectId = capture.resolveProjectId(root, env);
+    const { projectId, show, includeGroup } = projectOfFailure(event, env);
     if (!projectId) return null;
     // Restricted project without access: the error never leaves, as when no memory is found.
     if (isProjectBlocked(projectId, { ...auth, store: deps.store })) return null;
     const thresholds = gate.readThresholds(env, "KHALA_ERROR_RECALL", THRESHOLD_DEFAULTS);
     const query = `${failure.tool}: ${failure.normalized}`;
-    const hits = (await (deps.search || searchFixes)({ ...auth, query, projectId, minScore: thresholds.split, sessionId: event.session_id })) || [];
+    const hits = (await (deps.search || searchFixes)({ ...auth, query, projectId, ...(includeGroup ? { includeGroup } : {}), minScore: thresholds.split, sessionId: event.session_id })) || [];
     const sharp = pickFix(hits, thresholds);
-    if (sharp) return { text: formatRecall(sharp, failure), ...(sharp.id ? { id: String(sharp.id) } : {}) };
+    if (sharp) return { text: formatRecall(sharp, failure, show), ...(sharp.id ? { id: String(sharp.id) } : {}) };
     return hits.some((h) => gate.classify(h.score, thresholds) === "split") ? { text: gate.SPLIT_HINT } : null;
 }
 

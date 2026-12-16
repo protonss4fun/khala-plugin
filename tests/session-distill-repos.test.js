@@ -19,6 +19,11 @@ jest.mock("../hooks/local-store", () => {
 });
 
 const hook = require("../hooks/session-distill");
+const { clearProjectIdCache } = require("../hooks/project-id");
+
+// Each hook process starts with this cache empty. Here one process runs every test: a fake git that
+// answers the same repository for any folder would name the project of the tests after it.
+afterEach(clearProjectIdCache);
 
 describe("run — distills once, ingests per repository", () => {
     // Made-up roots: the injected `rootOf` says which repo each path belongs to, without touching the disk.

@@ -16,10 +16,12 @@
     ],
     "PostToolUse": [
       { "type": "command", "matcher": "Bash|bash|powershell", "command": "node \"${PLUGIN_ROOT}/hooks/agent-hook.js\" error-recall --agent copilot --event PostToolUse", "timeoutSec": 5 },
-      { "type": "command", "matcher": "khala-search_memory|khala-get_context", "command": "node \"${PLUGIN_ROOT}/hooks/agent-hook.js\" mcp-freshness --agent copilot --event PostToolUse", "timeoutSec": 5 }
+      { "type": "command", "matcher": "khala-search_memory|khala-get_context", "command": "node \"${PLUGIN_ROOT}/hooks/agent-hook.js\" mcp-freshness --agent copilot --event PostToolUse", "timeoutSec": 5 },
+      { "type": "command", "matcher": "Bash|bash|powershell|Read|view|.+-.+", "command": "node \"${PLUGIN_ROOT}/hooks/agent-hook.js\" secret-alert --agent copilot --event PostToolUse", "timeoutSec": 5 }
     ],
     "PostToolUseFailure": [
-      { "type": "command", "command": "node \"${PLUGIN_ROOT}/hooks/agent-hook.js\" error-recall --agent copilot --event PostToolUseFailure", "timeoutSec": 5 }
+      { "type": "command", "command": "node \"${PLUGIN_ROOT}/hooks/agent-hook.js\" error-recall --agent copilot --event PostToolUseFailure", "timeoutSec": 5 },
+      { "type": "command", "matcher": "Bash|bash|powershell|Read|view|.+-.+", "command": "node \"${PLUGIN_ROOT}/hooks/agent-hook.js\" secret-alert --agent copilot --event PostToolUseFailure", "timeoutSec": 5 }
     ],
     "Stop": [
       { "type": "command", "command": "node \"${PLUGIN_ROOT}/hooks/agent-hook.js\" capture --agent copilot", "timeoutSec": 5 },

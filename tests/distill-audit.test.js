@@ -70,7 +70,7 @@ describe("distill audit — the trail of one session", () => {
             return "retry";
         };
         // Its own queue: the queued batch must not reach the other tests' drain.
-        const store = { drainQueue: async () => undefined, enqueueIngest: () => true };
+        const store = { drainQueue: async () => undefined, loadAlerts: () => null, enqueueIngest: () => true };
 
         // Act
         await hook.run(env, { ...base(), audit, distill, postIngest, store, fallback: jest.fn() });
@@ -145,7 +145,7 @@ describe("distill audit — the trail of one session", () => {
         const audit = jest.fn();
         const store = {
             drainQueue: async (_id, resend) => resend({ projectId: "khala", observations: [{ type: "bugfix", title: "old" }], sessionId: "old" }),
-            enqueueIngest: () => true,
+            loadAlerts: () => null, enqueueIngest: () => true,
         };
         const postIngest = async ({ sessionId, onResult }) => {
             onResult({ status: sessionId === "old" ? 400 : 202 });
@@ -165,7 +165,7 @@ describe("distill audit — the trail of one session", () => {
         const audit = jest.fn();
         const store = {
             drainQueue: async (_id, resend) => resend({ projectId: "khala", observations: [{ type: "bugfix", title: "old" }], sessionId: "old" }),
-            enqueueIngest: () => true,
+            loadAlerts: () => null, enqueueIngest: () => true,
         };
         const postIngest = async ({ onResult }) => {
             onResult({ reason: "ECONNREFUSED" });
@@ -280,7 +280,7 @@ describe("distill audit — why the local claude -p failed", () => {
         ["\r\u001b[K", "exit 1"],
         ["\r\u001b[K\nTypeError: x", "exit 1: TypeError"],
         ["\r \r\u001b[K", "exit 1"],
-        ["\u001b]0;claude\u0007Invalid API key", "exit 1: not logged in"],
+        ["\u001b]0;claude\u0007Invalid API key", "exit 1: invalid api key"],
         ["MarcioRosaAcmeBankError: x", "exit 1: unrecognized error"],
         ["HunterpasswordError: x", "exit 1: unrecognized error"],
     ])("never copies stderr text: %p", (stderr, reason) => {

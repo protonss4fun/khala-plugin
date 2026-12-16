@@ -25,6 +25,8 @@ const path = require("path");
 const { spawn } = require("child_process");
 
 const capture = require("./session-capture");
+const { projectRoot } = require("./session-files");
+const { serverWatch } = require("./alert-notices");
 const audit = require("./audit-log");
 const { isProjectBlocked } = require("./project-access");
 const sessionSeen = require("./session-seen");
@@ -39,9 +41,10 @@ const MAX_SENT_CHARS = 40000;
 const FINAL_EVENTS = new Set(["SessionEnd", "PreCompact"]);
 // `khala-`: the weekly prune at session start removes the files a dead worker never read.
 const EVENT_PREFIX = "khala-agent-capture-";
-// A worker holds the session for the read and the request (8 s); one that died frees it later.
-const LOCK_STALE_MS = 60 * 1000;
-const LOCK_WAIT_MS = 30 * 1000;
+// A worker holds the session for the read and the request (8 s, or 45 s when the server looks for
+// alerts too); one that died frees it later. The last capture of a session waits for a whole request.
+const LOCK_STALE_MS = 90 * 1000;
+const LOCK_WAIT_MS = 60 * 1000;
 const LOCK_POLL_MS = 250;
 const WORKER_ENV = "KHALA_AGENT_CAPTURE_WORKER";
 const EVENT_FILE_ENV = "KHALA_AGENT_CAPTURE_EVENT_FILE";
@@ -110,7 +113,7 @@ async function sendNew(event, adapter, auth, env, deps) {
     if (distilledAt(event.session_id, deps) === undefined) recordDistilled(event.session_id, 0, deps);
     const offset = distilledOffset(event.session_id, deps);
     const now = (deps.now || Date.now)();
-    const projectId = capture.resolveProjectId(event.cwd, env);
+    const projectId = await capture.learnProjectId(event.cwd, env);
     if (skipBlocked(event, projectId, offset, auth, deps)) return { outcome: "skipped", reason: "restricted" };
     const fresh = readNew(event, adapter, offset, deps);
     const reason = skipReason(event, fresh, { offset, now, env, deps });
@@ -121,7 +124,8 @@ async function sendNew(event, adapter, auth, env, deps) {
     let result = {};
     const post = deps.postInference || capture.postInference;
     const transcript = fresh.conversation.slice(-MAX_SENT_CHARS);
-    const delivered = await post({ ...auth, projectId, transcript, sessionId: event.session_id, onResult: (seen) => (result = seen) });
+    const watch = serverWatch({ auth, projectId, sessionProjectId: capture.resolveProjectId(projectRoot(event, env), env), env, store: deps.store });
+    const delivered = await post({ ...auth, projectId, transcript, sessionId: event.session_id, ...watch, onResult: (seen) => (result = seen) });
     if (delivered) recordDistilled(event.session_id, fresh.size, deps);
     return { outcome: delivered ? "accepted" : "rejected", ...result };
 }

@@ -380,6 +380,23 @@ describe("the distillation worker on a part", () => {
         expect(distilledOffset("s1", deps)).toBe(fs.statSync(transcript).size);
     });
 
+    it("adds the commands of a deferred part to those of the next one", async () => {
+        // Arrange — 6 commands in each part, below the 10 that make a session worth distilling
+        const work = () => [talk(31000), ...Array.from({ length: 6 }, () => JSON.stringify({ type: "assistant", cwd: "/repos/khala", message: { content: [{ type: "tool_use", name: "Bash", input: { command: "git log" } }] } }))].join("\n");
+        const inRepo = { ...deps, rootOf: () => "/repos/khala", input: stopEvent() };
+        write(work());
+        await distill.run(ENV, { ...inRepo, now: () => 0 });
+        const callsAfterFirst = deps.distill.mock.calls.length;
+        write(work());
+
+        // Act
+        await distill.run(ENV, { ...inRepo, now: () => 15 * MINUTE });
+
+        // Assert
+        expect(callsAfterFirst).toBe(0);
+        expect(deps.distill).toHaveBeenCalledTimes(1);
+    });
+
     it("tries a deferred part again after a little more text, before its start goes past the cap", async () => {
         // Arrange
         write(talk(31000));

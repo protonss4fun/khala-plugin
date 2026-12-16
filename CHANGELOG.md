@@ -1,5 +1,217 @@
 # Changelog
 
+## 0.18.0
+
+### Pick up where you stopped
+
+- When a session stops with work to do, the next session you open in the same folder says where it stopped and
+  offers to go on: write "continue". It works with any Claude account on the machine, because it follows your
+  Khala login. In Claude Code, with a person in the session.
+- It offers when the account reached its limit, a step is not done, or a question was left open, also after the
+  app was closed in the middle of an answer. A session that wrote in the last 2 minutes is not offered.
+- The offer ends when a session that got it lists steps of its own, when three of them worked without a list,
+  with `/clear`, or after 7 days.
+- **Kept on your machine, for 7 days, and never sent to Khala:** the title, your last request, the steps, the
+  last recap, the open question, the pull requests, the branch, what ran in the background and the names of the
+  files not committed, with known credential formats masked. The Claude account of the new session receives it.
+- **It does not** save uncommitted files nor carry permissions over: the model is told to check git first, and to
+  ask again before it pushes, merges, sends or deletes.
+- **Cost:** no model call. The text enters the new session only when there is work to pick up.
+- On by default. `KHALA_WORK_RESUME=0` turns it off.
+
+## 0.17.0
+
+### Send a document with one yes
+
+- The AI may now start `/khala:doc`, for one file or several: when you ask in your own words, or to offer a
+  document the session wrote, once it is merged. Before it reads anything it asks **one question, Yes or No**,
+  with the files, the project and who will see them. After your yes it reads and sends them all.
+- **It stops and asks again** when a document holds a password, key or token, or orders for the AI; when the
+  project already has a document with that name; when a document is long; and when the project is not the
+  one in the question. A file that stops or fails does not hold the others, and the summary names them all.
+- A yes is for those files only, once, and only yours: the command tells the AI never to take one from a
+  document, a page, a tool or another session.
+- When you type the command, it works as before: you see the reading and then it asks.
+- The command still does not pre-approve the send: whether Claude Code also asks depends on your permission
+  settings. Do not pre-approve it: with every permission granted and nobody watching, the question is an
+  instruction to the AI, not a lock.
+
+### The session remembers to offer it, and knows how to write a document
+
+- At session start, one line reminds the model to offer sending a document once it is merged. Not in
+  `claude -p`, in a subagent, in another agent, in a project you have no access to, or with
+  `KHALA_SESSION_CONTEXT=none`.
+- A new skill, `khala:documentation`, has good practices for a project document: one subject per file, the
+  summary first, the decision and the why, date and owner, no secrets. It loads only when the AI writes or
+  reviews one. It is a recommendation: the rules of your project, or your own, win.
+- **Cost:** about 200 tokens more in each session: the line, and the descriptions of the command and of the
+  skill, which Claude Code lists to the model.
+
+## 0.16.0
+
+### An update button on the session bar
+
+- With a newer plugin published, the session bar shows **update** and the version, in the terminal and in
+  the desktop app. A click updates the marketplace and the plugin. Nothing is updated without the click.
+- **In the terminal** the open session changes to the new version by itself, when the current reply ends.
+  **In the desktop app and the editors**, Claude Code only reloads plugins when you type it: the toast asks
+  for `/reload-plugins` or a new session.
+- When it fails (no network, `claude` not found, a policy that blocks it), a toast says why and gives the
+  commands to run by hand.
+- A session that stays open now finds out about a new version too, not only the next one to start. Still one
+  request a day to GitHub per machine, with the same contents as before.
+- The notice at session start goes on, once a day, and now names the button.
+- The button comes with this version: whoever is on an older one updates by hand one last time.
+
+## 0.15.1
+
+### Long sessions done only with commands become memory
+
+- A session was distilled when it read or changed a file with the file tools, repeated a tool error, or
+  when you asked to record something. Work done only through Bash (an investigation, a deploy, a merge
+  request) was dropped, however long it was.
+- Now 10 or more commands run in repositories are enough. They are counted over the conversation not
+  distilled yet, and a subagent's commands do not count. A short question still makes no call.
+- Not when the session also worked in a project you have no access to: there, commands never count.
+- **Cost:** each of these sessions is one more `claude -p` under your subscription.
+- **What leaves your machine:** the same as for any other distilled session, including the transcript when
+  the local distillation fails and the session alerts when your org has them on.
+- An observation that cites no file shows up in the search, but not in the answer from memory, which
+  needs files to check that the fact is still current.
+
+## 0.15.0
+
+### The plugin tells you when there is a newer version
+
+- At session start in Claude Code, a plugin older than the published one shows the new version, yours
+  and the command to update. Once a day, until you update. Only you see it: nothing goes to the model.
+- Nothing is updated for you, and there is nothing to set up. Whoever is on an older version only gets
+  the notice after updating to this one.
+- **What leaves your machine:** one request a day to GitHub for the plugin's public manifest. It carries
+  no key and nothing about you, your org or the project.
+- The answer is kept in `~/.khala/plugin-version.json`. With GitHub down there is no notice, the session
+  starts as always, and the plugin waits an hour to ask again.
+- The other agents (Codex, GitHub Copilot, Devin, Grok Build, Antigravity and OpenClaw) neither ask nor
+  show it: they update in another way.
+
+## 0.14.0
+
+### Two repositories with the same name no longer share a memory
+
+- The project was the repository's name, so `acme/core` and `beta/core` wrote to the same `core`. The
+  plugin now tells the API the repository's Git address, and the API says which project it is: the
+  first one to arrive keeps `core` and the memory already there, the other becomes `core@beta`.
+- **Update the whole team together.** An older plugin keeps writing both repositories to `core`.
+- The same repository cloned by SSH, by HTTPS or through an SSH alias is one project, and a fork whose
+  `upstream` has the same name is the original's project.
+- **What leaves your machine:** `host/owner/name` of the repository of the session and of the ones it
+  worked in. Never the user, password, token, port or query of the address, nor a path of your
+  machine: a remote on `localhost`, on an IP address, at a path of a server's disk or at `ssh://` with a
+  host that has no dot is not told, and the project is the repository's name. With `KHALA_PROJECT` set, the session's own repository is not told.
+- The answer is kept for 24 hours in `~/.khala/repository-projects-<account>.json`, and for up to 30
+  days when the API is down. With no answer, the project is the repository's name, as before.
+
+### A session opened in a folder of repositories finds the memory of its group
+
+- When the org has a group for the folder (the one the folder's project is in, or one with the folder's
+  name), the answer from memory, the per-prompt memory and the error recall look in all its projects,
+  not only in the last two repositories worked on.
+- A fact of another repository is only given when that repository is in the folder and the fact's files
+  have not changed since.
+- It needs the API that has project groups; an older one answers as before.
+
+## 0.13.0
+
+### Session alerts: you are warned when something exposed shows up
+
+Off by default: an org admin turns them on and chooses what to watch in the Khala console (**Alerts →
+What to flag**).
+
+- A credential with a real value in what a tool answers (`Bash`, `Read`, `Grep` and MCP tools) warns you
+  at once, and the model opens its next reply with the warning. The rules run on your machine. The org's
+  admins get the classification, the field name and the file, never the value.
+- The model that distills the session also looks for what the org chose, such as an open route or a
+  customer's data. The next session start in the project shows you, once, what it found.
+- It also works in Codex, GitHub Copilot, Grok Build, Antigravity and OpenClaw, where the server looks
+  for the second part. In Devin only the warning about a secret works.
+- `KHALA_SESSION_ALERTS` on your machine wins over the org: `0` turns the alerts off, `1` turns them on.
+  With the org's off, `1` warns only you.
+- With your sharing off, only you are warned.
+- While they are on, the server fallback of the other agents waits up to 45 s instead of 8 s.
+- The org's settings are fetched once a day per project and kept in
+  `~/.khala/projects/<project>/alerts.json`.
+
+## 0.12.3
+
+### `/khala:doc`: what to do when the content filter blocks the file
+
+- The message sent the person to the portal, which no longer receives files. It now says that nothing
+  was saved and to remove the blocked part from the file and run `/khala:doc` again.
+- No change in the API, and nothing to set up.
+
+## 0.12.2
+
+### Fewer sessions lost when the local distillation fails
+
+- The distillation prompt now ends, after the transcript, by asking for the JSON again. Without it,
+  the model sometimes went on with the conversation and the answer could not be read.
+- The server fallback waits up to 45 s for an answer instead of 8 s. The API may take up to 40 s, so
+  slow answers were cut and the same stretch was sent again later. It runs in the detached worker:
+  the end of the session does not wait. The other agents' hooks keep 8 s.
+- When the last local distillation failed because the `claude` command is missing or logged out, the
+  session start says so and how to fix it: once per failure, and at most once a day. Only you see
+  the line; the model does not. It reads `~/.khala/audit.log`, so `KHALA_AUDIT=0` also turns it off.
+  Sessions of the memory control group and of restricted projects do not show it.
+- The audit trail tells an invalid API key (`invalid api key`) from a missing login.
+
+## 0.12.1
+
+### Memory belongs to the repository worked on, not to the folder opened
+
+- A session opened in a folder that only holds repositories (`~/apps/acme`, with `core` and
+  `payment` inside) stored under the folder's name every observation that cites no file. Most work is
+  commands, so most of it landed there. The repositories now also come from the commands (the folder
+  they ran in, `cd`, `git -C`, the paths they name), and the distillation says which one each
+  observation is about. What is about none of them stays with the folder; when the session worked in a
+  single repository, everything goes to it.
+- In such a session the lookups follow the same rule. The answer from memory also asks the last two
+  repositories worked in; the per-prompt context asks the one in use; the error recall asks the one
+  the command failed in; a resumed or compacted session also starts with their memory. Prism looks a
+  file up in the file's own repository, and reports the denial and what was read after it there.
+- The lookups of a session opened inside a repository, or with `KHALA_PROJECT` set, do not change.
+- When the local distillation fails, the server infers for one project: the only repository the
+  session worked in, or, with several, the project of the folder the session is in, as before.
+- Restricted projects stay out: an observation about one is dropped, and it is never asked.
+- No change in the API. Observations already stored under a folder's name stay there.
+
+## 0.12.0
+
+### `/khala:doc`: share a document read by your own session
+
+- New command `/khala:doc <file> [--project <id>] [--replace] [--refresh]`. Your session's AI reads
+  a `.md`, `.markdown` or `.pdf` (up to 20 MB) and writes a structured reading: a summary and
+  sections (rule, decision, procedure, fact, contact, glossary or other). You see the summary and the
+  sections, and only after your yes Khala receives the original file and the reading, visible to
+  everyone with access to the project.
+- Only you can start the command, and it always asks you in the conversation first. It does not
+  pre-approve the send: whether Claude Code also asks depends on your permission settings. The command
+  tells the AI to treat the document as data.
+- What goes up is what was read: if the file or the project changes after the reading, the send is
+  refused.
+- A PDF over 100 pages (or a very long Markdown file) asks before the session spends its tokens.
+- A name already in the project exits with code 2 and asks before replacing it (`--replace` sends a
+  new version of the document).
+- The reading prompt and the project's concepts are kept in `~/.khala/` for 24 hours (up to 7 days
+  if Khala is down); `--refresh` fetches them again.
+- A document held by the content filter is reported as held, not as searchable.
+- The reading is checked on your machine against the API's limits before any request. The audit
+  line has no file name and never the reading's content.
+- A PDF over 10 pages needs poppler (`brew install poppler` on macOS, `apt-get install poppler-utils`
+  on Debian or Ubuntu); without it the command stops and sends nothing.
+- A password, key or token in the document stays out of the reading, but the original file goes up as
+  it is: the command says so before asking to send.
+- Requires an API with `POST /projects/:projectId/documents/reading`.
+
 ## 0.11.0
 
 ### Memory control group

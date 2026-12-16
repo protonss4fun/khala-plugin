@@ -26,9 +26,13 @@ const path = require("path");
 const { spawn } = require("child_process");
 
 const capture = require("./session-capture");
+const { learnProjects } = require("./project-id");
+const { OUTCOME, outcomeOfStatus } = require("./api-outcome");
 const files = require("./session-files");
-const projectIds = require("./project-id");
+const sessionRepos = require("./session-repos");
 const localStore = require("./local-store");
+const { sendAlerts } = require("./session-alerts");
+const { watchSession } = require("./distill-alerts");
 const { privateTmpDir, ensurePrivateTmpDir } = require("./private-tmp");
 const distillLocal = require("./distill-local");
 const distillTranscript = require("./distill-transcript");
@@ -50,21 +54,21 @@ const DISTILL_EVENT_PREFIX = "khala-distill-";
 // the end of a turn, and PreCompact or SessionEnd can start another while it still runs: both
 // would read from the same offset and ingest the same stretch twice. The lock is a directory per
 // session; a holder that died leaves it stale after the distillation timeout plus this margin
-// (the ingest sends and the server fallback run after the distillation). The holder touches the
+// (the ingest sends and the server fallback, up to 45 s, run after the distillation). The holder touches the
 // lock between its steps, so a slow one that is alive keeps it.
 const LOCK_MARGIN_MS = 120 * 1000;
 const LOCK_POLL_MS = 500;
 // A waiter (PreCompact, SessionEnd) may find a part and then another waiter ahead of it.
 const LOCK_WAIT_HOLDERS = 3;
 
-// Outcome of a send to `/observations/ingest`:
-//   ACCEPTED → 2xx, stored;
-//   RETRY    → network down, timeout, 5xx, 408/429, 401/403 (the server or the key come back): queued;
-//   REJECTED → any other 4xx: the server said the PAYLOAD is no good, and resending does not change that;
-//   RESTRICTED → 404 PROJECT_RESTRICTED: the account has no access to the project; nothing is queued
-//                and what the machine kept for it is deleted.
-const INGEST = Object.freeze({ ACCEPTED: "accepted", RETRY: "retry", REJECTED: "rejected", RESTRICTED: "restricted" });
-const RETRYABLE_STATUS = new Set([401, 403, 408, 429]);
+// Time the server fallback gets to answer. The API allows 40 s for an inference (20 s per attempt)
+// and this worker is detached, so nobody waits for it. With the 8 s of a hook, 133 of 217 calls
+// were cut on one machine (15/12/2026).
+const SERVER_INFERENCE_TIMEOUT_MS = 45 * 1000;
+
+// Outcome of a send to `/observations/ingest`: RETRY is queued, RESTRICTED deletes what the machine
+// kept of the project (api-outcome.js).
+const INGEST = OUTCOME;
 
 /**
  * The audit trail of one run (see `audit-log.js`): each call writes one line with the hook, the
@@ -74,13 +78,6 @@ const RETRYABLE_STATUS = new Set([401, 403, 408, 429]);
 function trailOf(env, deps, sessionId) {
     const record = deps.audit || ((entry) => audit.record(entry, env));
     return (step, fields = {}) => record({ hook: "distill", step, session: sessionId, ...fields });
-}
-
-/** Outcome of an HTTP response (see INGEST). */
-function outcomeOfStatus(status) {
-    if (status >= 200 && status < 300) return INGEST.ACCEPTED;
-    if (status >= 500 || RETRYABLE_STATUS.has(status)) return INGEST.RETRY;
-    return INGEST.REJECTED;
 }
 
 /**
@@ -123,18 +120,21 @@ async function postIngest({ url, apiKey, projectId, observations, sessionId, onR
  * stopping at the first one that still does not go in. A REJECTED item (payload 4xx) leaves the
  * queue: resending it will never work, and keeping it would block everything behind it forever.
  */
-async function drainPending({ store, projectIds: ids, auth, send, trail = () => undefined }) {
+async function drainPending({ store, projectIds: ids, auth, send, sendFindings = sendAlerts, trail = () => undefined }) {
     // Only resends what THIS account queued (fingerprint of url + key, never the key).
     const owner = localStore.ownerOf(auth);
     const resend = async (payload) => {
         // Turned restricted during this drain (an earlier item got the 404): the rest is not resent.
         if (isProjectBlocked(payload.projectId, { store, owner })) return true;
         let result = {};
-        const outcome = outcomeOf(await send({ ...auth, ...payload, onResult: (seen) => (result = seen) }));
+        const onResult = (seen) => (result = seen);
+        // The queue holds two kinds: the observations of a session, and its alerts (session-alerts.js).
+        const isAlerts = payload.type === "alerts";
+        const outcome = isAlerts ? await sendFindings({ ...auth, ...payload, onResult }) : outcomeOf(await send({ ...auth, ...payload, onResult }));
         if (outcome === INGEST.RESTRICTED) markRestricted(payload.projectId, { store, owner });
         // A REJECTED item leaves the queue for good: this line is the only trace of it.
         // Tagged with the session that QUEUED it: that is the session someone investigates.
-        const how = { outcome: outcome === INGEST.RETRY ? "still queued" : outcome, project: payload.projectId, count: (payload.observations || []).length };
+        const how = { outcome: outcome === INGEST.RETRY ? "still queued" : outcome, project: payload.projectId, count: ((isAlerts ? payload.findings : payload.observations) || []).length };
         trail("drain", { ...how, ...result, session: payload.sessionId });
         return outcome !== INGEST.RETRY;
     };
@@ -162,32 +162,72 @@ async function drainPending({ store, projectIds: ids, auth, send, trail = () => 
 //     applying it to the other repo would send it back to the wrong project;
 //   · in the prompt, the other repo's files show up ABSOLUTE: that is how the model says which
 //     repo each observation belongs to, without a second distillation;
-//   · an observation with files from N repos goes to all N; with no file at all, it goes home;
+//   · a repo the session only ran commands in (no touched file) is a group too, with no files;
+//   · an observation with files from N repos goes to all N. With no file at all, it goes to the
+//     repos the model names in `repos`, taken from the list in the prompt; with none named, home;
+//   · home may be a plain FOLDER that holds the repos (no git, no `KHALA_PROJECT`). If the session
+//     worked in a single repo there, what has no file and no name goes to that repo, not the folder;
 //   · the `NO_REPO` group (a file outside any repo and outside the cwd) does not become a
 //     project: there is no root to take a name from, and inventing one would scatter ghost
 //     projects. It stays out of the prompt too: an observation about it has no file and falls
 //     to the home project, as before.
 
-/** The session's groups: home first, then one per foreign repository. */
-function repoGroups({ jsonl, cwd, projectId, env, deps }) {
+/** The repositories, besides home, whose files the session touched or where its commands ran. */
+function foreignRoots({ jsonl, cwd, env, deps }) {
     const rootOf = deps.rootOf || files.findRepoRoot;
     // `findRepoRoot` starts from the directory of the path it gets, hence the made-up child.
     const homeRoot = (cwd && rootOf(path.join(cwd, "_"))) || cwd;
-    const home = { projectId, prefix: "", touched: files.touchedFiles(jsonl, cwd) };
-    const byRepo = files.touchedFilesByRepo(jsonl, cwd, { rootOf });
-    const foreign = Object.keys(byRepo)
+    const folder = sessionRepos.isFolderSession(cwd, env, rootOf) ? { folder: cwd } : {};
+    const worked = sessionRepos.workedRepos(jsonl, cwd, { rootOf, ...folder });
+    return [...new Set([...Object.keys(files.touchedFilesByRepo(jsonl, cwd, { rootOf })), ...worked])]
         // The home root stays out: what lies in it but outside the cwd is still dropped, as before.
-        .filter((root) => root !== files.NO_REPO && root !== homeRoot && root !== cwd)
-        .map((root) => ({ projectId: foreignProjectId(root, env, deps), prefix: root, touched: byRepo[root] }))
+        .filter((root) => root !== files.NO_REPO && root !== homeRoot && root !== cwd);
+}
+
+/**
+ * Asks the API which project each repository of the session is, before any of them is named: two
+ * repositories of the same name are two projects.
+ * @returns {Promise<string>} the session's own project
+ */
+async function learnSessionProjects({ jsonl, cwd, env, deps }) {
+    await learnProjects({ home: cwd, others: foreignRoots({ jsonl, cwd, env, deps }) }, env, { patient: true, ...(deps.gitExec ? { exec: deps.gitExec } : {}) });
+    return capture.resolveProjectId(cwd, env);
+}
+
+/** The session's groups: home first, then one per foreign repository. */
+function repoGroups({ jsonl, cwd, projectId, env, deps }) {
+    const rootOf = deps.rootOf || files.findRepoRoot;
+    const isFolder = sessionRepos.isFolderSession(cwd, env, rootOf);
+    const byRepo = files.touchedFilesByRepo(jsonl, cwd, { rootOf });
+    // A folder keeps only the files of no repository: one of a repository under it is that repository's alone.
+    const touched = isFolder ? byRepo[cwd] || { read: [], modified: [] } : files.touchedFiles(jsonl, cwd);
+    const home = { projectId, prefix: "", touched, ...(isFolder ? { isFolder } : {}) };
+    const foreign = foreignRoots({ jsonl, cwd, env, deps })
+        .map((root) => ({ projectId: sessionRepos.foreignProjectId(root, env, deps), prefix: root, ...(isFolder ? { folder: cwd } : {}), touched: byRepo[root] || { read: [], modified: [] } }))
         .filter((group) => group.projectId);
     return [home, ...foreign];
 }
 
-/** projectId of a foreign repo, without the session's override (see the rules above). */
-function foreignProjectId(root, env, deps) {
-    if (deps.projectIdOf) return deps.projectIdOf(root);
-    const { KHALA_PROJECT: _ignored, ...withoutOverride } = env || {};
-    return projectIds.projectIdForPath(root, { env: withoutOverride, exec: deps.gitExec });
+/** The repositories the model may name, without repeats. A folder is no repository: it is what is left when none applies. */
+function repoNames(groups) {
+    return [...new Set(groups.filter((group) => !group.isFolder).map((group) => group.projectId))];
+}
+
+/**
+ * The part of the distillation prompt that lists the session's repositories ("" when it worked only
+ * at home). It goes AFTER the transcript: before it, the model often went on with the conversation
+ * (a tool call) instead of giving the JSON.
+ */
+function reposPromptBlock(groups) {
+    if (groups.length < 2) return "";
+    return [
+        "",
+        "",
+        'Repositories worked on in this session. Add to each observation "repos": string[], the ones it is about, using ONLY',
+        'names from this list, even when "files" is empty (the commands and the conversation show which one).',
+        'Leave "repos" empty when it is not about any of them in particular:',
+        ...repoNames(groups).map((name) => `- ${name}`),
+    ].join("\n");
 }
 
 /** The group's files as the model sees them: relative at home, absolute elsewhere. */
@@ -226,6 +266,24 @@ function mergeFiles(a, b) {
     return { ...a, ...(filesRead.length ? { filesRead } : {}), ...(filesModified.length ? { filesModified } : {}) };
 }
 
+/** In a folder session the model may cite a file from the folder (`core/A.java`): the same file as the absolute path listed. */
+function withAbsoluteFiles(observations, folder) {
+    if (!folder) return observations;
+    return observations.map((obs) => (Array.isArray(obs.files) ? { ...obs, files: obs.files.map((file) => path.resolve(folder, String(file).trim())) } : obs));
+}
+
+/** The groups of the repositories an observation names (`repos`), in any letter case. */
+function namedGroups(obs, groups) {
+    const named = new Set((Array.isArray(obs && obs.repos) ? obs.repos : []).map((name) => String(name).trim().toLowerCase()));
+    return groups.map((_group, k) => k).filter((k) => !groups[k].isFolder && named.has(groups[k].projectId.toLowerCase()));
+}
+
+/** Where an observation with no file and no named repository goes: home, or the only repository of a folder session. */
+function defaultGroup(groups) {
+    const others = new Set(groups.slice(1).map((group) => group.projectId));
+    return groups[0].isFolder && others.size === 1 ? 1 : 0;
+}
+
 /**
  * Spreads the distilled observations over the projects. Groups with the SAME projectId (two
  * worktrees of the same repo, for instance) become a single send, or the observation would go in twice.
@@ -234,14 +292,20 @@ function mergeFiles(a, b) {
  * @returns {Array<{ projectId: string, observations: Array<object>, blocked?: true }>} only projects with an observation
  */
 function assignToRepos(distilled, groups) {
-    const list = Array.isArray(distilled) ? distilled : [];
-    const attached = groups.map((group) => stripPrefix(files.attachFiles(list, displayTouched(group)), group.prefix));
+    const raw = Array.isArray(distilled) ? distilled : [];
+    // `repos` only says where the observation goes: the API does not know the field.
+    const list = raw.map((obs) => {
+        const { repos: _repos, ...rest } = obs || {};
+        return rest;
+    });
+    const attached = groups.map((group) => stripPrefix(files.attachFiles(withAbsoluteFiles(list, group.folder), displayTouched(group)), group.prefix));
     const buckets = new Map(groups.map((group) => [group.projectId, new Map()]));
     list.forEach((_, i) => {
-        const owners = groups.map((_group, k) => k).filter((k) => hasFiles(attached[k][i]));
+        const withFiles = groups.map((_group, k) => k).filter((k) => hasFiles(attached[k][i]));
+        const owners = withFiles.length ? withFiles : namedGroups(raw[i], groups);
         const blocked = owners.filter((k) => groups[k].blocked);
-        // No file at all → the cwd's project (the usual behaviour). About a blocked repo → only there.
-        for (const k of blocked.length ? blocked : owners.length ? owners : [0]) {
+        // About a blocked repo → only there.
+        for (const k of blocked.length ? blocked : owners.length ? owners : [defaultGroup(groups)]) {
             const bucket = buckets.get(groups[k].projectId);
             bucket.set(i, bucket.has(i) ? mergeFiles(bucket.get(i), attached[k][i]) : attached[k][i]);
         }
@@ -288,7 +352,7 @@ async function sendBatch({ batch, auth, send, store, owner, sessionId }) {
     return { resolved: Boolean(queued), outcome: queued ? "queued" : outcome, result };
 }
 
-// ── A session WITHOUT files: distill only when the person recorded something ───────────
+// ── A session WITHOUT files: distill when the person recorded something, or on long work ──
 //
 // A decision made only in the conversation ("retention becomes 180 days") touches no file and
 // used to be lost. But distilling EVERY session without files would bring back the noise of
@@ -298,7 +362,15 @@ async function sendBatch({ batch, auth, send, store, owner, sessionId }) {
 //   · some user message carries an explicit "record this" marker (pt-BR or English), and
 //   · the user's text adds up to at least MIN_CONVERSATION_CHARS: "ok, agreed" alone is nobody's
 //     decision.
-// A session with no file and no marker still makes no call at all (zero cost).
+//
+// Long work done only with commands counts too: an agent may read and search a whole repository
+// through Bash and never use a file tool. Measured on 16/12/2026 over the 36 sessions of one
+// machine that only ran commands in repositories: 9 had 1 to 7 of them, nearly all short questions
+// or tests; the other 27 had 14 or more, nearly all long work, and were dropped.
+// A session with no file, no marker and few commands still makes no call at all (zero cost).
+
+// Commands in a repository from which a session without files is worth distilling.
+const MIN_REPO_COMMANDS = 10;
 
 // Floor of user text (sum of their messages) for a session without files to be worth distilling.
 const MIN_CONVERSATION_CHARS = 60;
@@ -364,9 +436,21 @@ function conversationWorthDistilling(jsonl) {
     });
 }
 
-/** Touched a file, or recorded something in the conversation? Only then a `claude -p` is worth it. */
-function sessionWorthDistilling(groups, jsonl) {
-    return groups.some((group) => files.touchedAny(group.touched)) || conversationWorthDistilling(jsonl);
+/**
+ * Did the session run enough commands in repositories to be long work, not a short question? Never
+ * when one of its repositories is restricted: commands leave no file, so an observation about that
+ * repository could be stored in an open one.
+ */
+function commandsWorthDistilling({ jsonl, cwd, env, deps, blocked }) {
+    if (blocked) return false;
+    const rootOf = deps.rootOf || files.findRepoRoot;
+    const folder = sessionRepos.isFolderSession(cwd, env, rootOf) ? { folder: cwd } : {};
+    return sessionRepos.countRepoCommands(jsonl, cwd, { rootOf, ...folder }) >= MIN_REPO_COMMANDS;
+}
+
+/** Touched a file, recorded something, or worked at length with commands? Only then a `claude -p` is worth it. */
+function sessionWorthDistilling(groups, { jsonl, cwd, env, deps, blocked }) {
+    return groups.some((group) => files.touchedAny(group.touched)) || conversationWorthDistilling(jsonl) || commandsWorthDistilling({ jsonl, cwd, env, deps, blocked });
 }
 
 /**
@@ -403,7 +487,8 @@ function skipIfBlocked(projectId, { store, owner, trail }) {
  */
 async function distillSession({ env, deps, event, jsonl, transcript, auth, readFile, handOff, trail, part = {} }) {
     const cwd = files.projectRoot(event, env);
-    const projectId = capture.resolveProjectId(cwd, env);
+    const withSubagents = [jsonl, ...subagentTranscripts(event.transcript_path, { readdir: deps.readdir, readFile, stat: deps.stat })].join("\n");
+    const projectId = await learnSessionProjects({ jsonl: withSubagents, cwd, env, deps });
     if (!projectId || !auth) {
         trail("skip", { outcome: "handoff", reason: projectId ? "no credential" : "no project" });
         return handOff();
@@ -415,7 +500,6 @@ async function distillSession({ env, deps, event, jsonl, transcript, auth, readF
 
     // The files the session touched, PER REPOSITORY: the model attributes each observation to
     // some of them, and `attachFiles` drops any path outside the list (it is the read gate's key).
-    const withSubagents = [jsonl, ...subagentTranscripts(event.transcript_path, { readdir: deps.readdir, readFile, stat: deps.stat })].join("\n");
     const groups = markBlocked(repoGroups({ jsonl: withSubagents, cwd, projectId, env, deps }), { store, owner });
     const send = deps.postIngest || postIngest;
     if (await drainOrSkip({ store, owner, projectId, groups, auth, send, trail })) return undefined;
@@ -425,7 +509,8 @@ async function distillSession({ env, deps, event, jsonl, transcript, auth, readF
     // measured on 16/10, each one produced 1–2 nearly identical observations, and an ambiguous
     // answer ("40") became a "fact" that fed the following answers.
     // EXCEPT when the person recorded something in the conversation (see `conversationWorthDistilling`):
-    // the benchmark of 20/10 lost a retention decision that never touched a file.
+    // the benchmark of 20/10 lost a retention decision that never touched a file. And EXCEPT when
+    // it ran many commands in repositories (see MIN_REPO_COMMANDS).
     // Only the MAIN agent decides whether distilling is worth it: what a subagent read widens the
     // file list, but alone it does not pay for a `claude -p` (not measured).
     // A repeated error counts too: it is what the error recall needs to find later.
@@ -434,7 +519,8 @@ async function distillSession({ env, deps, event, jsonl, transcript, auth, readF
     // and repeat the same block in each prompt.
     const errors = sessionErrors(event.session_id, deps, jsonl, { stretchOnly: Boolean(part.active) });
     const mainGroups = repoGroups({ jsonl, cwd, projectId, env, deps });
-    if (!sessionWorthDistilling(mainGroups, jsonl) && !errorAloneWorthDistilling(errors)) return skipUnworthy({ part, trail, projectId });
+    const blocked = groups.some((group) => group.blocked);
+    if (!sessionWorthDistilling(mainGroups, { jsonl, cwd, env, deps, blocked }) && !errorAloneWorthDistilling(errors)) return skipUnworthy({ part, trail, projectId });
     return distillAndIngest({ env, deps, event, transcript, auth, groups, errors, send, store, handOff, trail, keepAlive });
 }
 
@@ -443,7 +529,7 @@ async function distillSession({ env, deps, event, jsonl, transcript, auth, readF
  * the files it leads to in the next turns): its stretch stays for the next part or for SessionEnd.
  */
 function skipUnworthy({ part, trail, projectId }) {
-    const reason = "no file touched, nothing recorded";
+    const reason = "no file touched, few commands, nothing recorded";
     if (!part.active) {
         trail("skip", { outcome: "not worth", project: projectId, reason });
         return undefined;
@@ -457,14 +543,21 @@ function skipUnworthy({ part, trail, projectId }) {
 async function distillAndIngest({ env, deps, event, transcript, auth, groups, errors, send, store, handOff, trail, keepAlive = () => undefined }) {
     // ONE distillation for the whole session, not one per repository: each `claude -p` costs.
     const filesBlock = files.filesPromptBlock(promptTouched(groups));
+    const closingBlock = reposPromptBlock(groups);
     const errorsBlock = errorsPromptBlock(errors);
     const report = (how) => trail("local", { project: groups[0].projectId, ...how });
-    const distilled = (deps.distill || distillLocally)({ transcript, env, exec: deps.exec, filesBlock, errorsBlock, report });
+    // The server infers for ONE project: the only repository of a folder session, when there is one.
+    const only = defaultGroup(groups);
+    const watch = watchSession({ auth, env, store, groups, home: groups[only].projectId, cwd: files.projectRoot(event, env), sessionId: event.session_id, deps, trail });
+    const distilled = (deps.distill || distillLocally)({ transcript, env, exec: deps.exec, filesBlock, errorsBlock, ...(closingBlock ? { closingBlock } : {}), ...watch.ask, report });
     keepAlive();
+    // Before anything that ends the work: a session may have an alert and no observation.
+    await watch.report();
     const blocked = groups.some((group) => group.blocked);
+    const toServer = () => handOff(only ? { projectId: groups[only].projectId } : {});
     // The distillation failed (no CLI, no subscription, timeout) → old path (the server's LLM).
     // Not when the session touched a blocked repo: the raw transcript carries it.
-    if (!Array.isArray(distilled)) return blocked ? skipRestricted(groups, trail) : handOff();
+    if (!Array.isArray(distilled)) return blocked ? skipRestricted(groups, trail) : toServer();
     // It ran and found nothing durable: the transcript does not leave the machine.
     if (distilled.length === 0) return undefined;
     const assigned = assignToRepos(keepKnownConcepts(distilled, errors), groups);
@@ -473,14 +566,14 @@ async function distillAndIngest({ env, deps, event, transcript, auth, groups, er
     if (batches.length === 0) {
         if (assigned.length > 0) return skipRestricted(groups, trail);
         trail("assign", { outcome: "handoff", reason: "no observation kept" });
-        return handOff();
+        return toServer();
     }
 
     const kept = await ingestBatches({ batches, auth, send, store, sessionId: event.session_id, trail });
     // Fallback only when NOTHING went in or was kept: if one repo accepted (or was queued),
     // resending the raw transcript to the cwd's project would duplicate what was already stored.
     // Not when the session touched a blocked repo: the raw transcript carries it.
-    if (kept === 0) return blocked ? skipRestricted(groups, trail) : handOff();
+    if (kept === 0) return blocked ? skipRestricted(groups, trail) : toServer();
     return undefined;
 }
 
@@ -542,7 +635,7 @@ async function distillEvent(env, deps, progress) {
     const event = raw ? JSON.parse(raw) : null;
     if (!event || !event.transcript_path) {
         progress.trail("start", { outcome: "handoff", reason: "no transcript path" });
-        return fallback(env, { input: raw, readFile });
+        return fallback(env, { input: raw, readFile, timeoutMs: SERVER_INFERENCE_TIMEOUT_MS });
     }
     progress.sessionId = event.session_id;
     progress.trail = trailOf(env, deps, event.session_id);
@@ -578,9 +671,9 @@ async function distillEvent(env, deps, progress) {
     const readNew = (file) => (file === event.transcript_path ? jsonl : readFile(file));
     // The fallback swallows its own failures: the part counts as done only when it delivered,
     // or the next run (SessionEnd after PreCompact) would skip a part the server never got.
-    const handOff = async () => {
+    const handOff = async (target = {}) => {
         trail("handoff", { outcome: "server inference" });
-        if ((await fallback(env, { input: raw, readFile: readNew })) !== true) progress.processed = undefined;
+        if ((await fallback(env, { input: raw, readFile: readNew, timeoutMs: SERVER_INFERENCE_TIMEOUT_MS, ...target })) !== true) progress.processed = undefined;
     };
     const part = {
         active: isPart(event),

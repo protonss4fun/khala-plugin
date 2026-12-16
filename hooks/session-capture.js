@@ -23,14 +23,18 @@
 const fs = require("node:fs");
 const envFallback = require("./env-fallback");
 const audit = require("./audit-log");
-const { projectIdForPath } = require("./project-id");
+const { projectIdForPath, learnProjects } = require("./project-id");
 const { isProjectBlocked, isRestrictedResponse, markRestricted } = require("./project-access");
 
 const { DEFAULT_URL } = require("./default-url");
-const { clientHeader } = require("./client-version");
-// Short timeout: the end of the session must not hang waiting for the inference. The inference
-// itself runs on the backend (asynchronous to the user); here it is only triggered.
+const { buildAuthHeaders } = require("./auth-headers");
+const { projectRoot } = require("./session-files");
+const { serverWatch } = require("./alert-notices");
+// Short timeout: the end of the session must not hang waiting for the inference. A caller nobody
+// waits for (the detached worker of session-distill.js) passes a longer one.
 const REQUEST_TIMEOUT_MS = 8000;
+// The server reads the conversation for the alerts too: up to 40 s. Only a detached worker waits.
+const ALERTS_TIMEOUT_MS = 45 * 1000;
 // Character cap of the transcript sent (keeps the END: the most recent messages). The backend
 // truncates again to its own cap; this is only a defensive network limit.
 const MAX_TRANSCRIPT_CHARS = 48000;
@@ -96,13 +100,26 @@ function extractTranscript(jsonl, maxChars = MAX_TRANSCRIPT_CHARS) {
 }
 
 /**
+ * `resolveProjectId` for a hook that may wait: asks the API first, when the copy on this machine
+ * does not say, which project this repository is.
+ * @param {string} cwd
+ * @param {object} env
+ * @returns {Promise<string>}
+ */
+async function learnProjectId(cwd, env) {
+    await learnProjects({ home: cwd }, env);
+    return resolveProjectId(cwd, env);
+}
+
+/**
  * Derives the projectId: project = REPOSITORY, not the folder the session was opened from.
  * Delegates to `projectIdForPath` (hooks/project-id.js), in this order:
  *   1. `env.KHALA_PROJECT` (explicit override);
- *   2. slug of the `origin` remote of the git root that holds `cwd` (repo subfolder → repo name);
- *   3. basename of the git root (repo without a remote);
- *   4. basename of `cwd` (outside git), the old behaviour;
- *   5. empty `cwd` → "".
+ *   2. the project the API gave the repository's Git address (two of the same name are two projects);
+ *   3. slug of the `origin` remote of the git root that holds `cwd` (repo subfolder → repo name);
+ *   4. basename of the git root (repo without a remote);
+ *   5. basename of `cwd` (outside git), the old behaviour;
+ *   6. empty `cwd` → "".
  * Never throws: a git error or timeout falls to the next step.
  * Every hook (session-start, session-distill, read-gate, prompt-context, memory-answer) goes
  * through here, so they change together.
@@ -115,15 +132,6 @@ function resolveProjectId(cwd, env = process.env, { exec } = {}) {
     const opts = { env: env || {} };
     if (exec) opts.exec = exec;
     return projectIdForPath(cwd, opts);
-}
-
-/**
- * The hook's auth headers (same scheme as session-start.js). Headless auth is EXCLUSIVELY the
- * per-tenant API KEY (`x-api-key`), issued by the device flow and bound to the user: it resolves
- * the tenant on its own. Never logged.
- */
-function buildAuthHeaders({ apiKey }) {
-    return { "x-api-key": apiKey, "x-khala-source": "hook", ...clientHeader() };
 }
 
 /**
@@ -146,10 +154,12 @@ function readStdin(stream) {
 /**
  * Triggers the inference on the backend. Resolves `false` on a non-2xx status; a network error
  * or timeout rejects, and `run` turns it into `false`. The response is never logged; `onResult`
- * gets only the status and how many observations the server stored (the audit trail).
+ * gets only the status and how many observations the server stored (the audit trail). With
+ * `alerts`, the server also looks for what the org watches, which takes it longer, and `onAlerts`
+ * gets what it found (alert-notices.js).
  * @returns {Promise<boolean>} true when the backend accepted the transcript
  */
-async function postInference({ url, apiKey, projectId, transcript, sessionId, onResult = () => undefined }) {
+async function postInference({ url, apiKey, projectId, transcript, sessionId, alerts = false, timeoutMs = alerts ? ALERTS_TIMEOUT_MS : REQUEST_TIMEOUT_MS, onResult = () => undefined, onAlerts = () => undefined }) {
     const endpoint = `${String(url).replace(/\/+$/, "")}/observations/infer`;
     const response = await fetch(endpoint, {
         method: "POST",
@@ -158,11 +168,9 @@ async function postInference({ url, apiKey, projectId, transcript, sessionId, on
             "content-type": "application/json",
             accept: "application/json",
         },
-        body: JSON.stringify({ projectId, transcript, sessionId }),
-        signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
+        body: JSON.stringify({ projectId, transcript, sessionId, ...(alerts ? { alerts: true } : {}) }),
+        signal: AbortSignal.timeout(timeoutMs),
     });
-    // The body does not matter for the outcome (collection is best-effort); it is drained to free
-    // the socket, and its count goes to the audit trail.
     if (!response.ok) {
         // 404 PROJECT_RESTRICTED: the account lost access; nothing of this project is kept here anymore.
         const restricted = await isRestrictedResponse(response);
@@ -170,14 +178,12 @@ async function postInference({ url, apiKey, projectId, transcript, sessionId, on
         onResult({ status: response.status, ...(restricted ? { restricted: true } : {}) });
         return false;
     }
-    let body;
-    try {
-        body = await response.json();
-    } catch {
-        // an unexpected body is irrelevant here
-    }
-    const inferred = body && Number.isFinite(body.inferred) ? body.inferred : undefined;
-    onResult({ status: response.status, count: inferred });
+    // The body does not matter for the outcome (collection is best-effort); it is drained to free
+    // the socket, and its count goes to the audit trail.
+    const { inferred, alerts: found } = (await response.json().catch(() => null)) || {};
+    onResult({ status: response.status, count: Number.isFinite(inferred) ? inferred : undefined });
+    // An older API answers without `alerts`.
+    if (alerts && Array.isArray(found)) onAlerts(found);
     return true;
 }
 
@@ -239,6 +245,8 @@ function isInsideDistill(env) {
  * @param {object} [deps]
  * @param {string} [deps.input] - raw event JSON (default: read from stdin)
  * @param {Function} [deps.readFile] - transcript reader (default: fs.readFileSync)
+ * @param {string} [deps.projectId] - the project, when the caller knows better than the event's `cwd`
+ * @param {number} [deps.timeoutMs] - time the server gets to answer (default: REQUEST_TIMEOUT_MS)
  * @returns {Promise<boolean>} true only when the server accepted the transcript
  */
 async function run(env = process.env, deps = {}) {
@@ -268,13 +276,14 @@ async function attemptInference(auth, env, deps) {
         const transcript = loadTranscript(event, readFile);
         if (transcript.length === 0) return skipped("empty transcript", session); // nothing readable → nothing to send
 
-        const projectId = resolveProjectId(event.cwd, env);
+        const projectId = deps.projectId || (await learnProjectId(event.cwd, env));
         if (!projectId) return skipped("no project", session); // no project, nowhere to store it
         // No access to a restricted project: nothing of the session leaves the machine.
         if (isProjectBlocked(projectId, { ...auth, store: deps.store })) return skipped("restricted", session);
 
         let result = {};
-        const delivered = await postInference({ ...auth, projectId, transcript, sessionId: session, onResult: (seen) => (result = seen) });
+        const watch = serverWatch({ auth, projectId, sessionProjectId: resolveProjectId(projectRoot(event, env), env), env, store: deps.store });
+        const delivered = await postInference({ ...auth, projectId, transcript, sessionId: session, timeoutMs: deps.timeoutMs, ...watch, onResult: (seen) => (result = seen) });
         return { delivered, session, outcome: delivered ? "accepted" : "rejected", project: projectId, ...result };
     } catch (error) {
         // Fail silently: NEVER break the end of the session or the compaction. Only the error's
@@ -288,6 +297,7 @@ module.exports = {
     textFromMessage,
     extractTranscript,
     resolveProjectId,
+    learnProjectId,
     buildAuthHeaders,
     readStdin,
     postInference,

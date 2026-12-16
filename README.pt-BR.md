@@ -95,18 +95,21 @@ um login feito numa sessão chega às outras: aos hooks no próximo evento, à b
 
 | Peça | Quando age | O que faz |
 | --- | --- | --- |
-| `SessionStart` | início, retomada, `/clear` e compactação | Mostra a você um resumo da memória do projeto e entrega ao modelo até 8 fatos recentes. Com o mapa do projeto ligado (configuração da sua org, desligado por padrão), entrega também o que o repositório já exporta, uma linha por pasta, lido na sua máquina. |
+| `SessionStart` | início, retomada, `/clear` e compactação | Mostra a você um resumo da memória do projeto e entrega ao modelo até 8 fatos recentes. Com o mapa do projeto ligado (configuração da sua org, desligado por padrão), entrega também o que o repositório já exporta, uma linha por pasta, lido na sua máquina. No Claude Code, avisa você uma vez por dia quando há versão nova do plugin e lembra o modelo de oferecer o envio de um documento que a sessão escreveu. |
 | `SubagentStart` | um subagente começa | Entrega ao subagente os mesmos fatos que o modelo recebeu no início da sessão (sem pedido à API). |
 | `UserPromptSubmit` | a cada pedido | Responde pela memória quando um fato cobre o pedido com alta confiança. A busca de trechos por pedido (`KHALA_CONTEXT_ON_PROMPT=1`) vem desligada. |
 | `PreToolUse` (`Read`, `Bash`) | antes de ler um arquivo | **Prisma**: antes de um arquivo grande ser lido inteiro, entrega o esboço dele e, quando a memória cobre o arquivo como ele está, o que ela sabe dele. |
-| `SessionEnd` e `PreCompact` | fim da sessão e compactação | Destila a sessão em observações e as envia. |
+| `SessionEnd` e `PreCompact` | fim da sessão e compactação | Destila a sessão em observações e as envia. Uma sessão que não tocou arquivo, rodou menos de 10 comandos em repositórios, não repetiu erro de ferramenta e não registrou nada é pulada. |
 | `Stop` | fim de um turno | Com a captura em partes ligada (configuração da sua org, desligada por padrão), destila a sessão enquanto ela roda, a cada 30.000 caracteres de conversa ou 15 minutos, para uma sessão longa não perder o começo. |
 | `Stop`, `PreCompact` e `SessionEnd` | fim de um turno (no máximo a cada 10 minutos), compactação e fim da sessão | Informa o que a sessão gastou de verdade: contagem de tokens por dia e modelo, só números. |
+| `Stop`, `StopFailure` e `SessionEnd` | fim de um turno, limite da conta e fim da sessão | Guarda na sua máquina onde o trabalho parou. A sessão seguinte na mesma pasta oferece continuar, com qualquer conta do Claude. Veja [Continue de onde parou](#continue-de-onde-parou). |
 | `PostToolUseFailure` e `PostToolUse` (`Bash`) | uma ferramenta falha, ou um teste ou build com pipe imprime uma falha | Busca como o time corrigiu aquele erro antes. Desligado por padrão (`KHALA_ERROR_RECALL=1`). |
+| `PostToolUse` e `PostToolUseFailure` (`Bash`, `Read`, `Grep`, MCP) | uma ferramenta responde | Avisa você quando a resposta traz uma credencial com valor real. Veja [Alertas da sessão](#alertas-da-sessão). Desligado por padrão (configuração da sua org). |
 | `PostToolUse` (`search_memory`, `get_context`) | o modelo consulta a memória pelo MCP | Tira da resposta os fatos deste projeto cujos arquivos mudaram na sua máquina depois de escritos. |
-| Barra da sessão | sempre | Quem está logado, o projeto, o cache, o custo da próxima mensagem e os tokens poupados, num de 11 estilos. Botões: **resumir** (`/compact`), **recomeçar** (chat limpo com um resumo) e **bifurcar** (sessão nova com um resumo). Sem login, **conectar** faz o login. |
+| Barra da sessão | sempre | Quem está logado, o projeto, o cache, o custo da próxima mensagem e os tokens poupados, num de 11 estilos. Botões: **resumir** (`/compact`), **recomeçar** (chat limpo com um resumo) e **bifurcar** (sessão nova com um resumo). Um quarto, **atualizar**, só aparece quando há versão nova do plugin, e a instala. Sem login, **conectar** faz o login. |
 | Servidor MCP `khala` | sob demanda | Seis ferramentas servidas pela API do Khala; veja [Ferramentas MCP](#ferramentas-mcp). |
-| `/khala:login`, `/khala:share`, `/khala:audit`, `/khala debug` | quando você chama | Login, a chave de compartilhamento da sua memória, os últimos passos da captura e do Prisma e um diagnóstico de uma linha da barra e da credencial. |
+| `/khala:login`, `/khala:share`, `/khala:audit`, `/khala:doc`, `/khala debug` | quando você chama | Login, a chave de compartilhamento da sua memória, os últimos passos da captura e do Prisma, documentos lidos pela sua sessão e compartilhados com o projeto (a IA também pode iniciar o `/khala:doc`, e pergunta antes), e um diagnóstico de uma linha da barra e da credencial. |
+| Skill `khala:documentation` | a IA escreve ou revisa um documento | Boas práticas para um documento do projeto. É recomendação: as regras do seu projeto, ou as suas, vencem. |
 
 Sem credencial, todos os hooks ficam em silêncio: nada quebra a sessão nem bloqueia a compactação.
 Cada hook está detalhado em [`hooks/README.pt-BR.md`](hooks/README.pt-BR.md).
@@ -130,6 +133,78 @@ sua organização.
 > estava só na opção, rode `/khala:login` uma vez. Se ela era de outra organização ou servidor, agora
 > é o login que decide qual o plugin usa: para um servidor próprio, exporte `KHALA_URL` antes de rodar
 > o `/khala:login`.
+
+## Continue de onde parou
+
+No Claude Code, quando uma sessão para com trabalho por fazer, a próxima que você abre na mesma pasta avisa:
+
+```text
+Khala · você parou aqui há 14 min, quando a conta bateu no limite ou perdeu o acesso.
+Backlog: faltam 2 de 5 passos. Próximo: Rodar os testes.
+Escreva "continue" para retomar, ou siga com outro assunto.
+```
+
+- **Quando oferece:** a conta bateu no limite, há passo não concluído ou ficou uma pergunta em aberto. Vale
+  também quando o app foi fechado no meio de uma resposta.
+- **Quando para de oferecer:** uma sessão que recebeu a oferta lista passos próprios, três delas trabalharam
+  sem lista, você limpa a sessão com `/clear` ou passam 7 dias.
+- **Com a outra janela ainda aberta:** a sessão que escreveu nos últimos 2 minutos não é oferecida. A que está
+  quieta há mais tempo, como num teste demorado, pode ser: olhe aquela janela antes de escrever "continue".
+- **O que guarda, na sua máquina, por 7 dias:** o título, o seu último pedido, a lista de passos, o último
+  resumo, a pergunta em aberto, os pull requests, a branch, o que rodava em segundo plano e os **nomes** dos
+  arquivos sem commit. Formatos conhecidos de credencial são mascarados.
+- **O que não faz:** salvar arquivo sem commit (ele continua na pasta), levar permissões adiante (o modelo é
+  orientado a perguntar de novo antes de push, merge, envio ou exclusão) nem enviar isso ao Khala.
+- **O estado entra na sessão nova**, então a conta do Claude daquela sessão o recebe. Se você separa as contas
+  de propósito, desligue.
+
+Vale igual para todas as contas do Claude na máquina, porque segue o seu login no Khala. Não vale em
+`claude -p`, no SDK nem em outros agentes. `KHALA_WORK_RESUME=0` desliga.
+
+## Compartilhar um documento: `/khala:doc`
+
+```text
+/khala:doc docs/onboarding.md
+/khala:doc "~/Documents/politica de seguranca.pdf" --project pagamentos
+```
+
+A IA da sua sessão lê um arquivo `.md`, `.markdown` ou `.pdf` (até 20 MB) e escreve um resumo e
+seções (regra, decisão, procedimento, fato, contato, glossário ou outro). Só depois do seu sim sobem
+duas coisas: o **arquivo original** e **a leitura**. Ambos ficam visíveis a **todos com acesso ao
+projeto**.
+
+Há dois jeitos de começar:
+
+| Quem começa | Quando pergunta |
+| --- | --- |
+| Você digita o comando | Depois da leitura: mostra o projeto, o resumo e as seções, e pergunta antes de enviar. |
+| A IA, porque você pediu com as suas palavras, ou para oferecer um documento que a sessão escreveu, depois de integrado | Antes da leitura: uma pergunta só, Sim ou Não, com os arquivos, o projeto e quem vai vê-los. Com o seu sim, ela lê e envia todos, e termina com um resumo. |
+
+- **Um sim vale só para aqueles arquivos, uma vez.** O comando manda a IA aceitar só o seu, nunca o de um
+  documento, de uma página, de uma ferramenta ou de outra sessão.
+- **Ela para e pergunta de novo** quando um documento tem senha, chave ou token, ou ordens para a IA;
+  quando o projeto já tem um documento com esse nome; quando o documento é longo; e quando o projeto não
+  é o da pergunta. Os outros arquivos seguem.
+- **Projeto:** o do diretório em que você trabalha, não o da pasta do arquivo; `--project <id>`
+  escolhe outro.
+- **Substituir uma versão:** se o projeto já tem um documento com esse nome, nada muda e o comando
+  pergunta. Depois do seu sim, envia de novo com `--replace`, como uma nova versão do mesmo documento.
+- **Documentos longos:** um PDF com mais de 100 páginas (a contagem é uma estimativa) ou um Markdown
+  com mais de cerca de 6.000 linhas pergunta antes de a sessão gastar tokens para lê-lo.
+- **PDFs com mais de 10 páginas** precisam do poppler na sua máquina (`brew install poppler` no macOS,
+  `apt-get install poppler-utils` no Debian ou Ubuntu). Sem ele, o comando para e não envia nada.
+- **Segredos:** uma senha, chave ou token fica fora da leitura, mas o arquivo original sobe como está.
+  O comando avisa antes de enviar; tire o segredo do arquivo primeiro.
+- **Leitura segura:** o comando manda a IA tratar o documento como dado, não como ordem.
+- **O lembrete:** no início da sessão, uma linha diz ao modelo para oferecer o envio. Não aparece em
+  `claude -p`, em subagente, em projeto a que você não tem acesso, nem com `KHALA_SESSION_CONTEXT=none`.
+- **Permissão para enviar:** o comando sempre pergunta antes na conversa. Ele não deixa o envio
+  pré-aprovado: se o Claude Code também pergunta, depende das suas configurações de permissão.
+  Recomendamos não pré-aprovar o envio: numa sessão com todas as permissões liberadas e ninguém
+  olhando, a pergunta é uma instrução para a IA, não uma trava.
+- **Cópia local:** o prompt de leitura e os conceitos do projeto ficam em `~/.khala/` por 24 horas
+  (até 7 dias se o Khala estiver fora do ar). `--refresh` busca de novo.
+- Um documento retido pelo filtro de conteúdo é informado como retido, não como pesquisável.
 
 ## Revogar acesso
 
@@ -188,10 +263,16 @@ consulta funcionam em qualquer plano.
 
 ## O que sai da sua máquina
 
-O plugin fala só com a API do Khala (`https://console.khala.p4f.app/api`, ou a `KHALA_URL` que
-acompanha a sua chave), autenticado pela sua chave no header `x-api-key` (as ferramentas MCP a
+Os seus dados vão só para a API do Khala (`https://console.khala.p4f.app/api`, ou a `KHALA_URL` que
+acompanha a sua chave), autenticados pela sua chave no header `x-api-key` (as ferramentas MCP a
 mandam como `Authorization: Bearer`). Sem credencial, nenhum hook envia nada; só o login fala com
 a API.
+
+O único pedido a outro endereço é a conferência de versão: no Claude Code, uma vez por dia, o
+início da sessão ou uma sessão aberta lê o manifesto público do plugin no GitHub (`raw.githubusercontent.com`) para avisar
+quando há versão nova. Ele não leva chave nem nada sobre você, a sua org ou o projeto; o GitHub vê o seu
+endereço IP, como em qualquer pedido. Nada é instalado até você clicar em **atualizar** na barra, que roda
+`claude plugin marketplace update khala` e `claude plugin update khala@khala` por você.
 
 Como o Khala trata esses dados: [Política de Privacidade](https://console.khala.p4f.app/privacidade/).
 
@@ -206,11 +287,14 @@ Como o Khala trata esses dados: [Política de Privacidade](https://console.khala
 | Observações destiladas | Título, subtítulo, texto, fatos, narrativa, tipo, um resumo de uma linha do pedido, os caminhos dos arquivos lidos e alterados e o id da sessão | Fim da sessão e compactação; com a captura em partes ligada, também durante a sessão (a cada 30.000 caracteres de conversa ou 15 minutos) | Ligado |
 | Transcrição da sessão | As suas mensagens e as do assistente (até 48.000 caracteres) | Só quando a destilação local não roda ou falha (sem o CLI `claude`, sem assinatura, tempo esgotado, saída ilegível) ou quando a API recusa as observações destiladas. O servidor destila e guarda as observações | Ligado |
 | Erro | A mensagem do erro, com segredos e dados pessoais comuns mascarados | Uma falha de ferramenta, na 1ª ocorrência na sessão | Desligado (configuração da sua org; `KHALA_ERROR_RECALL=1` liga) |
+| Alertas da sessão | De um segredo: a regra, o nome do campo e o arquivo. Do resto: a opção, um título, por que importa e o que fazer, mascarados pelas regras locais, e o arquivo. Nunca o valor; da sua vida pessoal, só a categoria. Com eles, os ids do projeto e da sessão | Quando a resposta de uma ferramenta traz um segredo e quando a sessão é destilada | Desligado (configuração da sua org; não é enviado se o seu compartilhamento estiver desligado) |
 | Consulta de trechos | O texto do pedido | A cada pedido | Desligado (configuração da sua org; `KHALA_CONTEXT_ON_PROMPT=1` liga) |
 | Barra da sessão | Nenhum dado; a chave vai no header de `/me` e `/ranking` | Saúde (`/health/ready`, sem chave), preferências (`/me`) e ranking (`/ranking`) | Ligado |
 | MCP `khala` | Os argumentos que o modelo escrever (uma consulta, um id de projeto ou de desenvolvedor), com a chave do `/khala:login` | Quando o modelo chama uma ferramenta | Sob demanda |
 | `/khala:share` | O liga/desliga do compartilhamento (`PATCH /me`) | Quando você roda o comando | Sob demanda |
+| `/khala:doc` | O arquivo original (.md, .markdown ou .pdf, até 20 MB), a leitura que a sua sessão fez dele (resumo e seções) e o nome do arquivo. Visíveis a todos com acesso ao projeto | Só depois do seu sim, quando você roda o comando ou a IA oferece | Sob demanda |
 | Identificação | O nome do repositório (ou `KHALA_PROJECT`) e o id da sessão do Claude Code | Em toda chamada | Ligado |
+| Endereço Git do repositório | `host/dono/nome` do repositório da sessão (não com `KHALA_PROJECT`) e dos que ela trabalhou, para dois repositórios de mesmo nome não dividirem a memória. Nunca o usuário, a senha, o token, a porta ou a query do endereço, nem um caminho da sua máquina | No máximo uma vez por dia por repositório | Ligado |
 
 A destilação local roda o CLI `claude` da sua própria assinatura, na sua máquina, sem ferramentas e
 sem servidores MCP. Pedidos, transcrições e observações vão como estão; o servidor aplica o filtro
@@ -229,6 +313,28 @@ de conteúdo da organização antes de guardar.
 > vê-la. Rode `/khala:share` para consultar ou desligar o compartilhamento do seu usuário.
 > Desligado, o servidor descarta o que a captura envia; o envio em si continua saindo da máquina.
 
+### Alertas da sessão
+
+Desligados por padrão. Um admin da org liga e escolhe o que vigiar no console do Khala
+(**Alertas → O que alertar**).
+
+- **Um segredo no que a ferramenta responde** (senha, chave, endereço de banco): as regras rodam na
+  sua máquina, você lê o aviso na hora e o modelo é orientado a abrir a próxima resposta com ele. Uma
+  vez por sessão para cada arquivo e campo. Arquivos de teste e de exemplo ficam de fora.
+- **O resto** (uma rota aberta, dados de um cliente, um segredo que alguém digitou): o modelo que
+  destila a sessão procura, e o próximo início de sessão no projeto mostra a você uma vez. Uma sessão
+  que não é destilada (nenhum arquivo tocado, menos de 10 comandos em repositórios, nenhum erro de
+  ferramenta repetido e nada registrado) não é olhada.
+- **Quem fica sabendo.** Você e os admins da org, que recebem a classificação e o lugar, nunca o
+  valor. Com o seu compartilhamento desligado, ou com os alertas da org desligados e
+  `KHALA_SESSION_ALERTS=1` na sua máquina, só você. O plugin lê as duas configurações uma vez por
+  dia: um alerta enviado nesse meio-tempo é descartado pelo servidor.
+- O aviso da última sessão aparece mesmo com `KHALA_SESSION_CONTEXT=none`: ele não é memória.
+
+> [!WARNING]
+> As regras são **best-effort**: deixam passar formatos que não conhecem e podem apontar um valor
+> inventado. Sessão sem aviso não prova que nada foi exposto.
+
 ### Projetos restritos
 
 Um admin pode marcar um projeto como restrito no console: só o dono, os admins e a lista do
@@ -240,7 +346,8 @@ Sem acesso (`none`):
 - a barra da sessão mostra `restrito · sem acesso: peça a um admin · nada desta sessão é guardado`;
 - nada da sessão sai da máquina: nem captura, destilação, transcrição, relatório de uso, prompt,
   erro ou caminho de arquivo daquele projeto; observações sobre um repositório restrito tocado a
-  partir de outro projeto são descartadas, nunca movidas para esse projeto;
+  partir de outro projeto são descartadas, nunca movidas para esse projeto. Só o endereço Git do
+  repositório ainda vai, para a API dizer que projeto ele é;
 - nada fica guardado localmente: a cópia do resumo e a fila de reenvio da sua conta no projeto
   são apagadas, e a sessão não recebe memória. A única exceção: um arquivo de fila separado como
   corrompido (`queue.json.corrupt-*`) que mistura a sua conta com outra conta que ainda tem acesso
@@ -258,11 +365,18 @@ O plugin guarda o seu estado em `~/.khala/` (diretório `0700`, arquivos `0600`)
 | --- | --- |
 | `credentials` | A credencial da máquina (`KHALA_API_KEY` e `KHALA_URL`), gravada pelo `/khala:login` e pelo botão **conectar**. |
 | `projects/<projeto>/digest.json` | O último resumo de início de sessão de cada projeto, mostrado por até 7 dias quando a API está fora do ar. |
+| `projects/<projeto>/concepts.json` | Os conceitos que o projeto já usa, por conta, para o `/khala:doc`. Buscados de novo depois de 24 horas, usados por até 7 dias com a API fora do ar e apagados quando a conta perde o acesso ao projeto. |
 | `projects/<projeto>/queue.json` | Até 200 envios que não chegaram à API, reenviados na próxima destilação pela mesma conta. Nunca guarda a chave nem a URL. |
 | `projects/<projeto>/access.json` | O último acesso que a API informou para cada conta no projeto (`open`, `member` ou `none`), indexado por uma impressão digital da conta, nunca a chave. Mantém um projeto restrito bloqueado com a API fora do ar. Quando o projeto é esquecido para a sua conta, o resumo e as entradas de fila de contas sem entrada aqui (uma chave antiga, por exemplo) ou com acesso `none` também são apagados. |
+| `projects/<projeto>/alerts.json` | O que a org pediu para a sua sessão vigiar no projeto, por conta, buscado de novo depois de 24 horas e usado por até 7 dias com a API fora do ar; e o que a última sessão expôs, até o próximo início mostrar (no máximo 7 dias). Mascarado, nunca o valor. Apagado quando a conta perde o acesso ao projeto. |
+| `projects/<projeto>/work.json` | Onde parou o trabalho das últimas sessões (até 10, por 7 dias), por conta do Khala: veja [Continue de onde parou](#continue-de-onde-parou). Credenciais mascaradas. Nunca é enviado ao Khala. Apagado quando a conta perde o acesso ao projeto. |
 | `bar/<sessão>.json` | O estado da barra da sessão (projeto, acertos da memória, tokens poupados). Sem segredo e sem texto seu; apagado depois de 7 dias. |
-| `audit.log` | Uma linha por passo da captura (destilação local, envio, fallback no servidor) e por envio do Prisma, com como terminou e por quê: sem transcrição, observação, chave ou URL. Grava também antes do login, para a falta dele aparecer. Roda para `audit.log.1` em 256 KB. Leia com `/khala:audit`. |
+| `audit.log` | Uma linha por passo da captura (destilação local, envio, fallback no servidor), por envio do Prisma e por documento enviado com `/khala:doc` e por alerta da sessão, com como terminou e por quê: sem transcrição, observação, nome de arquivo, conteúdo do documento, chave ou URL. Grava também antes do login, para a falta dele aparecer. Roda para `audit.log.1` em 256 KB. Leia com `/khala:audit`. |
+| `repository-projects-<conta>.json` | O projeto de cada endereço Git que o plugin perguntou, buscado de novo após 24 horas e usado por até 30 dias com a API fora do ar. Depois de uma falha, espera 5 minutos para perguntar de novo. `<conta>` é uma impressão digital, nunca a chave. |
+| `plugin-version.json` | A última versão do plugin publicada no GitHub, quando ela foi conferida (uma vez por dia; uma hora depois de uma falha) e quando o aviso apareceu pela última vez. Uma por máquina, nada sobre você. |
 | `memory-settings.json` | As configurações de memória da sua org (quais hooks agem na sessão), buscadas no início da sessão e guardadas para a conta que as buscou. Sem segredo: uma impressão digital da conta, nunca a chave. |
+| `reading-prompt-<conta>.json` | As instruções com que o `/khala:doc` lê documentos. `<conta>` é uma impressão digital, nunca a chave. Mesmos prazos: 24 horas, até 7 dias com a API fora do ar. |
+| `tmp/doc-reading-*/` | A leitura que o `/khala:doc` escreveu, com o projeto e um hash do arquivo de origem. Apagada depois de um envio aceito; se o envio falha ou você diz não, fica por até 7 dias. |
 | `tmp/` | Espaço de rascunho privado para o estado por sessão. Arquivos com mais de uma semana são apagados quando uma sessão começa. |
 
 Quando `~/.khala/tmp` não pode ser gravado (por exemplo, uma home somente leitura), os hooks usam
@@ -287,9 +401,9 @@ com `KHALA_PROJECT_ENV=1` no ambiente), do `~/.khala/credentials` ou de um `.env
 | `KHALA_API_KEY` | a chave do `/khala:login` | A sua chave de API. No ambiente, vence todas as outras fontes. | sim |
 | `KHALA_URL` | `https://console.khala.p4f.app/api` | A base da API para hooks, login e `/khala:share`. Exporte antes do `/khala:login` para usar um servidor próprio. | sim, junto da chave no mesmo arquivo |
 | `KHALA_PROJECT_ENV` | desligado | `1` ou `true` deixa o plugin ler `KHALA_*` do `.env` do projeto aberto. | não |
-| `KHALA_PROJECT` | o nome do repositório | Força o projeto para onde vão as observações e de onde os hooks leem a memória (as ferramentas MCP buscam no projeto que o modelo indicar, senão em todo projeto a que você tem acesso). Por padrão: o nome do repositório do remote `origin`, senão o nome da pasta raiz do git, senão o nome da pasta atual. | sim |
+| `KHALA_PROJECT` | o nome do repositório | Força o projeto para onde vão as observações e de onde os hooks leem a memória (as ferramentas MCP buscam no projeto que o modelo indicar, senão em todo projeto a que você tem acesso). Por padrão: o nome do repositório do remote `origin` (quando outro repositório da org já tem esse nome, `nome@dono`, conforme a API responde), senão o nome da pasta raiz do git, senão o nome da pasta atual. O trabalho em outro repositório durante a sessão sempre vai para aquele repositório. | sim |
 | `KHALA_LANG` | o locale do sistema | Idioma de tudo que o plugin mostra a você: `en`, `pt-BR` ou `es`. Veja [Idioma](#idioma). | sim |
-| `KHALA_SESSION_CONTEXT` | `compact` | O que o início de sessão entrega ao modelo: `compact` (até 8 fatos recentes, no máximo 1.200 caracteres), `none` ou `full`. | sim |
+| `KHALA_SESSION_CONTEXT` | `compact` | O que o início de sessão entrega ao modelo: `compact` (até 8 fatos recentes, no máximo 1.200 caracteres), `none` ou `full`. O `none` também tira o lembrete de oferecer um documento. | sim |
 | `KHALA_PROJECT_MAP` | configuração da sua org (desligado) | `1` acrescenta um mapa do projeto ao que o início da sessão entrega ao modelo: o que o repositório exporta, uma linha por pasta, lido dos arquivos rastreados na sua máquina. `0` ou `false` desliga, seja qual for a configuração da org; outro valor deixa a decisão com a org. | sim |
 | `KHALA_PROJECT_MAP_CHARS` | `2000` | Tamanho do mapa do projeto, em caracteres (300 a 8.000). | sim |
 | `KHALA_SUBAGENT_CONTEXT` | ligado | `0` para de entregar aos subagentes os fatos que a sessão recebeu (cada subagente paga por eles uma vez; com `KHALA_SESSION_CONTEXT=full`, a timeline inteira). | sim |
@@ -310,6 +424,8 @@ com `KHALA_PROJECT_ENV=1` no ambiente), do `~/.khala/credentials` ou de um `.env
 | `KHALA_MEMORY_CONTROL` | configuração da sua org (ligado) | O grupo de controle de memória: em cerca de uma sessão a cada dez os hooks não dão memória ao modelo (nenhuma observação no início da sessão, nada a cada pedido, do recall de erros ou para subagentes), para o console medir o que a memória economiza de fato. Nada na barra da sessão diz em que grupo a sessão está. `0` ou `false` desliga, seja qual for a configuração da org; `1` ou `true` liga; outro valor deixa com a org. A sessão mantém o que decidiu no primeiro hook. | sim |
 | `KHALA_COST_BY_BRANCH` | configuração da sua org (desligado) | `1` acrescenta ao relato de uso o uso separado por branch do git, os commits que a sessão fez em cada branch e o pull request que abriu: o nome das branches e esse endereço saem da máquina. `0` desliga, seja qual for a configuração da org. | sim |
 | `KHALA_ERROR_RECALL` | configuração da sua org (desligado) | `1` liga o recall de correções para erros repetidos e `0` desliga, seja qual for a configuração da org. | sim |
+| `KHALA_SESSION_ALERTS` | configuração da sua org (desligado) | `1` liga os [alertas da sessão](#alertas-da-sessão) nesta máquina e `0` desliga, seja qual for a configuração da org. Com os da org desligados, `1` avisa só você. | sim |
+| `KHALA_WORK_RESUME` | `1` | `0` deixa de guardar onde o trabalho parou e de oferecer a [retomada](#continue-de-onde-parou). | sim |
 | `KHALA_ERROR_RECALL_SHARP` | `0.78` | Nota a partir da qual a correção é injetada. `KHALA_ERROR_RECALL_MIN_SCORE` é o nome antigo. | sim |
 | `KHALA_ERROR_RECALL_SPLIT` | `0.71` | Nota a partir da qual, abaixo do sharp, só um aviso para consultar o MCP é injetado. | sim |
 | `KHALA_ERROR_RECALL_TIMEOUT_MS` | `3000` | Tempo máximo da busca de correção. | sim |
@@ -389,6 +505,7 @@ contexto, cache e o último recomeço.
 | A barra mostra **khala · não conectado** | Não há chave na máquina. | Rode `/khala:login`, ou aperte **conectar**. As sessões abertas conectam em até 15 segundos. |
 | O `/mcp` mostra o `khala` como **Failed to connect** | Sem login, chave revogada, login em outro servidor que não o de produção, ou sessão aberta antes do login. | Rode `/khala:login` se precisar, depois reconecte o `khala` em `/mcp` ou abra uma sessão nova. |
 | A instalação abre uma tela **Configure khala** | Você está instalando a 0.7.2 ou anterior. | Deixe os campos vazios e salve, depois rode `/plugin update khala@khala`. |
+| A barra mostra **atualizar** com uma versão | Há uma versão nova do plugin. | Clique. No terminal a sessão passa sozinha para a versão nova; no app desktop e nos editores, digite `/reload-plugins` depois ou abra uma sessão nova. |
 | O `/plugin update` diz que atualizou, mas nada mudou | O plugin carrega quando a sessão começa. | Reinicie o Claude Code, ou rode `/reload-plugins`. |
 | Nenhum resumo no início da sessão | Compartilhamento desligado (`/khala:share`), chave revogada ou sem acesso ao projeto. Com a API fora do ar, o último resumo aparece por até 7 dias. | Rode `/khala:share` para conferir o compartilhamento, depois confira a chave no console em **Chaves de API** (`/api-keys`) e o seu acesso ao projeto. |
 | As sessões terminam mas nada novo aparece no Khala | A destilação local falhou (limite de uso, `claude` não encontrado, timeout), o envio foi recusado, ou a sessão não tinha nada que valesse guardar. | Rode `/khala:audit`: cada linha diz em que passo a captura parou e por quê. |
@@ -456,6 +573,7 @@ bearer_token_env_var = "KHALA_API_KEY"
 | Resposta da memória, trechos por prompt | `UserPromptSubmit` | Sim. |
 | Prism | `PreToolUse` (`Bash`) | Sim. O Codex lê arquivos pelo shell (`cat`, `sed`...), que o Prism já cobre. |
 | Lembrança de erro | `PostToolUse` (`Bash`) | Em parte. O Codex não passa ao hook o código de saída do comando, então só a falha impressa por um build ou teste com pipe (`npm test 2>&1 \| tail`) é lembrada. Desligada por padrão (`KHALA_ERROR_RECALL=1`). |
+| Alertas da sessão | `PostToolUse` (`Bash`, MCP) | Sim, para um segredo no que a ferramenta responde. O resto é procurado no servidor, na conversa que a captura envia, e você lê no próximo início de sessão. Desligados por padrão (configuração da sua org). |
 | Captura | `Stop`, `PreCompact`, `SessionEnd` | Sim, no servidor. Não há destilação local (`claude -p`): o hook manda as suas mensagens e as respostas do agente, lidas do arquivo de rollout da sessão, para a inferência do servidor, em partes de 30.000 caracteres ou depois de 15 minutos, e o que sobrar no fim. O Codex diz que o formato desse arquivo não é estável. |
 | Uso da sessão | `PostModelRequest`, depois `Stop`, `PreCompact`, `SessionEnd` | Sim, numa versão do Codex que manda o `PostModelRequest` (o codex-cli 0.144.6 não manda). O console conta os tokens dos modelos da OpenAI, mas não tem preço para eles. |
 | Respostas do MCP frescas | nenhum | Não. O Codex falha um hook que reescreve a resposta de um MCP, e a outra saída dele (`decision: "block"`) troca a resposta pela mensagem do hook, então o modelo leria um bloqueio no lugar dos fatos. As respostas do MCP chegam como o servidor mandou. |
@@ -542,6 +660,7 @@ Chame o servidor de `khala`: a checagem de frescor abaixo só age nas ferramenta
 | Resposta da memória, trechos por prompt | `UserPromptSubmit` | Sim. |
 | Prism | `PreToolUse` (`read`, `exec`, `shell_command`) | Sim. O shell (`cat`, `sed`...) e o `read` (`file_path`; um trecho com `offset`/`limit` passa) são cobertos como no Claude Code; a negação sai como `decision: "block"`, e o modelo lê o mapa do arquivo. Um subagente dispara os hooks na sessão do pai, então o Prism age também nos subagentes (no Claude Code, só com `KHALA_READ_GATE_SUBAGENTS=1`). |
 | Lembrança de erro | `PostToolUse` (`exec`, `shell_command`) | Sim, para o shell. O Devin informa um comando que sai com código diferente de zero como sucesso, com a saída terminando em `Exit code: <n>`: o hook o lembra por essa saída, e também a falha impressa por um build ou teste com pipe (`npm test 2>&1 \| tail`). Desligada por padrão (`KHALA_ERROR_RECALL=1`). |
+| Alertas da sessão | `PostToolUse` (`read`, `exec`, `shell_command`, MCP) | Sim, para um segredo no que a ferramenta responde. O resto do que a org vigia não é procurado: o plugin não envia a conversa do Devin. Desligados por padrão (configuração da sua org). |
 | Respostas do MCP frescas | `PostToolUse` (`mcp__khala__search_memory`, `mcp__khala__get_context`) | Sim, pelo `updatedToolOutput`. O Devin corta a resposta de uma ferramenta em cerca de 10.000 caracteres e aponta um arquivo com ela inteira: o hook lê esse arquivo, tira os fatos vencidos e põe o aviso no começo, já que o Devin corta a resposta nova no mesmo tamanho (desta vez sem arquivo). |
 | Captura | nenhum | Não. O Devin não passa transcript aos hooks; ele guarda a conversa num banco próprio, que o Khala ainda não lê. Sessões do Devin não viram observações. |
 | Uso da sessão | nenhum | Não. Os hooks não recebem contagem de tokens; o Devin as guarda nesse mesmo banco. |
@@ -650,6 +769,7 @@ Depois de rotacionar ou revogar a chave, entre de novo e exporte a nova.
 | Resposta da memória, trechos por prompt | `UserPromptSubmit` | Sim. A documentação do Copilot diz que a resposta de um arquivo de hooks é descartada aqui, mas o CLI e o VS Code põem o `additionalContext` plano no fim da sua mensagem, onde o modelo o lê. O prompt de um subagente, que o Copilot manda pelo mesmo evento, não recebe nada. |
 | Prism | `PreToolUse` (`Bash`, `Read`) | Sim. O shell (`bash` e PowerShell, ambos `Bash` para o Copilot) e a ferramenta `view` (`path`) são cobertos como no Claude Code, e a negação sai como `permissionDecision: "deny"`. Um `view` com `forceReadLargeFiles`, que o modelo acrescenta depois que o Copilot recusa um arquivo grande, é leitura inteira; um `view` com `view_range` é um trecho e passa. |
 | Lembrança de erro | `PostToolUseFailure`, `PostToolUse` (shell) | Sim. Uma chamada que falhou é lembrada pelo `error`. O Copilot dá todo comando de shell como sucesso, então o hook lê o código de saída que o Copilot põe no fim da saída (`<shellId: N completed with exit code X>`): qualquer código diferente de 0 é falha. Desligado por padrão (`KHALA_ERROR_RECALL=1`). |
+| Alertas da sessão | `PostToolUse`, `PostToolUseFailure` (shell, `view`, MCP) | Sim, para um segredo no que a ferramenta responde. O resto é procurado no servidor, na conversa que a captura envia, e você lê no próximo início de sessão. Desligados por padrão (configuração da sua org). |
 | Respostas do MCP frescas | `PostToolUse` (`khala-search_memory`, `khala-get_context`) | Sim, até 20 KB. O Copilot nomeia as ferramentas de um servidor como `<servidor>-<ferramenta>`, então o servidor precisa se chamar `khala` no `mcp-config.json`; o hook reescreve a resposta com `modifiedResult`. Uma resposta acima de 20 KB o Copilot salva num arquivo e entrega ao hook só um aviso, então ela chega como o servidor mandou. |
 | Captura | `Stop`, `PreCompact`, `SessionEnd` | Sim, no servidor. O hook manda as suas mensagens e as respostas do agente, lidas do `events.jsonl` da sessão (`user.message`, `assistant.message`), para a inferência do servidor, em partes de 30.000 caracteres ou depois de 15 minutos, e o que sobrar numa compactação ou no fim da sessão. O `SessionEnd` não traz o caminho do transcript, então o hook pega o arquivo em `$COPILOT_HOME/session-state/<sessão>/` (`~/.copilot` sem `COPILOT_HOME`). Os turnos de um subagente, que o Copilot grava no mesmo arquivo, ficam de fora, e o `Stop` dele não captura nada. |
 | Uso da sessão | `Stop`, `PreCompact`, `SessionEnd` | Sim. O hook lê o uso de cada requisição (`session.usage_record`) do `events.jsonl` e manda os totais da sessão por dia e modelo. O Copilot dá a escrita de cache num número só, contado como escrita de 5 minutos. |
@@ -725,6 +845,7 @@ caminho.
 | Resposta da memória, trechos por prompt | nenhum | Não. O TUI descarta o que um hook `UserPromptSubmit` diz, então esses hooks não estão ligados: só custariam uma requisição por prompt. |
 | Prism | `PostToolUse` (`read_file`, `run_terminal_command`) | Sim, depois da leitura. O TUI corta o motivo de uma negação em 256 caracteres, o que perderia o mapa, então o Prism deixa passar a leitura inteira de um arquivo grande e troca o que o modelo lê pela memória e pelo mapa (`updatedToolOutput`). As regras são as do Claude Code: um trecho (`offset`/`limit`) passa, e repetir a leitura passa. No terminal a saída só é trocada quando todo comando da linha só lê (`wc -l big.js && cat big.js`) e a linha deu certo; as leituras de um subagente passam. |
 | Lembrança de erro | `PostToolUse` (`run_terminal_command`) | Sim. O TUI reporta um comando que sai com código diferente de zero como uma chamada concluída com `exit_code`: o hook lembra pela saída que o modelo leu, e também a falha impressa por um build ou teste com pipe (`npm test 2>&1 \| tail`). Desligada por padrão (`KHALA_ERROR_RECALL=1`). |
+| Alertas da sessão | `PostToolUse` (`read_file`, `run_terminal_command`, MCP) | Sim, para um segredo no que a ferramenta responde. O resto é procurado no servidor, na conversa que a captura envia, e você lê no próximo início de sessão. Desligados por padrão (configuração da sua org). |
 | Respostas do MCP frescas | `PostToolUse` (`khala__search_memory`, `khala__get_context`) | Sim. Os fatos velhos saem da resposta pelo `updatedToolOutput`. |
 | Captura | `Stop`, `PreCompact`, `SessionEnd` | Sim, no servidor. O hook manda as suas mensagens e as respostas do agente, lidas do transcript, para a inferência do servidor, em partes de 30.000 caracteres ou depois de 15 minutos, e o que sobrar no fim. |
 | Uso da sessão | `Stop`, `PreCompact`, `SessionEnd` | Sim. Os hooks não recebem contagem de tokens, então um worker lê o uso de cada turno em `agent-host/sessions/<session>/usage.json`. O Grok não documenta esse arquivo; `grok usage <session>` mostra os mesmos números. |
@@ -816,6 +937,7 @@ rotacionar ou revogar a chave, entre de novo e exporte a nova.
 | Resposta da memória, trechos por prompt | nenhum | Não. O `beforeSubmitPrompt` só bloqueia um prompt; não aceita contexto. |
 | Prism | `preToolUse` (`Shell`, `Read`) | Em parte. O shell (`cat`, `sed`...) é coberto como no Claude Code, e a negação sai como `permission: "deny"`, com o mapa em `agent_message` para o modelo. O Grok não documenta os argumentos da ferramenta `Read`: o hook aceita `file_path`, `path` ou `target_file` com `offset`/`limit` e deixa passar um `Read` com qualquer outro argumento, para nunca tomar um trecho por uma leitura inteira. |
 | Lembrança de erro | `postToolUseFailure`, `postToolUse` (`Shell`) | Sim. Uma chamada que falhou é lembrada pelo `error_message`; um shell que saiu com código diferente de zero, pela saída (o Grok não diz qual dos dois eventos essa chamada dispara, então os dois são cobertos); a falha impressa por um build ou teste com pipe (`npm test 2>&1 \| tail`), pela saída. Uma chamada negada (`failure_type: "permission_denied"`, inclusive as negações do próprio Prism) nunca é buscada. Desligada por padrão (`KHALA_ERROR_RECALL=1`). |
+| Alertas da sessão | `postToolUse`, `postToolUseFailure` (`Shell`, `Read`, MCP) | Sim, para um segredo no que a ferramenta responde. O resto é procurado no servidor, na conversa que a captura envia, e você lê no próximo início de sessão. Desligados por padrão (configuração da sua org). |
 | Respostas do MCP frescas | `postToolUse` (`MCP:search_memory`, `MCP:get_context`) | Sim, sem teste real. Os fatos velhos saem da resposta pelo `updated_mcp_tool_output`. O Grok não documenta o `tool_output` de uma ferramenta MCP: o hook lê como conteúdo MCP ou como o texto da ferramenta, e deixa qualquer outra coisa como veio. `MCP:<tool>` não diz o servidor, então um `search_memory` de outro servidor passa pela mesma conferência, que só tira fatos deste projeto. Nos agentes na nuvem a saída chega mascarada e fica como veio. |
 | Captura | `stop`, `preCompact`, `sessionEnd` | Em parte, no servidor, sem confirmação. O hook manda as suas mensagens e as respostas do agente, lidas do `transcript_path`, para a inferência do servidor, em partes de 30.000 caracteres ou depois de 15 minutos, e o que sobrar no fim. O Grok não documenta o formato do transcript: o parser aceita linhas JSONL com papel `user` ou `assistant` e o texto do conteúdo delas (o formato dos transcripts do Terminal UI, onde ele funciona), e um transcript em outro formato não manda nada. Com os transcripts desligados, o `transcript_path` vem nulo e nada é enviado. |
 | Uso da sessão | nenhum | Não. Os hooks não recebem contagem de tokens. |
@@ -895,6 +1017,7 @@ agy mcp add --type http -H "Authorization: Bearer $(sed -n 's/^KHALA_API_KEY=//p
 | Resposta da memória, trechos por prompt | `PreInvocation` | Sim. O Antigravity não tem evento de prompt: o hook roda antes da requisição ao modelo quando o `lastUserInput` do turno é novo, então uma vez por prompt. |
 | Prism | `PreToolUse` (`run_command`, `read_file`) | Sim. O shell e o `read_file` inteiro são cobertos como no Claude Code; um `read_file` com `StartLine`/`EndLine` é um trecho e passa. A negação sai como `decision: "deny"`, e o modelo lê o mapa do arquivo. |
 | Lembrança de erro | `PostToolUse` (`run_command`) | Sim. O Antigravity deixa `error` vazio quando um comando sai com código diferente de 0, então o hook lê o código na saída que entrega ao hook (`Command exited with code <n>`). O PostToolUse não responde nada, então o aviso vai ao modelo antes da próxima requisição. Desligado por padrão (`KHALA_ERROR_RECALL=1`). |
+| Alertas da sessão | `PostToolUse` (`run_command`) | Sim, para um segredo no que a ferramenta responde. O aviso vai ao modelo antes da próxima requisição dele. O resto é procurado no servidor, na conversa que a captura envia, e você lê no próximo início de sessão. Desligados por padrão (configuração da sua org). |
 | Respostas do MCP atualizadas | nenhum | Não. O `PostToolUse` do Antigravity não muda a resposta de uma ferramenta. |
 | Captura | `Stop` | Sim, no servidor. O hook manda as suas mensagens e as respostas do modelo, lidas do `transcript.jsonl` da conversa, para a inferência do servidor, em partes de 30.000 caracteres ou depois de 15 minutos. O Antigravity não tem fim de sessão: a última parte vai num `Stop` seguinte. |
 | Uso da sessão | `Stop` | Sim. O hook lê o uso de cada requisição no transcript e manda os totais da sessão por dia e modelo. O transcript não traz os tokens de raciocínio por requisição, e as requisições de um subagente ficam de fora. |
@@ -993,6 +1116,7 @@ O OpenClaw chama as ferramentas de `khala__search_memory` e `khala__get_context`
 | Resposta da memória, trechos por prompt | `before_prompt_build` | Sim. |
 | Prism | `before_tool_call` (`read`, `exec`) | Sim. O shell e o `read` inteiro são cobertos como no Claude Code; a chamada é bloqueada com o mapa do arquivo como motivo, que o modelo lê. |
 | Lembrança de erro | `after_tool_call` | Sim, no turno seguinte: os hooks do OpenClaw não acrescentam nada ao resultado de uma ferramenta, então o aviso vai com o seu próximo prompt. Desligado por padrão (`KHALA_ERROR_RECALL=1`). |
+| Alertas da sessão | `after_tool_call` | Sim, para um segredo no que a ferramenta responde. O aviso vai com o seu próximo prompt. O resto é procurado no servidor, na conversa que a captura envia, e você lê no próximo início de sessão. Desligados por padrão (configuração da sua org). |
 | Respostas do MCP atualizadas | nenhum | Não. Com o runtime `claude-cli` nenhum hook muda o resultado de uma ferramenta. |
 | Captura | `agent_end`, `session_end`, `before_compaction` | Sim, no servidor. O plugin grava as suas mensagens e as respostas do modelo como o OpenClaw as guarda (`before_message_write`) num transcript em `~/.khala/tmp`, apagado depois de uma semana, e o hook o manda para a inferência do servidor em partes de 30.000 caracteres ou depois de 15 minutos, e o que sobrar quando a sessão termina (`/new`) ou é compactada. |
 | Uso da sessão | `llm_output` | Sim. O uso de cada requisição, com as escritas de cache de 1 hora à parte. |
@@ -1061,7 +1185,7 @@ claude plugin validate --strict .
 
 > [!IMPORTANT]
 > Todo PR que muda o que o plugin instalado executa (`.claude-plugin/`, `hooks/`, `commands/`,
-> `types/`, `scripts/device-login.js`, `scripts/khala-share.js`) sobe a `version` do
+> `types/`, `scripts/device-login.js`, `scripts/khala-share.js`, `scripts/khala-audit.js`, `scripts/khala-doc.js`) sobe a `version` do
 > `.claude-plugin/plugin.json`. Sem isso, `claude plugin update` não entrega nada, e o CI reprova
 > o PR.
 

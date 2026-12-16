@@ -10,7 +10,11 @@
 //   digest.json → the latest copy of the digest (with its date), to show something when the API is down;
 //   queue.json  → the retry QUEUE of ingests that failed on network/5xx, in order;
 //   access.json → the last access the API reported, per account (map by owner), ("open" | "member" | "none"),
-//                 so a project RESTRICTED to the person stays blocked while the API is down.
+//                 so a project RESTRICTED to the person stays blocked while the API is down;
+//   concepts.json → the project's concepts, per account (map by owner), for /khala:doc (`doc-cache.js`);
+//   alerts.json → the org's alert settings and the notices to show at the next start, per account
+//                 (map by owner; `alert-settings.js` and `session-alerts.js`). Never a secret's value;
+//   work.json → where the work of the last sessions stopped, per account (map by owner; `work-store.js`).
 //
 // Rules:
 //   · dir 0700, files 0600 — it is engineering memory, not for another user to read;
@@ -37,6 +41,9 @@ const DIGEST_FILE = "digest.json";
 const QUEUE_FILE = "queue.json";
 const ACCESS_FILE = "access.json";
 const ACCESS_LOCK = "access.lock";
+const CONCEPTS_FILE = "concepts.json";
+const ALERTS_FILE = "alerts.json";
+const WORK_FILE = "work.json";
 const DAY_MS = 24 * 60 * 60 * 1000;
 // Queue cap: a server down for weeks cannot fill the disk. The oldest entry is dropped.
 const MAX_QUEUE_ENTRIES = 200;
@@ -70,13 +77,13 @@ function entryId(entry) {
 }
 
 /**
- * A safe directory name for the projectId: only `[A-Za-z0-9._-]`, and never `.`/`..`.
+ * A safe directory name for the projectId: only `[A-Za-z0-9._@-]`, and never `.`/`..`.
  * Returns "" when no usable name is left.
  * @param {string} projectId
  * @returns {string}
  */
 function safeProjectDir(projectId) {
-    const cleaned = String(projectId || "").replace(/[^A-Za-z0-9._-]/g, "_");
+    const cleaned = String(projectId || "").replace(/[^A-Za-z0-9._@-]/g, "_");
     if (!cleaned || /^\.+$/.test(cleaned)) return "";
     return cleaned;
 }
@@ -105,6 +112,25 @@ function ownedBy(record, owner) {
 /** The key of an account in `access.json`; no owner is its own (fail-closed) key. */
 function ownerKey(owner) {
     return typeof owner === "string" ? owner : "";
+}
+
+/** The per-account map of a file written as `{ owners }`; anything else is an empty one. */
+function ownersOf(value) {
+    return value && typeof value.owners === "object" && value.owners ? value.owners : {};
+}
+
+/** This account's entry when it is of this project (`a/b` and `a_b` share a folder); null otherwise. */
+function ownEntry(owners, projectId, owner) {
+    const entry = owners[ownerKey(owner)];
+    return entry && entry.projectId === projectId ? entry : null;
+}
+
+/** Atomic write with 0600. */
+function writeJson(file, value) {
+    const tmp = `${file}.${process.pid}.${Date.now()}.tmp`;
+    fs.writeFileSync(tmp, JSON.stringify(value), { encoding: "utf8", mode: FILE_MODE });
+    fs.chmodSync(tmp, FILE_MODE);
+    fs.renameSync(tmp, file);
 }
 
 /**
@@ -166,14 +192,6 @@ function createLocalStore({ baseDir = defaultBaseDir(), legacyDir = null, now = 
             fs.chmodSync(dir, DIR_MODE);
         }
         return dir;
-    }
-
-    /** Atomic write with 0600. */
-    function writeJson(file, value) {
-        const tmp = `${file}.${process.pid}.${now()}.tmp`;
-        fs.writeFileSync(tmp, JSON.stringify(value), { encoding: "utf8", mode: FILE_MODE });
-        fs.chmodSync(tmp, FILE_MODE);
-        fs.renameSync(tmp, file);
     }
 
     /** Reads JSON; `{ value }` on success, `{ missing }` without a file, `{ corrupt }` when unreadable. */
@@ -435,6 +453,110 @@ function createLocalStore({ baseDir = defaultBaseDir(), legacyDir = null, now = 
     }
 
     /**
+     * This account's entry in a file kept as a map by account, as written by `updateEntry`. Missing,
+     * corrupt, only known for another account or of another project → null. The reader checks its
+     * dates and shape.
+     * @param {string} fileName
+     * @param {string} projectId
+     * @param {{ owner?: string }} [options] - account fingerprint (`ownerOf`)
+     * @returns {(object|null)}
+     */
+    function loadEntry(fileName, projectId, { owner } = {}) {
+        try {
+            const dir = projectDir(projectId);
+            if (!dir) return null;
+            return ownEntry(ownersOf(readJson(path.join(dir, fileName)).value), projectId, owner);
+        } catch {
+            return null;
+        }
+    }
+
+    /**
+     * Read-modify-write of this account's entry in `fileName`; the other accounts' stay.
+     * @param {string} fileName
+     * @param {string} projectId
+     * @param {(entry: (object|null)) => (object|null)} update - the new entry; null writes nothing
+     * @param {{ owner?: string }} [options] - account fingerprint (`ownerOf`)
+     * @returns {boolean} true when it wrote
+     */
+    function updateEntry(fileName, projectId, update, { owner } = {}) {
+        try {
+            const dir = projectDir(projectId, { create: true });
+            if (!dir) return false;
+            const file = path.join(dir, fileName);
+            return withLock(path.join(dir, WRITE_LOCK), () => {
+                const owners = ownersOf(readJson(file).value);
+                const entry = update(ownEntry(owners, projectId, owner));
+                if (!entry) return false;
+                writeJson(file, { owners: { ...owners, [ownerKey(owner)]: { ...entry, projectId } } });
+                return true;
+            });
+        } catch {
+            return false;
+        }
+    }
+
+    const loadConcepts = (...args) => loadEntry(CONCEPTS_FILE, ...args);
+    const updateConcepts = (...args) => updateEntry(CONCEPTS_FILE, ...args);
+    const loadAlerts = (...args) => loadEntry(ALERTS_FILE, ...args);
+    const updateAlerts = (...args) => updateEntry(ALERTS_FILE, ...args);
+    const loadWork = (...args) => loadEntry(WORK_FILE, ...args);
+    const updateWork = (...args) => updateEntry(WORK_FILE, ...args);
+
+    /**
+     * Goes over the kept work of every account, in every project: a key that changed or a project never
+     * opened again would keep its entries forever. Never throws.
+     * @param {(entry: object) => (object|null)} update - the same entry changes nothing; null deletes it
+     */
+    function sweepWork(update) {
+        let names = [];
+        try {
+            names = fs.readdirSync(baseDir);
+        } catch {
+            // nothing kept yet
+        }
+        for (const name of names) {
+            const dir = path.join(baseDir, name);
+            const file = path.join(dir, WORK_FILE);
+            const swept = () => {
+                const owners = Object.entries(ownersOf(readJson(file).value));
+                const next = owners.map(([key, entry]) => [key, update(entry)]).filter(([, entry]) => entry);
+                return { next, changed: next.length !== owners.length || next.some(([, entry], i) => entry !== owners[i][1]) };
+            };
+            try {
+                // Looked at without the lock: in the usual start nothing expired.
+                if (!swept().changed) continue;
+                withLock(path.join(dir, WRITE_LOCK), () => {
+                    const { next } = swept();
+                    if (next.length === 0) fs.rmSync(file, { force: true });
+                    else writeJson(file, { owners: Object.fromEntries(next) });
+                });
+            } catch {
+                // this one stays for the next start; the others go on
+            }
+        }
+    }
+
+    /**
+     * Deletes this account's entry in `fileName`; the file goes when no account is left or it is
+     * corrupt. Never throws: what comes after it in the clean-up must still run.
+     * @returns {boolean} false when it could not be deleted
+     */
+    function forgetEntry(dir, fileName, owner) {
+        try {
+            const file = path.join(dir, fileName);
+            const read = readJson(file);
+            if (read.missing) return true;
+            const { [ownerKey(owner)]: _gone, ...rest } = ownersOf(read.value);
+            if (Object.keys(rest).length === 0) fs.rmSync(file, { force: true });
+            else writeJson(file, { owners: rest });
+            return true;
+        } catch {
+            return false;
+        }
+    }
+
+    /**
      * Who may keep data in the project when `owner` forgets it: another account whose entry in
      * `access.json` still grants access (not "none"). An account without an entry (an old key of
      * this machine) is stale, and one blocked too keeps nothing: both go. With `access.json` missing
@@ -483,9 +605,9 @@ function createLocalStore({ baseDir = defaultBaseDir(), legacyDir = null, now = 
     }
 
     /**
-     * Deletes what the project keeps on this machine FOR THIS ACCOUNT: its digest copy and its
-     * retry-queue entries. Data of a stale owner (no entry in `access.json`, e.g. an old key) and a
-     * corrupt or ownerless digest go too; another account WITH an entry keeps its digest and entries.
+     * Deletes what the project keeps on this machine FOR THIS ACCOUNT: its digest copy, its
+     * concepts and alert settings (only its own entries) and its retry-queue entries. The digest and queue entries of a
+     * stale owner (no entry in `access.json`, e.g. an old key) and a corrupt or ownerless digest go too; another account WITH an entry keeps its digest and entries.
      * `access.json` stays: it is what keeps the project blocked. A queue set aside as corrupt
      * (`queue.json.corrupt-*`) goes when it names this account and no account that keeps its data.
      * @param {string} projectId
@@ -497,23 +619,24 @@ function createLocalStore({ baseDir = defaultBaseDir(), legacyDir = null, now = 
             const dir = projectDir(projectId);
             if (!dir) return false;
             if (!fs.existsSync(dir)) return true;
-            withLock(path.join(dir, WRITE_LOCK), () => {
+            return withLock(path.join(dir, WRITE_LOCK), () => {
                 const keep = keeperOf(dir, owner);
                 forgetDigest(dir, keep);
+                const entriesGone = [CONCEPTS_FILE, ALERTS_FILE, WORK_FILE].map((file) => forgetEntry(dir, file, owner)).every(Boolean);
                 const queue = readQueue(dir);
                 sweepCorruptQueues(dir, owner, keep);
                 const rest = queue.filter((entry) => entry && keep(entry.owner));
-                if (rest.length === queue.length) return;
+                if (rest.length === queue.length) return entriesGone;
                 if (rest.length === 0) fs.rmSync(path.join(dir, QUEUE_FILE), { force: true });
                 else writeJson(path.join(dir, QUEUE_FILE), rest);
+                return entriesGone;
             });
-            return true;
         } catch {
             return false;
         }
     }
 
-    return { saveDigest, loadDigest, clearDigest, saveAccess, loadAccess, clearAccess, forgetProject, enqueueIngest, drainQueue, queueSize, baseDir };
+    return { saveDigest, loadDigest, clearDigest, saveAccess, loadAccess, clearAccess, forgetProject, loadConcepts, updateConcepts, loadAlerts, updateAlerts, loadWork, updateWork, sweepWork, enqueueIngest, drainQueue, queueSize, baseDir };
 }
 
 // Default instance (`~/.khala/projects`, migrating folders left in `~/.khala` by older versions).
@@ -529,7 +652,15 @@ module.exports = {
     loadAccess: (...args) => defaultStore.loadAccess(...args),
     clearAccess: (...args) => defaultStore.clearAccess(...args),
     forgetProject: (...args) => defaultStore.forgetProject(...args),
+    loadConcepts: (...args) => defaultStore.loadConcepts(...args),
+    updateConcepts: (...args) => defaultStore.updateConcepts(...args),
+    loadAlerts: (...args) => defaultStore.loadAlerts(...args),
+    updateAlerts: (...args) => defaultStore.updateAlerts(...args),
+    loadWork: (...args) => defaultStore.loadWork(...args),
+    updateWork: (...args) => defaultStore.updateWork(...args),
+    sweepWork: (...args) => defaultStore.sweepWork(...args),
     ownerOf,
+    writeJson,
     enqueueIngest: (...args) => defaultStore.enqueueIngest(...args),
     drainQueue: (...args) => defaultStore.drainQueue(...args),
     queueSize: (...args) => defaultStore.queueSize(...args),

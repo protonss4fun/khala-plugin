@@ -9,7 +9,7 @@
 // version" and the plugin stayed on the old commit.
 //
 // This check runs in each PR's CI: if the diff against the base touches what the installed plugin
-// executes (hooks, commands, scripts the commands call, manifests, types), the plugin.json
+// executes (hooks, commands, skills, scripts the commands call, manifests, types), the plugin.json
 // version must be GREATER than the base's. A change to the API, the portal or docs alone does not
 // require it.
 //
@@ -18,6 +18,7 @@
 // not service logging. Native modules only.
 
 const { execFileSync } = require("node:child_process");
+const { isNewer, parseVersion } = require("../hooks/client-version");
 
 const MANIFEST = ".claude-plugin/plugin.json";
 
@@ -32,33 +33,18 @@ const PLUGIN_PATHS = Object.freeze([
     "openclaw.plugin.json",
     "hooks/",
     "commands/",
+    "skills/",
     "types/",
     "scripts/device-login.js",
     "scripts/khala-share.js",
     "scripts/khala-audit.js",
+    "scripts/khala-doc.js",
     // The installed plugin has no node_modules: package.json only carries dev tooling (jest).
 ]);
 
 /** The files in the diff that the installed plugin uses. */
 function pluginChanges(files) {
     return files.filter((file) => PLUGIN_PATHS.some((p) => (p.endsWith("/") ? file.startsWith(p) : file === p)));
-}
-
-/** `x.y.z` → [x, y, z]; any other form → null. */
-function parseVersion(version) {
-    const m = /^(\d+)\.(\d+)\.(\d+)$/.exec(String(version || "").trim());
-    return m ? m.slice(1).map(Number) : null;
-}
-
-/** Is `head` strictly greater than `base`? An invalid version is never greater. */
-function isNewer(head, base) {
-    const h = parseVersion(head);
-    const b = parseVersion(base);
-    if (!h || !b) return false;
-    for (let i = 0; i < 3; i += 1) {
-        if (h[i] !== b[i]) return h[i] > b[i];
-    }
-    return false;
 }
 
 /**

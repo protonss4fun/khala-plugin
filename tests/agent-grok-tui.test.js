@@ -625,7 +625,7 @@ describe("grok Terminal UI plugin (.grok-plugin/)", () => {
         const all = handlers();
 
         // Assert
-        expect(all.length).toBe(13);
+        expect(all.length).toBe(14);
         for (const { hook } of all) {
             const match = /^(?:test -e "[^"]+" \|\| )?node "\$\{GROK_PLUGIN_ROOT\}\/hooks\/agent-hook\.js" ([a-z-]+) --agent grok-tui$/.exec(hook.command);
             expect(match).not.toBeNull();

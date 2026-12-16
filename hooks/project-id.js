@@ -9,11 +9,16 @@
  *
  * Order of decision (the first one that answers wins):
  *   1. `env.KHALA_PROJECT`: explicit override by whoever configures it;
- *   2. slug of the git root's `origin` remote (`git@github.com:org/khala.git` → `khala`);
- *   3. basename of the git root (repo without a remote);
- *   4. basename of the directory (no git), THE SAME as the old behaviour, so existing projects
+ *   2. the project the API gave this repository's Git address (`repository-projects.js`): two
+ *      repositories of the same name are two projects;
+ *   3. slug of the git root's `origin` remote (`git@github.com:org/khala.git` → `khala`);
+ *   4. basename of the git root (repo without a remote);
+ *   5. basename of the directory (no git), THE SAME as the old behaviour, so existing projects
  *      are not renamed;
- *   5. empty input → "".
+ *   6. empty input → "".
+ *
+ * The lookup never waits: it reads the copy on this machine. A hook that may wait calls
+ * `learnProjects` first, which asks the API for what the copy does not have.
  *
  * Nothing here throws: a hook that breaks because git is missing or slow takes down the user's
  * session. Every git failure falls to the next step.
@@ -22,6 +27,7 @@
 const fs = require("fs");
 const path = require("path");
 const childProcess = require("child_process");
+const repositoryProjects = require("./repository-projects");
 
 // Short timeout: the hook runs in the session's path; a stuck git must not hold it.
 const GIT_TIMEOUT_MS = 1500;
@@ -92,19 +98,65 @@ function repoRootForPath(dirOrFile, { exec = childProcess.execFileSync } = {}) {
   return root;
 }
 
-/** Project name for a git root: the `origin` slug, else the root's basename. */
-function slugForRoot(root, exec) {
+/** The URL of a remote of a git root, or null. */
+function remoteUrl(root, name, exec) {
+  return runGit(exec, ["-C", root, "config", "--get", `remote.${name}.url`]);
+}
+
+/** The Git address of a root (`host/owner/name`), or "" when it has none to tell. */
+function addressOfRoot(root, origin, exec) {
+  return repositoryProjects.addressOf(origin, () =>
+    remoteUrl(root, "upstream", exec),
+  );
+}
+
+/**
+ * Project name for a git root: the one the API gave its address, else the `origin` slug, else the
+ * root's basename.
+ */
+function slugForRoot(root, env, exec) {
   if (slugByRoot.has(root)) return slugByRoot.get(root);
-  const remote = runGit(exec, [
-    "-C",
-    root,
-    "config",
-    "--get",
-    "remote.origin.url",
-  ]);
-  const slug = slugFromRemoteUrl(remote) || path.basename(root);
+  const origin = remoteUrl(root, "origin", exec);
+  const saved = origin ? repositoryProjects.savedProjects(env) : null;
+  const slug =
+    (saved && saved(addressOfRoot(root, origin, exec))) ||
+    slugFromRemoteUrl(origin) ||
+    path.basename(root);
   slugByRoot.set(root, slug);
   return slug;
+}
+
+/**
+ * The Git address of the repository that holds a path (`host/owner/name`), or "".
+ * @param {string} dirOrFile
+ * @param {{ exec?: Function }} [opts]
+ */
+function repositoryAddress(
+  dirOrFile,
+  { exec = childProcess.execFileSync } = {},
+) {
+  const root = repoRootForPath(dirOrFile, { exec });
+  return root ? addressOfRoot(root, remoteUrl(root, "origin", exec), exec) : "";
+}
+
+/**
+ * Asks the API, when the copy on this machine does not say, in which project each repository keeps
+ * its memory. After it, `projectIdForPath` answers with that project. Only the repositories given
+ * are told to the API: the one of the session and the ones it worked in. Never throws.
+ * @param {{ home?: string, others?: string[] }} repositories - `home`: a path of the session's own
+ *   repository, left out when `KHALA_PROJECT` names its project; `others`: paths of the other ones
+ * @param {object} [env=process.env]
+ * @param {{ exec?: Function, fetchImpl?: Function, now?: number, patient?: boolean }} [deps] - see
+ *   `askProjects`
+ * @returns {Promise<void>}
+ */
+async function learnProjects({ home, others = [] }, env = process.env, deps = {}) {
+  if (!env.KHALA_API_KEY) return;
+  const { exec = childProcess.execFileSync, ...ask } = deps;
+  const addresses = [...(env.KHALA_PROJECT ? [] : [home]), ...others]
+    .map((target) => repositoryAddress(target, { exec }));
+  await repositoryProjects.askProjects(addresses, env, ask);
+  slugByRoot.clear();
 }
 
 /**
@@ -122,12 +174,14 @@ function projectIdForPath(
   const dir = toDirectory(dirOrFile);
   if (!dir) return "";
   const root = repoRootForPath(dir, { exec });
-  if (root) return slugForRoot(root, exec);
+  if (root) return slugForRoot(root, env, exec);
   return path.basename(dir);
 }
 
 module.exports = {
   projectIdForPath,
+  learnProjects,
+  repositoryAddress,
   repoRootForPath,
   slugFromRemoteUrl,
   clearProjectIdCache,

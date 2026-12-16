@@ -28,16 +28,18 @@ O `hooks.json` registra estes hooks e um módulo:
 
 | Evento | Matcher | Script | Timeout | O que faz |
 | --- | --- | --- | --- | --- |
-| `SessionStart` | `startup`, `resume`, `clear`, `compact` | `session-start.js` | 10 s | Mostra o resumo da memória; entrega ao modelo os fatos recentes. |
+| `SessionStart` | `startup`, `resume`, `clear`, `compact` | `session-start.js` | 10 s | Mostra o resumo da memória; entrega ao modelo os fatos recentes e o lembrete de oferecer um documento; avisa quando há versão nova do plugin. |
 | `SubagentStart` | qualquer subagente | `subagent-start.js` | 5 s | Entrega a cada subagente os fatos que a sessão recebeu. Ligado por padrão. |
 | `UserPromptSubmit` | todo pedido | `prompt-context.js` | 8 s | Injeta trechos relacionados. Desligado por padrão. |
 | `UserPromptSubmit` | todo pedido | `memory-answer.js` | 5 s | Injeta um fato verificado que responde ao pedido. Ligado por padrão. |
 | `PreToolUse` | `Read`, `Bash` | `read-gate.js` | 5 s | Troca a leitura do arquivo inteiro pelo resumo da memória quando ela está fresca. Ligado por padrão. Com o custo por branch ligado, também marca a chamada Bash que pode fazer commit ou abrir pull request. |
 | `PostToolUseFailure` | toda ferramenta | `error-recall.js` | 5 s | Lembra como o time corrigiu este erro antes. Desligado por padrão. Também anota os commits de uma chamada Bash marcada que falhou. |
 | `PostToolUse` | `Bash` | `error-recall.js` | 5 s | O mesmo recall, para um teste ou build com pipe que saiu com 0 mas imprimiu uma falha. Desligado por padrão. Também anota os commits e o pull request de uma chamada Bash marcada. |
+| `PostToolUse`, `PostToolUseFailure` | `Bash`, `Read`, `Grep`, toda ferramenta MCP | `secret-alert.js` | 5 s | Avisa sobre uma credencial com valor real no que a ferramenta respondeu. Desligado por padrão. |
 | `SessionEnd` | todo | `session-distill.js` | 60 s | Entrega a sessão a um processo destacado que a destila. |
 | `PreCompact` | `manual`, `auto` | `session-distill.js` | 60 s | O mesmo, antes da compactação. |
 | `Stop` | todo | `capture-parts.js` | 5 s | O mesmo, para uma parte da sessão ainda em curso, quando uma está pronta. Desligado por padrão. |
+| `Stop`, `SessionEnd`, `StopFailure` | todo; no `StopFailure`, os erros de uma conta que bateu no limite ou perdeu o acesso | `work-capture.js` | 5 s | Entrega o evento a um processo destacado que guarda nesta máquina onde o trabalho parou. Ligado por padrão. |
 | módulo | — | `session-bar.tsx` | — | A barra da sessão acima do prompt, e o `/khala debug`. |
 
 > [!IMPORTANT]
@@ -76,12 +78,14 @@ porque uma chave só funciona no servidor que a emitiu. Para trocar de servidor,
 ## Início da sessão — `session-start.js`
 
 O hook chama `GET /context/session-start` para o projeto da sessão (`KHALA_PROJECT`, senão o nome
-do repositório) e responde em JSON com duas partes separadas:
+do repositório) e responde em JSON com duas partes separadas. Uma sessão retomada ou
+compactada que foi aberta numa pasta de repositórios recebe também a memória dos dois últimos em que
+trabalhou (`session-repos.js`):
 
 | Parte | Quem vê | O que traz |
 | --- | --- | --- |
 | `systemMessage` | você | O resumo: projeto, quantas observações foram carregadas, quantos tokens elas custam no contexto, como buscar mais, e a timeline agrupada por dia, projeto, pedido e arquivo. |
-| `additionalContext` | o modelo | Os fatos recentes, conforme `KHALA_SESSION_CONTEXT`. |
+| `additionalContext` | o modelo | Os fatos recentes, conforme `KHALA_SESSION_CONTEXT`, e depois o lembrete de oferecer um documento. |
 
 O `KHALA_SESSION_CONTEXT` decide o que o modelo recebe:
 
@@ -131,6 +135,33 @@ gera o mesmo texto, então o cache do prompt continua valendo. Fora do git, ou c
 `KHALA_SESSION_CONTEXT=none`, não há mapa. Os subagentes também recebem o mapa, então cada um paga
 por ele uma vez. Fica desligado até o benchmark mostrar que economiza mais do que custa.
 
+**Versão nova (só no Claude Code).** O `update-notice.js` lê o `version` do manifesto público do plugin
+no GitHub, em paralelo com os outros pedidos e por no máximo 2 segundos, e põe um aviso no fim do
+`systemMessage` quando a versão instalada é mais antiga. O modelo nunca o recebe.
+
+- **Com que frequência.** Um pedido por dia e um aviso por dia por máquina, até você atualizar. Depois de
+  uma falha, nenhum pedido sai por uma hora e não há aviso: a atualização também precisa do GitHub.
+- **No que confia.** Só uma versão no formato `x.y.z` é mostrada; o corpo é lido até 64 KB.
+- **Cópia.** `~/.khala/plugin-version.json` (`0600`). Quando ela não pode ser gravada, nada é pedido nem
+  mostrado.
+- **Com a sessão aberta.** A barra da sessão roda o mesmo arquivo a cada 10 minutos
+  (`node hooks/update-notice.js`, que imprime a versão nova ou nada), com os mesmos prazos e a mesma cópia:
+  dentro do prazo, ele só lê a cópia.
+- **Sessões sem ninguém olhando.** O `claude -p` e o Agent SDK não pedem nem gastam o aviso do dia.
+- **Onde aparece.** Com ou sem resumo, no grupo de controle de memória e em projeto restrito, onde o hook
+  não mostra mais nada: o aviso é sobre esta máquina, não sobre o projeto.
+
+**Lembrete de oferecer um documento (só no Claude Code).** O `doc-offer.js` fecha o contexto do modelo com
+uma linha, cerca de 70 tokens: se a sessão criar ou mudar um documento, ofereça enviá-lo ao Khala depois
+de integrado, com o `khala:doc`, que pergunta Sim ou Não à pessoa. A linha diz o projeto, a não ser que o
+nome dele não seja um id simples, e não muda entre sessões, então o cache do prompt continua valendo.
+
+- **Onde aparece.** Com um resumo, mesmo vazio, e no grupo de controle de memória, porque ele não é
+  memória. Esse grupo não pede o resumo, então a máquina precisa já saber que o projeto é aberto.
+- **Onde não aparece.** Sem chave ou sem projeto, em projeto restrito para a conta, quando o Khala recusa
+  ou está fora do ar sem cópia local, com `KHALA_SESSION_CONTEXT=none`, em `claude -p` e no Agent SDK, nos
+  outros agentes e nos subagentes.
+
 **Depois do `/clear`.** O hook também roda quando o `/clear` começa uma conversa nova, para o modelo
 receber a memória de novo. Não roda num fork: a sessão nova já traz o contexto da sessão de origem.
 
@@ -140,7 +171,8 @@ O `additionalContext` do início da sessão chega só à conversa principal, nun
 este hook, um agente Explore ou general-purpose começa sem a memória e relê arquivos para descobrir o
 que o time já registrou.
 
-O início da sessão grava o texto exato que entregou ao modelo, por sessão, em
+O início da sessão grava o texto que entregou ao modelo, sem o lembrete de oferecer um documento (um
+subagente não tem uma pessoa a quem perguntar), por sessão, em
 `~/.khala/tmp/khala-context-<sessão>.txt` (0600, apagado depois de 7 dias). Quando um subagente
 começa, este hook entrega a ele esse mesmo texto. Não faz pedido à API, então iniciar um subagente
 nunca espera a rede, e um subagente nunca recebe mais do que a sessão recebeu: quando o início da
@@ -274,6 +306,42 @@ Limites conhecidos (o hook prefere perder um recall a injetar ruído):
   e só injeta acima do sharp, o que limita o ruído.
 - Uma linha que começa com aviso (`Warning: Test failed…`) ou com `error` sem dois-pontos não conta.
 
+## Alertas da sessão — `secret-alert.js` e a destilação (desligados por padrão)
+
+A org liga e escolhe as opções no console do Khala (**Alertas → O que alertar**).
+`KHALA_SESSION_ALERTS` na máquina vence: `1` liga, `0` desliga e não faz requisição. Eles não são
+memória, então a sessão do grupo de controle de memória também os tem.
+
+**Um segredo na resposta de uma ferramenta.**
+
+1. O `secret-rules.js` procura, nesta máquina, uma credencial com valor nos primeiros 512 mil caracteres
+   da resposta. As regras são as da API, e os dois repositórios as testam com o mesmo arquivo
+   (`tests/fixtures/secret-cases.json`).
+2. O `secret-noise.js` deixa de fora o que claramente não é credencial exposta: uma referência, um ARN,
+   uma versão, uma chave de cache, um valor que se diz inventado. Arquivos de teste e de exemplo também
+   ficam de fora, assim como o código de um teste impresso sem nada que diga o arquivo.
+3. O que sobra é avisado, até 20 por vez, uma vez por sessão para cada regra, arquivo e campo, com os subagentes juntos, e
+   só para uma opção que a org deixou ligada e um lugar que o time não marcou como errado.
+4. A pessoa lê o aviso (`systemMessage`), e o modelo o recebe com a ordem de abrir a próxima resposta com
+   ele: alguns apps escondem o primeiro.
+5. O `POST /alerts/session` recebe a regra, o campo e o arquivo: **nunca o valor**, que também não vai
+   para o disco nem para a trilha. Nada é enviado com o compartilhamento da pessoa desligado ou com os
+   alertas da org desligados. Com a API fora do ar, espera na fila do projeto.
+
+**O resto.** A instrução da org (`prompt` de `GET /alerts/session/settings`) vai junto com a destilação
+local, e o modelo responde com as observations e até 3 alertas. O `distill-alerts.js` confere cada um:
+uma opção ligada pela org, frases mascaradas pelas mesmas regras, nenhum segredo já avisado na sessão,
+nada sobre um projeto a que a conta perdeu o acesso. Quando é o servidor que destila, ele mesmo procura
+os alertas (`alerts: true` no `POST /observations/infer`). No fim da sessão não há quem leia, então o
+`alert-notices.js` guarda, e o próximo início de sessão no projeto mostra uma vez, em todo modo de
+contexto. Uma compactação não mostra.
+
+**A cópia.** As configurações ficam em `~/.khala/projects/<projeto>/alerts.json`, por conta: o início de
+sessão renova uma vez por dia e, com a API fora do ar, elas respondem por até 7 dias.
+
+`node scripts/measure-secret-rules.js <relatorio.md>` roda as regras nas sessões desta máquina e grava os
+achados, mascarados, para uma pessoa julgar. Nunca faça commit do relatório: ele cita os seus arquivos.
+
 ## Destilação — `session-distill.js` (`SessionEnd` e `PreCompact`)
 
 ```mermaid
@@ -303,11 +371,20 @@ sequenceDiagram
   ferramentas, sem servidores MCP e sem nenhuma variável `KHALA_*` nem credencial no ambiente. Ele
   para depois de `KHALA_DISTILL_TIMEOUT_MS` (45 s). O `CLAUDE_CODE_PATH` aponta o binário quando ele
   não está em `~/.claude/local/claude` nem no `PATH`.
-- **Por repositório.** A sessão é destilada uma vez; as observações vão para o repositório dos
-  arquivos que explicam (`project-id.js`), ou para o `KHALA_PROJECT` quando definido.
+- **Por repositório.** A sessão é destilada uma vez; cada observação vai para o repositório dos
+  arquivos que explica (`project-id.js`). Sem arquivo, vai para o repositório de que trata, entre os
+  que a sessão usou: os dos arquivos e os dos comandos (`session-repos.js`). O que não trata de nenhum
+  deles vai para o projeto da sessão: o `KHALA_PROJECT`, senão o repositório ou a pasta em que ela foi
+  aberta. Numa pasta que só guarda repositórios, a sessão que trabalhou em um só grava tudo nele. O
+  fallback abaixo infere para um projeto só: com vários repositórios, o da pasta em que a sessão está
+  quando termina.
 - **Fallback.** Sem o CLI `claude`, sem assinatura, com tempo esgotado ou saída ilegível, ou quando a
   API recusa as observações, o `session-capture.js` envia a transcrição (até 48.000 caracteres) para
-  `POST /observations/infer`, e o servidor a destila.
+  `POST /observations/infer`, e o servidor a destila. O processo espera até 45 s por ele.
+- **Aviso.** Quando a última destilação local falhou porque o comando `claude` não existe ou está sem
+  login, o próximo início de sessão diz à pessoa como resolver (`distill-notice.js`), a partir da
+  trilha de auditoria: uma vez por falha, no máximo uma por dia. O modelo nunca vê essa linha, e as
+  sessões do grupo de controle da memória e de projeto restrito não a mostram.
 - **Fila.** Um envio que não chega à API espera em `~/.khala/projects/<projeto>/queue.json` (até 200
   entradas, nunca a chave nem a URL) e sai primeiro na próxima destilação.
 - **Trilha de auditoria.** Cada passo acima grava uma linha em `~/.khala/audit.log` (`audit-log.js`):
@@ -479,6 +556,35 @@ Sessão sem negação não envia nada. Cada relato grava uma linha na trilha de 
 uso da sessão, então `KHALA_SESSION_USAGE=0` também o desliga: o console passa a mostrar essas
 negações como não medidas.
 
+## Trabalho a retomar — `work-capture.js` e `work-resume.js`
+
+Quando uma sessão para com trabalho por fazer, a próxima na mesma pasta oferece continuar, com qualquer conta
+do Claude. O que a pessoa vê e o que é guardado estão no
+[README principal](../README.pt-BR.md#continue-de-onde-parou).
+
+| Arquivo | O que faz |
+| --- | --- |
+| `work-capture.js` | O hook. Inicia um processo destacado e retorna (cerca de 50 ms). O processo lê só o que a conversa ganhou desde o último turno, junta os fatos do git e grava. |
+| `work-state.js` | Dobra as linhas da conversa no estado: título, último pedido, passos (`update_plan`, `TodoWrite`, `TaskCreate` e `TaskUpdate`), resumo, pergunta em aberto e pull requests. Mascara e limita todo texto. |
+| `work-store.js` | O `work.json`: o que manter e qual trabalho oferecer. |
+| `work-resume.js` | O texto para a pessoa e o do modelo, no início da sessão. |
+
+| Decisão | Por quê |
+| --- | --- |
+| Nenhum modelo é chamado para resumir | a conta que bateu no limite não conseguiria responder |
+| Só oferece com `source: startup` | depois do `/clear` a pessoa escolheu recomeçar (o trabalho limpo nunca é oferecido), e a sessão retomada ou compactada já sabe |
+| Não oferece a sessão cuja conversa mudou nos últimos 2 minutos, a menos que tenha terminado ou batido no limite | ela está trabalhando em outra janela. Uma ferramenta demorada não escreve nada, então a sessão quieta pode seguir aberta: o modelo é avisado disso |
+| A oferta sai quando uma sessão que a recebeu tem passos próprios, ou quando três delas trabalharam sem lista | a segunda conta também pode estar no limite, uma pergunta sobre outro assunto não pode custar o trabalho, e no terminal a lista é opcional |
+| Uma sessão por vez: enquanto uma que recebeu a oferta trabalha, nenhuma outra a recebe | duas sessões fariam o mesmo passo |
+| O trabalho assumido fica no arquivo, marcado, e só reabre se a própria sessão seguir com ele | apagado, fechar a janela antiga o traria de volta |
+| A sessão que terminou ou bateu no limite só volta a contar como ativa quando responde | o Claude Code continua escrevendo na conversa depois do erro |
+| A abertura apaga o que tem mais de 7 dias, de toda conta e projeto | uma chave trocada ou um projeto nunca reaberto o guardaria para sempre |
+| A sessão nova é conhecida desde o início, e a abertura lê o que as conhecidas escreveram depois da última gravação | um app fechado à força, ou um turno interrompido, não dispara evento |
+| Vale também no grupo de controle de memória e com o Khala fora do ar | é estado do trabalho, não memória |
+| O modelo recebe como dado, com a ordem de conferir o git e pedir de novo toda permissão | uma permissão só vale na sessão em que foi dada |
+
+Nada aparece com `KHALA_SESSION_CONTEXT=none`. `KHALA_WORK_RESUME=0` desliga tudo.
+
 ## Barra da sessão — `session-bar.tsx`
 
 Um **módulo** do Claude Code (`"modules"` no `hooks.json`), não um hook de comando: ele desenha
@@ -498,6 +604,7 @@ acima do prompt e reage a cliques. A ideia e a mecânica vêm do
 | **resumir** | Roda o `/compact` no lugar; o `PreCompact` do Khala destila a sessão antes. |
 | **recomeçar** | Escreve um resumo por *fork* do modelo sobre o chat, roda `/clear` e manda o resumo para o chat limpo. O `/clear` dispara o `SessionEnd`, então a sessão chega à memória mesmo assim. Acende a partir de 60% de contexto, ou de 20% com o cache frio. |
 | **bifurcar** | Escreve o mesmo resumo, mas deixa este chat como está: o resumo vai para um arquivo privado (`fork-summary.js`, `~/.khala/tmp`, 0600) e a barra copia `claude "$(cat …)"`, que abre uma sessão nova com ele (ou mostra o comando num aviso quando não há clipboard). A sessão nova começa leve, sem o contexto deste chat. No Windows nenhum comando é montado: o aviso diz o arquivo (`~/.khala/tmp/fork-*.md`, o mais novo é a última bifurcação) a ler numa sessão nova. Num terminal estreito demais para três botões, o bifurcar sai; abaixo de 72 colunas alguns estilos podem quebrar em duas linhas. |
+| **atualizar** | Aparece com a versão (`atualizar 0.17.0`) só quando há plugin mais novo, e nunca antes do login. Roda `claude plugin marketplace update khala` e depois `claude plugin update khala@khala --json`, um processo depois do outro. No terminal, roda em seguida o `/reload-plugins`, e esta sessão passa para a versão nova quando a resposta atual termina. O app desktop, os editores e o Agent SDK recusam esse comando vindo de um plugin, então lá um aviso pede para você digitá-lo ou abrir uma sessão nova. Quando um passo falha, um aviso diz o motivo e os comandos, e o botão continua. O `claude` é procurado no PATH, depois em `~/.local/bin` e, no Windows, como `claude.cmd`. Numa barra de 80 colunas ou menos, alguns estilos podem quebrar em duas linhas enquanto ele aparece. |
 
 No portal, **menu da conta → Preferências** (`/preferences`), cada pessoa escolhe um estilo
 (os originais `classic`, `mainframe`, `hacker` e `win95`; da era dos scripts de IRC `mirc`, `bbs`,
@@ -546,6 +653,7 @@ O próprio plugin define estas; você não precisa delas:
 | --- | --- | --- |
 | `KHALA_DISTILLING` | `session-distill.js` | Marca a sessão-filha do destilador para que todo hook do Khala fique quieto dentro dela. |
 | `KHALA_DISTILL_WORKER`, `KHALA_DISTILL_EVENT_FILE` | `session-distill.js` | Sobem o processo destacado e apontam o arquivo do evento, que precisa estar no diretório de rascunho privado. |
+| `KHALA_WORK_EVENT` | `work-capture.js` | Inicia o processo destacado e entrega a ele o evento, em poucos campos curtos. |
 | `KHALA_BAR_DIR`, `KHALA_CREDENTIALS_FILE` | a suíte de testes | Levam o estado da barra e a credencial da máquina para um diretório temporário. |
 
 Nenhuma delas é lida de um arquivo `.env`.

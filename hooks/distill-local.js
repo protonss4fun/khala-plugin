@@ -68,6 +68,28 @@ const PROMPT = [
     'At most 5 observations. If there is nothing of lasting value, return "observations": [].',
 ].join("\n");
 
+// The last thing the model reads, after the transcript. Measured on 15/12/2026 on 5 real stretches
+// of transcript, 6 runs each: without it, 8 of 30 answers went on with the conversation instead of
+// giving the JSON; with it, none did.
+const CLOSING = "\n\nThe transcript is over: do not continue it. Answer now ONLY with the JSON object described at the start.";
+
+// Goes after the rules of the observations when the org asked the sessions to be watched; the
+// instruction itself comes from the API (distill-alerts.js). Without it, PROMPT is all there is.
+const ALERTS_INTRO = [
+    "",
+    "",
+    "SECOND TASK, in the same JSON object: the organization asked to be told about some things. Add the key",
+    '"alerts": [ { "option", "severity", "title", "why", "action", "file"? } ], following the instructions below.',
+    "The rules above are about observations only: an alert counts even when there is no observation at all.",
+    'Write "title", "why" and "action" in the language of the conversation; "option" is one of the ids listed below.',
+    "",
+    "",
+].join("\n");
+
+// Reasons of a failure the person can fix, as the audit trail gets them (`distill-notice.js`).
+const BINARY_NOT_FOUND = "claude binary not found";
+const NOT_LOGGED_IN = "not logged in";
+
 // Keys of the old distillation output (19/10 to 18/11/2026), in Portuguese.
 const LEGACY_KEYS = Object.freeze({ request: "pedido", observations: "observacoes" });
 
@@ -140,38 +162,46 @@ function isObservationList(value) {
     return Array.isArray(value) && value.length > 0 && value.every((item) => item && typeof item === "object" && !Array.isArray(item));
 }
 
+/** The observations of the answer. One with the alerts alone has none: that list must not pass for them. */
+function observationsOf(object) {
+    if (Array.isArray(object.observations)) return object.observations;
+    return object[LEGACY_KEYS.observations] || (Array.isArray(object.alerts) ? [] : undefined);
+}
+
+/** What the person asked for in the session, capped; "" when the answer does not say. */
+function requestOf(object) {
+    const said = object.request !== undefined ? object.request : object[LEGACY_KEYS.request];
+    return typeof said === "string" ? said.trim().slice(0, MAX_REQUEST_CHARS) : "";
+}
+
 /**
  * Like `parseDistillation`, but returns `null` when the output has no distillation shape (empty
  * or no JSON): that is what tells "the model found nothing" apart from "the distillation failed".
  * @param {string} text
- * @returns {({ request: string, observations: Array<object> }|null)}
+ * @returns {({ request: string, observations: Array<object>, alerts: Array<object> }|null)}
  */
 function readDistillation(text) {
     const raw = String(text || "").trim();
     if (!raw) return null;
     const object = sliceJson(raw, "{", "}");
-    const list = object && (Array.isArray(object.observations) ? object.observations : object[LEGACY_KEYS.observations]);
-    if (Array.isArray(list)) {
-        const said = object.request !== undefined ? object.request : object[LEGACY_KEYS.request];
-        const request = typeof said === "string" ? said.trim().slice(0, MAX_REQUEST_CHARS) : "";
-        return { request, observations: list };
-    }
+    const observations = object && observationsOf(object);
+    if (Array.isArray(observations)) return { request: requestOf(object), observations, alerts: Array.isArray(object.alerts) ? object.alerts : [] };
     // The old "nothing durable" form is the whole output being `[]`.
-    if (raw === "[]") return { request: "", observations: [] };
+    if (raw === "[]") return { request: "", observations: [], alerts: [] };
     const array = sliceJson(raw, "[", "]");
-    return isObservationList(array) ? { request: "", observations: array } : null;
+    return isObservationList(array) ? { request: "", observations: array, alerts: [] } : null;
 }
 
 /**
- * Reads the distillation output: `{ request, observations }`. Also accepts the old forms a model
+ * Reads the distillation output: `{ request, observations, alerts }`. Also accepts the old forms a model
  * may repeat: `{ pedido, observacoes }` (19/10 to 18/11/2026) and the plain array. The `request`
  * is what claude-mem shows as the session line (`#S…`): what the person asked for and what came
  * out of it.
  * @param {string} text
- * @returns {{ request: string, observations: Array<object> }}
+ * @returns {{ request: string, observations: Array<object>, alerts: Array<object> }}
  */
 function parseDistillation(text) {
-    return readDistillation(text) || { request: "", observations: [] };
+    return readDistillation(text) || { request: "", observations: [], alerts: [] };
 }
 
 /**
@@ -240,7 +270,9 @@ const PREFIX = "^(?:error:\\s*)?(?:claude(?: ai)? )?";
 const CLI_FAILURES = [
     [new RegExp(`${PREFIX}(?:(?:you['’]?ve |you have )?hit your (?:\\w+ )?limit|(?:opus |sonnet |haiku |fable )?(?:usage|rate|weekly|daily|session|\\d+-hour) limit (?:reached|exceeded))${LINE_END}`, "i"), "usage limit reached"],
     [new RegExp(`${PREFIX}credit balance is too low${LINE_END}`, "i"), "credit balance too low"],
-    [new RegExp(`${PREFIX}(?:not logged in|please run /login|invalid api key|oauth token has expired)${LINE_END}`, "i"), "not logged in"],
+    // A key from the environment (`ANTHROPIC_API_KEY`): a login does not fix it.
+    [new RegExp(`${PREFIX}invalid api key(?!.*/login)${LINE_END}`, "i"), "invalid api key"],
+    [new RegExp(`${PREFIX}(?:not logged in|please run /login|invalid api key|oauth token has expired)${LINE_END}`, "i"), NOT_LOGGED_IN],
     [new RegExp(`${PREFIX}(?:api error: (?:repeated )?5\\d\\d\\b.*overloaded|api error: 5\\d\\d${LINE_END}|overloaded(?:_error)?\\s*$)`, "i"), "service unavailable"],
 ];
 // Otherwise only the class of the error is kept, from closed lists: a system code (`ENOENT`) or a
@@ -324,6 +356,9 @@ function failureReason(error, timeoutMs) {
     return error.signal ? `killed by ${error.signal}` : "unknown";
 }
 
+/** The part of the prompt that asks for the alerts; "" when the org asked for none. */
+const alertsBlock = (alertPrompt) => (alertPrompt ? `${ALERTS_INTRO}${alertPrompt}\n` : "");
+
 /**
  * Runs `claude` headless to distill the transcript, UNDER the developer's subscription. Any
  * failure (missing binary, timeout, unreadable output) returns `null`: the caller then falls back
@@ -336,15 +371,18 @@ function failureReason(error, timeoutMs) {
  * @param {Function} [params.exec] - injected by tests (default: execFileSync)
  * @param {string} [params.filesBlock] - prompt block listing the touched files
  * @param {string} [params.errorsBlock] - prompt block listing the session's tool errors
+ * @param {string} [params.closingBlock] - instructions that go after the transcript, before CLOSING
+ * @param {string} [params.alertPrompt] - what the org asked to watch; "" leaves the prompt as it is
+ * @param {Function} [params.onAlerts] - receives the alerts the model found, as it wrote them
  * @param {Function} [params.report] - receives how the call went (default: ignored)
  * @param {Function} [params.now] - clock in ms (tests)
  * @returns {(Array<object>|null)} raw observations (the backend validates the schema again), or null on failure
  */
-function distillLocally({ transcript, env, exec, filesBlock = "", errorsBlock = "", report = () => undefined, now = Date.now }) {
+function distillLocally({ transcript, env, exec, filesBlock = "", errorsBlock = "", closingBlock = "", alertPrompt = "", onAlerts = () => undefined, report = () => undefined, now = Date.now }) {
     const runner = exec || execFileSync;
     const binary = resolveClaudeBinary(env);
     if (!binary) {
-        report({ outcome: "failed", reason: "claude binary not found" });
+        report({ outcome: "failed", reason: BINARY_NOT_FOUND });
         return null;
     }
 
@@ -359,7 +397,7 @@ function distillLocally({ transcript, env, exec, filesBlock = "", errorsBlock = 
         // over 1 MB of errors fails like a runaway answer does (server fallback).
         const stdout = runner(binary, distillArgs(procEnv), {
             env: buildChildEnv(env),
-            input: `${PROMPT}${filesBlock}${errorsBlock}\n\n<transcript>\n${transcript}\n</transcript>`,
+            input: `${PROMPT}${alertsBlock(alertPrompt)}${filesBlock}${errorsBlock}\n\n<transcript>\n${transcript}\n</transcript>${closingBlock}${CLOSING}`,
             timeout: timeoutMs,
             maxBuffer: MAX_OUTPUT_BYTES,
             encoding: "utf8",
@@ -371,7 +409,8 @@ function distillLocally({ transcript, env, exec, filesBlock = "", errorsBlock = 
             report({ outcome: "failed", reason: "unreadable output", ms: now() - started });
             return null;
         }
-        const { request, observations } = parsed;
+        const { request, observations, alerts } = parsed;
+        onAlerts(alerts);
         report({ outcome: observations.length ? "ok" : "none", count: observations.length, ms: now() - started });
         return request ? observations.map((obs) => ({ ...obs, request })) : observations;
     } catch (error) {
@@ -383,6 +422,8 @@ function distillLocally({ transcript, env, exec, filesBlock = "", errorsBlock = 
 
 module.exports = {
     PROMPT,
+    BINARY_NOT_FOUND,
+    NOT_LOGGED_IN,
     distillArgs,
     distillTimeoutMs,
     OBSERVATION_TYPES,

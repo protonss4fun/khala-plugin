@@ -10,8 +10,8 @@
 //
 //   - start: session-start for a conversation, subagent-start for a subagent's (its own
 //     `conversationId` under the main one's `rootConversationId`);
-//   - post: a command that failed goes to error-recall. PostToolUse cannot answer anything, so the
-//     notice is kept for the conversation's next PreInvocation (the model's next request);
+//   - post: a command goes to error-recall (it failed) and to secret-alert (it printed a credential).
+//     PostToolUse cannot answer anything, so the notice is kept for the conversation's next PreInvocation (the model's next request);
 //   - pre: Antigravity has no prompt event. PreInvocation fires before every model request with the
 //     turn's `lastUserInput`; when it changed, prompt-context and memory-answer run on it. The kept
 //     notices go out with them, in one `injectSteps`.
@@ -79,7 +79,8 @@ async function start(payload, raw, env, deps) {
 async function post(payload, raw, env, deps) {
     // `error` is the tool's own failure; a command that exited non-zero comes in `result`, which
     // agent-io turns into PostToolUseFailure (antigravity.js#toolError).
-    const steps = await stepsOf("error-recall", payload.error ? "PostToolUseFailure" : "PostToolUse", raw, env, deps);
+    const event = payload.error ? "PostToolUseFailure" : "PostToolUse";
+    const steps = (await Promise.all([stepsOf("error-recall", event, raw, env, deps), stepsOf("secret-alert", event, raw, env, deps)])).flat();
     if (steps.length) updateState(payload.conversationId, env, (state) => ({ ...state, pending: [...state.pending, ...steps] }));
     return [];
 }

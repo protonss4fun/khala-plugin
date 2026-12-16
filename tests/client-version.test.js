@@ -3,7 +3,7 @@
 // client-version tests (rule 05, AAA). Every API call names the plugin build that makes it
 // (`x-khala-client: khala-plugin/<version>`), from the manifest; never a guess.
 
-const { HEADER, AGENT_ENV, pluginVersion, clientHeader, agentOf } = require("../hooks/client-version");
+const { HEADER, AGENT_ENV, pluginVersion, isNewer, clientHeader, agentOf } = require("../hooks/client-version");
 const manifest = require("../.claude-plugin/plugin.json");
 
 describe("client-version", () => {
@@ -62,5 +62,17 @@ describe("client-version", () => {
                 throw new Error("ENOENT");
             })
         ).toBeNull();
+    });
+
+    it.each([
+        ["0.15.0", "0.9.0", true],
+        ["0.9.0", "0.15.0", false],
+        ["1.0.0", "0.99.99", true],
+        ["0.15.10", "0.15.9", true],
+        ["0.15.0", "0.15.0", false],
+        ["0.15", "0.14.0", false],
+        ["0.15.0", null, false],
+    ])("isNewer(%s, %s) is %s: numbers are compared, not text", (head, base, expected) => {
+        expect(isNewer(head, base)).toBe(expected);
     });
 });

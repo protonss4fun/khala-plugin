@@ -41,7 +41,7 @@ describe("agent-capture — restricted project", () => {
         fs.writeFileSync(transcript, `${"x".repeat(MIN_PART_CHARS)}\n`);
         const { sent, post } = posting();
         const trail = [];
-        const store = { ownerOf: jest.fn(() => "o1"), loadAccess: jest.fn(() => "none") };
+        const store = { ownerOf: jest.fn(() => "o1"), loadAlerts: () => null, loadAccess: jest.fn(() => "none") };
 
         // Act
         const result = await agentCapture.run(event(), ADAPTER, ENV, deps({ postInference: post, store, audit: (e) => trail.push(e) }));
@@ -58,7 +58,7 @@ describe("agent-capture — restricted project", () => {
         fs.writeFileSync(transcript, `${"o".repeat(MIN_PART_CHARS)}\n`);
         const { sent, post } = posting();
         let access = "none";
-        const store = { ownerOf: () => "o1", loadAccess: () => access };
+        const store = { ownerOf: () => "o1", loadAlerts: () => null, loadAccess: () => access };
         await agentCapture.run(event(), ADAPTER, ENV, deps({ postInference: post, store }));
         access = "open";
         fs.appendFileSync(transcript, `${"n".repeat(MIN_PART_CHARS)}\n`);
@@ -76,7 +76,7 @@ describe("agent-capture — restricted project", () => {
         fs.writeFileSync(transcript, `${"o".repeat(10)}\n`);
         const { sent, post } = posting();
         let access = "none";
-        const store = { ownerOf: () => "o1", loadAccess: () => access };
+        const store = { ownerOf: () => "o1", loadAlerts: () => null, loadAccess: () => access };
         const trail = [];
         await agentCapture.run(event("Stop"), ADAPTER, ENV, deps({ postInference: post, store, audit: (e) => trail.push(e) }));
         access = "open";
@@ -94,7 +94,7 @@ describe("agent-capture — restricted project", () => {
     it("blocked: the offset stops at the last complete line, so a line still being written is not cut", async () => {
         // Arrange
         fs.writeFileSync(transcript, `${"o".repeat(10)}\npartial`);
-        const store = { ownerOf: () => "o1", loadAccess: () => "none" };
+        const store = { ownerOf: () => "o1", loadAlerts: () => null, loadAccess: () => "none" };
 
         // Act
         await agentCapture.run(event("Stop"), ADAPTER, ENV, deps({ postInference: jest.fn(), store }));
@@ -107,7 +107,7 @@ describe("agent-capture — restricted project", () => {
         // Arrange
         fs.writeFileSync(transcript, `${"x".repeat(MIN_PART_CHARS)}\n`);
         const { sent, post } = posting();
-        const store = { ownerOf: jest.fn(() => "o1"), loadAccess: jest.fn(() => "member") };
+        const store = { ownerOf: jest.fn(() => "o1"), loadAlerts: () => null, loadAccess: jest.fn(() => "member") };
 
         // Act
         const result = await agentCapture.run(event(), ADAPTER, ENV, deps({ postInference: post, store }));

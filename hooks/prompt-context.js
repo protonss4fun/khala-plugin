@@ -29,6 +29,8 @@
 
 const { positiveIntEnv } = require("./env-int");
 const capture = require("./session-capture");
+const sessionRepos = require("./session-repos");
+const { projectRoot } = require("./session-files");
 const { isProjectBlocked } = require("./project-access");
 const { cleanBlock } = require("./sanitize");
 const memorySettings = require("./memory-settings");
@@ -74,12 +76,12 @@ function minScoreOf(env) {
  * @param {object} params
  * @returns {Promise<(object|null)>} payload of `POST /knowledge/context`
  */
-async function fetchContext({ url, apiKey, prompt, projectId, minScore = DEFAULT_MIN_SCORE, sessionId }) {
+async function fetchContext({ url, apiKey, prompt, projectId, includeGroup, minScore = DEFAULT_MIN_SCORE, sessionId }) {
     try {
         const response = await fetch(`${url.replace(/\/+$/, "")}/knowledge/context`, {
             method: "POST",
             headers: { "Content-Type": "application/json", ...capture.buildAuthHeaders({ apiKey }) },
-            body: JSON.stringify({ query: prompt, projectId, limit: maxSnippets(), minScore, ...(sessionId ? { sessionId } : {}) }),
+            body: JSON.stringify({ query: prompt, projectId, ...(includeGroup ? { includeGroup } : {}), limit: maxSnippets(), minScore, ...(sessionId ? { sessionId } : {}) }),
             signal: AbortSignal.timeout(requestTimeoutMs()),
         });
         if (!response.ok) return null;
@@ -112,6 +114,18 @@ function formatContext(payload, minScore = DEFAULT_MIN_SCORE) {
 }
 
 /**
+ * The one project to ask: the repository the session is in or, in a folder that only holds
+ * repositories, the one it worked in last (then the folder itself).
+ */
+function projectInUse(event, env) {
+    if (!env.KHALA_PROJECT && !sessionRepos.repoRootOf(event.cwd)) {
+        const [last] = sessionRepos.recentRepos(event, env);
+        if (last) return last.projectId;
+    }
+    return capture.resolveProjectId(event.cwd, env);
+}
+
+/**
  * Hook flow: reads the UserPromptSubmit event, fetches context and writes the result in the
  * format Claude Code injects into the turn (`hookSpecificOutput.additionalContext`).
  * @param {object} [env=process.env]
@@ -133,7 +147,7 @@ async function run(env = process.env, out = process.stdout, deps = {}) {
         // A short prompt has no signal: searching for "ok" would only bring noise into the context.
         if (prompt.length < MIN_PROMPT_CHARS) return;
 
-        const projectId = capture.resolveProjectId(event.cwd, env);
+        const projectId = projectInUse(event, env);
         if (!projectId) return;
         // Restricted project without access: the prompt never leaves, as when no memory is found.
         if (isProjectBlocked(projectId, { ...auth, store: deps.store })) return;
@@ -142,7 +156,9 @@ async function run(env = process.env, out = process.stdout, deps = {}) {
         if (memoryArm.isControl(event.session_id, env, auth, { dir: deps.stateDir, readFile: deps.readFile, writeFile: deps.writeFile })) return;
 
         const minScore = minScoreOf(env);
-        const payload = await (deps.fetchContext || fetchContext)({ ...auth, prompt, projectId, minScore, sessionId: event.session_id });
+        // In a folder that only holds repositories, the question may be about any of them.
+        const group = sessionRepos.isFolderSession(projectRoot(event, env), env) ? { includeGroup: true } : {};
+        const payload = await (deps.fetchContext || fetchContext)({ ...auth, prompt, projectId, ...group, minScore, sessionId: event.session_id });
         const text = formatContext(payload, minScore);
         if (!text) return;
 
