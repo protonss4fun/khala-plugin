@@ -102,6 +102,7 @@ um login feito numa sessão chega às outras: aos hooks no próximo evento, à b
 | `SessionEnd` e `PreCompact` | fim da sessão e compactação | Destila a sessão em observações e as envia. Uma sessão que não tocou arquivo, rodou menos de 10 comandos em repositórios, não repetiu erro de ferramenta e não registrou nada é pulada. |
 | `Stop` | fim de um turno | Com a captura em partes ligada (configuração da sua org, desligada por padrão), destila a sessão enquanto ela roda, a cada 30.000 caracteres de conversa ou 15 minutos, para uma sessão longa não perder o começo. |
 | `Stop`, `PreCompact` e `SessionEnd` | fim de um turno (no máximo a cada 10 minutos), compactação e fim da sessão | Informa o que a sessão gastou de verdade: contagem de tokens por dia e modelo, só números. |
+| `Stop`, `StopFailure` e `SessionEnd` | fim de um turno, limite da conta e fim da sessão | Guarda na sua máquina onde o trabalho parou. A sessão seguinte na mesma pasta oferece continuar, com qualquer conta do Claude. Veja [Continue de onde parou](#continue-de-onde-parou). |
 | `PostToolUseFailure` e `PostToolUse` (`Bash`) | uma ferramenta falha, ou um teste ou build com pipe imprime uma falha | Busca como o time corrigiu aquele erro antes. Desligado por padrão (`KHALA_ERROR_RECALL=1`). |
 | `PostToolUse` e `PostToolUseFailure` (`Bash`, `Read`, `Grep`, MCP) | uma ferramenta responde | Avisa você quando a resposta traz uma credencial com valor real. Veja [Alertas da sessão](#alertas-da-sessão). Desligado por padrão (configuração da sua org). |
 | `PostToolUse` (`search_memory`, `get_context`) | o modelo consulta a memória pelo MCP | Tira da resposta os fatos deste projeto cujos arquivos mudaram na sua máquina depois de escritos. |
@@ -132,6 +133,29 @@ sua organização.
 > estava só na opção, rode `/khala:login` uma vez. Se ela era de outra organização ou servidor, agora
 > é o login que decide qual o plugin usa: para um servidor próprio, exporte `KHALA_URL` antes de rodar
 > o `/khala:login`.
+
+## Continue de onde parou
+
+No Claude Code, quando uma sessão para com trabalho por fazer, a próxima que você abre na mesma pasta avisa:
+
+```text
+Khala · você parou aqui há 14 min, quando a conta bateu no limite.
+Backlog: faltam 2 de 5 passos. Próximo: Rodar os testes.
+Escreva "continue" para retomar, ou siga com outro assunto.
+```
+
+- **Quando oferece:** a conta bateu no limite, há passo não concluído ou ficou uma pergunta em aberto. Vale
+  também quando o app foi fechado no meio de uma resposta.
+- **O que guarda, na sua máquina, por 7 dias:** o título, o seu último pedido, a lista de passos, o último
+  resumo, a pergunta em aberto, os pull requests, a branch, o que rodava em segundo plano e os **nomes** dos
+  arquivos sem commit. Formatos conhecidos de credencial são mascarados.
+- **O que não faz:** salvar arquivo sem commit (ele continua na pasta), levar permissões adiante (o modelo é
+  orientado a perguntar de novo antes de push, merge, envio ou exclusão) nem enviar isso ao Khala.
+- **O estado entra na sessão nova**, então a conta do Claude daquela sessão o recebe. Se você separa as contas
+  de propósito, desligue.
+
+Vale igual para todas as contas do Claude na máquina, porque segue o seu login no Khala. Não vale em
+`claude -p`, no SDK nem em outros agentes. `KHALA_WORK_RESUME=0` desliga.
 
 ## Compartilhar um documento: `/khala:doc`
 
@@ -341,6 +365,7 @@ O plugin guarda o seu estado em `~/.khala/` (diretório `0700`, arquivos `0600`)
 | `projects/<projeto>/queue.json` | Até 200 envios que não chegaram à API, reenviados na próxima destilação pela mesma conta. Nunca guarda a chave nem a URL. |
 | `projects/<projeto>/access.json` | O último acesso que a API informou para cada conta no projeto (`open`, `member` ou `none`), indexado por uma impressão digital da conta, nunca a chave. Mantém um projeto restrito bloqueado com a API fora do ar. Quando o projeto é esquecido para a sua conta, o resumo e as entradas de fila de contas sem entrada aqui (uma chave antiga, por exemplo) ou com acesso `none` também são apagados. |
 | `projects/<projeto>/alerts.json` | O que a org pediu para a sua sessão vigiar no projeto, por conta, buscado de novo depois de 24 horas e usado por até 7 dias com a API fora do ar; e o que a última sessão expôs, até o próximo início mostrar (no máximo 7 dias). Mascarado, nunca o valor. Apagado quando a conta perde o acesso ao projeto. |
+| `projects/<projeto>/work.json` | Onde parou o trabalho das últimas sessões (até 10, por 7 dias), por conta do Khala: veja [Continue de onde parou](#continue-de-onde-parou). Credenciais mascaradas. Nunca é enviado ao Khala. Apagado quando a conta perde o acesso ao projeto. |
 | `bar/<sessão>.json` | O estado da barra da sessão (projeto, acertos da memória, tokens poupados). Sem segredo e sem texto seu; apagado depois de 7 dias. |
 | `audit.log` | Uma linha por passo da captura (destilação local, envio, fallback no servidor), por envio do Prisma e por documento enviado com `/khala:doc` e por alerta da sessão, com como terminou e por quê: sem transcrição, observação, nome de arquivo, conteúdo do documento, chave ou URL. Grava também antes do login, para a falta dele aparecer. Roda para `audit.log.1` em 256 KB. Leia com `/khala:audit`. |
 | `repository-projects-<conta>.json` | O projeto de cada endereço Git que o plugin perguntou, buscado de novo após 24 horas e usado por até 30 dias com a API fora do ar. Depois de uma falha, espera 5 minutos para perguntar de novo. `<conta>` é uma impressão digital, nunca a chave. |
@@ -396,6 +421,7 @@ com `KHALA_PROJECT_ENV=1` no ambiente), do `~/.khala/credentials` ou de um `.env
 | `KHALA_COST_BY_BRANCH` | configuração da sua org (desligado) | `1` acrescenta ao relato de uso o uso separado por branch do git, os commits que a sessão fez em cada branch e o pull request que abriu: o nome das branches e esse endereço saem da máquina. `0` desliga, seja qual for a configuração da org. | sim |
 | `KHALA_ERROR_RECALL` | configuração da sua org (desligado) | `1` liga o recall de correções para erros repetidos e `0` desliga, seja qual for a configuração da org. | sim |
 | `KHALA_SESSION_ALERTS` | configuração da sua org (desligado) | `1` liga os [alertas da sessão](#alertas-da-sessão) nesta máquina e `0` desliga, seja qual for a configuração da org. Com os da org desligados, `1` avisa só você. | sim |
+| `KHALA_WORK_RESUME` | `1` | `0` deixa de guardar onde o trabalho parou e de oferecer a [retomada](#continue-de-onde-parou). | sim |
 | `KHALA_ERROR_RECALL_SHARP` | `0.78` | Nota a partir da qual a correção é injetada. `KHALA_ERROR_RECALL_MIN_SCORE` é o nome antigo. | sim |
 | `KHALA_ERROR_RECALL_SPLIT` | `0.71` | Nota a partir da qual, abaixo do sharp, só um aviso para consultar o MCP é injetado. | sim |
 | `KHALA_ERROR_RECALL_TIMEOUT_MS` | `3000` | Tempo máximo da busca de correção. | sim |

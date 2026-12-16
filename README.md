@@ -102,6 +102,7 @@ done in one session reaches the others: the hooks on their next event, the sessi
 | `SessionEnd` and `PreCompact` | end of session and compaction | Distills the session into observations and uploads them. A session that touched no file, ran fewer than 10 commands in repositories, repeated no tool error and recorded nothing is skipped. |
 | `Stop` | end of a turn | With the capture in parts on (your org's setting, off by default), distills the session while it runs, every 30,000 characters of conversation or 15 minutes, so a long session does not lose its beginning. |
 | `Stop`, `PreCompact` and `SessionEnd` | end of a turn (at most every 10 minutes), compaction and end of session | Reports what the session really spent: token counts per day and model, numbers only. |
+| `Stop`, `StopFailure` and `SessionEnd` | end of a turn, account limit and end of session | Keeps on your machine where the work stopped. The next session in the same folder offers to go on, with any Claude account. See [Pick up where you stopped](#pick-up-where-you-stopped). |
 | `PostToolUseFailure` and `PostToolUse` (`Bash`) | a tool fails, or a piped test or build run prints a failure | Looks up how the team fixed that error before. Off by default (`KHALA_ERROR_RECALL=1`). |
 | `PostToolUse` and `PostToolUseFailure` (`Bash`, `Read`, `Grep`, MCP) | a tool answers | Warns you when the answer holds a credential with a real value. See [Session alerts](#session-alerts). Off by default (your org's setting). |
 | `PostToolUse` (`search_memory`, `get_context`) | the model queries memory through MCP | Takes out of the answer the facts of this project whose files changed on your machine after they were written. |
@@ -132,6 +133,29 @@ organization.
 > If your key was only in the option, run `/khala:login` once. If it was there for another
 > organization or server, the login now decides which one the plugin uses: for a self-hosted server,
 > export `KHALA_URL` before running `/khala:login`.
+
+## Pick up where you stopped
+
+In Claude Code, when a session stops with work to do, the next session you open in the same folder says so:
+
+```text
+Khala · you stopped here 14 min ago, when the account reached its limit.
+Backlog: 2 of 5 steps left. Next: Run the tests.
+Write "continue" to pick it up, or go on with something else.
+```
+
+- **When it offers:** the account reached its limit, a step is not done, or a question was left open. It also
+  works when the app was closed in the middle of an answer.
+- **What it keeps, on your machine, for 7 days:** the title, your last request, the list of steps, the last
+  recap, the open question, the pull requests, the branch, what ran in the background and the **names** of the
+  files not committed. Known credential formats are masked.
+- **What it does not do:** save uncommitted files (they stay in the folder), carry permissions over (the model
+  is told to ask again before it pushes, merges, sends or deletes), or send any of this to Khala.
+- **The state enters the new session**, so the Claude account of that session receives it. If you keep
+  accounts apart on purpose, turn it off.
+
+It is the same for every Claude account on the machine, because it follows your Khala login. Not in
+`claude -p`, in the SDK or in other agents. `KHALA_WORK_RESUME=0` turns it off.
 
 ## Share a document: `/khala:doc`
 
@@ -342,6 +366,7 @@ The plugin keeps its state under `~/.khala/` (directory `0700`, files `0600`):
 | `projects/<project>/queue.json` | Up to 200 uploads that did not reach the API, sent again at the next distillation by the same account. Never holds the key or the URL. |
 | `projects/<project>/access.json` | The last access the API reported for each account on the project (`open`, `member` or `none`), keyed by a fingerprint of the account, never the key. Keeps a restricted project blocked while the API is down. When a project is forgotten for your account, the digest and queue entries of accounts with no entry here (an old key, for example) or with access `none` are deleted too. |
 | `projects/<project>/alerts.json` | What the org asked your session to watch in the project, per account, fetched again after 24 hours and used for up to 7 days when the API is down; and what the last session exposed, until the next start shows it (at most 7 days). Masked, never the value. Deleted when the account loses access to the project. |
+| `projects/<project>/work.json` | Where the work of the last sessions stopped (up to 10, for 7 days), per Khala account: see [Pick up where you stopped](#pick-up-where-you-stopped). Credentials masked. Never sent to Khala. Deleted when the account loses access to the project. |
 | `bar/<session>.json` | Session bar state (project, memory hits, tokens saved). No secret and no text you wrote; removed after 7 days. |
 | `audit.log` | One line per step of the capture (local distillation, upload, server fallback), per Prism report and per document sent with `/khala:doc` and per session alert, with how it ended and why: no transcript, observation, file name, document content, key or URL. Written before you sign in too, so a missing login shows up. Rotates to `audit.log.1` at 256 KB. Read it with `/khala:audit`. |
 | `repository-projects-<account>.json` | The project of each Git address the plugin asked about, fetched again after 24 hours and used for up to 30 days when the API is down. After a failure it waits 5 minutes to ask again. `<account>` is a fingerprint, never the key. |
@@ -398,6 +423,7 @@ at the plugin root.
 | `KHALA_COST_BY_BRANCH` | your org's setting (off) | `1` adds to the usage report the usage split by git branch, the commits the session made on each branch and the pull request it opened: branch names and that address leave the machine. `0` turns it off, whatever the org set. | yes |
 | `KHALA_ERROR_RECALL` | your org's setting (off) | `1` turns on the recall of fixes for repeated errors, `0` turns it off, whatever the org set. | yes |
 | `KHALA_SESSION_ALERTS` | your org's setting (off) | `1` turns on the [session alerts](#session-alerts) on this machine, `0` turns them off, whatever the org set. With the org's off, `1` warns only you. | yes |
+| `KHALA_WORK_RESUME` | `1` | `0` stops keeping where the work stopped, and offering to [pick it up](#pick-up-where-you-stopped). | yes |
 | `KHALA_ERROR_RECALL_SHARP` | `0.78` | Score from which the fix is injected. `KHALA_ERROR_RECALL_MIN_SCORE` is the old name. | yes |
 | `KHALA_ERROR_RECALL_SPLIT` | `0.71` | Score from which, below sharp, only a hint to consult the MCP is injected. | yes |
 | `KHALA_ERROR_RECALL_TIMEOUT_MS` | `3000` | Time limit of the error-fix lookup. | yes |
