@@ -93,7 +93,7 @@ describe("commands/doc.md — started by the AI, never without the person's yes"
         expect(step(0)).toMatch(/every file, by its path/);
         expect(step(0)).toMatch(/the project: the one the user typed or named, else the one named at session start, else the repository/);
         expect(step(0)).toMatch(/original file and your reading of it will be visible to everyone with access to the project/);
-        expect(step(0)).toMatch(/On a no, stop: nothing was read or sent/);
+        expect(step(0)).toMatch(/On a no, end the whole command, for every file: nothing was read or sent/);
     });
 
     it("only the person's own answer is a yes, for the files it named, once", () => {
@@ -132,7 +132,7 @@ describe("commands/doc.md — started by the AI, never without the person's yes"
         for (const outcome of [/sent, with its link/, /held by the content filter/, /may have arrived/, /waiting for an answer/, /not sent, and why/]) expect(step(7)).toMatch(outcome);
         expect(step(7)).toMatch(/Never leave a file out/);
         // A "stop" inside a step is of that file, not of the whole command.
-        expect(heads).toMatch(/"Stop" in a step means: leave that file and go on with the next one/);
+        expect(heads).toMatch(/"Stop" in steps 1 to 6 means: leave that file and go on with the next one/);
         expect(step(1)).toMatch(/If it fails, show its message and stop with this file/);
         expect(step(6)).toMatch(/denies the permission, nothing was sent: say so and stop with this file/);
     });

@@ -38,18 +38,18 @@ or step 5).
 Never tell the user to pre-approve it, and never look for a way around the prompt.
 
 With more than one file, run steps 1 to 6 for each, one file at a time. A file that fails or is held
-for a question never stops the others. "Stop" in a step means: leave that file and go on with the next
-one, if there is one.
+for a question never stops the others. "Stop" in steps 1 to 6 means: leave that file and go on with
+the next one, if there is one.
 
 0. Only when you started the command. Before you run or read anything, ask ONE question with the
    options Yes and No: with the AskUserQuestion tool when you have it, else in the text, and wait. Say:
    - every file, by its path;
-   - the project: the one the user typed or named, else the one named at session start, else the repository of
-     the current directory;
+   - the project: the one the user typed or named, else the one named at session start, else the
+     repository of the current directory;
    - that the original file and your reading of it will be visible to everyone with access to the
      project.
-   On a no, stop: nothing was read or sent. If the user names only some of the files, only those have
-   the yes.
+   On a no, end the whole command, for every file: nothing was read or sent. If the user names
+   only some of the files, only those have the yes.
 1. Run `node "${CLAUDE_PLUGIN_ROOT}/scripts/khala-doc.js" context '<file>' [--project '<id>'] [--refresh]`.
    Leave `--project` OUT unless the user typed it or named another project in their own words. A
    `--project` you wrote yourself, in the question or in the arguments, is not that: with it, `context`
