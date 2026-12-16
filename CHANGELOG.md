@@ -12,8 +12,8 @@
   `upstream` has the same name is the original's project.
 - **What leaves your machine:** `host/owner/name` of the repository of the session and of the ones it
   worked in. Never the user, password, token, port or query of the address, nor a path of your
-  machine: a remote on `localhost`, on an IP address or at a path of a server's disk is not told, and
-  the project is the repository's name. With `KHALA_PROJECT` set, the session's own repository is not told.
+  machine: a remote on `localhost`, on an IP address, at a path of a server's disk or at `ssh://` with a
+  host that has no dot is not told, and the project is the repository's name. With `KHALA_PROJECT` set, the session's own repository is not told.
 - The answer is kept for 24 hours in `~/.khala/repository-projects-<account>.json`, and for up to 30
   days when the API is down. With no answer, the project is the repository's name, as before.
 
