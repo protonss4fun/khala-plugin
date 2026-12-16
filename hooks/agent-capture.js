@@ -113,7 +113,7 @@ async function sendNew(event, adapter, auth, env, deps) {
     if (distilledAt(event.session_id, deps) === undefined) recordDistilled(event.session_id, 0, deps);
     const offset = distilledOffset(event.session_id, deps);
     const now = (deps.now || Date.now)();
-    const projectId = capture.resolveProjectId(event.cwd, env);
+    const projectId = await capture.learnProjectId(event.cwd, env);
     if (skipBlocked(event, projectId, offset, auth, deps)) return { outcome: "skipped", reason: "restricted" };
     const fresh = readNew(event, adapter, offset, deps);
     const reason = skipReason(event, fresh, { offset, now, env, deps });

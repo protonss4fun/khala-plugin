@@ -20,7 +20,7 @@
 const envFallback = require("./env-fallback");
 const {
     isInsideDistill,
-    resolveProjectId,
+    learnProjectId,
     readStdin,
     buildAuthHeaders: captureAuthHeaders,
 } = require("./session-capture");
@@ -614,7 +614,7 @@ async function run(env = process.env, out = process.stdout, deps = {}) {
         // the project stays empty (team memory), as before.
         const event = parseEvent(deps.input);
         const sessionRoot = projectRoot(event, env);
-        const projectId = resolveProjectId(sessionRoot, env);
+        const projectId = await learnProjectId(sessionRoot, env);
         const root = sessionRoot || process.cwd();
         recordForBar(event.session_id, projectId, deps);
         // A session of the memory control group (memory-arm.js) asks the API for no memory at all:

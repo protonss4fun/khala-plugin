@@ -75,13 +75,16 @@ function isEnabled(env = process.env, auth = null) {
     return memorySettings.isOn("memoryAnswer", env, auth);
 }
 
-/** `POST /knowledge/search`, observations only. `null` on any failure. */
-async function search({ url, apiKey, query, projectId, minScore, sessionId }) {
+/**
+ * `POST /knowledge/search`, observations only. `null` on any failure. `includeGroup` asks for the
+ * other projects of the group too.
+ */
+async function search({ url, apiKey, query, projectId, includeGroup, minScore, sessionId }) {
     try {
         const response = await fetch(`${url.replace(/\/+$/, "")}/knowledge/search`, {
             method: "POST",
             headers: { "Content-Type": "application/json", ...capture.buildAuthHeaders({ apiKey }) },
-            body: JSON.stringify({ query, projectId, kind: "observation", limit: CANDIDATES, minScore, ...(sessionId ? { sessionId } : {}) }),
+            body: JSON.stringify({ query, projectId, ...(includeGroup ? { includeGroup } : {}), kind: "observation", limit: CANDIDATES, minScore, ...(sessionId ? { sessionId } : {}) }),
             signal: AbortSignal.timeout(requestTimeoutMs()),
         });
         if (!response.ok) return null;
@@ -134,12 +137,35 @@ function fromRepo(hit, root, { root: repoRoot, projectId }) {
 }
 
 /**
- * Searches the session's project and the repositories it worked in lately, in parallel.
+ * The hits of a folder that holds repositories: the ones of another project of its group get the
+ * paths of that project's repository in the folder. With no repository there, nobody can check that
+ * the files did not change, so the hit is left out.
+ */
+function placeGroupHits(hits, { home, root, env }) {
+    const others = [...new Set(hits.map((hit) => hit.projectId).filter((id) => id && id !== home))];
+    if (others.length === 0) return hits;
+    const roots = sessionRepos.rootsOfProjects(root, others, env);
+    return hits.flatMap((hit) => {
+        if (!others.includes(hit.projectId)) return [hit];
+        return roots.has(hit.projectId) ? [fromRepo(hit, root, { root: roots.get(hit.projectId), projectId: hit.projectId })] : [];
+    });
+}
+
+/** The same observation once: the group's search and the repository's may both bring it. */
+function withoutRepeats(hits) {
+    const seen = new Set();
+    return hits.filter((hit) => !hit.id || (!seen.has(hit.id) && seen.add(hit.id)));
+}
+
+/**
+ * Searches the session's project (in a folder that holds repositories, its group too) and the
+ * repositories it worked in lately, in parallel.
  * @returns {Promise<(Array<object>|null)>} the best hits first; `null` when every search failed
  */
-async function searchAll(searchOne, query, { home, repos, root }) {
+async function searchAll(searchOne, query, { home, repos, root, env }) {
+    const isFolder = sessionRepos.isFolderSession(root, env);
     const answers = await Promise.all([
-        searchOne({ ...query, projectId: home }),
+        Promise.resolve(searchOne({ ...query, projectId: home, ...(isFolder ? { includeGroup: true } : {}) })).then((hits) => hits && placeGroupHits(hits, { home, root, env })),
         ...repos.map(async (repo) => {
             const hits = await searchOne({ ...query, projectId: repo.projectId });
             return hits && hits.map((hit) => fromRepo(hit, root, repo));
@@ -147,7 +173,7 @@ async function searchAll(searchOne, query, { home, repos, root }) {
     ]);
     const answered = answers.filter(Boolean);
     if (answered.length === 0) return null;
-    return answered.length === 1 ? answered[0] : answered.flat().sort((a, b) => b.score - a.score);
+    return answered.length === 1 ? answered[0] : withoutRepeats(answered.flat().sort((a, b) => b.score - a.score));
 }
 
 /** The fact's key in the session: the id; without an id, title + date (better than repeating). */
@@ -229,7 +255,7 @@ async function run(env = process.env, out = process.stdout, deps = {}) {
         // A restricted repository is not asked, like the session's own project above.
         const repos = sessionRepos.recentRepos(event, env).filter((repo) => !isProjectBlocked(repo.projectId, { ...auth, store: deps.store }));
         const query = { ...auth, query: prompt, minScore: thresholds.split, sessionId: event.session_id };
-        const hits = await searchAll(deps.search || search, query, { home: projectId, repos, root });
+        const hits = await searchAll(deps.search || search, query, { home: projectId, repos, root, env });
         const answer = chooseAnswer(hits || [], { thresholds, root, stat: deps.stat || fs.statSync, seen });
         recordForBar(event.session_id, projectId, hits, answer, deps);
         if (!answer) return;

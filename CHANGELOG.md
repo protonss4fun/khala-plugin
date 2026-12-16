@@ -1,5 +1,29 @@
 # Changelog
 
+## 0.14.0
+
+### Two repositories with the same name no longer share a memory
+
+- The project was the repository's name, so `acme/core` and `beta/core` wrote to the same `core`. The
+  plugin now tells the API the repository's Git address, and the API says which project it is: the
+  first one keeps `core`, the other becomes `core@beta`. Existing projects keep their names.
+- The same repository cloned by SSH, by HTTPS or through an SSH alias is one project, and a fork whose
+  `upstream` has the same name is the original's project.
+- **What leaves your machine:** `host/owner/name` of the repository of the session and of the ones it
+  worked in. Never the user, password, token, port or query of the address, nor a path of your
+  machine. With `KHALA_PROJECT` set, the session's own repository is not told.
+- The answer is kept for 24 hours in `~/.khala/repository-projects-<account>.json`, and for up to 30
+  days when the API is down. With no answer, the project is the repository's name, as before.
+
+### A session opened in a folder of repositories finds the memory of its group
+
+- When the org has a group for the folder (the one the folder's project is in, or one with the folder's
+  name), the answer from memory, the per-prompt memory and the error recall look in all its projects,
+  not only in the last two repositories worked on.
+- A fact of another repository is only given when that repository is in the folder and the fact's files
+  have not changed since.
+- It needs the API that has project groups; an older one answers as before.
+
 ## 0.13.0
 
 ### Session alerts: you are warned when something exposed shows up

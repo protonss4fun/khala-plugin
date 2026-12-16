@@ -244,6 +244,7 @@ Como o Khala trata esses dados: [Política de Privacidade](https://console.khala
 | `/khala:share` | O liga/desliga do compartilhamento (`PATCH /me`) | Quando você roda o comando | Sob demanda |
 | `/khala:doc` | O arquivo original (.md, .markdown ou .pdf, até 20 MB), a leitura que a sua sessão fez dele (resumo e seções) e o nome do arquivo. Visíveis a todos com acesso ao projeto | Só depois do seu sim, quando você roda o comando | Sob demanda |
 | Identificação | O nome do repositório (ou `KHALA_PROJECT`) e o id da sessão do Claude Code | Em toda chamada | Ligado |
+| Endereço Git do repositório | `host/dono/nome` do repositório da sessão (não com `KHALA_PROJECT`) e dos que ela trabalhou, para dois repositórios de mesmo nome não dividirem a memória. Nunca o usuário, a senha, o token, a porta ou a query do endereço, nem um caminho da sua máquina | No máximo uma vez por dia por repositório | Ligado |
 
 A destilação local roda o CLI `claude` da sua própria assinatura, na sua máquina, sem ferramentas e
 sem servidores MCP. Pedidos, transcrições e observações vão como estão; o servidor aplica o filtro
@@ -294,7 +295,8 @@ Sem acesso (`none`):
 - a barra da sessão mostra `restrito · sem acesso: peça a um admin · nada desta sessão é guardado`;
 - nada da sessão sai da máquina: nem captura, destilação, transcrição, relatório de uso, prompt,
   erro ou caminho de arquivo daquele projeto; observações sobre um repositório restrito tocado a
-  partir de outro projeto são descartadas, nunca movidas para esse projeto;
+  partir de outro projeto são descartadas, nunca movidas para esse projeto. Só o endereço Git do
+  repositório ainda vai, para a API dizer que projeto ele é;
 - nada fica guardado localmente: a cópia do resumo e a fila de reenvio da sua conta no projeto
   são apagadas, e a sessão não recebe memória. A única exceção: um arquivo de fila separado como
   corrompido (`queue.json.corrupt-*`) que mistura a sua conta com outra conta que ainda tem acesso
@@ -318,6 +320,7 @@ O plugin guarda o seu estado em `~/.khala/` (diretório `0700`, arquivos `0600`)
 | `projects/<projeto>/alerts.json` | O que a org pediu para a sua sessão vigiar no projeto, por conta, buscado de novo depois de 24 horas e usado por até 7 dias com a API fora do ar; e o que a última sessão expôs, até o próximo início mostrar (no máximo 7 dias). Mascarado, nunca o valor. Apagado quando a conta perde o acesso ao projeto. |
 | `bar/<sessão>.json` | O estado da barra da sessão (projeto, acertos da memória, tokens poupados). Sem segredo e sem texto seu; apagado depois de 7 dias. |
 | `audit.log` | Uma linha por passo da captura (destilação local, envio, fallback no servidor), por envio do Prisma e por documento enviado com `/khala:doc` e por alerta da sessão, com como terminou e por quê: sem transcrição, observação, nome de arquivo, conteúdo do documento, chave ou URL. Grava também antes do login, para a falta dele aparecer. Roda para `audit.log.1` em 256 KB. Leia com `/khala:audit`. |
+| `repository-projects-<conta>.json` | O projeto de cada endereço Git que o plugin perguntou, buscado de novo após 24 horas e usado por até 30 dias com a API fora do ar. Depois de uma falha, espera 5 minutos para perguntar de novo. `<conta>` é uma impressão digital, nunca a chave. |
 | `memory-settings.json` | As configurações de memória da sua org (quais hooks agem na sessão), buscadas no início da sessão e guardadas para a conta que as buscou. Sem segredo: uma impressão digital da conta, nunca a chave. |
 | `reading-prompt-<conta>.json` | As instruções com que o `/khala:doc` lê documentos. `<conta>` é uma impressão digital, nunca a chave. Mesmos prazos: 24 horas, até 7 dias com a API fora do ar. |
 | `tmp/doc-reading-*/` | A leitura que o `/khala:doc` escreveu, com o projeto e um hash do arquivo de origem. Apagada depois de um envio aceito; se o envio falha ou você diz não, fica por até 7 dias. |
@@ -345,7 +348,7 @@ com `KHALA_PROJECT_ENV=1` no ambiente), do `~/.khala/credentials` ou de um `.env
 | `KHALA_API_KEY` | a chave do `/khala:login` | A sua chave de API. No ambiente, vence todas as outras fontes. | sim |
 | `KHALA_URL` | `https://console.khala.p4f.app/api` | A base da API para hooks, login e `/khala:share`. Exporte antes do `/khala:login` para usar um servidor próprio. | sim, junto da chave no mesmo arquivo |
 | `KHALA_PROJECT_ENV` | desligado | `1` ou `true` deixa o plugin ler `KHALA_*` do `.env` do projeto aberto. | não |
-| `KHALA_PROJECT` | o nome do repositório | Força o projeto para onde vão as observações e de onde os hooks leem a memória (as ferramentas MCP buscam no projeto que o modelo indicar, senão em todo projeto a que você tem acesso). Por padrão: o nome do repositório do remote `origin`, senão o nome da pasta raiz do git, senão o nome da pasta atual. O trabalho em outro repositório durante a sessão sempre vai para aquele repositório. | sim |
+| `KHALA_PROJECT` | o nome do repositório | Força o projeto para onde vão as observações e de onde os hooks leem a memória (as ferramentas MCP buscam no projeto que o modelo indicar, senão em todo projeto a que você tem acesso). Por padrão: o nome do repositório do remote `origin` (quando outro repositório da org já tem esse nome, `nome@dono`, conforme a API responde), senão o nome da pasta raiz do git, senão o nome da pasta atual. O trabalho em outro repositório durante a sessão sempre vai para aquele repositório. | sim |
 | `KHALA_LANG` | o locale do sistema | Idioma de tudo que o plugin mostra a você: `en`, `pt-BR` ou `es`. Veja [Idioma](#idioma). | sim |
 | `KHALA_SESSION_CONTEXT` | `compact` | O que o início de sessão entrega ao modelo: `compact` (até 8 fatos recentes, no máximo 1.200 caracteres), `none` ou `full`. | sim |
 | `KHALA_PROJECT_MAP` | configuração da sua org (desligado) | `1` acrescenta um mapa do projeto ao que o início da sessão entrega ao modelo: o que o repositório exporta, uma linha por pasta, lido dos arquivos rastreados na sua máquina. `0` ou `false` desliga, seja qual for a configuração da org; outro valor deixa a decisão com a org. | sim |
