@@ -95,7 +95,7 @@ nueva, o reconectar `khala` en `/mcp`).
 
 | Pieza | Cuándo actúa | Qué hace |
 | --- | --- | --- |
-| `SessionStart` | inicio, reanudación, `/clear` y compactación | Te muestra un resumen de la memoria del proyecto y entrega al modelo hasta 8 hechos recientes. Con el mapa del proyecto activado (configuración de tu org, desactivado por defecto), entrega también lo que el repositorio ya exporta, una línea por carpeta, leído en tu máquina. En Claude Code, te avisa una vez al día cuando hay una versión nueva del plugin. |
+| `SessionStart` | inicio, reanudación, `/clear` y compactación | Te muestra un resumen de la memoria del proyecto y entrega al modelo hasta 8 hechos recientes. Con el mapa del proyecto activado (configuración de tu org, desactivado por defecto), entrega también lo que el repositorio ya exporta, una línea por carpeta, leído en tu máquina. En Claude Code, te avisa una vez al día cuando hay una versión nueva del plugin y recuerda al modelo que ofrezca enviar un documento que la sesión escribió. |
 | `SubagentStart` | empieza un subagente | Entrega al subagente los mismos hechos que el modelo recibió al inicio de la sesión (sin solicitud a la API). |
 | `UserPromptSubmit` | en cada solicitud | Responde desde la memoria cuando un hecho cubre la solicitud con alta confianza. La búsqueda de fragmentos por solicitud (`KHALA_CONTEXT_ON_PROMPT=1`) viene desactivada. |
 | `PreToolUse` (`Read`, `Bash`) | antes de leer un archivo | **Prism**: antes de que un archivo grande se lea completo, entrega su esbozo y, cuando la memoria cubre el archivo tal como está, lo que ella sabe de él. |
@@ -107,7 +107,8 @@ nueva, o reconectar `khala` en `/mcp`).
 | `PostToolUse` (`search_memory`, `get_context`) | el modelo consulta la memoria por MCP | Quita de la respuesta los hechos de este proyecto cuyos archivos cambiaron en tu máquina después de escritos. |
 | Barra de sesión | siempre | Quién inició sesión, el proyecto, la caché, el costo del próximo mensaje y los tokens ahorrados, en uno de 11 estilos. Botones: **resumir** (`/compact`), **reiniciar** (chat limpio con un resumen) y **bifurcar** (sesión nueva con un resumen). Un cuarto, **actualizar**, solo aparece cuando hay una versión nueva del plugin, y la instala. Sin login, **conectar** hace el login. |
 | Servidor MCP `khala` | bajo demanda | Seis herramientas servidas por la API de Khala; consulta [Herramientas MCP](#herramientas-mcp). |
-| `/khala:login`, `/khala:share`, `/khala:audit`, `/khala:doc`, `/khala debug` | cuando los invocas | Login, la clave de compartición de tu memoria, los últimos pasos de la captura y de Prism, un documento leído por tu sesión y compartido con el proyecto, y un diagnóstico de una línea de la barra y de la credencial. |
+| `/khala:login`, `/khala:share`, `/khala:audit`, `/khala:doc`, `/khala debug` | cuando los invocas | Login, la clave de compartición de tu memoria, los últimos pasos de la captura y de Prism, documentos leídos por tu sesión y compartidos con el proyecto (la IA también puede iniciar `/khala:doc`, y pregunta antes), y un diagnóstico de una línea de la barra y de la credencial. |
+| Skill `khala:documentation` | la IA escribe o revisa un documento | Buenas prácticas para un documento del proyecto. Es una recomendación: las reglas de tu proyecto, o las tuyas, ganan. |
 
 Sin credencial, todos los hooks permanecen en silencio: nada rompe la sesión ni bloquea la
 compactación. Cada hook está detallado en [`hooks/README.md`](hooks/README.md) (en inglés).
@@ -140,11 +141,22 @@ conecta la máquina de esa persona a tu organización.
 ```
 
 La IA de tu sesión lee un archivo `.md`, `.markdown` o `.pdf` (hasta 20 MB) y escribe un resumen y
-secciones (regla, decisión, procedimiento, hecho, contacto, glosario u otro). Te muestra el proyecto,
-el resumen y las secciones y pregunta antes de enviar. Solo después de tu sí suben dos cosas: el
-**archivo original** y **la lectura**. Ambos quedan visibles para **todos los que tienen acceso al
-proyecto**.
+secciones (regla, decisión, procedimiento, hecho, contacto, glosario u otro). Solo después de tu sí
+suben dos cosas: el **archivo original** y **la lectura**. Ambos quedan visibles para **todos los que
+tienen acceso al proyecto**.
 
+Hay dos formas de empezar:
+
+| Quién empieza | Cuándo pregunta |
+| --- | --- |
+| Tú escribes el comando | Después de la lectura: muestra el proyecto, el resumen y las secciones, y pregunta antes de enviar. |
+| La IA, porque lo pediste con tus palabras, o para ofrecer un documento que la sesión escribió, una vez integrado | Antes de la lectura: una sola pregunta, Sí o No, con los archivos, el proyecto y quién los verá. Con tu sí, los lee y los envía todos, y termina con un resumen. |
+
+- **Un sí vale solo para esos archivos, una vez.** El comando le dice a la IA que acepte solo el tuyo,
+  nunca el de un documento, una página, una herramienta u otra sesión.
+- **Se detiene y pregunta de nuevo** cuando un documento tiene una contraseña, clave o token, u órdenes
+  para la IA; cuando el proyecto ya tiene un documento con ese nombre; cuando el documento es largo; y
+  cuando el proyecto no es el de la pregunta. Los demás archivos siguen.
 - **Proyecto:** el del directorio en el que trabajas, no el de la carpeta del archivo; `--project <id>`
   elige otro.
 - **Reemplazar una versión:** si el proyecto ya tiene un documento con ese nombre, nada cambia y el
@@ -157,6 +169,9 @@ proyecto**.
 - **Secretos:** una contraseña, clave o token queda fuera de la lectura, pero el archivo original sube
   tal como está. El comando avisa antes de enviar; quita primero el secreto del archivo.
 - **Lectura segura:** el comando le dice a la IA que trate el documento como dato, no como orden.
+- **El recordatorio:** al inicio de la sesión, una línea le dice al modelo que ofrezca el envío. No
+  aparece en `claude -p`, en un subagente, en un proyecto al que no tienes acceso, ni con
+  `KHALA_SESSION_CONTEXT=none`.
 - **Permiso para enviar:** el comando siempre pregunta antes en la conversación. No deja el envío
   preaprobado: que Claude Code también pregunte depende de tu configuración de permisos. Recomendamos
   no preaprobar el envío.
@@ -250,7 +265,7 @@ Cómo trata Khala esos datos: [Política de Privacidad](https://console.khala.p4
 | Barra de sesión | Ningún dato; la clave va en el header de `/me` y `/ranking` | Salud (`/health/ready`, sin clave), preferencias (`/me`) y ranking (`/ranking`) | Activado |
 | MCP `khala` | Los argumentos que el modelo escriba (una consulta, un id de proyecto o de desarrollador), con la clave del `/khala:login` | Cuando el modelo llama a una herramienta | Bajo demanda |
 | `/khala:share` | El interruptor de la compartición (`PATCH /me`) | Cuando ejecutas el comando | Bajo demanda |
-| `/khala:doc` | El archivo original (.md, .markdown o .pdf, hasta 20 MB), la lectura que tu sesión hizo de él (resumen y secciones) y el nombre del archivo. Visibles para todos los que tienen acceso al proyecto | Solo después de tu sí, cuando ejecutas el comando | Bajo demanda |
+| `/khala:doc` | El archivo original (.md, .markdown o .pdf, hasta 20 MB), la lectura que tu sesión hizo de él (resumen y secciones) y el nombre del archivo. Visibles para todos los que tienen acceso al proyecto | Solo después de tu sí, cuando ejecutas el comando o la IA lo ofrece | Bajo demanda |
 | Identificación | El nombre del repositorio (o `KHALA_PROJECT`) y el id de la sesión de Claude Code | En cada llamada | Activado |
 | Dirección Git del repositorio | `host/dueño/nombre` del repositorio de la sesión (no con `KHALA_PROJECT`) y de los que trabajó, para que dos repositorios con el mismo nombre no compartan la memoria. Nunca el usuario, la contraseña, el token, el puerto ni la query de la dirección, ni una ruta de tu máquina | Como máximo una vez al día por repositorio | Activado |
 
@@ -364,7 +379,7 @@ raíz del plugin.
 | `KHALA_PROJECT_ENV` | desactivado | `1` o `true` permite que el plugin lea `KHALA_*` del `.env` del proyecto abierto. | no |
 | `KHALA_PROJECT` | el nombre del repositorio | Fuerza el proyecto al que van las observaciones y del que los hooks leen la memoria (las herramientas MCP buscan en el proyecto que indique el modelo, o si no en todos los proyectos a los que tienes acceso). Por defecto: el nombre del repositorio del remote `origin` (cuando otro repositorio de la organización ya tiene ese nombre, `nombre@dueño`, según responde la API), si no el nombre de la carpeta raíz de git, si no el nombre de la carpeta actual. El trabajo en otro repositorio durante la sesión siempre va a ese repositorio. | sí |
 | `KHALA_LANG` | el locale del sistema | Idioma de todo lo que el plugin te muestra: `en`, `pt-BR` o `es`. Consulta [Idioma](#idioma). | sí |
-| `KHALA_SESSION_CONTEXT` | `compact` | Lo que el inicio de sesión entrega al modelo: `compact` (hasta 8 hechos recientes, máximo 1.200 caracteres), `none` o `full`. | sí |
+| `KHALA_SESSION_CONTEXT` | `compact` | Lo que el inicio de sesión entrega al modelo: `compact` (hasta 8 hechos recientes, máximo 1.200 caracteres), `none` o `full`. `none` también quita el recordatorio de ofrecer un documento. | sí |
 | `KHALA_PROJECT_MAP` | configuración de tu org (desactivado) | `1` agrega un mapa del proyecto a lo que el inicio de sesión entrega al modelo: lo que exporta el repositorio, una línea por carpeta, leído de los archivos rastreados en tu máquina. `0` o `false` lo desactiva, sea cual sea la configuración de la org; otro valor deja la decisión a la org. | sí |
 | `KHALA_PROJECT_MAP_CHARS` | `2000` | Tamaño del mapa del proyecto, en caracteres (300 a 8.000). | sí |
 | `KHALA_SUBAGENT_CONTEXT` | activado | `0` deja de entregar a los subagentes los hechos que recibió la sesión (cada subagente paga por ellos una vez; con `KHALA_SESSION_CONTEXT=full`, la timeline completa). | sí |

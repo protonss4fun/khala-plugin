@@ -13,6 +13,7 @@ jest.mock("../hooks/memory-arm", () => ({ ...jest.requireActual("../hooks/memory
 
 const sessionStart = require("../hooks/session-start");
 const { createLocalStore, ownerOf } = require("../hooks/local-store");
+const { docOffer } = require("../hooks/doc-offer");
 const { refreshLatestVersion, updateNotice } = require("../hooks/update-notice");
 const INSTALLED = require("../.claude-plugin/plugin.json").version;
 
@@ -255,7 +256,7 @@ describe("the session start", () => {
     it.each([
         ["no digest", { respond: unavailable }],
         ["a project restricted for the person", { respond: restricted }],
-        ["a session of the memory control group", { more: { CONTROL_GROUP: "1" } }],
+        ["a session of the memory control group in mode none", { more: { CONTROL_GROUP: "1", KHALA_SESSION_CONTEXT: "none" } }],
     ])("shows it, and nothing else, with %s", async (_name, options) => {
         const answer = await start(options);
 
@@ -273,7 +274,7 @@ describe("the session start", () => {
         const answer = await start({ more: { CONTROL_GROUP: "1" }, map: "the map" });
 
         expect(answer.systemMessage).toContain(TITLE);
-        expect(answer.hookSpecificOutput.additionalContext).toBe("the map");
+        expect(answer.hookSpecificOutput.additionalContext).toBe(`the map\n\n${docOffer({}, "shop")}`);
     });
 
     it("GitHub down: the summary comes as always", async () => {

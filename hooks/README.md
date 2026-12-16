@@ -28,7 +28,7 @@ the [main README](../README.md).
 
 | Event | Matcher | Script | Timeout | What it does |
 | --- | --- | --- | --- | --- |
-| `SessionStart` | `startup`, `resume`, `clear`, `compact` | `session-start.js` | 10 s | Shows the memory summary; gives the model recent facts; tells you when there is a newer plugin. |
+| `SessionStart` | `startup`, `resume`, `clear`, `compact` | `session-start.js` | 10 s | Shows the memory summary; gives the model recent facts and the reminder to offer a document; tells you when there is a newer plugin. |
 | `SubagentStart` | any subagent | `subagent-start.js` | 5 s | Gives each subagent the facts the session got. On by default. |
 | `UserPromptSubmit` | any prompt | `prompt-context.js` | 8 s | Injects matching snippets. Off by default. |
 | `UserPromptSubmit` | any prompt | `memory-answer.js` | 5 s | Injects one verified fact that answers the prompt. On by default. |
@@ -105,7 +105,7 @@ that was opened in a folder of repositories also gets the memory of the last two
 | Part | Who sees it | What it holds |
 | --- | --- | --- |
 | `systemMessage` | you | The summary: project, how many observations were loaded, how many tokens they cost in context, how to search for more, and the timeline grouped by day, project, request and file. |
-| `additionalContext` | the model | The recent facts, per `KHALA_SESSION_CONTEXT`. |
+| `additionalContext` | the model | The recent facts, per `KHALA_SESSION_CONTEXT`, then the reminder to offer a document. |
 
 `KHALA_SESSION_CONTEXT` decides what the model receives:
 
@@ -168,6 +168,17 @@ the end of `systemMessage` when the installed one is older. The model never gets
 - **Where it shows.** With or without a digest, in the memory control group and in a restricted project,
   where the hook shows nothing else: the notice is about this machine, not the project.
 
+**Reminder to offer a document (Claude Code only).** `doc-offer.js` ends the model's context with one line,
+about 70 tokens: if the session creates or changes a document, offer to send it to Khala once it is merged,
+with `khala:doc`, which asks the person Yes or No. The line names the project, unless its name is not a
+plain id, and never changes between sessions, so the prompt cache stays warm.
+
+- **Where it shows.** With a digest, even an empty one, and in the memory control group: it is no memory,
+  and both groups have to differ in memory alone.
+- **Where it does not.** Without a key or a project, in a project restricted for the account, when Khala
+  refuses or is down with no local copy, with `KHALA_SESSION_CONTEXT=none`, in `claude -p` and the Agent
+  SDK, in the other agents, and in subagents.
+
 **After `/clear`.** The hook also runs when `/clear` starts a new conversation, so the model gets
 the memory again. It does not run on a fork: the new session already carries the parent's context.
 
@@ -177,7 +188,8 @@ The session start's `additionalContext` reaches only the main conversation, neve
 this hook an Explore or general-purpose agent starts blind and rereads files to learn what the team
 already recorded.
 
-Session start records the exact text it gave the model, per session, in
+Session start records the text it gave the model, without the reminder to offer a document (a subagent has
+no person to ask), per session, in
 `~/.khala/tmp/khala-context-<session>.txt` (0600, pruned after 7 days). When a subagent starts, this
 hook gives it that same text. It makes no request to the API, so starting a subagent never waits on
 the network, and a subagent never gets more than its session got: when session start gave the model

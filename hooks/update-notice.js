@@ -150,7 +150,7 @@ function updateNotice(env, now = Date.now()) {
     return updateCopy(env, { shownAt: now }) ? translator(messages, env)("available", { latest, installed: pluginVersion() }) : "";
 }
 
-module.exports = { refreshLatestVersion, updateNotice };
+module.exports = { hasReader, refreshLatestVersion, updateNotice };
 
 if (require.main === module) {
     refreshLatestVersion(process.env).finally(() => {
