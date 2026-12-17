@@ -276,6 +276,15 @@ describe('portal preferences: parts, ranking and the bottom line', () => {
     expect(LEGACY_PARTS).toEqual(['me', 'folder', 'project', 'cache', 'cost', 'saved'])
   })
 
+  test('the plugin version is the last part; a body with it keeps it, an older plugin list ignores nothing else', () => {
+    // Arrange
+    const body = { barParts: ['version', 'cache'] }
+
+    // Act / Assert
+    expect(BAR_PARTS[BAR_PARTS.length - 1]).toBe('version')
+    expect(parseBarLayout(JSON.stringify(body))?.parts).toEqual(['cache', 'version'])
+  })
+
   test('who is signed in: first name (else the e-mail before @) and the organization, from GET /me', () => {
     // Arrange / Act / Assert
     const who = parseBarLayout(JSON.stringify({ name: 'Ana Souza', email: 'ana.souza@acme.dev', tenantName: 'Acme' }))?.who

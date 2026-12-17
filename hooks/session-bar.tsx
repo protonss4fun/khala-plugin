@@ -100,6 +100,8 @@ const barStyle = atom({ plugin: 'khala', key: 'barStyle' } as const, null)
 const where = atom({ plugin: 'khala', key: 'where' } as const, null)
 const barLayout = atom({ plugin: 'khala', key: 'barLayout' } as const, null)
 const rankNow = atom({ plugin: 'khala', key: 'rank' } as const, null)
+// This plugin's version, read from its manifest at session start (an update reloads the plugin).
+const installedNow = atom({ plugin: 'khala', key: 'installedVersion' } as const, null)
 
 let ttl: CacheTtl = '1h'
 // Until when each phrase is not sent again (Infinity while it is being sent); a different one may queue.
@@ -928,6 +930,7 @@ async function barNow($: EngineInterface, columns: number, locale: Locale, withF
     sharing: layout.sharing,
     who: layout.who,
     rank: await read($, rankNow),
+    version: (await read($, installedNow)) as string | null,
   }
   const style = (await read($, barStyle)) as BarStyle | null
   // The buttons' labels change with the style, the language and the lit state: measure them on
@@ -973,15 +976,23 @@ async function pushStatus($: EngineInterface, locale?: Locale) {
   pinStatus($, visible ? now.styled.segments.map(seg => seg.text).join('') : undefined)
 }
 
+/** This plugin's version from its manifest, kept for the bar; null when it cannot be read. */
+async function loadVersion($: EngineInterface): Promise<string | null> {
+  try {
+    const version: unknown = JSON.parse(String(await $.fs.read(`${$.plugin.root}/.claude-plugin/plugin.json`)))?.version
+    if (typeof version !== 'string') return null
+    await update($, installedNow, () => version)
+    return version
+  } catch {
+    return null
+  }
+}
+
 /** The `/khala debug` answer. */
 async function debugAnswer($: EngineInterface, locale: Locale): Promise<string> {
-  const manifest = await $.fs.read(`${$.plugin.root}/.claude-plugin/plugin.json`).catch(() => '')
-  let version = '?'
-  try {
-    version = `v${String(JSON.parse(String(manifest)).version ?? '?')}`
-  } catch {
-    // An unreadable manifest: the version stays '?', the rest of the diagnostic still holds.
-  }
+  // An unreadable manifest: the version shows '?', the rest of the diagnostic still holds.
+  const known = await loadVersion($)
+  const version = known ? `v${known}` : '?'
   const cache = cacheLabel(await read($, cacheExpires), await $.clock.now(), locale)
   const percent = await read($, contextPercent)
   return debugLine({ version, credential: await credentialOf($), percent, cache, ttl, handoff: lastHandoff }, locale)
@@ -1069,6 +1080,7 @@ export const register: Register = on => {
     startTimers($)
     await restoreCache($).catch(() => undefined)
     await restoreBarStyle($).catch(() => undefined)
+    await loadVersion($)
     const source = await credentialOf($).catch(() => null)
     await update($, credential, () => source)
     void checkHealth($).catch(() => undefined)

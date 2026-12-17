@@ -231,7 +231,7 @@ export function parseBarStyle(text: unknown): BarStyle | null {
 }
 
 /** The parts of the upper bar, in the order they appear. Mirrors the API's `BAR_PARTS`. */
-export const BAR_PARTS = ['me', 'folder', 'project', 'sharing', 'cache', 'cost', 'saved', 'rank'] as const
+export const BAR_PARTS = ['me', 'folder', 'project', 'sharing', 'cache', 'cost', 'saved', 'rank', 'version'] as const
 export type BarPart = (typeof BAR_PARTS)[number]
 
 /**

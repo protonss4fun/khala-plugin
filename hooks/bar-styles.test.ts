@@ -392,6 +392,49 @@ describe('bar parts, sharing and ranking (portal Preferences)', () => {
   })
 })
 
+describe('the plugin version (portal Preferences, "version" part)', () => {
+  const VERSIONED: BarFacts = { ...FACTS, parts: [...BAR_PARTS], version: '0.22.0' }
+
+  test('every style ends with the version, quiet, after the ranking', () => {
+    for (const style of BAR_STYLES) {
+      // Arrange / Act
+      const text = line(style, { ...VERSIONED, sharing: true, rank: 2 }, 300)
+
+      // Assert
+      expect(text).toContain('v0.22.0')
+      expect(text.indexOf('v0.22.0')).toBeGreaterThan(text.search(/#2/))
+    }
+    expect(line('classic', VERSIONED, 300)).toBe('khala · khala ● · cache 59m · next msg ~$0.06 · saved ~18k tok · v0.22.0')
+    expect(colorOf('hacker', VERSIONED, 'v0.22.0')).toBe('#8a7fa8')
+  })
+
+  test('turned off, unknown or not x.y.z: the part does not show', () => {
+    for (const style of BAR_STYLES) {
+      // Arrange / Act / Assert
+      expect(line(style, { ...VERSIONED, parts: BAR_PARTS.filter(part => part !== 'version') }, 300)).not.toContain('v0.22.0')
+      expect(line(style, { ...VERSIONED, parts: null }, 300)).not.toContain('v0.22.0')
+      expect(line(style, { ...VERSIONED, version: null }, 300)).not.toMatch(/v\d/)
+      expect(line(style, { ...VERSIONED, version: '0.22.0\u001b[31m' }, 300)).not.toMatch(/v\d/)
+    }
+    expect(LEGACY_PARTS).not.toContain('version')
+  })
+
+  test('short of space, the version is the first part to leave', () => {
+    for (const style of BAR_STYLES) {
+      // Arrange
+      const facts = { ...VERSIONED, who: WHO, folder: '~/…/p4f/khala', branch: 'main', sharing: true, rank: 2, lit: true }
+      const whole = line(style, facts, 300)
+
+      // Act
+      const tighter = line(style, facts, whole.length - 1)
+
+      // Assert
+      expect(tighter).not.toContain('v0.22.0')
+      expect(tighter).toContain('~/…/p4f/khala')
+    }
+  })
+})
+
 describe('the credential rules', () => {
   test('credentialPair follows the hooks rule: the URL comes with the key, never from another file', () => {
     // Arrange
