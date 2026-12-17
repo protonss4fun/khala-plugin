@@ -70,10 +70,12 @@ describe("session-distill — where an observation is stored", () => {
     async function stored(event, observations, { env = ENV, store, fallback = jest.fn() } = {}) {
         const distill = jest.fn(() => observations);
         const postIngest = jest.fn(async () => true);
-        await distillHook.run(env, { input: JSON.stringify(event), distill, postIngest, fallback, audit: jest.fn(), tmpDir: stateDir, seenOpts: { dir: stateDir }, ...(store ? { store } : {}) });
+        const audit = jest.fn();
+        await distillHook.run(env, { input: JSON.stringify(event), distill, postIngest, fallback, audit, tmpDir: stateDir, seenOpts: { dir: stateDir }, ...(store ? { store } : {}) });
         const sent = Object.fromEntries(postIngest.mock.calls.map(([body]) => [body.projectId, body.observations]));
         const [given = {}] = distill.mock.calls[0] || [];
-        return { sent, distilled: distill.mock.calls.length, prompt: given.filesBlock, closing: given.closingBlock };
+        const skip = audit.mock.calls.map(([entry]) => entry).find((entry) => entry.step === "skip");
+        return { sent, distilled: distill.mock.calls.length, prompt: given.filesBlock, closing: given.closingBlock, skip };
     }
 
     it("an observation with no file goes to the repository the model names", async () => {
@@ -139,13 +141,19 @@ describe("session-distill — where an observation is stored", () => {
         const fallback = jest.fn();
         const commands = [...Array(12).fill("core"), ...others].map((name) => bash(`git -C ${path.join(folder, name)} log`, cwdOf()));
         const event = { ...sessionOf(say("why does the retry fail?"), ...commands), cwd: cwdOf() };
+        // The same session with a stretch long enough for the extractor (0.19.2): still blocked.
+        const longEvent = { ...sessionOf(say(`why does the retry fail? ${"q".repeat(distillHook.MIN_STRETCH_CHARS)}`), ...commands), cwd: cwdOf() };
 
         // Act
         const { sent, distilled } = await stored(event, [{ type: "discovery", title: "X", files: [] }], { store, fallback });
+        const long = await stored(longEvent, [{ type: "discovery", title: "X", files: [] }], { store, fallback });
 
         // Assert
         expect(distilled).toBe(0);
         expect(sent).toEqual({});
+        expect(long.distilled).toBe(0);
+        expect(long.sent).toEqual({});
+        expect(long.skip).toMatchObject({ outcome: "not worth", reason: "restricted repository, no file touched" });
         expect(fallback).not.toHaveBeenCalled();
     });
 

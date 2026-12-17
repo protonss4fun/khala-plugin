@@ -594,7 +594,7 @@ async function distillSession({ env, deps, event, jsonl, transcript, auth, readF
     const mainGroups = repoGroups({ jsonl, cwd, projectId, env, deps });
     const blocked = groups.some((group) => group.blocked);
     if (!sessionWorthDistilling(mainGroups, { jsonl, transcript, cwd, env, deps, blocked }) && !errorAloneWorthDistilling(errors)) {
-        return skipUnworthy({ part, trail, projectId, transcript });
+        return skipUnworthy({ part, trail, projectId, transcript, blocked });
     }
     return distillAndIngest({ env, deps, event, transcript, auth, groups, errors, send, store, handOff, trail, keepAlive });
 }
@@ -603,10 +603,11 @@ async function distillSession({ env, deps, event, jsonl, transcript, auth, readF
  * A stretch not worth a `claude -p`. A part is judged with what comes after it (a design talk now,
  * the files it leads to in the next turns): its stretch stays for the next part or for SessionEnd.
  * The last stretch (PreCompact, SessionEnd) is never read again, so its trail says how many
- * characters of conversation were left out (`lostChars`): a drop is never silent.
+ * characters of conversation were left out (`lostChars`, counted after the cap of `extractTranscript`):
+ * a drop is never silent.
  */
-function skipUnworthy({ part, trail, projectId, transcript }) {
-    const reason = "no file touched, few commands, nothing recorded, short stretch";
+function skipUnworthy({ part, trail, projectId, transcript, blocked }) {
+    const reason = blocked ? "restricted repository, no file touched" : "no file touched, few commands, nothing recorded, short stretch";
     if (!part.active) {
         trail("skip", { outcome: "not worth", project: projectId, reason, lostChars: String(transcript || "").length });
         return undefined;
