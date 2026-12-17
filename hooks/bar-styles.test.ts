@@ -520,6 +520,39 @@ describe('the bar next to its buttons', () => {
     expect(styledWithButtons('avalanche', FULL, 160, 'en').showFork).toBe(true)
   })
 
+  test('phrase buttons leave from the last one, then fork; update stays', () => {
+    for (const style of BAR_STYLES) {
+      for (const chrome of [BUTTON_CHROME_COLUMNS, PILL_CHROME_COLUMNS]) {
+        // Arrange
+        const names = ['status', 'next step', 'tests']
+        const update = 'update 99.0.1'
+        const at = (columns: number) => styledWithButtons(style, FULL, columns, 'en', null, chrome, update, names)
+
+        // Act: from a wide window to a narrow one.
+        const steps = Array.from({ length: 281 }, (_, i) => at(320 - i))
+
+        // Assert
+        expect({ style, chrome, wide: steps[0]?.phraseCount, narrow: steps.at(-1)?.phraseCount }).toEqual({ style, chrome, wide: 3, narrow: 0 })
+        steps.forEach(({ styled, showFork, phraseCount }, i) => {
+          const before = steps[i - 1]
+          if (before) expect(phraseCount).toBeLessThanOrEqual(before.phraseCount)
+          if (phraseCount === 0) return
+          // Any phrase on the bar: fork is there too, and everything fits.
+          const buttons = [styled.compact, styled.handoff, styled.fork, update, ...names.slice(0, phraseCount)]
+          expect(showFork).toBe(true)
+          expect(width(styled.segments.map(seg => seg.text)) + width(buttons) + buttons.length * chrome).toBeLessThanOrEqual(320 - i)
+        })
+      }
+    }
+  })
+
+  test('without phrases the bar is the same as before', () => {
+    for (const columns of [60, 80, 120, 200]) {
+      // Arrange / Act / Assert
+      expect(styledWithButtons('classic', FULL, columns, 'en', null, BUTTON_CHROME_COLUMNS, null, [])).toEqual(styledWithButtons('classic', FULL, columns, 'en'))
+    }
+  })
+
   test('while a button works, its busy text takes the buttons room, in every style and language', () => {
     for (const style of BAR_STYLES) {
       for (const locale of ['en', 'pt-BR'] as const) {

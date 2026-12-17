@@ -37,6 +37,8 @@ declare module 'claude-code' {
         parts: Array<'me' | 'folder' | 'project' | 'sharing' | 'cache' | 'cost' | 'saved' | 'rank'> | null
         bottom: 'never' | 'alerts' | 'always'
         sharing: boolean | null
+        /** The person's phrase buttons (GET /me `barPhrases`), in the order of the bar. */
+        phrases: Array<{ label: string; text: string }>
       } | null
       /** The position in the weekly ranking (GET /ranking); null outside it or before the first read. */
       rank: number | null

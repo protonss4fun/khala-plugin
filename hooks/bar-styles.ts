@@ -239,6 +239,7 @@ const roomOf = (labels: string[], chrome: number) => labels.reduce((n, label) =>
  * the style and the three do not fit, fork (the newest button) leaves before the bar breaks in two.
  * `chrome`: what each button takes besides its label (`buttonChrome`). `update`: the label of the
  * update button while there is a newer plugin; it keeps its place, and fork leaves before it.
+ * `phrases`: the names of the person's phrase buttons; they leave first, from the last one, then fork.
  */
 export function styledWithButtons(
   style: BarStyle | null | undefined,
@@ -248,14 +249,18 @@ export function styledWithButtons(
   busy: string | null = null,
   chrome: number = BUTTON_CHROME_COLUMNS,
   update: string | null = null,
-): { styled: StyledBar; showFork: boolean } {
-  if (busy) return { styled: styledBar(style, facts, Math.max(MIN_TEXT_COLUMNS, columns - busy.length - 1), locale), showFork: false }
+  phrases: string[] = [],
+): { styled: StyledBar; showFork: boolean; phraseCount: number } {
+  if (busy) return { styled: styledBar(style, facts, Math.max(MIN_TEXT_COLUMNS, columns - busy.length - 1), locale), showFork: false, phraseCount: 0 }
   const labels = styledBar(style, facts, columns, locale)
   const both = roomOf([labels.compact, labels.handoff, ...(update ? [update] : [])], chrome)
-  const all = both + roomOf([labels.fork], chrome)
-  const withFork = styledBar(style, facts, Math.max(MIN_TEXT_COLUMNS, columns - all), locale)
-  if (lineWidth(withFork) + all <= columns) return { styled: withFork, showFork: true }
-  return { styled: styledBar(style, facts, Math.max(MIN_TEXT_COLUMNS, columns - both), locale), showFork: false }
+  const withFork = both + roomOf([labels.fork], chrome)
+  for (let phraseCount = phrases.length; phraseCount >= 0; phraseCount--) {
+    const all = withFork + roomOf(phrases.slice(0, phraseCount), chrome)
+    const styled = styledBar(style, facts, Math.max(MIN_TEXT_COLUMNS, columns - all), locale)
+    if (lineWidth(styled) + all <= columns) return { styled, showFork: true, phraseCount }
+  }
+  return { styled: styledBar(style, facts, Math.max(MIN_TEXT_COLUMNS, columns - both), locale), showFork: false, phraseCount: 0 }
 }
 
 /**

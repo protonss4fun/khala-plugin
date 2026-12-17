@@ -202,23 +202,52 @@ describe('portal preferences: parts, ranking and the bottom line', () => {
     const body = { barStyle: 'classic', barParts: ['rank', 'cache', 'hologram', 'sharing'], barBottom: 'never', sharedConsciousness: false }
 
     // Act / Assert
-    expect(parseBarLayout(JSON.stringify(body))).toEqual({ who: null, parts: ['sharing', 'cache', 'rank'], bottom: 'never', sharing: false })
+    expect(parseBarLayout(JSON.stringify(body))).toEqual({ who: null, parts: ['sharing', 'cache', 'rank'], bottom: 'never', sharing: false, phrases: [] })
     // An empty list counts: the bar keeps only the brand and the buttons.
     expect(parseBarLayout(JSON.stringify({ barParts: [], barBottom: 'alerts', sharedConsciousness: true }))).toEqual({
       who: null,
       parts: [],
       bottom: 'alerts',
       sharing: true,
+      phrases: [],
     })
     // An API older than barParts/barBottom: the usual bar, with the bottom line all the time.
-    expect(parseBarLayout(JSON.stringify({ barStyle: 'hacker' }))).toEqual({ who: null, parts: null, bottom: 'always', sharing: null })
+    expect(parseBarLayout(JSON.stringify({ barStyle: 'hacker' }))).toEqual({ who: null, parts: null, bottom: 'always', sharing: null, phrases: [] })
     expect(parseBarLayout(JSON.stringify({ barParts: 'cache', barBottom: 'sometimes', sharedConsciousness: 'yes' }))).toEqual({
       who: null,
       parts: null,
       bottom: 'always',
       sharing: null,
+      phrases: [],
     })
     for (const junk of ['<html>', 'null', '42', undefined]) expect(parseBarLayout(junk)).toBeNull()
+  })
+
+  test('parseBarLayout: up to 3 phrase buttons, in one line each, and only the usable ones', () => {
+    // Arrange
+    const phrases = (barPhrases: unknown) => parseBarLayout(JSON.stringify({ barPhrases }))?.phrases
+    const ok = { label: 'Status', text: 'where do we stand?' }
+
+    // Act / Assert
+    expect(phrases([{ label: ' Status ', text: 'where do\n  we stand?' }])).toEqual([ok])
+    const four = ['a', 'b', 'c', 'd'].map(label => ({ label, text: `say ${label}` }))
+    expect(phrases(four)).toEqual(four.slice(0, 3))
+    expect(phrases([{ label: 'x'.repeat(14), text: 'y'.repeat(500) }])).toHaveLength(1)
+    const bad = [
+      { label: 'x'.repeat(15), text: 'b' },
+      { label: 'a', text: 'y'.repeat(501) },
+      { label: 'a', text: ' /compact' },
+      { label: 'a\u001b[31m', text: 'b' },
+      { label: 'ok\u202Elive', text: 'b' },
+      { label: ' ', text: 'b' },
+      { label: 'a', text: 7 },
+      { label: 'a' },
+      'status',
+      null,
+    ]
+    expect(phrases([...bad, ok])).toEqual([ok])
+    // An older API, or an odd value: no buttons.
+    for (const odd of [undefined, null, 'status', {}]) expect(phrases(odd)).toEqual([])
   })
 
   test('the old "memory" part is gone: a stored choice with it keeps the rest, and "me" leads the bar', () => {

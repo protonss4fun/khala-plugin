@@ -1,5 +1,22 @@
 # Changelog
 
+## 0.19.0
+
+### Phrase buttons on the session bar
+
+- Up to 3 buttons of your own on the bar. One press sends the phrase to Claude as if you had typed it, such as
+  "Where do we stand?". Create them in the portal, under **Preferences → Phrase buttons**; they reach the bar
+  within a minute, on every machine where you are signed in.
+- While a reply is running, the phrase waits in the queue and goes when the reply ends. A double click sends it
+  once.
+- In a narrow window the bar's text gets shorter first; then the last buttons leave, and then **fork**. How many
+  fit depends on their names and on the bar style.
+- If Claude Code refuses the phrase, a toast says why.
+- `@file` in a phrase stays as plain text: Claude Code does not attach the file to a prompt sent by a plugin.
+- A command that starts with `/` does not work: Claude Code refuses one sent by a plugin, and the portal warns.
+- Only you, signed in to the portal, can change them: an API key reads the buttons but cannot write them.
+- Without buttons of your own, the bar stays as it was.
+
 ## 0.18.1
 
 ### A search on Khala is not recorded again

@@ -247,6 +247,29 @@ export type BarBottom = (typeof BAR_BOTTOMS)[number]
 /** Who is signed in, as the bar shows it: the user's short name and the organization's. */
 export type Who = { user: string; org: string | null }
 
+/** A phrase button: the name on it, and what one press sends as the person's message. */
+export type BarPhrase = { label: string; text: string }
+
+/** The limits of a phrase button. Mirrors the API's `BAR_PHRASES`. */
+const PHRASES_MAX = 3
+const PHRASE_LABEL_MAX = 14
+const PHRASE_TEXT_MAX = 500
+
+/** One line of at most `max` characters, without what could change the terminal or hide text; else null. */
+function plainLine(value: unknown, max: number): string | null {
+  const line = typeof value === 'string' ? value.replace(/\s+/g, ' ').trim() : ''
+  return line && line.length <= max && !/[\p{Cc}\p{Bidi_Control}\u200B]/u.test(line) ? line : null
+}
+
+/** The usable phrase buttons of a GET /me body, in order; an older API, without the field, has none. */
+function phrasesOf(value: unknown): BarPhrase[] {
+  if (!Array.isArray(value)) return []
+  return (value as ({ label?: unknown; text?: unknown } | null)[])
+    .map(item => ({ label: plainLine(item?.label, PHRASE_LABEL_MAX), text: plainLine(item?.text, PHRASE_TEXT_MAX) }))
+    .filter((item): item is BarPhrase => item.label !== null && item.text !== null && !item.text.startsWith('/'))
+    .slice(0, PHRASES_MAX)
+}
+
 /** What GET /me says about the look of the bar, besides the style. */
 export type BarLayout = {
   /** Who is signed in (`name`/`email` and `tenantName`); null = the API did not say. */
@@ -257,14 +280,16 @@ export type BarLayout = {
   bottom: BarBottom
   /** Sharing with the team? null = the API did not say (the part does not show). */
   sharing: boolean | null
+  /** The person's phrase buttons, in the order of the bar; empty without any. */
+  phrases: BarPhrase[]
 }
 
 /**
- * Parts, bottom line and sharing from a GET /me body. An unknown part (a newer API) is
+ * Parts, bottom line, sharing and phrase buttons from a GET /me body. An unknown part (a newer API) is
  * ignored; an unreadable body becomes null (the bar stays as it is).
  */
 export function parseBarLayout(text: unknown): BarLayout | null {
-  let body: { barParts?: unknown; barBottom?: unknown; sharedConsciousness?: unknown; name?: unknown; email?: unknown; tenantName?: unknown } | null
+  let body: { barParts?: unknown; barBottom?: unknown; sharedConsciousness?: unknown; barPhrases?: unknown; name?: unknown; email?: unknown; tenantName?: unknown } | null
   try {
     body = JSON.parse(String(text))
   } catch {
@@ -277,6 +302,7 @@ export function parseBarLayout(text: unknown): BarLayout | null {
     parts: chosen ? BAR_PARTS.filter(part => chosen.includes(part)) : null,
     bottom: (BAR_BOTTOMS as readonly unknown[]).includes(body.barBottom) ? (body.barBottom as BarBottom) : 'always',
     sharing: typeof body.sharedConsciousness === 'boolean' ? body.sharedConsciousness : null,
+    phrases: phrasesOf(body.barPhrases),
   }
 }
 
