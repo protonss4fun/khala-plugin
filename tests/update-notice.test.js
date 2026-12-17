@@ -13,7 +13,7 @@ jest.mock("../hooks/memory-arm", () => ({ ...jest.requireActual("../hooks/memory
 
 const sessionStart = require("../hooks/session-start");
 const { createLocalStore, ownerOf } = require("../hooks/local-store");
-const { refreshLatestVersion, updateNotice } = require("../hooks/update-notice");
+const { newerVersion, refreshLatestVersion, updateNotice } = require("../hooks/update-notice");
 const INSTALLED = require("../.claude-plugin/plugin.json").version;
 
 const MANIFEST_URL = "https://raw.githubusercontent.com/protonss4fun/khala-plugin/main/.claude-plugin/plugin.json";
@@ -111,15 +111,30 @@ describe("the request", () => {
         expect(init).toEqual({ redirect: "error", signal: expect.any(AbortSignal) });
     });
 
-    it("goes out once a day, whatever the number of sessions", async () => {
+    it("goes out once an hour, whatever the number of sessions", async () => {
         const fetchImpl = github();
 
         await open({ fetchImpl });
-        await open({ fetchImpl, now: NOW + DAY - 1 });
+        await open({ fetchImpl, now: NOW + HOUR - 1 });
         expect(fetchImpl).toHaveBeenCalledTimes(1);
 
-        await open({ fetchImpl, now: NOW + DAY });
+        await open({ fetchImpl, now: NOW + HOUR });
         expect(fetchImpl).toHaveBeenCalledTimes(2);
+    });
+
+    it("a version published after the check reaches the bar within an hour, not the next day", async () => {
+        await open({ fetchImpl: github(INSTALLED) });
+
+        await refreshLatestVersion(env, { fetchImpl: github(), now: NOW + HOUR });
+
+        expect(newerVersion(env, NOW + HOUR)).toBe(NEWER);
+    });
+
+    it("the notice at session start stays once a day, even with a check every hour", async () => {
+        expect(await open()).toContain(NEWER);
+
+        expect(await open({ now: NOW + 2 * HOUR })).toBe("");
+        expect(newerVersion(env, NOW + 2 * HOUR)).toBe(NEWER);
     });
 
     it("a start that comes while another one is asking makes no request of its own", async () => {
