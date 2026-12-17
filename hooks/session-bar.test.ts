@@ -486,6 +486,18 @@ describe('/khala debug', () => {
     expect(said).not.toContain('kh_secret_123')
   })
 
+  test('an unreadable manifest: the version shows "?" and the rest of the diagnostic holds', async ($, on) => {
+    // Arrange
+    const { say } = await debugSays($, on, { KHALA_API_KEY: 'kh_secret_123' }, path => (path.endsWith('/.claude-plugin/plugin.json') ? '<html>' : null))
+
+    // Act
+    const said = await say()
+
+    // Assert
+    expect(said).toMatch(/^Khala \? \| /)
+    expect(said).toContain('credential: environment')
+  })
+
   test('ignores a key left in the old plugin option: the plugin has no options since 0.7.3', { options: { api_key: 'kh_option_123' } } as never, async ($, on) => {
     // Arrange
     const { say } = await debugSays($, on, {})

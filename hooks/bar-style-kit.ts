@@ -32,6 +32,8 @@ export type BarFacts = {
   rank?: number | null
   /** Who is signed in (GET /me); null/absent = the part disappears. */
   who?: Who | null
+  /** This plugin's version (`x.y.z`, from its manifest); null/absent = the part disappears. */
+  version?: string | null
   /** The project is restricted for this person: the line is the warning, in every style. */
   restricted?: boolean
 }
@@ -64,11 +66,11 @@ export type Part = { segment: Segment | null; drop?: number }
 export type T = Translate<BarKey>
 
 /**
- * The order parts leave in when the line is short: folder first, then sharing (changes little),
+ * The order parts leave in when the line is short: the plugin version first, then folder, then sharing (changes little),
  * ranking (the portal shows it whole), cost, project, who, and the savings last. The cache
  * never leaves.
  */
-export const DROP = Object.freeze({ folder: 0, sharing: 0.5, rank: 1, cost: 1.5, project: 2, me: 2.5, saved: 3 })
+export const DROP = Object.freeze({ version: -2, folder: 0, sharing: 0.5, rank: 1, cost: 1.5, project: 2, me: 2.5, saved: 3 })
 
 /** Was the part chosen? Without a choice from the API, the usual bar applies. */
 const shows = (f: BarFacts, part: BarPart) => (f.parts ?? LEGACY_PARTS).includes(part)
@@ -101,6 +103,15 @@ export function plainSocial(t: T, color?: string): SocialText {
 export function mePart(f: BarFacts, render: (label: string, who: Who) => Segment): Part {
   const label = whoLabel(f.who)
   return { segment: only(f, 'me', label && f.who ? render(label, f.who) : null), drop: DROP.me }
+}
+
+// Plain x.y.z, as in the manifest: anything else leaves the part out.
+const VERSION = /^\d+\.\d+\.\d+$/
+
+/** The plugin version as the last part: "v1.2.3" in the colour the style gives it, or nothing. */
+export function versionPart(f: BarFacts, color?: string): Part {
+  const version = typeof f.version === 'string' && VERSION.test(f.version) ? f.version : null
+  return { segment: only(f, 'version', version ? { text: `v${version}`, color } : null), drop: DROP.version }
 }
 
 /**

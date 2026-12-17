@@ -639,6 +639,7 @@ prompt and reacts to clicks. The idea and the mechanics come from
 | saved | The session's sum of what Prism saved (an estimate); it shows from 0, so the savings never hide. |
 | sharing | Whether you share with the team or are isolated (`sharedConsciousness` from `GET /me`). |
 | ranking | Your position in the week's savings ranking (`GET /ranking?limit=1`); hidden when you are not in it. |
+| version | This plugin's version (`v0.22.0`), read from its manifest at session start; last on the line, in the colour the style gives it (a dimmer one where it still reads at 4.5:1). |
 | **summarize** | Runs `/compact` in place; Khala's `PreCompact` distills the session first. |
 | **restart** | Writes a summary by forking the model over the chat, runs `/clear` and sends the summary to the clean chat. `/clear` fires `SessionEnd`, so the session still reaches memory. Lights up from 60% context, or from 20% with a cold cache. |
 | **fork** | Writes the same summary, but leaves this chat as it is: the summary goes to a private file (`fork-summary.js`, `~/.khala/tmp`, 0600) and the bar copies `claude "$(cat …)"`, which opens a new session with it, to the clipboard (or shows it in a toast when there is no clipboard). The new session starts light, without this chat's context. On Windows no command is built: the toast names the file (`~/.khala/tmp/fork-*.md`, the newest is the last fork) to read in a new session. A terminal too narrow for three buttons drops fork; below 72 columns some styles can break into two lines. |
@@ -655,7 +656,7 @@ turn off). A button turned off takes no room on the bar. With **restart** off, t
 when the chat gets heavy.
 Everything in the bar is lowercase, in every style. The choice lives on the user and applies on
 every machine; the bar reads it from `GET /me` with the hooks' key, sent only to the host paired
-with that key. A narrow terminal drops pieces in a fixed order (folder, sharing, ranking, cost,
+with that key. A narrow terminal drops pieces in a fixed order (version, folder, sharing, ranking, cost,
 project, who, savings); the cache stays.
 
 The bar learns project, memory and savings from the command hooks through

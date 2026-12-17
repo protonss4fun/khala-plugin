@@ -855,7 +855,7 @@ describe('bar parts, sharing, ranking and the bottom line from the portal', () =
   const WIDE = bandOf(200, 'terminal')
 
   /** The portal backend: /health/ready up, /me with the choices, /ranking with the position. */
-  function portal(on: On, me: Record<string, unknown>, rankOf: number | null | (() => number | null | 'fail' | 'throw') = 2) {
+  function portal(on: On, me: Record<string, unknown>, rankOf: number | null | (() => number | null | 'fail' | 'throw') = 2, manifest: string | null = null) {
     const calls: { url: string; key?: string }[] = []
     on('session.id', () => ({ value: 'sess-1' }) as never)
     on('session.model', () => ({ value: 'Opus 5.5' }) as never)
@@ -864,6 +864,7 @@ describe('bar parts, sharing, ranking and the bottom line from the portal', () =
     on('process.run', () => ({ value: { exitCode: 0, stdout: 'main\n', stderr: '' } }) as never)
     on('fs.read', (_$, e) => {
       if (String((e as { path?: string }).path) === '/home/dev/.khala/bar/sess-1.json') return { value: STATE } as never
+      if (manifest !== null && String((e as { path?: string }).path).endsWith('/.claude-plugin/plugin.json')) return { value: manifest } as never
       throw new Error('ENOENT')
     })
     on('http.fetch', (_$, e) => {
@@ -934,6 +935,40 @@ describe('bar parts, sharing, ranking and the bottom line from the portal', () =
     expect(await shown(bar)).toBe('khala · cache 59m')
     await bar.unmount()
   })
+
+  test('the version part: the manifest version closes the bar; turned off, it does not show', async ($, on) => {
+    // Arrange
+    engine(on, 30, [], ENV)
+    answers(on)
+    portal(on, { barParts: ['cache', 'version'], barBottom: 'always', sharedConsciousness: true }, null, JSON.stringify({ version: '0.22.0' }))
+
+    // Act
+    const { bar } = await mounted($, on)
+
+    // Assert
+    expect(await shown(bar)).toBe('khala · cache 59m · v0.22.0')
+    await bar.unmount()
+  })
+
+  for (const [what, manifest] of [
+    ['unreadable', '<html>'],
+    ['with a version that is not text', JSON.stringify({ version: 1 })],
+    ['that is JSON null', 'null'],
+  ] as const) {
+    test(`the version part with a manifest ${what}: the bar goes on without it`, async ($, on) => {
+      // Arrange
+      engine(on, 30, [], ENV)
+      answers(on)
+      portal(on, { barParts: ['cache', 'version'], barBottom: 'always', sharedConsciousness: true }, null, manifest)
+
+      // Act
+      const { bar } = await mounted($, on)
+
+      // Assert
+      expect(await shown(bar)).toBe('khala · cache 59m')
+      await bar.unmount()
+    })
+  }
 
   test('/ranking with an error: without a position read the part does not show; once read, a failure keeps the last one', async ($, on) => {
     // Arrange
