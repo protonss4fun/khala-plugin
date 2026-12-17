@@ -342,6 +342,8 @@ describe("khala-doc send — the reading's limits, with no request", () => {
         ["long observation title", reading({ observations: [observation({ title: MARKER.padEnd(161, "x") })] }), /observation 1, field title.*160/],
         ["long subtitle", reading({ observations: [observation({ subtitle: MARKER.padEnd(241, "x") })] }), /observation 1, field subtitle.*240/],
         ["blank subtitle", reading({ observations: [observation({ subtitle: " " })] }), /observation 1, field subtitle/],
+        ["null subtitle", reading({ observations: [observation({ subtitle: null })] }), /observation 1, field subtitle/],
+        ["null files", reading({ observations: [observation({ files: null })] }), /observation 1, field files/],
         ["9 facts", reading({ observations: [observation({ facts: Array(9).fill("f") })] }), /observation 1, field facts.*8/],
         ["long fact", reading({ observations: [observation({ facts: [MARKER.padEnd(301, "x")] })] }), /observation 1, field facts.*300/],
         ["long narrative", reading({ observations: [observation({ narrative: MARKER.padEnd(2001, "x") })] }), /observation 1, field narrative.*2000/],
@@ -524,6 +526,19 @@ describe("khala-doc send — accepted", () => {
         expect(code).toBe(0);
         expect(JSON.parse(fetchImpl.mock.calls[0][1].body.get("reading")).observations).toEqual(value.observations);
         expect(out).toContain("2 sections and 2 observations");
+    });
+
+    it("an empty list of observations is left out of what is sent", async () => {
+        const { fetchImpl } = await cli(["send", mdFile, writeReading(reading({ observations: [] }))]);
+        expect(JSON.parse(fetchImpl.mock.calls[0][1].body.get("reading"))).toEqual(reading());
+    });
+
+    it("counts the observations Khala says it recorded, when it says it", async () => {
+        const value = reading({ observations: [observation(), observation()] });
+        const recorded = await cli(["send", mdFile, writeReading(value)], { fetchImpl: api({ "/documents/reading": () => ok(view({ observations: 1 })) }) });
+        const odd = await cli(["send", mdFile, writeReading(value)], { fetchImpl: api({ "/documents/reading": () => ok(view({ observations: "x" })) }) });
+        expect(recorded.out).toContain("2 sections and 1 observation.");
+        expect(odd.out).toContain("2 sections and 2 observations.");
     });
 
     it("one observation is singular, and none says nothing about observations", async () => {

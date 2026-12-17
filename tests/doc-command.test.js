@@ -182,10 +182,21 @@ describe("commands/doc.md — limits equal the script's", () => {
     });
 
     it("the reading's JSON names every field the script accepts", () => {
-        for (const name of ["READING_FIELDS", "SECTION_FIELDS", "OBSERVATION_FIELDS"]) {
+        // Each list inside its own object of the example, so a name shared by two lists is checked twice.
+        const example = /`(\{ "promptVersion"[^`]*)`/.exec(step(4))[1];
+        const places = {
+            READING_FIELDS: example,
+            SECTION_FIELDS: /"sections": \[\{([^}]*)\}\]/.exec(example)[1],
+            OBSERVATION_FIELDS: /"observations": \[\{([^}]*)\}\]/.exec(example)[1],
+        };
+        for (const [name, place] of Object.entries(places)) {
             const fields = new RegExp(`const ${name} = Object\\.freeze\\(\\[([^\\]]*)\\]\\)`).exec(source)[1].match(/"(\w+)"/g);
-            for (const field of fields) expect(step(4)).toContain(field);
+            for (const field of fields) expect(place).toContain(field);
         }
+    });
+
+    it("tells the AI to leave an empty field out, never null", () => {
+        expect(step(4)).toMatch(/leave out a field you have nothing for, never write it as `null`/);
     });
 
     it("the confirmation and the end list the observations", () => {

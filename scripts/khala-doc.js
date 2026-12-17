@@ -318,7 +318,8 @@ function readingOf(file, t) {
     }
     const problems = readingProblems(reading);
     if (problems.length) throw refuse("readingInvalid", { problems: describeProblems(problems, t) });
-    const json = JSON.stringify(reading);
+    // An empty list is left out: a Khala server older than the observations still takes the reading.
+    const json = JSON.stringify(Array.isArray(reading.observations) && reading.observations.length === 0 ? { ...reading, observations: undefined } : reading);
     if (Buffer.byteLength(json) > LIMITS.bytes) throw refuse("readingTooLarge");
     return { json, sections: reading.sections, observations: reading.observations || [] };
 }
@@ -524,8 +525,11 @@ async function send(session) {
         docCache.addConcepts({ auth, projectId, concepts });
     }
     dropReading(readingFile, env);
-    out.write(`\n✓ ${t(key, { project: cleanLine(projectId), version: view.version, sections: sections.length, observations: observations.length })}\n  ${documentLink(auth, projectId, view.id)}\n`);
+    out.write(`\n✓ ${t(key, { project: cleanLine(projectId), version: view.version, sections: sections.length, observations: recordedObservations(view, observations) })}\n  ${documentLink(auth, projectId, view.id)}\n`);
 }
+
+/** The observations Khala says it recorded, when it says it; else the ones sent. */
+const recordedObservations = (view, sent) => (Number.isSafeInteger(view.observations) && view.observations >= 0 ? view.observations : sent.length);
 
 const COMMANDS = Object.freeze({
     context: Object.freeze({ files: 1, flag: "--refresh", handler: context }),

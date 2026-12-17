@@ -59,7 +59,7 @@ module.exports = {
         unsupportedType: "Khala did not accept the file: it must be a readable .md, .markdown or .pdf.",
         noText: "The document has no text.",
         readingRefused:
-            "Khala refused the reading: it is out of the limits, or a secret (a key, for example) spans more than one section. Remove any secret from the reading and send again.",
+            "Khala refused the reading: it is out of the limits, or a secret (a key, for example) spans more than one section. Remove any secret from the reading and send again. If the reading has observations, this Khala server may be older than this command: send again without them.",
         badKey: "Khala did not accept the API key: it is invalid, expired or revoked. Run /khala:login again.",
         orgSuspended: "The organization is suspended. Contact Khala support.",
         orgDeactivated: "The organization was deactivated.",
@@ -126,7 +126,7 @@ module.exports = {
         unsupportedType: "O Khala não aceitou o arquivo: ele precisa ser um .md, .markdown ou .pdf legível.",
         noText: "O documento não tem texto.",
         readingRefused:
-            "O Khala recusou a leitura: está fora dos limites, ou um segredo (uma chave, por exemplo) atravessa mais de uma seção. Tire qualquer segredo da leitura e envie de novo.",
+            "O Khala recusou a leitura: está fora dos limites, ou um segredo (uma chave, por exemplo) atravessa mais de uma seção. Tire qualquer segredo da leitura e envie de novo. Se a leitura tem observações, este servidor do Khala pode ser mais antigo que este comando: envie de novo sem elas.",
         badKey: "O Khala não aceitou a chave de API: ela é inválida, expirou ou foi revogada. Rode /khala:login de novo.",
         orgSuspended: "A organização está suspensa. Fale com o suporte do Khala.",
         orgDeactivated: "A organização foi desativada.",
@@ -193,7 +193,7 @@ module.exports = {
         unsupportedType: "Khala no aceptó el archivo: debe ser un .md, .markdown o .pdf legible.",
         noText: "El documento no tiene texto.",
         readingRefused:
-            "Khala rechazó la lectura: está fuera de los límites, o un secreto (una clave, por ejemplo) atraviesa más de una sección. Quita cualquier secreto de la lectura y envía de nuevo.",
+            "Khala rechazó la lectura: está fuera de los límites, o un secreto (una clave, por ejemplo) atraviesa más de una sección. Quita cualquier secreto de la lectura y envía de nuevo. Si la lectura tiene observaciones, este servidor de Khala puede ser más antiguo que este comando: envía de nuevo sin ellas.",
         badKey: "Khala no aceptó la clave de API: no es válida, venció o fue revocada. Ejecuta /khala:login de nuevo.",
         orgSuspended: "La organización está suspendida. Contacta al soporte de Khala.",
         orgDeactivated: "La organización fue desactivada.",

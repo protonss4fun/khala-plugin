@@ -98,9 +98,10 @@ the next one, if there is one.
      - `type`: discovery, feature, change, bugfix, refactor, decision or security.
      - `title`: one line, up to 160 characters. `subtitle`: up to 240 characters.
      - `facts`: up to 8 short facts, up to 300 characters each. `narrative`: up to 2,000 characters.
-     - `concepts`: up to 8, as in the sections. `files`: up to 20 paths of the repository the document
+     - `concepts`: up to 8, up to 64 characters each, optional here. `files`: up to 20 paths of the repository the document
        names, up to 512 characters each; leave it out when it names none.
-     - `pages`: as in the sections. Every field but `type` and `title` is optional.
+     - `pages`: as in the sections. Every field but `type` and `title` is optional: leave out a field
+       you have nothing for, never write it as `null`.
 5. **If the user typed the command:** show the user the project, the summary and the list of sections
    (kind and title), then the list of observations (type and title). Say that the original file and this reading will be visible to everyone with access
    to the project.
