@@ -34,7 +34,7 @@ declare module 'claude-code' {
       barLayout: {
         /** Who is signed in (GET /me `name`/`email` and `tenantName`); null when the API did not say. */
         who: { user: string; org: string | null } | null
-        parts: Array<'me' | 'folder' | 'project' | 'sharing' | 'cache' | 'cost' | 'saved' | 'rank'> | null
+        parts: Array<'me' | 'folder' | 'project' | 'sharing' | 'cache' | 'cost' | 'saved' | 'rank' | 'version'> | null
         bottom: 'never' | 'alerts' | 'always'
         sharing: boolean | null
         /** The person's phrase buttons (GET /me `barPhrases`), in the order of the bar. */
@@ -44,6 +44,8 @@ declare module 'claude-code' {
       } | null
       /** The position in the weekly ranking (GET /ranking); null outside it or before the first read. */
       rank: number | null
+      /** This plugin's version (`x.y.z`, from its manifest), read at session start; null when it could not be read. */
+      installedVersion: string | null
     }
   }
 }

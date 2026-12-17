@@ -108,7 +108,7 @@ export function mePart(f: BarFacts, render: (label: string, who: Who) => Segment
 // Plain x.y.z, as in the manifest: anything else leaves the part out.
 const VERSION = /^\d+\.\d+\.\d+$/
 
-/** The plugin version as the last part, quiet: "v0.21.0" in the style's colour, or nothing. */
+/** The plugin version as the last part: "v1.2.3" in the colour the style gives it, or nothing. */
 export function versionPart(f: BarFacts, color?: string): Part {
   const version = typeof f.version === 'string' && VERSION.test(f.version) ? f.version : null
   return { segment: only(f, 'version', version ? { text: `v${version}`, color } : null), drop: DROP.version }

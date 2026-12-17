@@ -4,7 +4,7 @@
 
 ### The plugin version on the bar
 
-- The bar can end with the version of the plugin you have (`v0.22.0`), quiet, in every style. It is the
+- The bar can end with the version of the plugin you have (`v0.22.0`), in every style. It is the
   first piece to leave when the line is short. When a newer one is out, the **update** button still says so.
 - In the portal, under **Preferences**, the **version** piece turns it on or off. If you never chose the
   pieces, it shows; if you did, turn it on there.

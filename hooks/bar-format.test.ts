@@ -276,7 +276,7 @@ describe('portal preferences: parts, ranking and the bottom line', () => {
     expect(LEGACY_PARTS).toEqual(['me', 'folder', 'project', 'cache', 'cost', 'saved'])
   })
 
-  test('the plugin version is the last part; a body with it keeps it, an older plugin list ignores nothing else', () => {
+  test('the plugin version is the last part and survives parsing', () => {
     // Arrange
     const body = { barParts: ['version', 'cache'] }
 

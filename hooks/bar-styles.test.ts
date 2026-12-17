@@ -402,6 +402,7 @@ describe('the plugin version (portal Preferences, "version" part)', () => {
 
       // Assert
       expect(text).toContain('v0.22.0')
+      expect(text).toMatch(/#2/)
       expect(text.indexOf('v0.22.0')).toBeGreaterThan(text.search(/#2/))
     }
     expect(line('classic', VERSIONED, 300)).toBe('khala · khala ● · cache 59m · next msg ~$0.06 · saved ~18k tok · v0.22.0')

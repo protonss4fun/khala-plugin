@@ -950,19 +950,25 @@ describe('bar parts, sharing, ranking and the bottom line from the portal', () =
     await bar.unmount()
   })
 
-  test('the version part with an unreadable manifest: the bar goes on without it', async ($, on) => {
-    // Arrange
-    engine(on, 30, [], ENV)
-    answers(on)
-    portal(on, { barParts: ['cache', 'version'], barBottom: 'always', sharedConsciousness: true }, null, '<html>')
+  for (const [what, manifest] of [
+    ['unreadable', '<html>'],
+    ['with a version that is not text', JSON.stringify({ version: 1 })],
+    ['that is JSON null', 'null'],
+  ] as const) {
+    test(`the version part with a manifest ${what}: the bar goes on without it`, async ($, on) => {
+      // Arrange
+      engine(on, 30, [], ENV)
+      answers(on)
+      portal(on, { barParts: ['cache', 'version'], barBottom: 'always', sharedConsciousness: true }, null, manifest)
 
-    // Act
-    const { bar } = await mounted($, on)
+      // Act
+      const { bar } = await mounted($, on)
 
-    // Assert
-    expect(await shown(bar)).toBe('khala · cache 59m')
-    await bar.unmount()
-  })
+      // Assert
+      expect(await shown(bar)).toBe('khala · cache 59m')
+      await bar.unmount()
+    })
+  }
 
   test('/ranking with an error: without a position read the part does not show; once read, a failure keeps the last one', async ($, on) => {
     // Arrange
