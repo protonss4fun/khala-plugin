@@ -41,5 +41,6 @@
     ],
     "count": 3,
     "contextTokens": 74,
-    "baselineTokens": 22
+    "baselineTokens": 22,
+    "discoveredObservations": 0
 }
