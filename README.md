@@ -234,6 +234,11 @@ To use the plugin again, run `/khala:login`: it creates a new key. To sign the m
 again within 30 seconds. Deleting the
 file does not revoke the key on the server; revoke it in the console too.
 
+An MCP connection signed in through OAuth (an agent added with no key, as in Copilot, Zed, Codex or
+Devin) is not an API key and is not listed there: revoke it in the console on **Conectar agente**
+(`/install`), under **Suas conexões**, and it stops at once. Revoking the key of `/khala:login` does
+not end those connections. Removing a person from the organization ends all of theirs.
+
 ## MCP tools
 
 | Tool | Who can use it | What it returns |
@@ -717,9 +722,23 @@ skip this step.
 node ~/khala-plugin/scripts/device-login.js
 ```
 
-**3. Add the MCP server.** Khala does not offer an OAuth sign-in for MCP, so the key goes in the
-`Authorization` header, read from an environment variable. Export it where you start Copilot or VS
-Code (the hooks read it too, and it is the same key):
+**3. Add the MCP server.** Khala's MCP server takes OAuth: add the server with no key and sign in
+once in the browser. Khala keeps the sign-in per connection, revocable in the console (see
+[Revoke access](#revoke-access)), and no key goes into the MCP config. The hooks still use the key
+of step 2. In the Copilot CLI:
+
+```bash
+copilot mcp add --transport http khala https://console.khala.p4f.app/api/mcp
+```
+
+Then, in a Copilot CLI session, run `/mcp auth khala` and approve in the browser. Copilot's MCP
+page does not describe the sign-in yet: the `/mcp auth` command comes from its changelog (1.0.116).
+In VS Code, run **MCP: Add Server**, choose HTTP, paste the same URL and name it `khala`: VS Code
+opens Khala in the browser on the first connection. Keep the name `khala`, which the fresh-answers
+hook below relies on. Not tried with Khala in either yet.
+
+If you prefer the key, it goes in the `Authorization` header, read from an environment variable.
+Export it where you start Copilot or VS Code (the hooks read it too, and it is the same key):
 
 ```bash
 export KHALA_API_KEY="$(sed -n 's/^KHALA_API_KEY=//p' ~/.khala/credentials)"
@@ -772,7 +791,7 @@ After you rotate or revoke the key, sign in again and export the new one.
 | Prism | `PreToolUse` (`Bash`, `Read`) | Yes. The shell (`bash` and PowerShell, both `Bash` to Copilot) and the `view` tool (`path`) are covered as in Claude Code, and the denial goes out as `permissionDecision: "deny"`. A `view` with `forceReadLargeFiles`, which the model adds after Copilot refuses a large file, is a whole read; a `view` with `view_range` is a slice and goes through. |
 | Error recall | `PostToolUseFailure`, `PostToolUse` (shell) | Yes. A failed call is recalled from its `error`. Copilot reports every shell command as a success, so the hook reads the exit code Copilot appends to its output (`<shellId: N completed with exit code X>`): any code but 0 is a failure. Off by default (`KHALA_ERROR_RECALL=1`). |
 | Session alerts | `PostToolUse`, `PostToolUseFailure` (shell, `view`, MCP) | Yes, for a secret in what a tool answers. The rest is looked for on the server, in the conversation the capture sends, and you read it at the next session start. Off by default (your org's setting). |
-| Fresh MCP answers | `PostToolUse` (`khala-search_memory`, `khala-get_context`) | Yes, up to 20 KB. Copilot names a server's tools `<server>-<tool>`, so the server must be called `khala` in `mcp-config.json`; the hook rewrites the answer with `modifiedResult`. Copilot saves an answer over 20 KB to a file and hands the hook only a notice, so that answer arrives as the server sent it. |
+| Fresh MCP answers | `PostToolUse` (`khala-search_memory`, `khala-get_context`) | Yes, up to 20 KB. Copilot names a server's tools `<server>-<tool>`, so the server must be called `khala` wherever you add it; the hook rewrites the answer with `modifiedResult`. Copilot saves an answer over 20 KB to a file and hands the hook only a notice, so that answer arrives as the server sent it. |
 | Capture | `Stop`, `PreCompact`, `SessionEnd` | Yes, on the server. The hook sends your messages and the agent's answers, read from the session's `events.jsonl` (`user.message`, `assistant.message`), to the server's inference, in parts of 30,000 characters or after 15 minutes, and what is left at a compaction or at the session's end. `SessionEnd` carries no transcript path, so the hook takes the file from `$COPILOT_HOME/session-state/<session>/` (`~/.copilot` without `COPILOT_HOME`). A subagent's turns, which Copilot writes to the same file, are left out, and its `Stop` captures nothing. |
 | Session usage | `Stop`, `PreCompact`, `SessionEnd` | Yes. The hook reads each request's usage (`session.usage_record`) from `events.jsonl` and sends the session's totals by day and model. Copilot gives cache writes as one number, counted as 5-minute writes. |
 | Prism follow-up, control group, cost by branch | none | No. They read Claude Code's transcript. |
@@ -1143,9 +1162,24 @@ the Agent Client Protocol (ACP), and what Khala does there depends on the agent.
 | Codex through ACP | Its own `~/.codex/config.toml` (see [Use it in Codex](#use-it-in-codex)) | Not documented for ACP; untested |
 | `claude` in Zed's terminal | Works | Works: it is plain Claude Code |
 
-**MCP server for Zed's own agent.** Sign in with `node ~/khala-plugin/scripts/device-login.js` and
-add the server to your **user** settings (`zed: open settings file`; `~/.config/zed/settings.json`
-on macOS and Linux):
+**MCP server for Zed's own agent.** Khala's MCP server takes OAuth, and Zed starts the MCP OAuth
+sign-in for a remote server that has no `Authorization` header. Add the server with only its URL to
+your **user** settings (`zed: open settings file`; `~/.config/zed/settings.json` on macOS and
+Linux), or through Settings → AI → MCP Servers → Add Server → Add Remote Server:
+
+```json
+{
+  "context_servers": {
+    "khala": { "url": "https://console.khala.p4f.app/api/mcp" }
+  }
+}
+```
+
+When Zed asks you to authenticate the `khala` server (the **Authenticate** button next to it), approve
+in the browser; the server is ready when its dot turns green. No key is written to any file. Not tried with Khala yet.
+
+If you prefer the key, sign in with `node ~/khala-plugin/scripts/device-login.js` and send it in
+the header:
 
 ```json
 {
@@ -1159,8 +1193,8 @@ on macOS and Linux):
 ```
 
 Zed does not document environment variables in `headers`, so the key is written in that file: keep
-it in the user settings, never in a project's `.zed/settings.json`, which goes into commits. Without
-the `Authorization` header Zed starts the MCP OAuth flow, which Khala's `/mcp` does not offer.
+it in the user settings, never in a project's `.zed/settings.json`, which goes into commits. The
+sign-in above keeps the key out of the file.
 
 **Instructions.** Zed's agent reads only the first instructions file it finds (`.rules`,
 `.cursorrules`, ..., `AGENTS.md`, `CLAUDE.md`, ...). A line there asking the model to call
