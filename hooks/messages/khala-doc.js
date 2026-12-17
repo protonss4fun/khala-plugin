@@ -28,6 +28,7 @@ module.exports = {
         readingInvalid: "The reading is invalid. Nothing was sent. Fix and send again:\n{problems}",
         placeTop: "field {field}: {problem}",
         placeSection: "section {section}, field {field}: {problem}",
+        placeObservation: "observation {observation}, field {field}: {problem}",
         problemObject: "must be an object",
         problemUnknown: "has a field that is not accepted (accepted: {allowed})",
         problemText: "must be text and not blank",
@@ -37,8 +38,10 @@ module.exports = {
         problemKind: "must be one of: {allowed}",
         problemOrder: "the first page comes after the last",
 
-        sent: ({ project, version, sections }) =>
-            `Document sent to the project ${project}: version ${version}, ${sections} ${sections === 1 ? "section" : "sections"}.`,
+        sent: ({ project, version, sections, observations }) =>
+            `Document sent to the project ${project}: version ${version}, ${sections} ${sections === 1 ? "section" : "sections"}${
+                observations ? ` and ${observations} ${observations === 1 ? "observation" : "observations"}` : ""
+            }.`,
         blocked: ({ project, sections }) =>
             `Document received in the project ${project} (${sections} ${sections === 1 ? "section" : "sections"}), but the content filter blocked it. An organization admin must release it in Alerts.`,
         blockedVersion: ({ project, version, sections }) =>
@@ -56,7 +59,7 @@ module.exports = {
         unsupportedType: "Khala did not accept the file: it must be a readable .md, .markdown or .pdf.",
         noText: "The document has no text.",
         readingRefused:
-            "Khala refused the reading: it is out of the limits, or a secret (a key, for example) spans more than one section. Remove any secret from the reading and send again.",
+            "Khala refused the reading: it is out of the limits, or a secret (a key, for example) spans more than one section. Remove any secret from the reading and send again. If the reading has observations, this Khala server may be older than this command: send again without them.",
         badKey: "Khala did not accept the API key: it is invalid, expired or revoked. Run /khala:login again.",
         orgSuspended: "The organization is suspended. Contact Khala support.",
         orgDeactivated: "The organization was deactivated.",
@@ -92,6 +95,7 @@ module.exports = {
         readingInvalid: "A leitura é inválida. Nada foi enviado. Corrija e envie de novo:\n{problems}",
         placeTop: "campo {field}: {problem}",
         placeSection: "seção {section}, campo {field}: {problem}",
+        placeObservation: "observação {observation}, campo {field}: {problem}",
         problemObject: "precisa ser um objeto",
         problemUnknown: "tem um campo que não é aceito (aceitos: {allowed})",
         problemText: "precisa ser texto e não pode ficar em branco",
@@ -101,8 +105,10 @@ module.exports = {
         problemKind: "precisa ser um destes: {allowed}",
         problemOrder: "a primeira página vem depois da última",
 
-        sent: ({ project, version, sections }) =>
-            `Documento enviado para o projeto ${project}: versão ${version}, ${sections} ${sections === 1 ? "seção" : "seções"}.`,
+        sent: ({ project, version, sections, observations }) =>
+            `Documento enviado para o projeto ${project}: versão ${version}, ${sections} ${sections === 1 ? "seção" : "seções"}${
+                observations ? ` e ${observations} ${observations === 1 ? "observação" : "observações"}` : ""
+            }.`,
         blocked: ({ project, sections }) =>
             `Documento recebido no projeto ${project} (${sections} ${sections === 1 ? "seção" : "seções"}), mas o filtro de conteúdo o bloqueou. Um admin da organização precisa liberar em Alertas.`,
         blockedVersion: ({ project, version, sections }) =>
@@ -120,7 +126,7 @@ module.exports = {
         unsupportedType: "O Khala não aceitou o arquivo: ele precisa ser um .md, .markdown ou .pdf legível.",
         noText: "O documento não tem texto.",
         readingRefused:
-            "O Khala recusou a leitura: está fora dos limites, ou um segredo (uma chave, por exemplo) atravessa mais de uma seção. Tire qualquer segredo da leitura e envie de novo.",
+            "O Khala recusou a leitura: está fora dos limites, ou um segredo (uma chave, por exemplo) atravessa mais de uma seção. Tire qualquer segredo da leitura e envie de novo. Se a leitura tem observações, este servidor do Khala pode ser mais antigo que este comando: envie de novo sem elas.",
         badKey: "O Khala não aceitou a chave de API: ela é inválida, expirou ou foi revogada. Rode /khala:login de novo.",
         orgSuspended: "A organização está suspensa. Fale com o suporte do Khala.",
         orgDeactivated: "A organização foi desativada.",
@@ -156,6 +162,7 @@ module.exports = {
         readingInvalid: "La lectura no es válida. No se envió nada. Corrige y envía de nuevo:\n{problems}",
         placeTop: "campo {field}: {problem}",
         placeSection: "sección {section}, campo {field}: {problem}",
+        placeObservation: "observación {observation}, campo {field}: {problem}",
         problemObject: "debe ser un objeto",
         problemUnknown: "tiene un campo que no se acepta (aceptados: {allowed})",
         problemText: "debe ser texto y no puede quedar en blanco",
@@ -165,8 +172,10 @@ module.exports = {
         problemKind: "debe ser uno de estos: {allowed}",
         problemOrder: "la primera página viene después de la última",
 
-        sent: ({ project, version, sections }) =>
-            `Documento enviado al proyecto ${project}: versión ${version}, ${sections} ${sections === 1 ? "sección" : "secciones"}.`,
+        sent: ({ project, version, sections, observations }) =>
+            `Documento enviado al proyecto ${project}: versión ${version}, ${sections} ${sections === 1 ? "sección" : "secciones"}${
+                observations ? ` y ${observations} ${observations === 1 ? "observación" : "observaciones"}` : ""
+            }.`,
         blocked: ({ project, sections }) =>
             `Documento recibido en el proyecto ${project} (${sections} ${sections === 1 ? "sección" : "secciones"}), pero el filtro de contenido lo bloqueó. Un admin de la organización debe liberarlo en Alertas.`,
         blockedVersion: ({ project, version, sections }) =>
@@ -184,7 +193,7 @@ module.exports = {
         unsupportedType: "Khala no aceptó el archivo: debe ser un .md, .markdown o .pdf legible.",
         noText: "El documento no tiene texto.",
         readingRefused:
-            "Khala rechazó la lectura: está fuera de los límites, o un secreto (una clave, por ejemplo) atraviesa más de una sección. Quita cualquier secreto de la lectura y envía de nuevo.",
+            "Khala rechazó la lectura: está fuera de los límites, o un secreto (una clave, por ejemplo) atraviesa más de una sección. Quita cualquier secreto de la lectura y envía de nuevo. Si la lectura tiene observaciones, este servidor de Khala puede ser más antiguo que este comando: envía de nuevo sin ellas.",
         badKey: "Khala no aceptó la clave de API: no es válida, venció o fue revocada. Ejecuta /khala:login de nuevo.",
         orgSuspended: "La organización está suspendida. Contacta al soporte de Khala.",
         orgDeactivated: "La organización fue desactivada.",

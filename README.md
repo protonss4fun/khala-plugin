@@ -173,11 +173,17 @@ sections (rule, decision, procedure, fact, contact, glossary or other). Only aft
 things uploaded: the **original file** and **the reading**. Both are visible to **everyone with access to
 the project**.
 
+The reading also brings up to 10 **observations** of what the document records, with the same types as
+the memory of a session (discovery, feature, change, bugfix, refactor, decision or security). They are
+recorded as yours, enter the timeline and the graph like the ones of a session, and point back to the
+document. Replacing the document replaces them; deleting it deletes them. (Needs a Khala server that
+accepts them.)
+
 There are two ways to start it:
 
 | Who starts it | When it asks you |
 | --- | --- |
-| You type the command | After the reading: it shows the project, the summary and the sections, and asks before sending. |
+| You type the command | After the reading: it shows the project, the summary, the sections and the observations, and asks before sending. |
 | The AI, because you asked in your own words, or to offer a document the session wrote, once it is merged | Before the reading: one question, Yes or No, with the files, the project and who will see them. After your yes it reads and sends them all, and ends with a summary. |
 
 - **One yes is for those files only, once.** The command tells the AI to take it from you alone, never

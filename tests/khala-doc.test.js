@@ -58,6 +58,7 @@ const reading = (over = {}) => ({
     ...over,
 });
 const section = (over = {}) => ({ kind: "rule", title: "T", body: "B", concepts: [], ...over });
+const observation = (over = {}) => ({ type: "decision", title: "Refunds in two days", ...over });
 
 /** An API mock: `routes` maps the end of a route to an answer (a function makes a new one per call). */
 function api(routes = {}) {
@@ -331,7 +332,26 @@ describe("khala-doc send — the reading's limits, with no request", () => {
         ["long summary", reading({ summary: MARKER.padEnd(1201, "x") }), /summary.*1200/],
         ["no sections", reading({ sections: [] }), /sections/],
         ["61 sections", reading({ sections: Array.from({ length: 61 }, () => section()) }), /sections.*60/],
-        ["unknown field at the top", { ...reading(), [MARKER]: 1 }, /promptVersion, summary, sections/],
+        ["unknown field at the top", { ...reading(), [MARKER]: 1 }, /promptVersion, summary, sections, observations/],
+        ["observations not a list", reading({ observations: MARKER }), /field observations.*0 to 10/],
+        ["11 observations", reading({ observations: Array.from({ length: 11 }, () => observation()) }), /field observations.*0 to 10/],
+        ["an observation that is not an object", reading({ observations: [observation(), MARKER] }), /observation 2/],
+        ["unknown observation type", reading({ observations: [observation({ type: MARKER })] }), /observation 1, field type.*discovery, feature, change, bugfix, refactor, decision, security/],
+        ["a section kind as an observation type", reading({ observations: [observation({ type: "rule" })] }), /observation 1, field type/],
+        ["observation without a title", reading({ observations: [observation({ title: undefined })] }), /observation 1, field title/],
+        ["long observation title", reading({ observations: [observation({ title: MARKER.padEnd(161, "x") })] }), /observation 1, field title.*160/],
+        ["long subtitle", reading({ observations: [observation({ subtitle: MARKER.padEnd(241, "x") })] }), /observation 1, field subtitle.*240/],
+        ["blank subtitle", reading({ observations: [observation({ subtitle: " " })] }), /observation 1, field subtitle/],
+        ["null subtitle", reading({ observations: [observation({ subtitle: null })] }), /observation 1, field subtitle/],
+        ["null files", reading({ observations: [observation({ files: null })] }), /observation 1, field files/],
+        ["9 facts", reading({ observations: [observation({ facts: Array(9).fill("f") })] }), /observation 1, field facts.*8/],
+        ["long fact", reading({ observations: [observation({ facts: [MARKER.padEnd(301, "x")] })] }), /observation 1, field facts.*300/],
+        ["long narrative", reading({ observations: [observation({ narrative: MARKER.padEnd(2001, "x") })] }), /observation 1, field narrative.*2000/],
+        ["9 observation concepts", reading({ observations: [observation({ concepts: Array(9).fill("a") })] }), /observation 1, field concepts.*8/],
+        ["21 files", reading({ observations: [observation({ files: Array(21).fill("a.md") })] }), /observation 1, field files.*20/],
+        ["long file path", reading({ observations: [observation({ files: [MARKER.padEnd(513, "x")] })] }), /observation 1, field files.*512/],
+        ["observation pages backwards", reading({ observations: [observation({ pages: { from: 3, to: 2 } })] }), /observation 1, field pages/],
+        ["unknown field in an observation", reading({ observations: [observation({ [MARKER]: 1 })] }), /observation 1.*type, title, subtitle, facts, narrative, concepts, files, pages/],
         ["a section that is not an object", reading({ sections: [section(), MARKER] }), /section 2/],
         ["unknown kind", reading({ sections: [section({ kind: MARKER })] }), /section 1, field kind/],
         ["long title", reading({ sections: [section(), section({ title: MARKER.padEnd(161, "x") })] }), /section 2, field title.*160/],
@@ -370,6 +390,35 @@ describe("khala-doc send — the reading's limits, with no request", () => {
         const { err } = await cli(["send", mdFile, file]);
         expect(err).toMatch(/section 1, field title/);
         expect(err).toMatch(/section 2, field kind/);
+    });
+
+    it("names the observation and the section of each problem", async () => {
+        const file = writeReading(reading({ sections: [section({ title: "" })], observations: [observation(), observation({ type: "x" })] }));
+        const { err } = await cli(["send", mdFile, file]);
+        expect(err).toMatch(/section 1, field title/);
+        expect(err).toMatch(/observation 2, field type/);
+        expect(err).not.toMatch(/observation 1/);
+    });
+
+    it("accepts the exact limits of the observations", async () => {
+        const full = observation({
+            type: "security",
+            title: "t".repeat(160),
+            subtitle: "s".repeat(240),
+            facts: Array(8).fill("f".repeat(300)),
+            narrative: "n".repeat(2000),
+            concepts: Array(8).fill("c".repeat(64)),
+            files: Array(20).fill("p".repeat(512)),
+            pages: { from: 1, to: 3 },
+        });
+        const { code } = await cli(["send", mdFile, writeReading(reading({ observations: Array(10).fill(full) }))]);
+        expect(code).toBe(0);
+    });
+
+    it("accepts every observation type, and an empty list", async () => {
+        const types = ["discovery", "feature", "change", "bugfix", "refactor", "decision", "security"];
+        expect((await cli(["send", mdFile, writeReading(reading({ observations: types.map((type) => observation({ type })) }))])).code).toBe(0);
+        expect((await cli(["send", mdFile, writeReading(reading({ observations: [] }))])).code).toBe(0);
     });
 
     it("accepts the exact limits", async () => {
@@ -464,6 +513,46 @@ describe("khala-doc send — accepted", () => {
         expect(out).toContain(`https://console.khala.test/projects/my-app?doc=${DOC_ID}`);
         expect(out).not.toContain(KEY);
         expect(fs.existsSync(path.dirname(json.readingPath))).toBe(false);
+    });
+
+    it("posts the observations with the reading, and counts them in the result", async () => {
+        // Arrange
+        const value = reading({ observations: [observation(), observation({ type: "feature", title: "Pix refunds", facts: ["two days"], files: ["docs/pix.md"] })] });
+
+        // Act
+        const { code, out, fetchImpl } = await cli(["send", mdFile, writeReading(value)]);
+
+        // Assert
+        expect(code).toBe(0);
+        expect(JSON.parse(fetchImpl.mock.calls[0][1].body.get("reading")).observations).toEqual(value.observations);
+        expect(out).toContain("2 sections and 2 observations");
+    });
+
+    it("an empty list of observations is left out of what is sent", async () => {
+        const { fetchImpl } = await cli(["send", mdFile, writeReading(reading({ observations: [] }))]);
+        expect(fetchImpl.mock.calls[0][1].body.get("reading")).not.toContain("observations");
+    });
+
+    it("counts the observations Khala says it recorded, when it says it", async () => {
+        const value = reading({ observations: [observation(), observation()] });
+        const recorded = await cli(["send", mdFile, writeReading(value)], { fetchImpl: api({ "/documents/reading": () => ok(view({ observations: 1 })) }) });
+        const odd = await cli(["send", mdFile, writeReading(value)], { fetchImpl: api({ "/documents/reading": () => ok(view({ observations: "x" })) }) });
+        expect(recorded.out).toContain("2 sections and 1 observation.");
+        expect(odd.out).toContain("2 sections and 2 observations.");
+    });
+
+    it("one observation is singular, and none says nothing about observations", async () => {
+        expect((await cli(["send", mdFile, writeReading(reading({ observations: [observation()] }))])).out).toContain("2 sections and 1 observation.");
+        expect((await cli(["send", mdFile, writeReading(reading({ observations: [] }))])).out).not.toContain("observation");
+        expect((await cli(["send", mdFile, writeReading()])).out).not.toContain("observation");
+    });
+
+    it("the observations' concepts enter the copy too", async () => {
+        await context();
+        await cli(["send", mdFile, writeReading(reading({ observations: [observation({ concepts: ["chargeback"] })] }))]);
+        const { json, fetchImpl } = await context();
+        expect(json.concepts).toEqual(expect.arrayContaining(["refund", "chargeback", "pix"]));
+        expect(fetchImpl).not.toHaveBeenCalled();
     });
 
     it("never deletes a reading the script did not create", async () => {
@@ -826,6 +915,17 @@ describe("khala-doc — languages", () => {
         const missing = await cli(["send", mdFile, writeReading()], { environment: { KHALA_LANG: lang } });
         expect(sent.out).toMatch(success);
         expect(missing.err).toMatch(noKey);
+    });
+
+    it.each([
+        ["pt-BR", /2 seções e 3 observações\./, /observação 1, campo type/],
+        ["es", /2 secciones y 3 observaciones\./, /observación 1, campo type/],
+    ])("%s: the observations in the result and in a problem", async (lang, success, problem) => {
+        const environment = { ...env, KHALA_LANG: lang };
+        const sent = await cli(["send", mdFile, writeReading(reading({ observations: Array(3).fill(observation()) }))], { environment });
+        const refused = await cli(["send", mdFile, writeReading(reading({ observations: [observation({ type: "x" })] }))], { environment });
+        expect(sent.out).toMatch(success);
+        expect(refused.err).toMatch(problem);
     });
 
     // The portal no longer receives files, and nothing is stored for an admin to release.

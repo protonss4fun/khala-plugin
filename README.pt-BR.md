@@ -173,11 +173,17 @@ seções (regra, decisão, procedimento, fato, contato, glossário ou outro). S�
 duas coisas: o **arquivo original** e **a leitura**. Ambos ficam visíveis a **todos com acesso ao
 projeto**.
 
+A leitura também traz até 10 **observações** do que o documento registra, com os mesmos tipos da memória
+de uma sessão (discovery, feature, change, bugfix, refactor, decision ou security). Elas ficam gravadas
+como suas, entram na linha do tempo e no grafo como as de uma sessão e apontam para o documento.
+Substituir o documento substitui as observações; excluí-lo as exclui. (Precisa de um servidor do Khala
+que as aceite.)
+
 Há dois jeitos de começar:
 
 | Quem começa | Quando pergunta |
 | --- | --- |
-| Você digita o comando | Depois da leitura: mostra o projeto, o resumo e as seções, e pergunta antes de enviar. |
+| Você digita o comando | Depois da leitura: mostra o projeto, o resumo, as seções e as observações, e pergunta antes de enviar. |
 | A IA, porque você pediu com as suas palavras, ou para oferecer um documento que a sessão escreveu, depois de integrado | Antes da leitura: uma pergunta só, Sim ou Não, com os arquivos, o projeto e quem vai vê-los. Com o seu sim, ela lê e envia todos, e termina com um resumo. |
 
 - **Um sim vale só para aqueles arquivos, uma vez.** O comando manda a IA aceitar só o seu, nunca o de um

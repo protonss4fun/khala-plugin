@@ -164,6 +164,46 @@ describe("commands/doc.md — limits equal the script's", () => {
         expect(body).toContain(kinds.join(", ").replace(/, (\w+)$/, ", or $1").replace(", or", " or"));
     });
 
+    it("the observation types are the script's, the same a session records", () => {
+        const types = /const OBSERVATION_TYPES = Object\.freeze\(\[([^\]]*)\]\)/.exec(source)[1].match(/"(\w+)"/g).map((k) => k.replace(/"/g, ""));
+        expect(types).toEqual(["discovery", "feature", "change", "bugfix", "refactor", "decision", "security"]);
+        expect(body).toContain(`\`type\`: ${types.slice(0, -1).join(", ")} or ${types.at(-1)}.`);
+    });
+
+    it("the observation limits are the script's", () => {
+        const literal = /const OBSERVATION_LIMITS = Object\.freeze\(\{([^}]*)\}\)/.exec(source)[1];
+        const limits = Object.fromEntries([...literal.matchAll(/(\w+):\s*(\d+)/g)].map(([, key, n]) => [key, Number(n)]));
+        expect(limits).toEqual({ observations: 10, subtitle: 240, facts: 8, fact: 300, narrative: 2000, files: 20, file: 512 });
+        expect(flat).toContain(`Up to ${limits.observations}, only of real value`);
+        expect(flat).toContain(`\`subtitle\`: up to ${limits.subtitle} characters`);
+        expect(flat).toContain(`up to ${limits.facts} short facts, up to ${limits.fact} characters each`);
+        expect(flat).toContain(`\`narrative\`: up to ${withCommas(limits.narrative)} characters`);
+        expect(flat).toContain(`up to ${limits.files} paths of the repository the document names, up to ${limits.file} characters each`);
+    });
+
+    it("the reading's JSON names every field the script accepts", () => {
+        // Each list inside its own object of the example, so a name shared by two lists is checked twice.
+        const example = /`(\{ "promptVersion"[^`]*)`/.exec(step(4))[1];
+        const places = {
+            READING_FIELDS: example.replace(/\[\{[^}]*\}\]/g, "[]"),
+            SECTION_FIELDS: /"sections": \[\{([^}]*)\}\]/.exec(example)[1],
+            OBSERVATION_FIELDS: /"observations": \[\{([^}]*)\}\]/.exec(example)[1],
+        };
+        for (const [name, place] of Object.entries(places)) {
+            const fields = new RegExp(`const ${name} = Object\\.freeze\\(\\[([^\\]]*)\\]\\)`).exec(source)[1].match(/"(\w+)"/g);
+            for (const field of fields) expect(place).toContain(field); // `field` keeps its quotes
+        }
+    });
+
+    it("tells the AI to leave an empty field out, never null", () => {
+        expect(step(4)).toMatch(/leave out a field you have nothing for, never write it as `null`/);
+    });
+
+    it("the confirmation and the end list the observations", () => {
+        expect(step(5)).toMatch(/then the list of observations \(type and title\)/);
+        expect(step(7)).toMatch(/how many observations it recorded/);
+    });
+
     it("the file limits are the script's", () => {
         expect(source).toContain("20 * 1024 * 1024");
         expect(body).toMatch(/20 MB/);
