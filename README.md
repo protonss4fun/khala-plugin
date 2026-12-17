@@ -270,7 +270,7 @@ paired with your key), authenticated by your key in the `x-api-key` header (the 
 as `Authorization: Bearer`). Without a credential, no hook sends anything; only the login talks to
 the API.
 
-The one request to another address is the version check: in Claude Code, every 45 minutes, session start
+The one request to another address is the version check: in Claude Code, every 40 minutes, session start
 or an open session reads the plugin's public manifest on GitHub (`raw.githubusercontent.com`) to tell you
 when there is a newer version. It carries no key and nothing about you, your org or the project; GitHub sees your
 IP address, as in any request. Nothing is installed until you press **update** on the bar, which runs
@@ -374,7 +374,7 @@ The plugin keeps its state under `~/.khala/` (directory `0700`, files `0600`):
 | `bar/<session>.json` | Session bar state (project, memory hits, tokens saved). No secret and no text you wrote; removed after 7 days. |
 | `audit.log` | One line per step of the capture (local distillation, upload, server fallback), per Prism report and per document sent with `/khala:doc` and per session alert, with how it ended and why: no transcript, observation, file name, document content, key or URL. Written before you sign in too, so a missing login shows up. Rotates to `audit.log.1` at 256 KB. Read it with `/khala:audit`. |
 | `repository-projects-<account>.json` | The project of each Git address the plugin asked about, fetched again after 24 hours and used for up to 30 days when the API is down. After a failure it waits 5 minutes to ask again. `<account>` is a fingerprint, never the key. |
-| `plugin-version.json` | The latest plugin version published on GitHub, when it was checked (every 45 minutes) and when the notice last showed. One per machine, nothing about you. |
+| `plugin-version.json` | The latest plugin version published on GitHub, when it was checked (every 40 minutes) and when the notice last showed. One per machine, nothing about you. |
 | `memory-settings.json` | Your org's memory settings (which hooks act in a session), fetched at session start and kept for the account that fetched them. No secret: a fingerprint of the account, never the key. |
 | `reading-prompt-<account>.json` | The instructions `/khala:doc` reads documents with. `<account>` is a fingerprint, never the key. Same deadlines: 24 hours, up to 7 days when the API is down. |
 | `tmp/doc-reading-*/` | The reading `/khala:doc` wrote, with the project and a hash of the file it came from. Deleted after a successful send; if the send fails or you say no, it stays for up to 7 days. |

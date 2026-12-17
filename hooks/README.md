@@ -158,7 +158,7 @@ for it once. It is off until the benchmark shows it saves more than it costs.
 manifest on GitHub, in parallel with the other requests and for 2 seconds at most, and adds a notice to
 the end of `systemMessage` when the installed one is older. The model never gets it.
 
-- **How often.** One request every 45 minutes and one notice a day per machine, until you update: a new version
+- **How often.** One request every 40 minutes and one notice a day per machine, until you update: a new version
   reaches the bar within an hour. After a failure no request goes out for an hour; an answer more than a
   day old gives no notice, because the update needs GitHub too.
 - **What it trusts.** Only a version in the `x.y.z` form is ever shown; the body is read up to 64 KB.
