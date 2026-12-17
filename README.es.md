@@ -14,7 +14,7 @@
 [Inicio rápido](#inicio-rápido) · [Cómo funciona](#cómo-funciona) · [Revocar el acceso](#revocar-el-acceso) ·
 [Privacidad](#qué-sale-de-tu-máquina) · [Configurar](#configurar) · [Codex](#usar-en-codex) · [Devin](#usar-en-devin) ·
 [GitHub Copilot](#usar-en-github-copilot) · [Grok Build](#usar-en-grok-build) · [Antigravity](#usar-en-antigravity) ·
-[OpenClaw](#usar-en-openclaw) · [Zed](#usar-en-zed) ·
+[OpenClaw](#usar-en-openclaw) · [Zed](#usar-en-zed) · [Otros clientes MCP](#otros-clientes-mcp) ·
 [Problemas comunes](#problemas-comunes) ·
 [English](README.md) · [Português](README.pt-BR.md)
 
@@ -1213,6 +1213,26 @@ commit. El inicio de sesión de arriba deja la clave fuera del archivo.
 **Instrucciones.** El agente de Zed lee solo el primer archivo de instrucciones que encuentra (`.rules`,
 `.cursorrules`, ..., `AGENTS.md`, `CLAUDE.md`, ...). Una línea ahí pidiendo al modelo que llame a
 `get_context` antes de explorar el repositorio es un consejo, no una regla: nada obliga al modelo a llamar.
+
+## Otros clientes MCP
+
+Estos clientes no tienen adaptador de hooks: solo el servidor MCP, que busca en la memoria
+(`search_memory`, `get_context`). Todos hacen OAuth: agrega el servidor sin clave y aprueba la
+organización en el navegador. El paso a paso con la URL de tu entorno está en el portal, en
+**Conectar agente**. Khala solo habla Streamable HTTP: SSE recibe 405, y la columna del medio trae
+el campo que lo evita.
+
+| Cliente | Configuración del servidor | Cuidado |
+|---|---|---|
+| Claude.ai, Desktop y Cowork | `claude.ai/customize/connectors` → **Add custom connector**, la URL, OAuth | una URL que termina en `/sse` elige SSE |
+| Cline | `{ "mcpServers": { "khala": { "type": "streamableHttp", "url": "https://console.khala.p4f.app/api/mcp" } } }` | sin `type`, Cline usa SSE |
+| Kiro | `{ "mcpServers": { "khala": { "url": "https://console.khala.p4f.app/api/mcp" } } }` em `~/.kiro/settings/mcp.json` | — |
+| opencode | `{ "mcp": { "servers": { "khala": { "type": "remote", "url": "https://console.khala.p4f.app/api/mcp" } } } }`, luego `opencode mcp auth khala` | el nombre del servidor va en `mcp.servers`, no directo en `mcp` |
+| Muse Code | `{ "mcp_servers": { "khala": { "transport": "streamable_http", "url": "https://console.khala.p4f.app/api/mcp", "mode": "optional" } } }`, luego `muse mcp login khala` | con el `mode` por defecto, `required`, un fallo de Khala aborta la ejecución |
+| Devin web | Customize → MCPs → **New MCP**, HTTP, la URL, OAuth | elige el acceso **Personal**: con Organization, una autorización vale para todos en la org de Devin, con tu rol en Khala |
+
+El scope que pide el agente es `mcp`. El endpoint rechaza toda llamada con `Origin`, así que un
+cliente que corre en el navegador (vscode.dev, MCP Inspector en modo directo) no se conecta.
 
 ## Desarrollar
 
