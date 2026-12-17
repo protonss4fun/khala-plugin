@@ -31,7 +31,7 @@ const configOf = (section, client) => {
 };
 
 describe("the READMEs on MCP clients with no hooks adapter", () => {
-    it.each(READMES)("$name links the section from the top and keeps the transport fields", ({ name, title, anchor }) => {
+    it.each(READMES)("$name links the section from the top and keeps the field each client needs", ({ name, title, anchor }) => {
         // Arrange
         const { text, section } = sectionOf(name, title);
 
@@ -46,7 +46,10 @@ describe("the READMEs on MCP clients with no hooks adapter", () => {
         expect(cline).toEqual({ mcpServers: { khala: { type: "streamableHttp", url: MCP_URL } } });
         expect(opencode).toEqual({ mcp: { servers: { khala: { type: "remote", url: MCP_URL } } } });
         expect(muse).toEqual({ mcp_servers: { khala: { transport: "streamable_http", url: MCP_URL, mode: "optional" } } });
-        expect(kiro).toEqual({ mcpServers: { khala: { url: MCP_URL } } });
+        // Without oauthScopes, Kiro asks for openid email profile and Khala refuses the authorization.
+        expect(kiro).toEqual({ mcpServers: { khala: { url: MCP_URL, oauthScopes: ["mcp", "offline_access"] } } });
+        // A Claude.ai URL ending in /sse picks the SSE transport.
+        expect(section.split("\n").find((line) => line.startsWith("| Claude.ai"))).toContain("`/sse`");
     });
 
     it.each(READMES)("$name sends Devin web to Personal access and writes no key", ({ name, title, personal }) => {
@@ -59,5 +62,7 @@ describe("the READMEs on MCP clients with no hooks adapter", () => {
         // Assert
         expect(devin).toContain(personal);
         expect(section).not.toMatch(/Authorization|Bearer|p4f_live_|KHALA_API_KEY/);
+        // The Spanish README once said "em" (Portuguese) on the Kiro row.
+        if (name === "README.es.md") expect(section).not.toMatch(/ em `/);
     });
 });

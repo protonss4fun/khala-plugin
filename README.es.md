@@ -1216,8 +1216,8 @@ commit. El inicio de sesión de arriba deja la clave fuera del archivo.
 
 ## Otros clientes MCP
 
-Estos clientes no tienen adaptador de hooks: solo el servidor MCP, que busca en la memoria
-(`search_memory`, `get_context`). Todos hacen OAuth: agrega el servidor sin clave y aprueba la
+Estos clientes se conectan solo por el servidor MCP, sin adaptador de hooks (Devin web también; el Devin CLI lo tiene, en [Usar en Devin](#usar-en-devin)), y buscan en la memoria
+(`search_memory`, `get_context`). Hacen OAuth: agrega el servidor sin clave y aprueba la
 organización en el navegador. El paso a paso con la URL de tu entorno está en el portal, en
 **Conectar agente**. Khala solo habla Streamable HTTP: SSE recibe 405, y la columna del medio trae
 el campo que lo evita.
@@ -1225,8 +1225,8 @@ el campo que lo evita.
 | Cliente | Configuración del servidor | Cuidado |
 |---|---|---|
 | Claude.ai, Desktop y Cowork | `claude.ai/customize/connectors` → **Add custom connector**, la URL, OAuth | una URL que termina en `/sse` elige SSE |
-| Cline | `{ "mcpServers": { "khala": { "type": "streamableHttp", "url": "https://console.khala.p4f.app/api/mcp" } } }` | sin `type`, Cline usa SSE |
-| Kiro | `{ "mcpServers": { "khala": { "url": "https://console.khala.p4f.app/api/mcp" } } }` em `~/.kiro/settings/mcp.json` | — |
+| Cline | `{ "mcpServers": { "khala": { "type": "streamableHttp", "url": "https://console.khala.p4f.app/api/mcp" } } }` | sin `type`, Cline usa SSE. Inicia sesión con `cline mcp` → **Authorize OAuth**; si tu versión no lo hace, usa una clave personal en el header |
+| Kiro | `{ "mcpServers": { "khala": { "url": "https://console.khala.p4f.app/api/mcp", "oauthScopes": ["mcp", "offline_access"] } } }` en `~/.kiro/settings/mcp.json` | sin `oauthScopes`, Kiro pide `openid email profile` y Khala responde `invalid_scope` |
 | opencode | `{ "mcp": { "servers": { "khala": { "type": "remote", "url": "https://console.khala.p4f.app/api/mcp" } } } }`, luego `opencode mcp auth khala` | el nombre del servidor va en `mcp.servers`, no directo en `mcp` |
 | Muse Code | `{ "mcp_servers": { "khala": { "transport": "streamable_http", "url": "https://console.khala.p4f.app/api/mcp", "mode": "optional" } } }`, luego `muse mcp login khala` | con el `mode` por defecto, `required`, un fallo de Khala aborta la ejecución |
 | Devin web | Customize → MCPs → **New MCP**, HTTP, la URL, OAuth | elige el acceso **Personal**: con Organization, una autorización vale para todos en la org de Devin, con tu rol en Khala |
