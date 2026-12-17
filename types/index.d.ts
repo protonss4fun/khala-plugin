@@ -39,6 +39,8 @@ declare module 'claude-code' {
         sharing: boolean | null
         /** The person's phrase buttons (GET /me `barPhrases`), in the order of the bar. */
         phrases: Array<{ label: string; text: string }>
+        /** summarize, restart and fork turned on (GET /me `barButtons`), in bar order; without the field, the three. */
+        buttons: Array<'summarize' | 'restart' | 'fork'>
       } | null
       /** The position in the weekly ranking (GET /ranking); null outside it or before the first read. */
       rank: number | null

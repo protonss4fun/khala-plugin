@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.20.0
+
+### Turn the bar's buttons on or off
+
+- In the portal, under **Preferences**, you choose which of **summarize**, **restart** and **fork** show on
+  the bar; a change reaches the bar within a minute, on every machine where you are signed in. A button
+  turned off takes no room, so more of the bar's text and of your phrase buttons fit.
+- Until you choose, the three show, as before. **update** and the phrase buttons do not turn off.
+
 ## 0.19.2
 
 ### A session with no file changed still becomes memory

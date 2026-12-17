@@ -5,6 +5,7 @@ import type { Login, Waiting } from './connect'
 import { credentialPair, envFileValue, hasKey, needsLogin, projectEnvAllowed, usable } from './bar-credentials'
 import type { CredentialSource } from './bar-credentials'
 import {
+  BAR_BUTTONS,
   bottomShown,
   branchOf,
   CACHE_TTL,
@@ -24,7 +25,7 @@ import {
   sessionBarFile,
   shortPath,
 } from './bar-format'
-import type { BarLayout, BarPhrase, BarStyle, CacheTtl, SessionBar } from './bar-format'
+import type { BarButton, BarLayout, BarPhrase, BarStyle, CacheTtl, SessionBar } from './bar-format'
 import { DEFAULT_LOCALE, resolveLocale } from './bar-i18n'
 import type { Locale } from './bar-i18n'
 import { barText } from './bar-messages'
@@ -67,7 +68,7 @@ const HEALTH_TIMEOUT_MS = 5_000
 const SAVE_TIMEOUT_MS = 4_000
 const GIT_TIMEOUT_MS = 2_000
 // Before the first GET /me: the usual parts, and the bottom line all the time.
-const NO_LAYOUT: BarLayout = { who: null, parts: null, bottom: 'always', sharing: null, phrases: [] }
+const NO_LAYOUT: BarLayout = { who: null, parts: null, bottom: 'always', sharing: null, phrases: [], buttons: [...BAR_BUTTONS] }
 // Writing the fork summary (`node fork-summary.js`) and copying the command are quick.
 const FORK_SAVE_TIMEOUT_MS = 4_000
 const CLIPBOARD_TIMEOUT_MS = 2_000
@@ -412,6 +413,7 @@ async function restoreBarStyle($: EngineInterface) {
             barBottom: layout.bottom,
             sharedConsciousness: layout.sharing,
             barPhrases: layout.phrases,
+            barButtons: layout.buttons,
             name: layout.who?.user,
             tenantName: layout.who?.org,
           }),
@@ -933,11 +935,15 @@ async function barNow($: EngineInterface, columns: number, locale: Locale, withF
   // A session that came from a plugin before 0.19.0 still has the layout without `phrases` in its state.
   const all = layout.phrases ?? []
   const names = all.map(phrase => phrase.label.toLowerCase())
+  const turnedOn = buttonsTurnedOn(layout)
   const { styled, showFork, phraseCount } = buttons
-    ? styledWithButtons(style, facts, columns, locale, buttons.busy, buttons.chrome, buttons.update, names)
+    ? styledWithButtons(style, facts, columns, locale, buttons.busy, buttons.chrome, buttons.update, names, turnedOn)
     : { styled: styledBar(style, facts, columns, locale), showFork: false, phraseCount: 0 }
-  return { styled, cold, lit, up, bottom: layout.bottom, showFork, phrases: all.slice(0, phraseCount), restricted: facts.restricted }
+  return { styled, cold, lit, up, bottom: layout.bottom, showFork, turnedOn, phrases: all.slice(0, phraseCount), restricted: facts.restricted }
 }
+
+/** A session that came from a plugin before 0.20.0 still has the layout without `buttons`: the three. */
+const buttonsTurnedOn = (layout: BarLayout): readonly BarButton[] => layout.buttons ?? BAR_BUTTONS
 
 /** What the bar says while a button works. */
 function busyLabel(state: unknown, t: ReturnType<typeof barText>): string {
@@ -1029,6 +1035,7 @@ function actionButtons(
     showFork,
     offer,
     phrases,
+    turnedOn,
   }: {
     working: string | null
     styled: StyledBar
@@ -1036,13 +1043,16 @@ function actionButtons(
     showFork: boolean
     offer: { version: string; label: string } | null
     phrases: BarPhrase[]
+    turnedOn: readonly BarButton[]
   },
 ) {
   const { Text, Button } = ui
   if (working) return <Text key="khala-busy" dimColor>{working}</Text>
   return [
-    <Button key="khala-compact" variant="secondary" label={styled.compact} onPress={() => compact($)} />,
-    <Button key="khala-handoff" variant={lit ? 'primary' : 'secondary'} label={styled.handoff} onPress={() => startHandoff($)} />,
+    ...(turnedOn.includes('summarize') ? [<Button key="khala-compact" variant="secondary" label={styled.compact} onPress={() => compact($)} />] : []),
+    ...(turnedOn.includes('restart')
+      ? [<Button key="khala-handoff" variant={lit ? 'primary' : 'secondary'} label={styled.handoff} onPress={() => startHandoff($)} />]
+      : []),
     ...(showFork ? [<Button key="khala-fork" variant="secondary" label={styled.fork} onPress={() => startFork($)} />] : []),
     ...(offer ? [<Button key="khala-update" variant="primary" label={offer.label} onPress={() => updatePlugin($, offer.version)} />] : []),
     ...phrases.map((phrase, i) => (
@@ -1107,7 +1117,7 @@ export const register: Register = on => {
     // Terminal buttons carry a border; the desktop app's are narrow pills (`buttonChrome`).
     const chrome = buttonChrome(await settled($.env.get('CLAUDE_CODE_ENTRYPOINT')))
     const offer = await updateOffer($, t)
-    const { styled, cold, lit, showFork, phrases } = await barNow($, columns, locale, true, { busy: state ? busyLabel(state, t) : null, chrome, update: offer?.label ?? null })
+    const { styled, cold, lit, showFork, turnedOn, phrases } = await barNow($, columns, locale, true, { busy: state ? busyLabel(state, t) : null, chrome, update: offer?.label ?? null })
     await pushStatus($, locale).catch(() => undefined)
     // The whole bar, coloured and with the buttons, sits above the prompt on every surface. In
     // the terminal it also goes, as text only, to the line underneath (`pushStatus`): in a test, both.
@@ -1120,7 +1130,7 @@ export const register: Register = on => {
             </Text>
           ))}
         </Text>
-        {actionButtons($, ui, { working: state ? busyLabel(state, t) : null, styled, lit, showFork, offer, phrases })}
+        {actionButtons($, ui, { working: state ? busyLabel(state, t) : null, styled, lit, showFork, offer, phrases, turnedOn })}
       </Box>
     )
   })

@@ -476,6 +476,31 @@ describe('the bar next to its buttons', () => {
     }
   })
 
+  test('a button turned off takes no room: fork stays and more phrases fit, and what shows still fits', () => {
+    const PHRASES = ['status', 'next step', 'tests']
+    for (const style of BAR_STYLES) {
+      let moreFit = false
+      for (let columns = 72; columns <= 200; columns += 2) {
+        // Arrange / Act
+        const all = styledWithButtons(style, FULL, columns, 'en', null, BUTTON_CHROME_COLUMNS, null, PHRASES)
+        const off = styledWithButtons(style, FULL, columns, 'en', null, BUTTON_CHROME_COLUMNS, null, PHRASES, ['restart', 'fork'])
+        const none = styledWithButtons(style, FULL, columns, 'en', null, BUTTON_CHROME_COLUMNS, 'update 9.9.9', [], [])
+
+        // Assert
+        if (all.showFork) expect({ style, columns, fork: off.showFork }).toEqual({ style, columns, fork: true })
+        expect(off.phraseCount).toBeGreaterThanOrEqual(all.phraseCount)
+        if (off.phraseCount > all.phraseCount) moreFit = true
+        const shown = [off.styled.handoff, ...(off.showFork ? [off.styled.fork] : []), ...PHRASES.slice(0, off.phraseCount)]
+        const used = width(off.styled.segments.map(seg => seg.text)) + width(shown) + shown.length * BUTTON_CHROME_COLUMNS
+        expect({ style, columns, fits: used <= columns }).toEqual({ style, columns, fits: true })
+        expect(none.showFork).toBe(false)
+        const usedNone = width(none.styled.segments.map(seg => seg.text)) + 'update 9.9.9'.length + BUTTON_CHROME_COLUMNS
+        expect({ style, columns, fits: usedNone <= columns }).toEqual({ style, columns, fits: true })
+      }
+      expect({ style, moreFit }).toEqual({ style, moreFit: true })
+    }
+  })
+
   test('in the desktop app (pills), every style still fits from 72 columns up', () => {
     for (const style of BAR_STYLES) {
       for (const locale of ['en', 'pt-BR'] as const) {
