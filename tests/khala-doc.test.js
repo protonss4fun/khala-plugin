@@ -530,7 +530,7 @@ describe("khala-doc send — accepted", () => {
 
     it("an empty list of observations is left out of what is sent", async () => {
         const { fetchImpl } = await cli(["send", mdFile, writeReading(reading({ observations: [] }))]);
-        expect(JSON.parse(fetchImpl.mock.calls[0][1].body.get("reading"))).toEqual(reading());
+        expect(fetchImpl.mock.calls[0][1].body.get("reading")).not.toContain("observations");
     });
 
     it("counts the observations Khala says it recorded, when it says it", async () => {

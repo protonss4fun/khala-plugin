@@ -185,13 +185,13 @@ describe("commands/doc.md — limits equal the script's", () => {
         // Each list inside its own object of the example, so a name shared by two lists is checked twice.
         const example = /`(\{ "promptVersion"[^`]*)`/.exec(step(4))[1];
         const places = {
-            READING_FIELDS: example,
+            READING_FIELDS: example.replace(/\[\{[^}]*\}\]/g, "[]"),
             SECTION_FIELDS: /"sections": \[\{([^}]*)\}\]/.exec(example)[1],
             OBSERVATION_FIELDS: /"observations": \[\{([^}]*)\}\]/.exec(example)[1],
         };
         for (const [name, place] of Object.entries(places)) {
             const fields = new RegExp(`const ${name} = Object\\.freeze\\(\\[([^\\]]*)\\]\\)`).exec(source)[1].match(/"(\w+)"/g);
-            for (const field of fields) expect(place).toContain(field);
+            for (const field of fields) expect(place).toContain(field); // `field` keeps its quotes
         }
     });
 
