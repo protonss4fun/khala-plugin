@@ -72,7 +72,7 @@ const NO_LAYOUT: BarLayout = { who: null, parts: null, bottom: 'always', sharing
 const FORK_SAVE_TIMEOUT_MS = 4_000
 const CLIPBOARD_TIMEOUT_MS = 2_000
 // The newer-version check (`node update-notice.js`), which waits 2 s for GitHub at most. The file keeps
-// the deadline of the request (once a day): most runs only read its copy. The first one comes after the
+// the deadline of the request (every 45 minutes): most runs only read its copy. The first one comes after the
 // session-start hook had the time to ask, so the two do not ask together.
 const UPDATE_FIRST_CHECK_MS = 5_000
 const UPDATE_CHECK_MS = 600_000

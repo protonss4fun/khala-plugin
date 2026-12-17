@@ -270,8 +270,8 @@ acompaña a tu clave), autenticados con tu clave en el header `x-api-key` (las h
 envían como `Authorization: Bearer`). Sin credencial, ningún hook envía nada; solo el login habla con
 la API.
 
-La única petición a otra dirección es la comprobación de versión: en Claude Code, una vez al
-día, el inicio de sesión o una sesión abierta lee el manifiesto público del plugin en GitHub (`raw.githubusercontent.com`)
+La única petición a otra dirección es la comprobación de versión: en Claude Code, cada 45
+minutos, el inicio de sesión o una sesión abierta lee el manifiesto público del plugin en GitHub (`raw.githubusercontent.com`)
 para avisarte cuando hay una versión nueva. No lleva clave ni nada sobre ti, tu org o el proyecto; GitHub
 ve tu dirección IP, como en cualquier petición. No se instala nada hasta que haces clic en **actualizar** en la
 barra, que ejecuta `claude plugin marketplace update khala` y `claude plugin update khala@khala` por ti.
@@ -377,7 +377,7 @@ El plugin guarda su estado en `~/.khala/` (directorio `0700`, archivos `0600`):
 | `bar/<sesión>.json` | El estado de la barra de sesión (proyecto, aciertos de la memoria, tokens ahorrados). Sin secretos y sin texto tuyo; se borra después de 7 días. |
 | `audit.log` | Una línea por paso de la captura (destilación local, envío, fallback en el servidor), por envío de Prism y por documento enviado con `/khala:doc` y por alerta de la sesión, con cómo terminó y por qué: sin transcripción, observación, nombre de archivo, contenido del documento, clave ni URL. También escribe antes del login, para que se vea su ausencia. Rota a `audit.log.1` a los 256 KB. Léelo con `/khala:audit`. |
 | `repository-projects-<cuenta>.json` | El proyecto de cada dirección Git que el plugin consultó, obtenido de nuevo tras 24 horas y usado hasta 30 días con la API caída. Tras un fallo, espera 5 minutos para volver a preguntar. `<cuenta>` es una huella, nunca la clave. |
-| `plugin-version.json` | La última versión del plugin publicada en GitHub, cuándo se comprobó (una vez al día; una hora después de un fallo) y cuándo apareció el aviso por última vez. Una por máquina, nada sobre ti. |
+| `plugin-version.json` | La última versión del plugin publicada en GitHub, cuándo se comprobó (cada 45 minutos) y cuándo apareció el aviso por última vez. Una por máquina, nada sobre ti. |
 | `memory-settings.json` | Las configuraciones de memoria de tu org (qué hooks actúan en la sesión), obtenidas al inicio de la sesión y guardadas para la cuenta que las obtuvo. Sin secretos: una huella digital de la cuenta, nunca la clave. |
 | `reading-prompt-<cuenta>.json` | Las instrucciones con que `/khala:doc` lee documentos. `<cuenta>` es una huella digital, nunca la clave. Los mismos plazos: 24 horas, hasta 7 días con la API caída. |
 | `tmp/doc-reading-*/` | La lectura que escribió `/khala:doc`, con el proyecto y un hash del archivo de origen. Se borra después de un envío aceptado; si el envío falla o dices que no, queda hasta por 7 días. |

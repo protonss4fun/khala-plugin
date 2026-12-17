@@ -139,7 +139,7 @@ por ele uma vez. Fica desligado até o benchmark mostrar que economiza mais do q
 no GitHub, em paralelo com os outros pedidos e por no máximo 2 segundos, e põe um aviso no fim do
 `systemMessage` quando a versão instalada é mais antiga. O modelo nunca o recebe.
 
-- **Com que frequência.** Um pedido por hora e um aviso por dia por máquina, até você atualizar: uma versão
+- **Com que frequência.** Um pedido a cada 45 minutos e um aviso por dia por máquina, até você atualizar: uma versão
   nova chega à barra em até uma hora. Depois de uma falha, nenhum pedido sai por uma hora; uma resposta com
   mais de um dia não dá aviso, porque a atualização também precisa do GitHub.
 - **No que confia.** Só uma versão no formato `x.y.z` é mostrada; o corpo é lido até 64 KB.

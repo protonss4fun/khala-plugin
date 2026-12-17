@@ -21,6 +21,8 @@ const COMMAND = "claude plugin marketplace update khala && claude plugin update 
 const NEWER = "99.0.1";
 const HOUR = 60 * 60 * 1000;
 const DAY = 24 * HOUR;
+// The bar asks every 10 minutes and GitHub caches the manifest for 5: 45 + 10 + 5 fit in an hour.
+const CHECK_EVERY = 45 * 60 * 1000;
 const NOW = Date.parse("2026-12-16T12:00:00Z");
 
 let dir;
@@ -111,23 +113,23 @@ describe("the request", () => {
         expect(init).toEqual({ redirect: "error", signal: expect.any(AbortSignal) });
     });
 
-    it("goes out once an hour, whatever the number of sessions", async () => {
+    it("goes out every 45 minutes, whatever the number of sessions", async () => {
         const fetchImpl = github();
 
         await open({ fetchImpl });
-        await open({ fetchImpl, now: NOW + HOUR - 1 });
+        await open({ fetchImpl, now: NOW + CHECK_EVERY - 1 });
         expect(fetchImpl).toHaveBeenCalledTimes(1);
 
-        await open({ fetchImpl, now: NOW + HOUR });
+        await open({ fetchImpl, now: NOW + CHECK_EVERY });
         expect(fetchImpl).toHaveBeenCalledTimes(2);
     });
 
     it("a version published after the check reaches the bar within an hour, not the next day", async () => {
         await open({ fetchImpl: github(INSTALLED) });
 
-        await refreshLatestVersion(env, { fetchImpl: github(), now: NOW + HOUR });
+        await refreshLatestVersion(env, { fetchImpl: github(), now: NOW + CHECK_EVERY });
 
-        expect(newerVersion(env, NOW + HOUR)).toBe(NEWER);
+        expect(newerVersion(env, NOW + CHECK_EVERY)).toBe(NEWER);
     });
 
     it("the notice at session start stays once a day, even with a check every hour", async () => {
