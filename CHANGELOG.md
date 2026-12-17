@@ -1,5 +1,17 @@
 # Changelog
 
+## 0.21.0
+
+### A document you send becomes memory, like a session
+
+- `/khala:doc` now writes, with the reading, up to 10 observations of what the document records, with the
+  same types as a session: discovery, feature, change, bugfix, refactor, decision or security. They are
+  recorded as yours, enter the timeline, "who contributes" and the graph, and point back to the document.
+- Replacing the document replaces its observations instead of adding to them; deleting it deletes them.
+- Before sending, the command shows the observations with the sections. A reading with an observation of
+  an unknown type, or past a limit, is refused here, with nothing sent.
+- Needs a Khala server that accepts observations in the reading.
+
 ## 0.20.0
 
 ### Turn the bar's buttons on or off

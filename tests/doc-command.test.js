@@ -164,6 +164,35 @@ describe("commands/doc.md — limits equal the script's", () => {
         expect(body).toContain(kinds.join(", ").replace(/, (\w+)$/, ", or $1").replace(", or", " or"));
     });
 
+    it("the observation types are the script's, the same a session records", () => {
+        const types = /const OBSERVATION_TYPES = Object\.freeze\(\[([^\]]*)\]\)/.exec(source)[1].match(/"(\w+)"/g).map((k) => k.replace(/"/g, ""));
+        expect(types).toEqual(["discovery", "feature", "change", "bugfix", "refactor", "decision", "security"]);
+        expect(body).toContain(`\`type\`: ${types.slice(0, -1).join(", ")} or ${types.at(-1)}.`);
+    });
+
+    it("the observation limits are the script's", () => {
+        const literal = /const OBSERVATION_LIMITS = Object\.freeze\(\{([^}]*)\}\)/.exec(source)[1];
+        const limits = Object.fromEntries([...literal.matchAll(/(\w+):\s*(\d+)/g)].map(([, key, n]) => [key, Number(n)]));
+        expect(limits).toEqual({ observations: 10, subtitle: 240, facts: 8, fact: 300, narrative: 2000, files: 20, file: 512 });
+        expect(flat).toContain(`Up to ${limits.observations}, only of real value`);
+        expect(flat).toContain(`\`subtitle\`: up to ${limits.subtitle} characters`);
+        expect(flat).toContain(`up to ${limits.facts} short facts, up to ${limits.fact} characters each`);
+        expect(flat).toContain(`\`narrative\`: up to ${withCommas(limits.narrative)} characters`);
+        expect(flat).toContain(`up to ${limits.files} paths of the repository the document names, up to ${limits.file} characters each`);
+    });
+
+    it("the reading's JSON names every field the script accepts", () => {
+        for (const name of ["READING_FIELDS", "SECTION_FIELDS", "OBSERVATION_FIELDS"]) {
+            const fields = new RegExp(`const ${name} = Object\\.freeze\\(\\[([^\\]]*)\\]\\)`).exec(source)[1].match(/"(\w+)"/g);
+            for (const field of fields) expect(step(4)).toContain(field);
+        }
+    });
+
+    it("the confirmation and the end list the observations", () => {
+        expect(step(5)).toMatch(/then the list of observations \(type and title\)/);
+        expect(step(7)).toMatch(/how many observations it recorded/);
+    });
+
     it("the file limits are the script's", () => {
         expect(source).toContain("20 * 1024 * 1024");
         expect(body).toMatch(/20 MB/);

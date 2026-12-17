@@ -47,9 +47,13 @@ const PDF_SIGNATURE = "%PDF-";
 const GATEWAY_STATUSES = Object.freeze([502, 503, 504]);
 // The reading's contract: the API's limits.
 const LIMITS = Object.freeze({ sections: 60, title: 160, body: 4000, concepts: 8, concept: 64, summary: 1200, bytes: 900 * 1024 });
+// The observations the reading may add: the same types a session records, with the API's limits.
+const OBSERVATION_LIMITS = Object.freeze({ observations: 10, subtitle: 240, facts: 8, fact: 300, narrative: 2000, files: 20, file: 512 });
 const SECTION_KINDS = Object.freeze(["rule", "decision", "procedure", "fact", "contact", "glossary", "other"]);
-const READING_FIELDS = Object.freeze(["promptVersion", "summary", "sections"]);
+const OBSERVATION_TYPES = Object.freeze(["discovery", "feature", "change", "bugfix", "refactor", "decision", "security"]);
+const READING_FIELDS = Object.freeze(["promptVersion", "summary", "sections", "observations"]);
 const SECTION_FIELDS = Object.freeze(["kind", "title", "body", "concepts", "pages"]);
+const OBSERVATION_FIELDS = Object.freeze(["type", "title", "subtitle", "facts", "narrative", "concepts", "files", "pages"]);
 const PAGES_FIELDS = Object.freeze(["from", "to"]);
 const MAX_PROBLEMS_SHOWN = 10;
 // The reading the script asks for: `<private tmp>/doc-reading-XXXXXX/reading.json`, next to the record
@@ -229,6 +233,41 @@ function sectionProblems(section) {
     ];
 }
 
+/** An optional text field: absent is fine. */
+const optionalTextProblems = (field, value, max) => (value === undefined ? [] : textProblems(field, value, max));
+
+/** An optional list of texts: absent is fine; at most `maxItems`, each up to `maxChars`. */
+function optionalListProblems(field, list, maxItems, maxChars) {
+    if (list === undefined) return [];
+    if (!Array.isArray(list) || list.length > maxItems) return [{ field, problem: "problemCount", min: 0, max: maxItems }];
+    return list.flatMap((item) => textProblems(field, item, maxChars)).slice(0, 1);
+}
+
+function observationProblems(observation) {
+    const L = OBSERVATION_LIMITS;
+    if (!isObject(observation)) return shapeProblems("observations", observation, OBSERVATION_FIELDS);
+    return [
+        ...shapeProblems("observations", observation, OBSERVATION_FIELDS),
+        ...(OBSERVATION_TYPES.includes(observation.type) ? [] : [{ field: "type", problem: "problemKind", allowed: OBSERVATION_TYPES.join(", ") }]),
+        ...textProblems("title", observation.title, LIMITS.title),
+        ...optionalTextProblems("subtitle", observation.subtitle, L.subtitle),
+        ...optionalListProblems("facts", observation.facts, L.facts, L.fact),
+        ...optionalTextProblems("narrative", observation.narrative, L.narrative),
+        ...optionalListProblems("concepts", observation.concepts, LIMITS.concepts, LIMITS.concept),
+        ...optionalListProblems("files", observation.files, L.files, L.file),
+        ...pagesProblems(observation.pages),
+    ];
+}
+
+/** The optional `observations`: a list of up to 10, each checked like a section. */
+function observationsProblems(observations) {
+    if (observations === undefined) return [];
+    if (!Array.isArray(observations) || observations.length > OBSERVATION_LIMITS.observations) {
+        return [{ field: "observations", problem: "problemCount", min: 0, max: OBSERVATION_LIMITS.observations }];
+    }
+    return observations.flatMap((observation, index) => observationProblems(observation).map((problem) => ({ observation: index + 1, ...problem })));
+}
+
 /**
  * What the API would refuse in the reading, in order: the section's number (from 1) and the field,
  * never the content.
@@ -246,14 +285,17 @@ function readingProblems(reading) {
         ...(countOk
             ? sections.flatMap((section, index) => sectionProblems(section).map((problem) => ({ section: index + 1, ...problem })))
             : [{ field: "sections", problem: "problemCount", min: 1, max: LIMITS.sections }]),
+        ...observationsProblems(reading.observations),
     ];
 }
+
+const placeOf = (vars) => (vars.section ? "placeSection" : vars.observation ? "placeObservation" : "placeTop");
 
 /** One line per problem, in the person's language. */
 function describeProblems(problems, t) {
     return problems
         .slice(0, MAX_PROBLEMS_SHOWN)
-        .map(({ problem, ...vars }) => `  - ${t(vars.section ? "placeSection" : "placeTop", { ...vars, problem: t(problem, vars) })}`)
+        .map(({ problem, ...vars }) => `  - ${t(placeOf(vars), { ...vars, problem: t(problem, vars) })}`)
         .join("\n");
 }
 
@@ -278,7 +320,7 @@ function readingOf(file, t) {
     if (problems.length) throw refuse("readingInvalid", { problems: describeProblems(problems, t) });
     const json = JSON.stringify(reading);
     if (Buffer.byteLength(json) > LIMITS.bytes) throw refuse("readingTooLarge");
-    return { json, sections: reading.sections };
+    return { json, sections: reading.sections, observations: reading.observations || [] };
 }
 
 /** What ties a reading to a document: the project and the hash of the file's bytes. */
@@ -448,7 +490,7 @@ async function send(session) {
     const { args, cwd, projectId, auth, env, t, out } = session;
     const readingFile = pathOf(args.files[1], cwd);
     checkSource(readingFile, session);
-    const { json, sections } = readingOf(readingFile, t);
+    const { json, sections, observations } = readingOf(readingFile, t);
 
     const startedAt = Date.now();
     const record = (entry) =>
@@ -477,9 +519,12 @@ async function send(session) {
 
     const key = acceptedKey(view);
     record({ outcome: key === "sent" ? "accepted" : "blocked", status });
-    if (key === "sent") docCache.addConcepts({ auth, projectId, concepts: sections.flatMap((section) => section.concepts) });
+    if (key === "sent") {
+        const concepts = [...sections, ...observations].flatMap((part) => part.concepts || []);
+        docCache.addConcepts({ auth, projectId, concepts });
+    }
     dropReading(readingFile, env);
-    out.write(`\n✓ ${t(key, { project: cleanLine(projectId), version: view.version, sections: sections.length })}\n  ${documentLink(auth, projectId, view.id)}\n`);
+    out.write(`\n✓ ${t(key, { project: cleanLine(projectId), version: view.version, sections: sections.length, observations: observations.length })}\n  ${documentLink(auth, projectId, view.id)}\n`);
 }
 
 const COMMANDS = Object.freeze({
