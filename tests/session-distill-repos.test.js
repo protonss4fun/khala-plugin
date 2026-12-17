@@ -326,3 +326,81 @@ describe("run — a decision made only in the conversation (no file) becomes mem
         });
     });
 });
+
+describe("run — a stretch without files: the extractor decides once it is long enough", () => {
+    // Real case of 17/12/2026 (khala, docs/diagnostico-autor-e-captura-2026-12-17.md): the person ran
+    // a production `terraform apply` with `!`, the agent only read the output, and the stretch was
+    // dropped: no file, no marker, no command of the agent.
+    const event = JSON.stringify({ transcript_path: "/tmp/t.jsonl", cwd: "/repos/my-app", session_id: "s30" });
+    const env = { KHALA_API_KEY: "p4f_live_x", KHALA_URL: "http://localhost:5001" };
+    const say = (role, content) => JSON.stringify({ type: role, message: { role, content } });
+    const rootOf = (abs) => (abs === "/repos/my-app" || abs.startsWith("/repos/my-app/") ? "/repos/my-app" : null);
+    const shell = (command) => say("user", `<bash-input>${command}</bash-input>`);
+    const mcp = (name) => JSON.stringify({ type: "assistant", message: { content: [{ type: "tool_use", name, input: {} }] } });
+    const applied = "Apply complete! Resources: 107 imported, 0 added, 2 changed, 0 destroyed. ";
+
+    async function distilled(lines, { cwd } = {}) {
+        const distill = jest.fn(() => []);
+        const input = cwd ? JSON.stringify({ ...JSON.parse(event), cwd }) : event;
+        await hook.run(env, { input, readFile: () => lines.join("\n"), rootOf, distill, postIngest: jest.fn(async () => true), fallback: jest.fn() });
+        return distill.mock.calls.length;
+    }
+
+    it("sends the real case to the extractor: a `!` apply and the agent's reading, with no file", async () => {
+        // Arrange
+        const lines = [
+            say("user", `<bash-input>terraform apply plan.tfplan</bash-input><bash-stdout>${applied.repeat(40)}</bash-stdout>`),
+            say("assistant", [{ type: "text", text: "A adoção foi aplicada em produção: 107 importados, nada destruído." }]),
+        ];
+
+        // Act / Assert
+        expect(await distilled(lines)).toBe(1);
+    });
+
+    it("draws the line at MIN_STRETCH_CHARS of conversation as the extractor reads it", async () => {
+        // Arrange — "user: " + text: one character below and exactly at the floor
+        const prefix = "user: ".length;
+        const below = [say("user", "q".repeat(hook.MIN_STRETCH_CHARS - prefix - 1))];
+        const at = [say("user", "q".repeat(hook.MIN_STRETCH_CHARS - prefix))];
+
+        // Act / Assert
+        expect(hook.MIN_STRETCH_CHARS).toBe(2000);
+        expect(await distilled(below)).toBe(0);
+        expect(await distilled(at)).toBe(1);
+    });
+
+    it("counts the commands the person ran with `!` in a repository as work", async () => {
+        // Arrange — short output, below the stretch floor
+        const lines = [say("user", "aplica"), ...Array.from({ length: 10 }, (_, i) => shell(`git log -${i}`))];
+
+        // Act / Assert
+        expect(await distilled(lines)).toBe(1);
+        expect(await distilled(lines.slice(0, 10))).toBe(0);
+        expect(await distilled(lines, { cwd: "/tmp/somewhere" })).toBe(0);
+    });
+
+    it("counts MCP calls as work, but not Khala's own (they only read memory)", async () => {
+        // Arrange
+        const of = (name) => [say("user", "abre o ticket"), ...Array.from({ length: 10 }, () => mcp(name))];
+
+        // Act / Assert
+        expect(await distilled(of("mcp__linear__create_issue"))).toBe(1);
+        expect(await distilled(of("mcp__khala__search_memory"))).toBe(0);
+        expect(await distilled(of("mcp__plugin_khala_khala__get_context"))).toBe(0);
+    });
+
+    it("otherWork ignores broken lines, tool results and the assistant's own text", () => {
+        // Arrange
+        const jsonl = [
+            "{broken <bash-input>",
+            JSON.stringify({ type: "user", message: { content: [{ type: "tool_result", content: "<bash-input>ls</bash-input>" }] } }),
+            say("assistant", [{ type: "text", text: "<bash-input>ls</bash-input> mcp__linear__x" }]),
+            shell("ls"),
+            mcp("mcp__github__list_prs"),
+        ].join("\n");
+
+        // Act / Assert
+        expect(hook.otherWork(jsonl)).toEqual({ shell: 1, mcp: 1 });
+        expect(hook.otherWork(undefined)).toEqual({ shell: 0, mcp: 0 });
+    });
+});
