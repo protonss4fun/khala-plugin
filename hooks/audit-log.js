@@ -25,7 +25,7 @@ const MAX_BYTES = 256 * 1024;
 const TEXT_MAX = 160;
 // The only fields a line may carry, and their kind.
 const TEXT_FIELDS = ["hook", "step", "outcome", "project", "reason"];
-const NUMBER_FIELDS = ["status", "count", "ms"];
+const NUMBER_FIELDS = ["status", "count", "ms", "lostChars"];
 // A SAFETY NET, not the guarantee: every `reason` the hooks write is a fixed label, an error code or
 // an error class (see `errorLabel` and `distill-local.js`), never free text from a process. Should
 // free text slip in anyway, these shapes cover what an error message tends to echo: a URL of any

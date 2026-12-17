@@ -109,7 +109,7 @@ describe("distill audit — the trail of one session", () => {
 
         // Assert
         expect(distill).not.toHaveBeenCalled();
-        expect(steps(audit).find((entry) => entry.step === "skip")).toMatchObject({ outcome: "not worth", project: "khala" });
+        expect(steps(audit).find((entry) => entry.step === "skip")).toMatchObject({ outcome: "not worth", project: "khala", lostChars: "user: hi".length });
     });
 
     it("says the credential was missing before handing off", async () => {

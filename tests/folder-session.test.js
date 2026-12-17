@@ -70,10 +70,12 @@ describe("session-distill — where an observation is stored", () => {
     async function stored(event, observations, { env = ENV, store, fallback = jest.fn() } = {}) {
         const distill = jest.fn(() => observations);
         const postIngest = jest.fn(async () => true);
-        await distillHook.run(env, { input: JSON.stringify(event), distill, postIngest, fallback, audit: jest.fn(), tmpDir: stateDir, seenOpts: { dir: stateDir }, ...(store ? { store } : {}) });
+        const audit = jest.fn();
+        await distillHook.run(env, { input: JSON.stringify(event), distill, postIngest, fallback, audit, tmpDir: stateDir, seenOpts: { dir: stateDir }, ...(store ? { store } : {}) });
         const sent = Object.fromEntries(postIngest.mock.calls.map(([body]) => [body.projectId, body.observations]));
         const [given = {}] = distill.mock.calls[0] || [];
-        return { sent, distilled: distill.mock.calls.length, prompt: given.filesBlock, closing: given.closingBlock };
+        const skip = audit.mock.calls.map(([entry]) => entry).find((entry) => entry.step === "skip");
+        return { sent, distilled: distill.mock.calls.length, prompt: given.filesBlock, closing: given.closingBlock, skip };
     }
 
     it("an observation with no file goes to the repository the model names", async () => {
@@ -116,6 +118,39 @@ describe("session-distill — where an observation is stored", () => {
         expect(few.sent).toEqual({});
     });
 
+    it("commands the person ran with `!` count, also in a session opened at the repository root", async () => {
+        // Arrange — Claude Code records `!` as a user message; `findRepoRoot` starts from the parent of
+        // the path it gets, so the root itself must be asked as a child
+        const typed = (command) => JSON.stringify({ type: "user", cwd: core, message: { role: "user", content: `<bash-input>${command}</bash-input>` } });
+        const look = (count) => ({ ...sessionOf(say("roda o plano"), ...Array.from({ length: count }, (_, i) => typed(`git log -${i}`))), cwd: core });
+        const found = [{ type: "discovery", title: "Plan applied", files: [] }];
+
+        // Act
+        const enough = await stored(look(10), found);
+        const few = await stored(look(9), found);
+
+        // Assert
+        expect(enough.sent).toEqual({ core: [{ type: "discovery", title: "Plan applied" }] });
+        expect(few.sent).toEqual({});
+    });
+
+    it("a `!` command in a restricted repository blocks a long stretch with no file", async () => {
+        // Arrange — the session is in `payment` (open); the person applied in `core`, which the account cannot see
+        const store = localStore.createLocalStore({ baseDir: tempDir("khala-restricted-typed-") });
+        store.saveAccess("core", "none", { owner: localStore.ownerOf({ url: URL, apiKey: ENV.KHALA_API_KEY }) });
+        const output = "Apply complete! Resources: 107 imported. ".repeat(60);
+        const typed = JSON.stringify({ type: "user", cwd: payment, message: { role: "user", content: `<bash-input>cd ${core} && terraform apply</bash-input><bash-stdout>${output}</bash-stdout>` } });
+        const fallback = jest.fn();
+
+        // Act
+        const { sent, distilled } = await stored({ ...sessionOf(say("aplica"), typed), cwd: payment }, [{ type: "change", title: "X", files: [] }], { store, fallback });
+
+        // Assert
+        expect(distilled).toBe(0);
+        expect(sent).toEqual({});
+        expect(fallback).not.toHaveBeenCalled();
+    });
+
     it("commands out of any repository do not count", async () => {
         // Arrange — 9 in a repository, the others in the folder itself
         const inRepo = Array.from({ length: 9 }, () => bash("git log", core));
@@ -139,13 +174,19 @@ describe("session-distill — where an observation is stored", () => {
         const fallback = jest.fn();
         const commands = [...Array(12).fill("core"), ...others].map((name) => bash(`git -C ${path.join(folder, name)} log`, cwdOf()));
         const event = { ...sessionOf(say("why does the retry fail?"), ...commands), cwd: cwdOf() };
+        // The same session with a stretch long enough for the extractor (0.19.2): still blocked.
+        const longEvent = { ...sessionOf(say(`why does the retry fail? ${"q".repeat(distillHook.MIN_STRETCH_CHARS)}`), ...commands), cwd: cwdOf() };
 
         // Act
         const { sent, distilled } = await stored(event, [{ type: "discovery", title: "X", files: [] }], { store, fallback });
+        const long = await stored(longEvent, [{ type: "discovery", title: "X", files: [] }], { store, fallback });
 
         // Assert
         expect(distilled).toBe(0);
         expect(sent).toEqual({});
+        expect(long.distilled).toBe(0);
+        expect(long.sent).toEqual({});
+        expect(long.skip).toMatchObject({ outcome: "not worth", reason: "restricted repository, no file touched" });
         expect(fallback).not.toHaveBeenCalled();
     });
 

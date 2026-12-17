@@ -442,9 +442,11 @@ sequenceDiagram
   worker when it reaches `KHALA_CAPTURE_PART_CHARS` (30,000), or when `KHALA_CAPTURE_PART_MINUTES`
   (15) passed with at least 2,000 characters. Why: a distillation reads at most the last 48,000
   characters it is handed. On 237 sessions of one machine, 40% lost text that way even with
-  `PreCompact`. A turn with few new bytes is ruled out without reading the transcript. A part with
-  no file, few commands and nothing recorded is not dropped: it stays for the next part or for `SessionEnd`, which
-  judge it with what came after. A part that did not go through (local and server distillation both
+  `PreCompact`. A turn with few new bytes is ruled out without reading the transcript. A part is
+  long enough for the model to decide (2,000 characters), file or not, since 0.19.2: a production
+  `terraform apply` run with `!` was dropped before. A shorter last stretch (`PreCompact`,
+  `SessionEnd`) with no file, few commands and nothing recorded is skipped, and the audit log says
+  how many characters were left out (`lostChars`). A part that did not go through (local and server distillation both
   failed) is tried again only after the interval or another part's worth of text, never every turn.
   A part counts only the tool errors of its own stretch.
 - **One worker per session.** A worker holds a lock per session while it distills. A part gives up

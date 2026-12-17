@@ -232,6 +232,8 @@ describe('portal preferences: parts, ranking and the bottom line', () => {
     // Act / Assert
     expect(buttons(undefined)).toEqual(['summarize', 'restart', 'fork'])
     expect(buttons('fork')).toEqual(['summarize', 'restart', 'fork'])
+    // The API returns null for who never chose: the three.
+    expect(buttons(null)).toEqual(['summarize', 'restart', 'fork'])
     expect(buttons(['fork', 'hologram', 'summarize'])).toEqual(['summarize', 'fork'])
     expect(buttons([])).toEqual([])
   })

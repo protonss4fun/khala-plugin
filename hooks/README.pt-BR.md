@@ -404,9 +404,11 @@ sequenceDiagram
   quando ela chega a `KHALA_CAPTURE_PART_CHARS` (30.000), ou quando `KHALA_CAPTURE_PART_MINUTES` (15)
   passou com pelo menos 2.000 caracteres. Por quê: uma destilação lê no máximo os últimos 48.000
   caracteres que recebe. Em 237 sessões de uma máquina, 40% perdiam texto assim, mesmo com o
-  `PreCompact`. Um turno com poucos bytes novos é descartado sem ler o transcript. Uma parte sem
-  arquivo e sem nada registrado não é jogada fora: fica para a parte seguinte ou para o `SessionEnd`,
-  que a julgam com o que veio depois. Uma parte que não passou (destilação local e do servidor
+  `PreCompact`. Um turno com poucos bytes novos é descartado sem ler o transcript. Desde a 0.19.2,
+  uma parte tem tamanho para o modelo decidir (2.000 caracteres), com arquivo ou sem: antes, um
+  `terraform apply` de produção rodado com `!` se perdia. Um último trecho menor (`PreCompact`,
+  `SessionEnd`) sem arquivo, com poucos comandos e nada registrado é pulado, e o log de auditoria diz
+  quantos caracteres ficaram de fora (`lostChars`). Uma parte que não passou (destilação local e do servidor
   falharam) só é tentada de novo depois do intervalo ou de mais uma parte de texto, nunca a cada
   turno. Uma parte conta só os erros de ferramenta do próprio trecho.
 - **Um processo por sessão.** O processo segura uma trava por sessão enquanto destila. Uma parte

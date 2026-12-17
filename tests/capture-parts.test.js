@@ -364,23 +364,21 @@ describe("the distillation worker on a part", () => {
         expect(distilledOffset("s1", deps)).toBe(0);
     });
 
-    it("defers a part with no file and nothing recorded, and distills it with the part that follows", async () => {
-        // Arrange
-        write(talk(31000));
-        await distill.run(ENV, { ...deps, input: stopEvent(), now: () => 0 });
-        write(turn(100));
+    it("sends a due part with no file and nothing recorded to the extractor at once: it decides", async () => {
+        // Arrange — since 17/12/2026 a part is long enough for the extractor (MIN_STRETCH_CHARS)
+        const size = write(talk(31000));
 
         // Act
-        await distill.run(ENV, { ...deps, input: stopEvent(), now: () => 15 * MINUTE });
+        await distill.run(ENV, { ...deps, input: stopEvent(), now: () => 0 });
 
         // Assert
-        expect(steps()).toContain("skip:deferred");
+        expect(steps()).not.toContain("skip:deferred");
         expect(deps.distill).toHaveBeenCalledTimes(1);
-        expect(deps.distill.mock.calls[0][0].transcript).toMatch(/^user: z+[\s\S]*user: x{100}$/);
-        expect(distilledOffset("s1", deps)).toBe(fs.statSync(transcript).size);
+        expect(deps.distill.mock.calls[0][0].transcript).toMatch(/^user: z+$/);
+        expect(distilledOffset("s1", deps)).toBe(size);
     });
 
-    it("adds the commands of a deferred part to those of the next one", async () => {
+    it("no longer waits for commands: a due part with only 6 of them is distilled on its own", async () => {
         // Arrange — 6 commands in each part, below the 10 that make a session worth distilling
         const work = () => [talk(31000), ...Array.from({ length: 6 }, () => JSON.stringify({ type: "assistant", cwd: "/repos/khala", message: { content: [{ type: "tool_use", name: "Bash", input: { command: "git log" } }] } }))].join("\n");
         const inRepo = { ...deps, rootOf: () => "/repos/khala", input: stopEvent() };
@@ -393,14 +391,14 @@ describe("the distillation worker on a part", () => {
         await distill.run(ENV, { ...inRepo, now: () => 15 * MINUTE });
 
         // Assert
-        expect(callsAfterFirst).toBe(0);
-        expect(deps.distill).toHaveBeenCalledTimes(1);
+        expect(callsAfterFirst).toBe(1);
+        expect(deps.distill).toHaveBeenCalledTimes(2);
     });
 
     it("tries a deferred part again after a little more text, before its start goes past the cap", async () => {
-        // Arrange
+        // Arrange — a part deferred from offset 0 (today only a session with a restricted repository defers one)
         write(talk(31000));
-        await distill.run(ENV, { ...deps, input: stopEvent(), now: () => 0 });
+        parts.recordAttempt("s1", { offset: 0, newChars: 31000, deferred: true }, { seenOpts: { dir }, now: () => 0 });
         const dispatch = jest.fn(() => "/tmp/event.json");
 
         // Act
@@ -442,9 +440,9 @@ describe("the distillation worker on a part", () => {
         // Act
         await distill.run(ENV, { ...deps, loadErrorCounts: counts, input: stopEvent() });
 
-        // Assert
-        expect(deps.distill).not.toHaveBeenCalled();
-        expect(steps()).toContain("skip:deferred");
+        // Assert — the long stretch goes to the extractor, without the older error
+        expect(deps.distill).toHaveBeenCalledTimes(1);
+        expect(deps.distill.mock.calls[0][0].errorsBlock || "").not.toContain("0123456789abcdef");
     });
 
     it("takes over the lock of a worker that died", async () => {

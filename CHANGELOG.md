@@ -9,6 +9,17 @@
   turned off takes no room, so more of the bar's text and of your phrase buttons fit.
 - Until you choose, the three show, as before. **update** and the phrase buttons do not turn off.
 
+## 0.19.2
+
+### A session with no file changed still becomes memory
+
+- Every stretch of a session with 2,000 characters of conversation or more goes to the model that writes
+  memory, file or not. The model keeps only what is worth it and records nothing when there is nothing.
+  Before, a production `terraform apply` you ran with `!` was lost: no file changed, no "record this".
+- Commands you run with `!` in a repository and MCP calls count as work, like the agent's commands.
+  Calls to Khala itself do not: they only read memory.
+- When a short last stretch is still skipped, `~/.khala/audit.log` says how many characters were left out.
+
 ## 0.19.1
 
 ### A new version reaches the bar within an hour
