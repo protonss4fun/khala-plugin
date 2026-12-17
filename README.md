@@ -99,7 +99,7 @@ done in one session reaches the others: the hooks on their next event, the sessi
 | `SubagentStart` | a subagent starts | Gives the subagent the same facts the model got at session start (no request). |
 | `UserPromptSubmit` | every prompt | Answers from memory when one fact covers the prompt with high confidence. The per-prompt snippet search (`KHALA_CONTEXT_ON_PROMPT=1`) is off by default. |
 | `PreToolUse` (`Read`, `Bash`) | before a file is read | **Prism**: before a large file is read whole, hands over its outline and, when memory covers the file as it is, what memory knows about it. |
-| `SessionEnd` and `PreCompact` | end of session and compaction | Distills the session into observations and uploads them. A session that touched no file, ran fewer than 10 commands in repositories, repeated no tool error and recorded nothing is skipped. |
+| `SessionEnd` and `PreCompact` | end of session and compaction | Distills the session into observations and uploads them. Any stretch with 2,000 characters of conversation or more goes to the model, which keeps only what is worth it. A shorter one is skipped when it touched no file, did fewer than 10 commands in repositories (yours with `!` count) and MCP calls, repeated no tool error and recorded nothing; `~/.khala/audit.log` says how many characters were left out. |
 | `Stop` | end of a turn | With the capture in parts on (your org's setting, off by default), distills the session while it runs, every 30,000 characters of conversation or 15 minutes, so a long session does not lose its beginning. |
 | `Stop`, `PreCompact` and `SessionEnd` | end of a turn (at most every 10 minutes), compaction and end of session | Reports what the session really spent: token counts per day and model, numbers only. |
 | `Stop`, `StopFailure` and `SessionEnd` | end of a turn, account limit and end of session | Keeps on your machine where the work stopped. The next session in the same folder offers to go on, with any Claude account. See [Pick up where you stopped](#pick-up-where-you-stopped). |
@@ -329,8 +329,8 @@ Off by default. An org admin turns them on and chooses what to watch in the Khal
   session for each file and field. Test and example files stay out.
 - **The rest** (an open route, a customer's data, a secret someone typed): the model that distills the
   session looks for it, and the next session start in the project shows it to you once. A session
-  that is not distilled (no file touched, fewer than 10 commands in repositories, no repeated tool
-  error and nothing recorded) is not looked at.
+  that is not distilled (under 2,000 characters of conversation, no file touched, fewer than 10
+  commands and MCP calls, no repeated tool error and nothing recorded) is not looked at.
 - **Who is told.** You, and the org's admins, who get the classification and the place, never the
   value. With your sharing off, or with the org's alerts off and `KHALA_SESSION_ALERTS=1` on your
   machine, only you. The plugin reads both settings once a day: an alert sent in the meantime is

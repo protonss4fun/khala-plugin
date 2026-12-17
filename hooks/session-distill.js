@@ -368,9 +368,23 @@ async function sendBatch({ batch, auth, send, store, owner, sessionId }) {
 // machine that only ran commands in repositories: 9 had 1 to 7 of them, nearly all short questions
 // or tests; the other 27 had 14 or more, nearly all long work, and were dropped.
 // A session with no file, no marker and few commands still makes no call at all (zero cost).
+//
+// Since 17/12/2026 a stretch with at least MIN_PART_CHARS of conversation goes to the extractor
+// too, file or not: the extractor already answers an empty list when nothing is worth keeping
+// (CAPTURE_RULES in the API). Before, a production `terraform apply` the person ran with `!` was
+// dropped: no file, no marker, and the agent ran no command (docs/diagnostico-autor-e-captura-2026-12-17.md
+// in the khala repository). Commands the person runs with `!` in a repository and MCP calls (other
+// than Khala's own, which only read memory) count as work too.
 
 // Commands in a repository from which a session without files is worth distilling.
 const MIN_REPO_COMMANDS = 10;
+
+// Conversation text (`role: text`, as the extractor reads it) from which a stretch without files is
+// worth distilling. The same floor as a capture part: below it there is only "ok" and "thanks".
+const MIN_STRETCH_CHARS = captureParts.MIN_PART_CHARS;
+
+// Khala's own MCP tools: what they return is already memory, so calling them is not work to record.
+const KHALA_MCP_TOOL = /^mcp__(plugin_khala_)?khala__/;
 
 // Floor of user text (sum of their messages) for a session without files to be worth distilling.
 const MIN_CONVERSATION_CHARS = 60;
@@ -445,12 +459,78 @@ function commandsWorthDistilling({ jsonl, cwd, env, deps, blocked }) {
     if (blocked) return false;
     const rootOf = deps.rootOf || files.findRepoRoot;
     const folder = sessionRepos.isFolderSession(cwd, env, rootOf) ? { folder: cwd } : {};
-    return sessionRepos.countRepoCommands(jsonl, cwd, { rootOf, ...folder }) >= MIN_REPO_COMMANDS;
+    // The count takes the person's `!` commands too (`callsOf` in session-repos.js).
+    const commands = sessionRepos.countRepoCommands(jsonl, cwd, { rootOf, ...folder });
+    return commands + otherWork(jsonl).mcp >= MIN_REPO_COMMANDS;
 }
 
-/** Touched a file, recorded something, or worked at length with commands? Only then a `claude -p` is worth it. */
+/**
+ * The work a transcript did besides `Bash`: commands the person ran with `!` (Claude Code records them
+ * as a user message that starts with `<bash-input>`; the count of work takes them from
+ * `countRepoCommands`, which knows their repository, so `shell` here is for diagnosis) and MCP calls,
+ * Khala's own left out.
+ * @param {string} jsonl
+ * @returns {{ shell: number, mcp: number }}
+ */
+function otherWork(jsonl) {
+    const counted = { shell: 0, mcp: 0 };
+    if (typeof jsonl !== "string") return counted;
+    for (const line of jsonl.split("\n")) {
+        // Cheap filter before parsing: tool results can be megabytes.
+        const entry = line.includes("<bash-input>") || line.includes('"mcp__') ? parsedLine(line) : null;
+        if (!entry) continue;
+        if (entry.type === "user" && capture.textFromMessage(entry.message).trimStart().startsWith("<bash-input>")) counted.shell += 1;
+        if (entry.type === "assistant") counted.mcp += mcpCalls(entry.message);
+    }
+    return counted;
+}
+
+/** The JSON of a transcript line, or null when it is broken (the transcript is written as it goes). */
+function parsedLine(line) {
+    try {
+        return JSON.parse(line);
+    } catch {
+        return null;
+    }
+}
+
+/** MCP calls in an assistant message, Khala's own left out. */
+function mcpCalls(message) {
+    const content = message && message.content;
+    if (!Array.isArray(content)) return 0;
+    const isOther = (block) => Boolean(block) && block.type === "tool_use" && typeof block.name === "string" && block.name.startsWith("mcp__") && !KHALA_MCP_TOOL.test(block.name);
+    return content.filter(isOther).length;
+}
+
+/**
+ * Is the stretch long enough for the extractor to decide? Never when one of the session's repositories
+ * is restricted, for the reason `commandsWorthDistilling` gives. The summary Claude Code writes when it
+ * compacts does not count: it retells what was already distilled.
+ * @param {string} jsonl - the stretch
+ * @param {boolean} blocked
+ */
+function stretchWorthDistilling(jsonl, blocked) {
+    return !blocked && stretchChars(jsonl) >= MIN_STRETCH_CHARS;
+}
+
+/** Characters of the stretch as the extractor reads it, without the compaction summary. */
+function stretchChars(jsonl) {
+    if (typeof jsonl !== "string") return 0;
+    const isSummary = (line) => line.includes("isCompactSummary") && (parsedLine(line) || {}).isCompactSummary === true;
+    return capture.extractTranscript(jsonl.split("\n").filter((line) => !isSummary(line)).join("\n")).length;
+}
+
+/**
+ * Touched a file, recorded something, worked at length, or talked long enough for the extractor to
+ * decide? Only then a `claude -p` is worth it.
+ */
 function sessionWorthDistilling(groups, { jsonl, cwd, env, deps, blocked }) {
-    return groups.some((group) => files.touchedAny(group.touched)) || conversationWorthDistilling(jsonl) || commandsWorthDistilling({ jsonl, cwd, env, deps, blocked });
+    return (
+        groups.some((group) => files.touchedAny(group.touched)) ||
+        conversationWorthDistilling(jsonl) ||
+        stretchWorthDistilling(jsonl, blocked) ||
+        commandsWorthDistilling({ jsonl, cwd, env, deps, blocked })
+    );
 }
 
 /**
@@ -510,7 +590,8 @@ async function distillSession({ env, deps, event, jsonl, transcript, auth, readF
     // answer ("40") became a "fact" that fed the following answers.
     // EXCEPT when the person recorded something in the conversation (see `conversationWorthDistilling`):
     // the benchmark of 20/10 lost a retention decision that never touched a file. And EXCEPT when
-    // it ran many commands in repositories (see MIN_REPO_COMMANDS).
+    // it ran many commands in repositories (see MIN_REPO_COMMANDS). And EXCEPT when the stretch has
+    // MIN_STRETCH_CHARS of conversation: then the extractor decides (since 0.19.2).
     // Only the MAIN agent decides whether distilling is worth it: what a subagent read widens the
     // file list, but alone it does not pay for a `claude -p` (not measured).
     // A repeated error counts too: it is what the error recall needs to find later.
@@ -520,18 +601,23 @@ async function distillSession({ env, deps, event, jsonl, transcript, auth, readF
     const errors = sessionErrors(event.session_id, deps, jsonl, { stretchOnly: Boolean(part.active) });
     const mainGroups = repoGroups({ jsonl, cwd, projectId, env, deps });
     const blocked = groups.some((group) => group.blocked);
-    if (!sessionWorthDistilling(mainGroups, { jsonl, cwd, env, deps, blocked }) && !errorAloneWorthDistilling(errors)) return skipUnworthy({ part, trail, projectId });
+    if (!sessionWorthDistilling(mainGroups, { jsonl, cwd, env, deps, blocked }) && !errorAloneWorthDistilling(errors)) {
+        return skipUnworthy({ part, trail, projectId, lostChars: stretchChars(jsonl), blocked });
+    }
     return distillAndIngest({ env, deps, event, transcript, auth, groups, errors, send, store, handOff, trail, keepAlive });
 }
 
 /**
  * A stretch not worth a `claude -p`. A part is judged with what comes after it (a design talk now,
  * the files it leads to in the next turns): its stretch stays for the next part or for SessionEnd.
+ * The last stretch (PreCompact, SessionEnd) is never read again, so its trail says how many
+ * characters of conversation were left out (`lostChars`, counted after the cap of `extractTranscript`):
+ * a drop is never silent.
  */
-function skipUnworthy({ part, trail, projectId }) {
-    const reason = "no file touched, few commands, nothing recorded";
+function skipUnworthy({ part, trail, projectId, lostChars, blocked }) {
+    const reason = blocked ? "restricted repository, no file touched" : "no file touched, few commands, nothing recorded, short stretch";
     if (!part.active) {
-        trail("skip", { outcome: "not worth", project: projectId, reason });
+        trail("skip", { outcome: "not worth", project: projectId, reason, lostChars });
         return undefined;
     }
     trail("skip", { outcome: "deferred", project: projectId, reason });
@@ -791,7 +877,9 @@ module.exports = {
     INGEST,
     run,
     conversationWorthDistilling,
+    otherWork,
     MIN_CONVERSATION_CHARS,
+    MIN_STRETCH_CHARS,
 };
 
 // Direct execution (Claude Code runs `node hooks/session-distill.js`). The .env fallback is the

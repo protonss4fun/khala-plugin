@@ -150,18 +150,30 @@ function reposOfCall({ name, input }, cwd, { folder: home, rootOf = files.findRe
     return [...new Set(targets.map((target) => repoRootOf(target, rootOf)).filter(Boolean))];
 }
 
-/** The tool calls of a transcript line, and the folder they ran in. */
+/**
+ * The tool calls of a transcript line, and the folder they ran in. A command the person ran with `!`
+ * (a user message that starts with `<bash-input>`) is a `Bash` call too: it works in a repository the
+ * same way, for the count of commands and for which repositories the session touched.
+ */
 function callsOf(line, cwd) {
     // Cheap filter before parsing: tool results can be megabytes.
-    if (!line.includes('"tool_use"')) return { calls: [], cwd };
+    if (!line.includes('"tool_use"') && !line.includes("<bash-input>")) return { calls: [], cwd };
     try {
         const entry = JSON.parse(line);
         const content = entry && entry.message && entry.message.content;
         const calls = Array.isArray(content) ? content.filter((block) => block && block.type === "tool_use") : [];
-        return { calls, cwd: typeof entry.cwd === "string" && entry.cwd ? entry.cwd : cwd };
+        return { calls: [...calls, ...personCommand(entry)], cwd: typeof entry.cwd === "string" && entry.cwd ? entry.cwd : cwd };
     } catch {
         return { calls: [], cwd };
     }
+}
+
+const BASH_INPUT = /^\s*<bash-input>([\s\S]*?)<\/bash-input>/;
+
+/** A `!` message as one `Bash` call; none for any other line (a tool result included). */
+function personCommand(entry) {
+    const match = entry && entry.type === "user" ? BASH_INPUT.exec(capture.textFromMessage(entry.message)) : null;
+    return match ? [{ type: "tool_use", name: "Bash", input: { command: match[1] } }] : [];
 }
 
 /** One directory walk per path, not per mention. */
