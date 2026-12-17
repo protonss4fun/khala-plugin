@@ -334,7 +334,8 @@ describe("run — a stretch without files: the extractor decides once it is long
     const event = JSON.stringify({ transcript_path: "/tmp/t.jsonl", cwd: "/repos/my-app", session_id: "s30" });
     const env = { KHALA_API_KEY: "p4f_live_x", KHALA_URL: "http://localhost:5001" };
     const say = (role, content) => JSON.stringify({ type: role, message: { role, content } });
-    const rootOf = (abs) => (abs === "/repos/my-app" || abs.startsWith("/repos/my-app/") ? "/repos/my-app" : null);
+    // Like `findRepoRoot`: a path inside the repository, never the root itself.
+    const rootOf = (abs) => (abs.startsWith("/repos/my-app/") ? "/repos/my-app" : null);
     const shell = (command) => say("user", `<bash-input>${command}</bash-input>`);
     const mcp = (name) => JSON.stringify({ type: "assistant", message: { content: [{ type: "tool_use", name, input: {} }] } });
     const applied = "Apply complete! Resources: 107 imported, 0 added, 2 changed, 0 destroyed. ";
@@ -387,6 +388,14 @@ describe("run — a stretch without files: the extractor decides once it is long
         expect(await distilled(of("mcp__linear__create_issue"))).toBe(1);
         expect(await distilled(of("mcp__khala__search_memory"))).toBe(0);
         expect(await distilled(of("mcp__plugin_khala_khala__get_context"))).toBe(0);
+    });
+
+    it("leaves out the summary Claude Code writes when it compacts: it retells what was distilled", async () => {
+        // Arrange
+        const summary = JSON.stringify({ type: "user", isCompactSummary: true, message: { role: "user", content: "s".repeat(5000) } });
+
+        // Act / Assert
+        expect(await distilled([summary, say("user", "continua")])).toBe(0);
     });
 
     it("otherWork ignores broken lines, tool results and the assistant's own text", () => {

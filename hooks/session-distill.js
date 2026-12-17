@@ -459,16 +459,15 @@ function commandsWorthDistilling({ jsonl, cwd, env, deps, blocked }) {
     if (blocked) return false;
     const rootOf = deps.rootOf || files.findRepoRoot;
     const folder = sessionRepos.isFolderSession(cwd, env, rootOf) ? { folder: cwd } : {};
-    const agentCommands = sessionRepos.countRepoCommands(jsonl, cwd, { rootOf, ...folder });
-    const { shell, mcp } = otherWork(jsonl);
-    // A `!` command runs in the session's folder: it counts only when that folder is a repository.
-    const personCommands = cwd && rootOf(cwd) ? shell : 0;
-    return agentCommands + personCommands + mcp >= MIN_REPO_COMMANDS;
+    // The count takes the person's `!` commands too (`callsOf` in session-repos.js).
+    const commands = sessionRepos.countRepoCommands(jsonl, cwd, { rootOf, ...folder });
+    return commands + otherWork(jsonl).mcp >= MIN_REPO_COMMANDS;
 }
 
 /**
- * The work a transcript did besides the agent's `Bash`: commands the person ran with `!` (Claude Code
- * records them as a user message that starts with `<bash-input>`) and MCP calls, Khala's own left out.
+ * The work a transcript did besides `Bash`: commands the person ran with `!` (Claude Code records them
+ * as a user message that starts with `<bash-input>`; the count of work takes them from
+ * `countRepoCommands`, which knows their repository) and MCP calls, Khala's own left out.
  * @param {string} jsonl
  * @returns {{ shell: number, mcp: number }}
  */
@@ -504,23 +503,26 @@ function mcpCalls(message) {
 
 /**
  * Is the stretch long enough for the extractor to decide? Never when one of the session's repositories
- * is restricted, for the reason `commandsWorthDistilling` gives.
- * @param {string} transcript - the stretch as the extractor reads it
+ * is restricted, for the reason `commandsWorthDistilling` gives. The summary Claude Code writes when it
+ * compacts does not count: it retells what was already distilled.
+ * @param {string} jsonl - the stretch
  * @param {boolean} blocked
  */
-function stretchWorthDistilling(transcript, blocked) {
-    return !blocked && typeof transcript === "string" && transcript.length >= MIN_STRETCH_CHARS;
+function stretchWorthDistilling(jsonl, blocked) {
+    if (blocked || typeof jsonl !== "string") return false;
+    const ownWords = jsonl.split("\n").filter((line) => !line.includes('"isCompactSummary":true')).join("\n");
+    return capture.extractTranscript(ownWords).length >= MIN_STRETCH_CHARS;
 }
 
 /**
  * Touched a file, recorded something, worked at length, or talked long enough for the extractor to
  * decide? Only then a `claude -p` is worth it.
  */
-function sessionWorthDistilling(groups, { jsonl, transcript, cwd, env, deps, blocked }) {
+function sessionWorthDistilling(groups, { jsonl, cwd, env, deps, blocked }) {
     return (
         groups.some((group) => files.touchedAny(group.touched)) ||
         conversationWorthDistilling(jsonl) ||
-        stretchWorthDistilling(transcript, blocked) ||
+        stretchWorthDistilling(jsonl, blocked) ||
         commandsWorthDistilling({ jsonl, cwd, env, deps, blocked })
     );
 }
@@ -593,7 +595,7 @@ async function distillSession({ env, deps, event, jsonl, transcript, auth, readF
     const errors = sessionErrors(event.session_id, deps, jsonl, { stretchOnly: Boolean(part.active) });
     const mainGroups = repoGroups({ jsonl, cwd, projectId, env, deps });
     const blocked = groups.some((group) => group.blocked);
-    if (!sessionWorthDistilling(mainGroups, { jsonl, transcript, cwd, env, deps, blocked }) && !errorAloneWorthDistilling(errors)) {
+    if (!sessionWorthDistilling(mainGroups, { jsonl, cwd, env, deps, blocked }) && !errorAloneWorthDistilling(errors)) {
         return skipUnworthy({ part, trail, projectId, transcript, blocked });
     }
     return distillAndIngest({ env, deps, event, transcript, auth, groups, errors, send, store, handOff, trail, keepAlive });

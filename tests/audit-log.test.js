@@ -94,6 +94,14 @@ describe("audit-log — location", () => {
 });
 
 describe("audit-log — writing", () => {
+    it("keeps how many characters a skipped last stretch left out (lostChars)", () => {
+        // Act
+        audit.record({ hook: "distill", step: "skip", outcome: "not worth", lostChars: 1234 }, env);
+
+        // Assert
+        expect(lines().pop()).toMatchObject({ step: "skip", outcome: "not worth", lostChars: 1234 });
+    });
+
     it("appends one JSON line per step, readable only by its owner, in a private directory", () => {
         // Act
         const first = audit.record({ hook: "distill", step: "start", session: "1a2b3c4d-ffff-0000" }, env);
