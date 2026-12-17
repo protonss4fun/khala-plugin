@@ -649,7 +649,8 @@ In the portal, **account menu → Preferences** (`/preferences`), each person pi
 copy of the bar appears below the prompt next to the status line (`never`, `alerts` or `always`),
 writes the phrase buttons, and turns **summarize**, **restart** and **fork** on or off (`barButtons`
 from `GET /me`: the ones turned on; without the field, the three; **update** and the phrases do not
-turn off). A button turned off takes no room on the bar.
+turn off). A button turned off takes no room on the bar. With **restart** off, the bar no longer lights it up
+when the chat gets heavy.
 Everything in the bar is lowercase, in every style. The choice lives on the user and applies on
 every machine; the bar reads it from `GET /me` with the hooks' key, sent only to the host paired
 with that key. A narrow terminal drops pieces in a fixed order (folder, sharing, ranking, cost,

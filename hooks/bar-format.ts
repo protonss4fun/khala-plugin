@@ -261,7 +261,6 @@ function plainLine(value: unknown, max: number): string | null {
   return line && line.length <= max && !/[\p{Cc}\p{Bidi_Control}\u200B]/u.test(line) ? line : null
 }
 
-/** The usable phrase buttons of a GET /me body, in order; an older API, without the field, has none. */
 /** The buttons the person can turn off on the portal, in bar order. */
 export const BAR_BUTTONS = ['summarize', 'restart', 'fork'] as const
 export type BarButton = (typeof BAR_BUTTONS)[number]
@@ -271,6 +270,7 @@ function buttonsOf(value: unknown): BarButton[] {
   return Array.isArray(value) ? BAR_BUTTONS.filter(button => value.includes(button)) : [...BAR_BUTTONS]
 }
 
+/** The usable phrase buttons of a GET /me body, in order; an older API, without the field, has none. */
 function phrasesOf(value: unknown): BarPhrase[] {
   if (!Array.isArray(value)) return []
   return (value as ({ label?: unknown; text?: unknown } | null)[])

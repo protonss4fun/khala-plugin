@@ -84,4 +84,34 @@ describe('the summarize, restart and fork buttons', () => {
     expect(present(await drawn(bar))).toEqual(['khala-handoff'])
     await bar.unmount()
   })
+
+  test('a session saved by a plugin before 0.20.0, without buttons, starts with the three', async ($, on) => {
+    // Arrange
+    world(on, null, { barLayout: { who: null, parts: null, bottom: 'always', sharing: null, phrases: [] } })
+    mock.clock(on)
+    await start($)
+
+    // Act
+    const bar = await $.ui.mount(WIDE)
+
+    // Assert
+    expect(present(await drawn(bar))).toEqual(KEYS)
+    await bar.unmount()
+  })
+
+  test('a layout already in the state without buttons (a reload from 0.19) keeps the three', async ($, on) => {
+    // Arrange
+    world(on, null)
+    const old = { who: null, parts: null, bottom: 'always', sharing: null, phrases: [] }
+    on('state.get', (_$, e, next) => (e.key === 'barLayout' ? ({ value: { value: old, version: 1 } } as never) : next(e)))
+    mock.clock(on)
+    await start($)
+
+    // Act
+    const bar = await $.ui.mount(WIDE)
+
+    // Assert
+    expect(present(await drawn(bar))).toEqual(KEYS)
+    await bar.unmount()
+  })
 })

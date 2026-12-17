@@ -614,7 +614,7 @@ No portal, **menu da conta → Preferências** (`/preferences`), cada pessoa esc
 barra aparece embaixo do prompt, ao lado da statusline (`never`, `alerts` ou `always`), escreve os
 botões de frase e liga ou desliga **resumir**, **recomeçar** e **bifurcar** (`barButtons` do `GET /me`: os
 ligados; sem o campo, os três; **atualizar** e as frases não desligam). Botão desligado não ocupa lugar
-na barra. Tudo na barra
+na barra. Com **recomeçar** desligado, a barra deixa de acendê-lo quando o chat fica pesado. Tudo na barra
 sai em minúsculas, em todo estilo. A escolha fica no usuário e vale em todas as máquinas; a barra a
 lê no `GET /me` com a chave dos hooks, enviada só ao host que acompanha essa chave. Num terminal
 estreito, as peças saem numa ordem fixa (pasta, compartilhamento, ranking, custo, projeto, eu,
