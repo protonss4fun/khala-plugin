@@ -162,8 +162,7 @@ function callsOf(line, cwd) {
         const entry = JSON.parse(line);
         const content = entry && entry.message && entry.message.content;
         const calls = Array.isArray(content) ? content.filter((block) => block && block.type === "tool_use") : [];
-        const typed = entry && entry.type === "user" ? personCommand(entry.message) : null;
-        return { calls: typed === null ? calls : [...calls, { type: "tool_use", name: "Bash", input: { command: typed } }], cwd: typeof entry.cwd === "string" && entry.cwd ? entry.cwd : cwd };
+        return { calls: [...calls, ...personCommand(entry)], cwd: typeof entry.cwd === "string" && entry.cwd ? entry.cwd : cwd };
     } catch {
         return { calls: [], cwd };
     }
@@ -171,10 +170,10 @@ function callsOf(line, cwd) {
 
 const BASH_INPUT = /^\s*<bash-input>([\s\S]*?)<\/bash-input>/;
 
-/** The command of a `!` message, or null for any other user message (a tool result included). */
-function personCommand(message) {
-    const match = BASH_INPUT.exec(capture.textFromMessage(message));
-    return match ? match[1] : null;
+/** A `!` message as one `Bash` call; none for any other line (a tool result included). */
+function personCommand(entry) {
+    const match = entry && entry.type === "user" ? BASH_INPUT.exec(capture.textFromMessage(entry.message)) : null;
+    return match ? [{ type: "tool_use", name: "Bash", input: { command: match[1] } }] : [];
 }
 
 /** One directory walk per path, not per mention. */

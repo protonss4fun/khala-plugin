@@ -467,7 +467,8 @@ function commandsWorthDistilling({ jsonl, cwd, env, deps, blocked }) {
 /**
  * The work a transcript did besides `Bash`: commands the person ran with `!` (Claude Code records them
  * as a user message that starts with `<bash-input>`; the count of work takes them from
- * `countRepoCommands`, which knows their repository) and MCP calls, Khala's own left out.
+ * `countRepoCommands`, which knows their repository, so `shell` here is for diagnosis) and MCP calls,
+ * Khala's own left out.
  * @param {string} jsonl
  * @returns {{ shell: number, mcp: number }}
  */
@@ -509,9 +510,14 @@ function mcpCalls(message) {
  * @param {boolean} blocked
  */
 function stretchWorthDistilling(jsonl, blocked) {
-    if (blocked || typeof jsonl !== "string") return false;
-    const ownWords = jsonl.split("\n").filter((line) => !line.includes('"isCompactSummary":true')).join("\n");
-    return capture.extractTranscript(ownWords).length >= MIN_STRETCH_CHARS;
+    return !blocked && stretchChars(jsonl) >= MIN_STRETCH_CHARS;
+}
+
+/** Characters of the stretch as the extractor reads it, without the compaction summary. */
+function stretchChars(jsonl) {
+    if (typeof jsonl !== "string") return 0;
+    const isSummary = (line) => line.includes("isCompactSummary") && (parsedLine(line) || {}).isCompactSummary === true;
+    return capture.extractTranscript(jsonl.split("\n").filter((line) => !isSummary(line)).join("\n")).length;
 }
 
 /**
@@ -596,7 +602,7 @@ async function distillSession({ env, deps, event, jsonl, transcript, auth, readF
     const mainGroups = repoGroups({ jsonl, cwd, projectId, env, deps });
     const blocked = groups.some((group) => group.blocked);
     if (!sessionWorthDistilling(mainGroups, { jsonl, cwd, env, deps, blocked }) && !errorAloneWorthDistilling(errors)) {
-        return skipUnworthy({ part, trail, projectId, transcript, blocked });
+        return skipUnworthy({ part, trail, projectId, lostChars: stretchChars(jsonl), blocked });
     }
     return distillAndIngest({ env, deps, event, transcript, auth, groups, errors, send, store, handOff, trail, keepAlive });
 }
@@ -608,10 +614,10 @@ async function distillSession({ env, deps, event, jsonl, transcript, auth, readF
  * characters of conversation were left out (`lostChars`, counted after the cap of `extractTranscript`):
  * a drop is never silent.
  */
-function skipUnworthy({ part, trail, projectId, transcript, blocked }) {
+function skipUnworthy({ part, trail, projectId, lostChars, blocked }) {
     const reason = blocked ? "restricted repository, no file touched" : "no file touched, few commands, nothing recorded, short stretch";
     if (!part.active) {
-        trail("skip", { outcome: "not worth", project: projectId, reason, lostChars: String(transcript || "").length });
+        trail("skip", { outcome: "not worth", project: projectId, reason, lostChars });
         return undefined;
     }
     trail("skip", { outcome: "deferred", project: projectId, reason });
