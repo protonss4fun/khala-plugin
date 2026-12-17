@@ -1116,6 +1116,6 @@ describe('bar parts, sharing, ranking and the bottom line from the portal', () =
     await clock.advance(16_000)
 
     // Assert
-    expect(writes).toContainEqual({ key: 'barLayout', value: { who: null, parts: ['cache'], bottom: 'alerts', sharing: false, phrases: [] } })
+    expect(writes).toContainEqual({ key: 'barLayout', value: { who: null, parts: ['cache'], bottom: 'alerts', sharing: false, phrases: [], buttons: ['summarize', 'restart', 'fork'] } })
   })
 })

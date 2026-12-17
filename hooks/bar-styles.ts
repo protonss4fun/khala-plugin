@@ -1,5 +1,6 @@
 import { cacheMinutesText, costLabel, projectLabel, savedLabel } from './bar-format'
-import type { BarStyle } from './bar-format'
+import { BAR_BUTTONS } from './bar-format'
+import type { BarButton, BarStyle } from './bar-format'
 import { barText } from './bar-messages'
 import type { Locale } from './bar-i18n'
 import {
@@ -240,6 +241,7 @@ const roomOf = (labels: string[], chrome: number) => labels.reduce((n, label) =>
  * `chrome`: what each button takes besides its label (`buttonChrome`). `update`: the label of the
  * update button while there is a newer plugin; it keeps its place, and fork leaves before it.
  * `phrases`: the names of the person's phrase buttons; they leave first, from the last one, then fork.
+ * `turnedOn`: summarize, restart and fork as the person chose them on the portal; one turned off takes no room.
  */
 export function styledWithButtons(
   style: BarStyle | null | undefined,
@@ -250,15 +252,17 @@ export function styledWithButtons(
   chrome: number = BUTTON_CHROME_COLUMNS,
   update: string | null = null,
   phrases: string[] = [],
+  turnedOn: readonly BarButton[] = BAR_BUTTONS,
 ): { styled: StyledBar; showFork: boolean; phraseCount: number } {
   if (busy) return { styled: styledBar(style, facts, Math.max(MIN_TEXT_COLUMNS, columns - busy.length - 1), locale), showFork: false, phraseCount: 0 }
   const labels = styledBar(style, facts, columns, locale)
-  const both = roomOf([labels.compact, labels.handoff, ...(update ? [update] : [])], chrome)
-  const withFork = both + roomOf([labels.fork], chrome)
+  const on = (button: BarButton, label: string) => (turnedOn.includes(button) ? [label] : [])
+  const both = roomOf([...on('summarize', labels.compact), ...on('restart', labels.handoff), ...(update ? [update] : [])], chrome)
+  const withFork = both + roomOf(on('fork', labels.fork), chrome)
   for (let phraseCount = phrases.length; phraseCount >= 0; phraseCount--) {
     const all = withFork + roomOf(phrases.slice(0, phraseCount), chrome)
     const styled = styledBar(style, facts, Math.max(MIN_TEXT_COLUMNS, columns - all), locale)
-    if (lineWidth(styled) + all <= columns) return { styled, showFork: true, phraseCount }
+    if (lineWidth(styled) + all <= columns) return { styled, showFork: turnedOn.includes('fork'), phraseCount }
   }
   return { styled: styledBar(style, facts, Math.max(MIN_TEXT_COLUMNS, columns - both), locale), showFork: false, phraseCount: 0 }
 }

@@ -262,6 +262,15 @@ function plainLine(value: unknown, max: number): string | null {
 }
 
 /** The usable phrase buttons of a GET /me body, in order; an older API, without the field, has none. */
+/** The buttons the person can turn off on the portal, in bar order. */
+export const BAR_BUTTONS = ['summarize', 'restart', 'fork'] as const
+export type BarButton = (typeof BAR_BUTTONS)[number]
+
+/** The buttons turned on; without a list (an API before `barButtons`), the three. */
+function buttonsOf(value: unknown): BarButton[] {
+  return Array.isArray(value) ? BAR_BUTTONS.filter(button => value.includes(button)) : [...BAR_BUTTONS]
+}
+
 function phrasesOf(value: unknown): BarPhrase[] {
   if (!Array.isArray(value)) return []
   return (value as ({ label?: unknown; text?: unknown } | null)[])
@@ -282,6 +291,8 @@ export type BarLayout = {
   sharing: boolean | null
   /** The person's phrase buttons, in the order of the bar; empty without any. */
   phrases: BarPhrase[]
+  /** summarize, restart and fork, the ones turned on; without the field in the API, the three. */
+  buttons: BarButton[]
 }
 
 /**
@@ -289,7 +300,7 @@ export type BarLayout = {
  * ignored; an unreadable body becomes null (the bar stays as it is).
  */
 export function parseBarLayout(text: unknown): BarLayout | null {
-  let body: { barParts?: unknown; barBottom?: unknown; sharedConsciousness?: unknown; barPhrases?: unknown; name?: unknown; email?: unknown; tenantName?: unknown } | null
+  let body: { barParts?: unknown; barBottom?: unknown; sharedConsciousness?: unknown; barPhrases?: unknown; barButtons?: unknown; name?: unknown; email?: unknown; tenantName?: unknown } | null
   try {
     body = JSON.parse(String(text))
   } catch {
@@ -303,6 +314,7 @@ export function parseBarLayout(text: unknown): BarLayout | null {
     bottom: (BAR_BOTTOMS as readonly unknown[]).includes(body.barBottom) ? (body.barBottom as BarBottom) : 'always',
     sharing: typeof body.sharedConsciousness === 'boolean' ? body.sharedConsciousness : null,
     phrases: phrasesOf(body.barPhrases),
+    buttons: buttonsOf(body.barButtons),
   }
 }
 

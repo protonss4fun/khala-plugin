@@ -611,8 +611,10 @@ acima do prompt e reage a cliques. A ideia e a mecânica vêm do
 No portal, **menu da conta → Preferências** (`/preferences`), cada pessoa escolhe um estilo
 (os originais `classic`, `mainframe`, `hacker` e `win95`; da era dos scripts de IRC `mirc`, `bbs`,
 `avalanche` e `ninja`; e `matrix`, `messenger` e `pager`), quais peças mostrar e quando uma cópia da
-barra aparece embaixo do prompt, ao lado da statusline (`never`, `alerts` ou `always`), e escreve os
-botões de frase. Tudo na barra
+barra aparece embaixo do prompt, ao lado da statusline (`never`, `alerts` ou `always`), escreve os
+botões de frase e liga ou desliga **resumir**, **recomeçar** e **bifurcar** (`barButtons` do `GET /me`: os
+ligados; sem o campo, os três; **atualizar** e as frases não desligam). Botão desligado não ocupa lugar
+na barra. Tudo na barra
 sai em minúsculas, em todo estilo. A escolha fica no usuário e vale em todas as máquinas; a barra a
 lê no `GET /me` com a chave dos hooks, enviada só ao host que acompanha essa chave. Num terminal
 estreito, as peças saem numa ordem fixa (pasta, compartilhamento, ranking, custo, projeto, eu,

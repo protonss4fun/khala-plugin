@@ -202,7 +202,7 @@ describe('portal preferences: parts, ranking and the bottom line', () => {
     const body = { barStyle: 'classic', barParts: ['rank', 'cache', 'hologram', 'sharing'], barBottom: 'never', sharedConsciousness: false }
 
     // Act / Assert
-    expect(parseBarLayout(JSON.stringify(body))).toEqual({ who: null, parts: ['sharing', 'cache', 'rank'], bottom: 'never', sharing: false, phrases: [] })
+    expect(parseBarLayout(JSON.stringify(body))).toEqual({ who: null, parts: ['sharing', 'cache', 'rank'], bottom: 'never', sharing: false, phrases: [], buttons: ['summarize', 'restart', 'fork'] })
     // An empty list counts: the bar keeps only the brand and the buttons.
     expect(parseBarLayout(JSON.stringify({ barParts: [], barBottom: 'alerts', sharedConsciousness: true }))).toEqual({
       who: null,
@@ -210,17 +210,30 @@ describe('portal preferences: parts, ranking and the bottom line', () => {
       bottom: 'alerts',
       sharing: true,
       phrases: [],
+      buttons: ['summarize', 'restart', 'fork'],
     })
     // An API older than barParts/barBottom: the usual bar, with the bottom line all the time.
-    expect(parseBarLayout(JSON.stringify({ barStyle: 'hacker' }))).toEqual({ who: null, parts: null, bottom: 'always', sharing: null, phrases: [] })
+    expect(parseBarLayout(JSON.stringify({ barStyle: 'hacker' }))).toEqual({ who: null, parts: null, bottom: 'always', sharing: null, phrases: [], buttons: ['summarize', 'restart', 'fork'] })
     expect(parseBarLayout(JSON.stringify({ barParts: 'cache', barBottom: 'sometimes', sharedConsciousness: 'yes' }))).toEqual({
       who: null,
       parts: null,
       bottom: 'always',
       sharing: null,
       phrases: [],
+      buttons: ['summarize', 'restart', 'fork'],
     })
     for (const junk of ['<html>', 'null', '42', undefined]) expect(parseBarLayout(junk)).toBeNull()
+  })
+
+  test('parseBarLayout: the buttons turned on, in bar order; without the field, the three', () => {
+    // Arrange
+    const buttons = (barButtons: unknown) => parseBarLayout(JSON.stringify({ barButtons }))?.buttons
+
+    // Act / Assert
+    expect(buttons(undefined)).toEqual(['summarize', 'restart', 'fork'])
+    expect(buttons('fork')).toEqual(['summarize', 'restart', 'fork'])
+    expect(buttons(['fork', 'hologram', 'summarize'])).toEqual(['summarize', 'fork'])
+    expect(buttons([])).toEqual([])
   })
 
   test('parseBarLayout: up to 3 phrase buttons, in one line each, and only the usable ones', () => {
