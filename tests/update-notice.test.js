@@ -13,7 +13,7 @@ jest.mock("../hooks/memory-arm", () => ({ ...jest.requireActual("../hooks/memory
 
 const sessionStart = require("../hooks/session-start");
 const { createLocalStore, ownerOf } = require("../hooks/local-store");
-const { refreshLatestVersion, updateNotice } = require("../hooks/update-notice");
+const { newerVersion, refreshLatestVersion, updateNotice } = require("../hooks/update-notice");
 const INSTALLED = require("../.claude-plugin/plugin.json").version;
 
 const MANIFEST_URL = "https://raw.githubusercontent.com/protonss4fun/khala-plugin/main/.claude-plugin/plugin.json";
@@ -21,6 +21,8 @@ const COMMAND = "claude plugin marketplace update khala && claude plugin update 
 const NEWER = "99.0.1";
 const HOUR = 60 * 60 * 1000;
 const DAY = 24 * HOUR;
+// The bar asks every 10 minutes and GitHub caches the manifest for 5: 40 + 10 + 5 fit in an hour.
+const CHECK_EVERY = 40 * 60 * 1000;
 const NOW = Date.parse("2026-12-16T12:00:00Z");
 
 let dir;
@@ -111,15 +113,30 @@ describe("the request", () => {
         expect(init).toEqual({ redirect: "error", signal: expect.any(AbortSignal) });
     });
 
-    it("goes out once a day, whatever the number of sessions", async () => {
+    it("goes out every 40 minutes, whatever the number of sessions", async () => {
         const fetchImpl = github();
 
         await open({ fetchImpl });
-        await open({ fetchImpl, now: NOW + DAY - 1 });
+        await open({ fetchImpl, now: NOW + CHECK_EVERY - 1 });
         expect(fetchImpl).toHaveBeenCalledTimes(1);
 
-        await open({ fetchImpl, now: NOW + DAY });
+        await open({ fetchImpl, now: NOW + CHECK_EVERY });
         expect(fetchImpl).toHaveBeenCalledTimes(2);
+    });
+
+    it("a version published after the check reaches the bar within an hour, not the next day", async () => {
+        await open({ fetchImpl: github(INSTALLED) });
+
+        await refreshLatestVersion(env, { fetchImpl: github(), now: NOW + CHECK_EVERY });
+
+        expect(newerVersion(env, NOW + CHECK_EVERY)).toBe(NEWER);
+    });
+
+    it("the notice at session start stays once a day, even with a check every 40 minutes", async () => {
+        expect(await open()).toContain(NEWER);
+
+        expect(await open({ now: NOW + 2 * HOUR })).toBe("");
+        expect(newerVersion(env, NOW + 2 * HOUR)).toBe(NEWER);
     });
 
     it("a start that comes while another one is asking makes no request of its own", async () => {
@@ -154,6 +171,18 @@ describe("the request", () => {
         expect(fetchImpl).toHaveBeenCalledTimes(1);
 
         expect(await open({ now: NOW + HOUR })).toContain(NEWER);
+    });
+
+    it("a failure after an answer holds the next request for an hour", async () => {
+        await open();
+        const fetchImpl = down();
+
+        await open({ fetchImpl, now: NOW + CHECK_EVERY });
+        await open({ fetchImpl, now: NOW + CHECK_EVERY + HOUR - 1 });
+        expect(fetchImpl).toHaveBeenCalledTimes(1);
+
+        await open({ fetchImpl, now: NOW + CHECK_EVERY + HOUR });
+        expect(fetchImpl).toHaveBeenCalledTimes(2);
     });
 
     it("a failed check the next day says nothing: what it knew is a day old", async () => {

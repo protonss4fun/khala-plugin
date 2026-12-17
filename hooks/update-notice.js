@@ -8,9 +8,10 @@
 // The version comes from the plugin's manifest on GitHub, which is public. The request carries no
 // key, no header of ours and nothing about the person, the org or the project.
 //
-// `~/.khala/plugin-version.json` keeps the answer, one per machine: GitHub is asked once a day, and
-// the person is told once a day until they update. The attempt is written down before the request:
-// with GitHub down no other goes out for RETRY_MS, and with a copy that cannot be written none does.
+// `~/.khala/plugin-version.json` keeps the answer, one per machine: GitHub is asked every 40 minutes, so a
+// release reaches the bar within an hour, and the person is told once a day until they update. The
+// attempt is written down before the request: with GitHub down no other goes out for RETRY_MS, and with
+// a copy that cannot be written none does.
 //
 // Claude Code only: the command in the notice is its own. Not in a session nobody is watching
 // (`claude -p`, the SDK): it would spend the notice of the day. Never throws, and nothing from the answer
@@ -27,7 +28,10 @@ const messages = require("./messages/update-notice");
 
 const MANIFEST_URL = "https://raw.githubusercontent.com/protonss4fun/khala-plugin/main/.claude-plugin/plugin.json";
 const HOUR_MS = 60 * 60 * 1000;
-// How long the answer holds.
+// How long until GitHub is asked again: with the bar's 10 minutes and GitHub's 5 of cache on top, and
+// some slack, a release still reaches the bar within an hour.
+const CHECK_EVERY_MS = 40 * 60 * 1000;
+// How long the answer holds when GitHub cannot be asked again.
 const DAY_MS = 24 * HOUR_MS;
 // With the answer printed, how long the process may take to end by itself.
 const EXIT_GRACE_MS = 500;
@@ -107,8 +111,8 @@ async function fetchLatestVersion(fetchImpl) {
 }
 
 /**
- * Asks GitHub for the latest version and saves it, unless the copy is fresh or an attempt just
- * failed. Never throws.
+ * Asks GitHub for the latest version and saves it, unless the copy is fresh, or an attempt failed
+ * a little while ago or is still asking. Never throws.
  * @param {object} env
  * @param {{ fetchImpl?: Function, now?: number }} [deps]
  * @returns {Promise<void>}
@@ -116,15 +120,18 @@ async function fetchLatestVersion(fetchImpl) {
 async function refreshLatestVersion(env, { fetchImpl = fetch, now = Date.now() } = {}) {
     if (!hasReader(env)) return;
     const { checkedAt, triedAt } = readCopy(env);
-    if (isWithin(checkedAt, DAY_MS, now) || isWithin(triedAt, RETRY_MS, now)) return;
+    // An attempt without an answer after it (failed, or still asking) holds the next one for RETRY_MS.
+    const unanswered = !(checkedAt >= triedAt);
+    if (isWithin(checkedAt, CHECK_EVERY_MS, now) || (unanswered && isWithin(triedAt, RETRY_MS, now))) return;
     if (!updateCopy(env, { triedAt: now })) return;
     const latest = await fetchLatestVersion(fetchImpl);
     if (latest) updateCopy(env, { latest, checkedAt: now });
 }
 
 /**
- * The published version when it is newer than the installed one. An answer older than a day gives
- * none: the update needs GitHub too.
+ * The published version when it is newer than the installed one. The bar prints it to show its
+ * update button. An answer older than a day gives none: the update
+ * needs GitHub too.
  * @param {object} env
  * @param {number} [now] - clock in ms (tests)
  * @returns {string} `x.y.z`, or "" when there is nothing newer, or nobody to tell
@@ -147,7 +154,7 @@ function updateNotice(env, now = Date.now()) {
     return updateCopy(env, { shownAt: now }) ? translator(messages, env)("available", { latest, installed: pluginVersion() }) : "";
 }
 
-module.exports = { refreshLatestVersion, updateNotice };
+module.exports = { newerVersion, refreshLatestVersion, updateNotice };
 
 if (require.main === module) {
     refreshLatestVersion(process.env).finally(() => {

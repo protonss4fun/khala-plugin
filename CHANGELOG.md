@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.19.1
+
+### A new version reaches the bar within an hour
+
+- The plugin asks GitHub for the latest version every 40 minutes, not once a day: after a release, the
+  **update** button shows on the bar within an hour. The notice at session start stays once a day.
+
 ## 0.19.0
 
 ### Phrase buttons on the session bar
