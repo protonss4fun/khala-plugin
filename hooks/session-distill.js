@@ -94,7 +94,7 @@ function outcomeOf(result) {
  * Sends the finished observations to `POST /observations/ingest`. Never throws.
  * @returns {Promise<string>} one of the INGEST values
  */
-async function postIngest({ url, apiKey, projectId, observations, sessionId, onResult = () => undefined }) {
+async function postIngest({ url, apiKey, projectId, observations, sessionId, git, onResult = () => undefined }) {
     try {
         const response = await fetch(`${url.replace(/\/+$/, "")}/observations/ingest`, {
             method: "POST",
@@ -102,7 +102,7 @@ async function postIngest({ url, apiKey, projectId, observations, sessionId, onR
                 "Content-Type": "application/json",
                 ...capture.buildAuthHeaders({ apiKey }),
             },
-            body: JSON.stringify({ projectId, observations, sessionId }),
+            body: JSON.stringify({ projectId, observations, sessionId, git }),
             signal: AbortSignal.timeout(15000),
         });
         onResult({ status: response.status });
@@ -201,9 +201,9 @@ function repoGroups({ jsonl, cwd, projectId, env, deps }) {
     const byRepo = files.touchedFilesByRepo(jsonl, cwd, { rootOf });
     // A folder keeps only the files of no repository: one of a repository under it is that repository's alone.
     const touched = isFolder ? byRepo[cwd] || { read: [], modified: [] } : files.touchedFiles(jsonl, cwd);
-    const home = { projectId, prefix: "", touched, ...(isFolder ? { isFolder } : {}) };
+    const home = { projectId, prefix: "", touched, git: files.gitSignal(cwd, env, rootOf), ...(isFolder ? { isFolder } : {}) };
     const foreign = foreignRoots({ jsonl, cwd, env, deps })
-        .map((root) => ({ projectId: sessionRepos.foreignProjectId(root, env, deps), prefix: root, ...(isFolder ? { folder: cwd } : {}), touched: byRepo[root] || { read: [], modified: [] } }))
+        .map((root) => ({ projectId: sessionRepos.foreignProjectId(root, env, deps), prefix: root, git: "repo", ...(isFolder ? { folder: cwd } : {}), touched: byRepo[root] || { read: [], modified: [] } }))
         .filter((group) => group.projectId);
     return [home, ...foreign];
 }
@@ -284,12 +284,19 @@ function defaultGroup(groups) {
     return groups[0].isFolder && others.size === 1 ? 1 : 0;
 }
 
+/** `{ git }` of a project: a folder and a repository of the same name are one project, and it has git. */
+function gitOfProject(projectId, groups) {
+    const told = groups.filter((group) => group.projectId === projectId && group.git).map((group) => group.git);
+    if (told.length === 0) return {};
+    return { git: told.includes("repo") ? "repo" : "none" };
+}
+
 /**
  * Spreads the distilled observations over the projects. Groups with the SAME projectId (two
  * worktrees of the same repo, for instance) become a single send, or the observation would go in twice.
  * An observation that cites a file of a BLOCKED group (`group.blocked`) goes to that group only:
  * it is never reassigned to another project, and its batch comes back marked `blocked`.
- * @returns {Array<{ projectId: string, observations: Array<object>, blocked?: true }>} only projects with an observation
+ * @returns {Array<{ projectId: string, observations: Array<object>, git?: string, blocked?: true }>} only projects with an observation
  */
 function assignToRepos(distilled, groups) {
     const raw = Array.isArray(distilled) ? distilled : [];
@@ -313,7 +320,7 @@ function assignToRepos(distilled, groups) {
     const blockedIds = new Set(groups.filter((group) => group.blocked).map((group) => group.projectId));
     return [...buckets]
         .filter(([, byIndex]) => byIndex.size > 0)
-        .map(([id, byIndex]) => ({ projectId: id, observations: [...byIndex.values()], ...(blockedIds.has(id) ? { blocked: true } : {}) }));
+        .map(([id, byIndex]) => ({ projectId: id, observations: [...byIndex.values()], ...gitOfProject(id, groups), ...(blockedIds.has(id) ? { blocked: true } : {}) }));
 }
 
 /**
@@ -640,7 +647,7 @@ async function distillAndIngest({ env, deps, event, transcript, auth, groups, er
     // Before anything that ends the work: a session may have an alert and no observation.
     await watch.report();
     const blocked = groups.some((group) => group.blocked);
-    const toServer = () => handOff(only ? { projectId: groups[only].projectId } : {});
+    const toServer = () => handOff(only ? { projectId: groups[only].projectId, git: groups[only].git } : {});
     // The distillation failed (no CLI, no subscription, timeout) → old path (the server's LLM).
     // Not when the session touched a blocked repo: the raw transcript carries it.
     if (!Array.isArray(distilled)) return blocked ? skipRestricted(groups, trail) : toServer();

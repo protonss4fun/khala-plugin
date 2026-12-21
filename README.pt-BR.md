@@ -305,6 +305,7 @@ Como o Khala trata esses dados: [Política de Privacidade](https://console.khala
 | `/khala:share` | O liga/desliga do compartilhamento (`PATCH /me`) | Quando você roda o comando | Sob demanda |
 | `/khala:doc` | O arquivo original (.md, .markdown ou .pdf, até 20 MB), a leitura que a sua sessão fez dele (resumo e seções) e o nome do arquivo. Visíveis a todos com acesso ao projeto | Só depois do seu sim, quando você roda o comando ou a IA oferece | Sob demanda |
 | Identificação | O nome do repositório (ou `KHALA_PROJECT`) e o id da sessão do Claude Code | Em toda chamada | Ligado |
+| Se a pasta tem Git | Só `"repo"` ou `"none"`, com as observações destiladas ou a transcrição. Nunca um caminho ou endereço; nada quando o nome do projeto vem de `KHALA_PROJECT` | Com as observações e a transcrição | Ligado |
 | Endereço Git do repositório | `host/dono/nome` do repositório da sessão (não com `KHALA_PROJECT`) e dos que ela trabalhou, para dois repositórios de mesmo nome não dividirem a memória. Nunca o usuário, a senha, o token, a porta ou a query do endereço, nem um caminho da sua máquina | No máximo uma vez por dia por repositório | Ligado |
 
 A destilação local roda o CLI `claude` da sua própria assinatura, na sua máquina, sem ferramentas e

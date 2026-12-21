@@ -307,6 +307,7 @@ How Khala handles this data: [Privacy Policy](https://console.khala.p4f.app/priv
 | `/khala:share` | The sharing switch (`PATCH /me`) | When you run the command | On demand |
 | `/khala:doc` | The original file (.md, .markdown or .pdf, up to 20 MB) and the reading your session wrote of it (summary and sections), and the file's name. Visible to everyone with access to the project | Only after you say yes, when you run the command or the AI offers it | On demand |
 | Identification | The repository name (or `KHALA_PROJECT`) and the Claude Code session id | Every call | On |
+| Whether the folder has Git | Only `"repo"` or `"none"`, with the distilled observations or the transcript. Never a path or an address; nothing when the project name comes from `KHALA_PROJECT` | With the observations and the transcript | On |
 | Git address of the repository | `host/owner/name` of the session's repository (not with `KHALA_PROJECT`) and of the ones it worked in, so that two repositories with the same name do not share a memory. Never the user, password, token, port or query of the address, nor a path of your machine | At most once a day per repository | On |
 
 Local distillation runs the `claude` CLI of your own subscription, on your machine, with no tools

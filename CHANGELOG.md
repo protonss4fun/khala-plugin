@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.23.0
+
+### Whoever creates a project without Git can delete it and choose who opens it
+
+- The capture now tells Khala whether the project's folder has Git: only `"repo"` or `"none"`, never a path or an
+  address. When it can't tell (a name set by `KHALA_PROJECT`, or a folder that no longer exists), it sends nothing.
+- In a folder without Git, whoever recorded first in the project can delete it and manage its access, as long as
+  nobody else recorded in it and no alert is waiting for an admin. Projects with Git, or recorded by an older
+  plugin, stay with the admins.
+- Needs a Khala server that knows the field; an older one ignores it.
+
 ## 0.22.0
 
 ### The plugin version on the bar

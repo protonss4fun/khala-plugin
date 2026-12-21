@@ -92,6 +92,28 @@ function findRepoRoot(absPath, fsImpl = require("fs")) {
     }
 }
 
+/**
+ * What the API is told about the folder a project is named after: `"repo"` when a git repository
+ * holds it, `"none"` when none does. Undefined when it cannot be known (a folder that is gone) or
+ * when `KHALA_PROJECT` names the project: the folder says nothing about that one. The API lets
+ * whoever created a project WITHOUT git delete it, so a doubt is never told as `"none"`.
+ * @param {string} dir
+ * @param {object} env
+ * @param {(absPath: string) => (string|null)} [rootOf]
+ * @returns {("repo"|"none"|undefined)}
+ */
+function gitSignal(dir, env, rootOf = findRepoRoot) {
+    if (!dir || (env && env.KHALA_PROJECT)) return undefined;
+    try {
+        // The real path: a symlink into a repository is that repository, as git sees it.
+        const real = require("fs").realpathSync(dir);
+        // `findRepoRoot` starts from the directory of the path it gets, hence the made-up child.
+        return rootOf(path.join(real, "_")) ? "repo" : "none";
+    } catch {
+        return undefined;
+    }
+}
+
 /** `abs` relative to `root`, with `/`; null when `abs` is not inside `root`. */
 function relativeInside(abs, root) {
     const rel = path.relative(root, abs);
@@ -221,6 +243,7 @@ module.exports = {
     touchedFiles,
     touchedFilesByRepo,
     findRepoRoot,
+    gitSignal,
     NO_REPO,
     touchedAny,
     projectRoot,
