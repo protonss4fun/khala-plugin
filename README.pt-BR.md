@@ -193,8 +193,11 @@ Há dois jeitos de começar:
   é o da pergunta. Os outros arquivos seguem.
 - **Projeto:** o do diretório em que você trabalha, não o da pasta do arquivo; `--project <id>`
   escolhe outro.
-- **Substituir uma versão:** se o projeto já tem um documento com esse nome, nada muda e o comando
-  pergunta. Depois do seu sim, envia de novo com `--replace`, como uma nova versão do mesmo documento.
+- **Substituir uma versão:** se o projeto já tem um documento com esse nome, nada muda. Antes, o comando
+  compara a versão do Khala com a nova: mostra as linhas e seções que entram e saem, aponta o que se
+  perderia ou ficaria contraditório, recomenda e só então pergunta. Depois do seu sim, envia de novo
+  com `--replace`, como uma nova versão do mesmo documento. (A comparação precisa de um servidor do
+  Khala que a tenha; com um mais antigo, o comando pergunta como antes.)
 - **Documentos longos:** um PDF com mais de 100 páginas (a contagem é uma estimativa) ou um Markdown
   com mais de cerca de 6.000 linhas pergunta antes de a sessão gastar tokens para lê-lo.
 - **PDFs com mais de 10 páginas** precisam do poppler na sua máquina (`brew install poppler` no macOS,

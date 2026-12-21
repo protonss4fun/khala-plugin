@@ -193,9 +193,11 @@ There are two ways to start it:
   not the one in the question. The other files go on.
 - **Project:** the one of the directory you work in, not of the file's folder; `--project <id>`
   chooses another.
-- **Replace a version:** if the project already has a document with that name, nothing changes and
-  the command asks. After your yes it sends again with `--replace`, as a new version of the same
-  document.
+- **Replace a version:** if the project already has a document with that name, nothing changes. The
+  command first compares the version in Khala with the new one: it shows the lines and sections that
+  go in and out, points out what would be lost or contradicted, recommends, and only then asks. After
+  your yes it sends again with `--replace`, as a new version of the same document. (The comparison
+  needs a Khala server that has it; with an older one, the command asks as before.)
 - **Long documents:** a PDF over 100 pages (the count is an estimate) or a Markdown file over about
   6,000 lines asks before the session spends its tokens reading it.
 - **PDFs over 10 pages** need poppler on your machine (`brew install poppler` on macOS,
