@@ -25,7 +25,7 @@ const path = require("path");
 const { spawn } = require("child_process");
 
 const capture = require("./session-capture");
-const { projectRoot } = require("./session-files");
+const { projectRoot, gitSignal } = require("./session-files");
 const { serverWatch } = require("./alert-notices");
 const audit = require("./audit-log");
 const { isProjectBlocked } = require("./project-access");
@@ -125,7 +125,7 @@ async function sendNew(event, adapter, auth, env, deps) {
     const post = deps.postInference || capture.postInference;
     const transcript = fresh.conversation.slice(-MAX_SENT_CHARS);
     const watch = serverWatch({ auth, projectId, sessionProjectId: capture.resolveProjectId(projectRoot(event, env), env), env, store: deps.store });
-    const delivered = await post({ ...auth, projectId, transcript, sessionId: event.session_id, ...watch, onResult: (seen) => (result = seen) });
+    const delivered = await post({ ...auth, projectId, transcript, sessionId: event.session_id, git: gitSignal(event.cwd, env), ...watch, onResult: (seen) => (result = seen) });
     if (delivered) recordDistilled(event.session_id, fresh.size, deps);
     return { outcome: delivered ? "accepted" : "rejected", ...result };
 }
