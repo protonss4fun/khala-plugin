@@ -882,6 +882,191 @@ describe("khala-doc send — refused", () => {
     });
 });
 
+describe("khala-doc compare — the reading against the version in Khala", () => {
+    const COMPARE = "/documents/reading/compare";
+    const comparison = (over = {}) => ({
+        from: 4,
+        to: null,
+        mediaType: "text/markdown",
+        lines: { added: 40, removed: 12 },
+        sections: { added: ["Pix"], removed: ["Refunds", "Team"], changed: ["Intro"] },
+        summaries: { from: "The old guide.", to: "What the guide says." },
+        hunks: "@@ -1,2 +1,2 @@\n # Guide\n-Refunds take two days.\n+Refunds take one day.\n",
+        truncated: false,
+        ...over,
+    });
+    const compare = (answer, { argv = [], ...opts } = {}) =>
+        cli(["compare", mdFile, writeReading(), "--project", "my-app", ...argv], { fetchImpl: api({ [COMPARE]: () => answer }), ...opts });
+
+    it("posts the same multipart as the send to the compare route, with the key and the client header", async () => {
+        // Act
+        const { code, fetchImpl } = await compare(ok(comparison()), { argv: [] });
+
+        // Assert
+        expect(code).toBe(0);
+        expect(fetchImpl).toHaveBeenCalledTimes(1);
+        const [url, init] = fetchImpl.mock.calls[0];
+        expect(url).toBe(`${URL_BASE}/projects/my-app/documents/reading/compare`);
+        expect(init.method).toBe("POST");
+        expect(init.headers["x-api-key"]).toBe(KEY);
+        expect(init.headers["x-khala-client"]).toMatch(/^khala-plugin\//);
+        const file = init.body.get("file");
+        expect(file.name).toBe("Guide.md");
+        expect(Buffer.from(await file.arrayBuffer())).toEqual(fs.readFileSync(mdFile));
+        expect(JSON.parse(init.body.get("reading"))).toEqual(reading());
+    });
+
+    it("prints one JSON with the lines, the sections, the summaries, the hunks and whether it was cut, and keeps the reading", async () => {
+        // Arrange
+        const { json } = await context();
+        writeReading(reading(), json.readingPath);
+
+        // Act
+        const { code, out, err } = await cli(["compare", mdFile, json.readingPath, "--project", "my-app"], {
+            fetchImpl: api({ [COMPARE]: () => ok(comparison({ extra: "not printed" })) }),
+        });
+
+        // Assert
+        expect(code).toBe(0);
+        expect(err).toBe("");
+        const { from, to, mediaType, hunks, ...printed } = comparison();
+        expect(JSON.parse(out)).toEqual({ ...printed, hunks: hunks.trimEnd() });
+        expect(out).not.toContain(KEY);
+        expect(fs.existsSync(json.readingPath)).toBe(true);
+    });
+
+    it("a comparison cut by the server keeps its full counts and says truncated", async () => {
+        const { out } = await compare(ok(comparison({ lines: { added: 5000, removed: 3000 }, truncated: true })));
+        expect(JSON.parse(out)).toMatchObject({ lines: { added: 5000, removed: 3000 }, truncated: true });
+    });
+
+    it.each([
+        ["null", () => ok(null)],
+        ["204", () => ({ ok: true, status: 204, headers: headers(), json: async () => { throw new SyntaxError("no body"); } })],
+    ])("no document with this name (%s): prints null, exit 0", async (_label, answer) => {
+        const { code, out, err } = await compare(answer());
+        expect(code).toBe(0);
+        expect(out).toBe("null\n");
+        expect(err).toBe("");
+    });
+
+    it("cleans the server's text: escapes and invisible characters never reach the output", async () => {
+        // Arrange
+        const dirty = comparison({
+            sections: { added: ["Pix\u001b[2J"], removed: ["Re\u202efunds"], changed: [] },
+            summaries: { from: "Old\u009b31m guide", to: null },
+            hunks: "@@ -1 +1 @@\n-a\u001b]0;title\u0007\n+b\u200b\n",
+        });
+
+        // Act
+        const { code, out } = await compare(ok(dirty));
+
+        // Assert
+        expect(code).toBe(0);
+        const printed = JSON.parse(out);
+        expect(printed.sections).toEqual({ added: ["Pix"], removed: ["Refunds"], changed: [] });
+        expect(printed.summaries).toEqual({ from: "Old 31m guide", to: null });
+        expect(printed.hunks).toBe("@@ -1 +1 @@\n-a\n+b");
+        // eslint-disable-next-line no-control-regex
+        expect(out).not.toMatch(/[\u001b\u0007\u009b\u200b\u202e]/);
+    });
+
+    it.each([
+        ["no counts", comparison({ lines: undefined })],
+        ["a negative count", comparison({ lines: { added: -1, removed: 0 } })],
+        ["sections that are not lists", comparison({ sections: { added: "x", removed: [], changed: [] } })],
+        ["no hunks", comparison({ hunks: undefined })],
+        ["truncated that is not a boolean", comparison({ truncated: "no" })],
+        ["a list", []],
+    ])("an answer that is not a comparison (%s): fixed message, exit 1, nothing printed", async (_label, body) => {
+        const { code, out, err } = await compare(ok(body));
+        expect(code).toBe(1);
+        expect(out).toBe("");
+        expect(err).toMatch(/does not understand.*Nothing was changed/);
+    });
+
+    it.each([
+        ["unreachable", networkError(), /ECONNREFUSED/],
+        ["timeout", timeoutError(), /TimeoutError/],
+        ["500", refusal(500, "DOCUMENT_PROCESSING_FAILED"), /HTTP 500/],
+        ["502", refusal(502), /HTTP 502/],
+        ["503", refusal(503), /HTTP 503/],
+    ])("Khala out (%s): fixed message, exit 1, nothing printed, the reading stays", async (_label, answer, reason) => {
+        const { code, out, err } = await compare(answer);
+        expect(code).toBe(1);
+        expect(out).toBe("");
+        expect(err).toMatch(/Could not compare with the version in Khala/);
+        expect(err).toMatch(reason);
+        expect(err).not.toMatch(/may have arrived/);
+        expect(err).not.toContain("server text");
+    });
+
+    it.each([
+        ["without a code", refusal(404)],
+        ["with a code of the router", refusal(404, "NOT_FOUND")],
+    ])("404 of an API without the route (%s): asks to update Khala, exit 0 so the flow goes on as before", async (_label, answer) => {
+        const { code, out, err } = await compare(answer);
+        expect(code).toBe(0);
+        expect(out).toBe("");
+        expect(err).toMatch(/cannot compare versions yet.*update Khala/);
+    });
+
+    it.each([
+        ["404 DOCUMENT_UNKNOWN_PROJECT", refusal(404, "DOCUMENT_UNKNOWN_PROJECT"), /does not exist in Khala yet/],
+        ["404 PROJECT_RESTRICTED", refusal(404, "PROJECT_RESTRICTED"), /restricted/],
+        ["401", refusal(401, "UNAUTHENTICATED"), /\/khala:login/],
+        ["403", refusal(403, "FORBIDDEN"), /write access/],
+        ["429", refusal(429, "TOO_MANY_REQUESTS", { retryAfter: "12" }), /12 seconds/],
+        ["reading invalid", refusal(400, "DOCUMENT_READING_INVALID"), /refused the reading/],
+    ])("%s: the same message as the send, exit 1", async (_label, answer, reason) => {
+        const { code, out, err } = await compare(answer);
+        expect(code).toBe(1);
+        expect(out).toBe("");
+        expect(err).toMatch(reason);
+        expect(err).not.toContain(KEY);
+    });
+
+    it("checks the reading before any request", async () => {
+        const { code, err, fetchImpl } = await cli(["compare", mdFile, writeReading(reading({ summary: "" })), "--project", "my-app"]);
+        expect(code).toBe(1);
+        expect(err).toMatch(/reading is invalid/);
+        expect(fetchImpl).not.toHaveBeenCalled();
+    });
+
+    it("refuses a reading of another file, as the send does", async () => {
+        // Arrange
+        const { json } = await context();
+        writeReading(reading(), json.readingPath);
+        fs.appendFileSync(mdFile, "changed\n");
+
+        // Act
+        const { code, err, fetchImpl } = await cli(["compare", mdFile, json.readingPath, "--project", "my-app"]);
+
+        // Assert
+        expect(code).toBe(1);
+        expect(err).toMatch(/file changed/);
+        expect(fetchImpl).not.toHaveBeenCalled();
+    });
+
+    it("takes no --replace, and leaves no line in the audit trail", async () => {
+        const refused = await cli(["compare", mdFile, writeReading(), "--replace"]);
+        const done = await compare(ok(comparison()));
+        expect(refused.code).toBe(1);
+        expect(refused.err).toMatch(/khala-doc\.js compare <file> <reading\.json>/);
+        expect(done.code).toBe(0);
+        expect(audit.readRecent(50, env)).toEqual([]);
+    });
+
+    it.each([
+        ["pt-BR", /ainda não compara versões.*atualize o Khala/, /Não foi possível comparar com a versão do Khala/],
+        ["es", /todavía no compara versiones.*actualice Khala/, /No se pudo comparar con la versión de Khala/],
+    ])("%s: the old API and Khala out", async (lang, oldApi, out) => {
+        const environment = { ...env, KHALA_LANG: lang };
+        expect((await compare(refusal(404), { environment })).err).toMatch(oldApi);
+        expect((await compare(refusal(503), { environment })).err).toMatch(out);
+    });
+});
+
 describe("khala-doc — the audit trail", () => {
     it.each([
         ["accepted", () => ok(view()), { outcome: "accepted", status: 200, count: 2 }],
