@@ -461,24 +461,42 @@ describe("session-usage — the bar's cost", () => {
         expect(deps.postUsage).toHaveBeenCalled();
     });
 
-    it("in bar mode, frees the session's lock when done, and never deletes a file that is not a lock", async () => {
+    it("in bar mode, frees the session's lock when done, and never deletes a file that is not a lock of its folder", async () => {
         // Arrange
         const os = require("os");
         const fs = require("fs");
         const dir = fs.mkdtempSync(path.join(os.tmpdir(), "khala-bar-lock-"));
+        const elsewhere = fs.mkdtempSync(path.join(os.tmpdir(), "khala-bar-other-"));
         const lock = path.join(dir, "khala-bar-usage-s1");
         const other = path.join(dir, "notes.txt");
-        fs.writeFileSync(lock, "");
-        fs.writeFileSync(other, "keep");
-        const deps = { readUsage: jest.fn(async () => ({ buckets: [], branches: null })), recordUsage: jest.fn() };
+        const foreign = path.join(elsewhere, "khala-bar-usage-s1");
+        for (const file of [lock, other, foreign]) fs.writeFileSync(file, "keep");
+        const deps = { readUsage: jest.fn(async () => ({ buckets: [], branches: null })), recordUsage: jest.fn(), tmpDir: dir };
 
         // Act
-        await usage.report(raw, { ...ENV, KHALA_USAGE_MODE: "bar", KHALA_BAR_LOCK: lock }, deps);
-        await usage.report(raw, { ...ENV, KHALA_USAGE_MODE: "bar", KHALA_BAR_LOCK: other }, deps);
+        for (const file of [lock, other, foreign]) await usage.report(raw, { ...ENV, KHALA_USAGE_MODE: "bar", KHALA_BAR_LOCK: file }, deps);
 
         // Assert
         expect(fs.existsSync(lock)).toBe(false);
         expect(fs.readFileSync(other, "utf8")).toBe("keep");
+        expect(fs.readFileSync(foreign, "utf8")).toBe("keep");
+        for (const d of [dir, elsewhere]) fs.rmSync(d, { recursive: true, force: true });
+    });
+
+    it("takes the lock only once: a second hook at the same moment gets no turn", () => {
+        // Arrange
+        const os = require("os");
+        const fs = require("fs");
+        const dir = fs.mkdtempSync(path.join(os.tmpdir(), "khala-bar-lock-"));
+
+        // Act
+        const first = usage.takeBarTurn("s1", { dir, stat: () => { throw new Error("ENOENT"); } });
+        const second = usage.takeBarTurn("s1", { dir, stat: () => { throw new Error("ENOENT"); } });
+
+        // Assert
+        expect(first).toBe(path.join(dir, "khala-bar-usage-s1"));
+        expect(second).toBeNull();
+        expect(fs.statSync(first).mode & 0o777).toBe(0o600);
         fs.rmSync(dir, { recursive: true, force: true });
     });
 
@@ -489,7 +507,7 @@ describe("session-usage — the bar's cost", () => {
         const dir = fs.mkdtempSync(path.join(os.tmpdir(), "khala-bar-lock-"));
         const lock = path.join(dir, "khala-bar-usage-s1");
         fs.writeFileSync(lock, "");
-        const deps = { readUsage: jest.fn(async () => { throw new Error("EACCES"); }), recordUsage: jest.fn() };
+        const deps = { readUsage: jest.fn(async () => { throw new Error("EACCES"); }), recordUsage: jest.fn(), tmpDir: dir };
 
         // Act
         await usage.report(raw, { ...ENV, KHALA_USAGE_MODE: "bar", KHALA_BAR_LOCK: lock }, deps);
@@ -645,7 +663,7 @@ describe("session-usage — the report", () => {
         expect(deps.audit).toHaveBeenCalledWith({ hook: "usage", step: "report", session: "s1", project: "khala", outcome: "empty", count: 0 });
     });
 
-    it("says skipped in the trail when there is no credential, and the bar still gets the session's tokens", async () => {
+    it("without a project (here, no credential to name one), says skipped in the trail, and the bar still gets the session's tokens", async () => {
         // Arrange
         const deps = { readUsage: jest.fn(async () => ({ buckets, branches: null })), recordUsage: jest.fn(), postUsage: jest.fn(), audit: jest.fn() };
 

@@ -111,20 +111,22 @@ function takeBarTurn(sessionId, { dir, now = Date.now(), stat = fs.statSync, wri
     const file = path.join(dir, `${BAR_LOCK_PREFIX}${safe(sessionId)}`);
     try {
         if (now - stat(file).mtimeMs < BAR_LOCK_STALE_MS) return null;
+        fs.rmSync(file, { force: true }); // a dead worker's lock
     } catch {
         // no lock: the turn is free
     }
     try {
-        (writeFile || ((p) => fs.writeFileSync(p, "", { mode: 0o600 })))(file);
+        // `wx`: of two hooks at the same moment, only one takes the turn.
+        (writeFile || ((p) => fs.writeFileSync(p, "", { mode: 0o600, flag: "wx" })))(file);
         return file;
     } catch {
         return null;
     }
 }
 
-/** Frees the bar's turn: only a lock of ours, by its name. */
-function freeBarTurn(file) {
-    if (typeof file !== "string" || !path.basename(file).startsWith(BAR_LOCK_PREFIX)) return;
+/** Frees the bar's turn: only a lock of ours, by its name, in the private temp folder. */
+function freeBarTurn(file, dir = privateTmpDir()) {
+    if (typeof file !== "string" || path.dirname(file) !== dir || !path.basename(file).startsWith(BAR_LOCK_PREFIX)) return;
     try {
         fs.rmSync(file, { force: true });
     } catch {
@@ -442,7 +444,7 @@ async function report(raw, env = process.env, deps = {}) {
             try {
                 await barOnly();
             } finally {
-                freeBarTurn(env.KHALA_BAR_LOCK);
+                freeBarTurn(env.KHALA_BAR_LOCK, deps.tmpDir);
             }
             return;
         }

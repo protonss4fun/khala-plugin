@@ -196,6 +196,18 @@ describe("bar-state — the session's usage, for the cost", () => {
         });
     });
 
+    it("keeps a model that only the reading kept has, when an older one finishes later", () => {
+        // Act
+        bar.recordUsage("s1", { "claude-opus-5-5": { input: 10 }, "claude-haiku-5-5": { input: 7 } }, { dir });
+        bar.recordUsage("s1", { "claude-opus-5-5": { input: 5 } }, { dir });
+
+        // Assert
+        expect(bar.load("s1", { dir }).usage).toEqual({
+            "claude-opus-5-5": { input: 10, write5m: 0, write1h: 0, read: 0, output: 0 },
+            "claude-haiku-5-5": { input: 7, write5m: 0, write1h: 0, read: 0, output: 0 },
+        });
+    });
+
     it("drops what is not a token count or a model id, and keeps the rest of the state", () => {
         // Arrange
         bar.recordSaved("s1", { projectId: "khala", tokens: 900 }, { dir });

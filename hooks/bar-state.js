@@ -182,11 +182,11 @@ function recordUsage(sessionId, usage, opts = {}) {
  * read the transcript earlier and finishes later never takes the cost back.
  */
 function highest(kept, next) {
-    const merged = { ...next };
-    for (const [model, meters] of Object.entries(kept || {})) {
-        const fresh = merged[model];
-        if (!fresh) continue;
-        merged[model] = Object.fromEntries(USAGE_METERS.map((key) => [key, Math.max(meters[key] || 0, fresh[key] || 0)]));
+    const merged = {};
+    for (const model of new Set([...Object.keys(kept || {}), ...Object.keys(next)])) {
+        const a = (kept || {})[model] || {};
+        const b = next[model] || {};
+        merged[model] = Object.fromEntries(USAGE_METERS.map((key) => [key, Math.max(a[key] || 0, b[key] || 0)]));
     }
     return merged;
 }
