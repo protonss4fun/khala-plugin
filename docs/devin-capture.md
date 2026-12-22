@@ -67,7 +67,9 @@ sistema, os lembretes que o Devin injeta como `user`, as chamadas e as saídas d
    worker destacado (`hooks/agent-capture.js`).
 2. O worker trava a sessão e chama `syncTranscript` (`hooks/agents/devin-store.js`):
    - abre o banco só para leitura, com o `node:sqlite` ou, sem ele, com o `sqlite3 -readonly` do
-     sistema, e o id da sessão vai como parâmetro;
+     sistema, e o id da sessão vai como parâmetro. Sem `-wal` ao lado do banco, o Devin está fechado,
+     e a leitura abre o banco como `immutable`: sem isso, as duas formas de ler criam um `-wal` vazio e
+     um `-shm` na pasta do Devin (visto com o SQLite 3.40, 3.45 e 3.54) e os deixam lá;
    - confere o esquema: versão de 14 a 21 e as colunas acima;
    - lê só a cadeia principal, numa CTE recursiva que sobe do `main_chain_id` à raiz (os outros
      ramos e as saídas de ferramenta não saem do banco);

@@ -289,9 +289,37 @@ describe.each(READERS)("devin-store — the main chain, read with %s", (_name, r
         expect(after.map((bytes, i) => (bytes && before[i] ? bytes.equals(before[i]) : bytes === before[i]))).toEqual([true, true]);
         if (writer) writer.close();
     });
+
+    it("reads a WAL store no one holds open without leaving a -wal or a -shm beside it", () => {
+        // Arrange — Devin closed: SQLite deleted the WAL when its last connection closed
+        buildStore(file, { sessions: [{ id: SID, tip: 2, nodes: TURN.slice(0, 2) }] });
+        execSql(file, "PRAGMA journal_mode = WAL;");
+        const before = fs.readFileSync(file);
+
+        // Act
+        const result = sync();
+
+        // Assert
+        expect(result.pending).toBe(1);
+        expect(fs.readFileSync(file).equals(before)).toBe(true);
+        expect([`${file}-wal`, `${file}-shm`].filter((name) => fs.existsSync(name))).toEqual([]);
+    });
 });
 
 describe("devin-store — reaching the store", () => {
+    it("opens the store as it is while Devin holds its WAL, and as an immutable file URI when no WAL is there", () => {
+        // Arrange
+        const odd = "/data/de vin/a?b#c.db";
+
+        // Act
+        const held = store.storeTarget(odd, (name) => name === `${odd}-wal`);
+        const idle = store.storeTarget(odd, () => false);
+
+        // Assert: `?` and `#` in the folder's name stay part of the path, never the URI's query
+        expect(held).toBe(odd);
+        expect(idle).toBe("file:///data/de%20vin/a%3Fb%23c.db?immutable=1");
+    });
+
     const sync = (deps) => store.syncTranscript({ session_id: SID }, {}, { tmpDir: dir, ...deps });
 
     it("skips a session id that is not one Devin gives (a path, SQL), and an event without one", () => {
@@ -374,7 +402,7 @@ describe("devin-store — reaching the store", () => {
         expect(result).toEqual({ reason: "store unreadable" });
     });
 
-    it("opens node:sqlite read-only", () => {
+    it("opens node:sqlite read-only, immutable when Devin holds no WAL", () => {
         // Arrange
         const opened = [];
         const sqlite = {
@@ -387,8 +415,8 @@ describe("devin-store — reaching the store", () => {
         // Act
         sync({ devinStore: file, sqlite });
 
-        // Assert
-        expect(opened).toEqual([{ target: file, options: { readOnly: true } }]);
+        // Assert: no WAL beside this store, so it opens immutable
+        expect(opened).toEqual([{ target: `${require("url").pathToFileURL(file).href}?immutable=1`, options: { readOnly: true } }]);
     });
 
     (HAS_CLI ? it : it.skip)("binds a uuid made of digits as text in the real sqlite3, never as a subtraction", () => {

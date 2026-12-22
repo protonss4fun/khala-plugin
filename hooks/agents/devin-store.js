@@ -33,6 +33,7 @@ const fs = require("fs");
 const os = require("os");
 const path = require("path");
 const { spawnSync } = require("child_process");
+const { pathToFileURL } = require("url");
 
 const { ensurePrivateTmpDir } = require("../private-tmp");
 const { distilledOffset, recordDistilled } = require("../distill-transcript");
@@ -136,6 +137,20 @@ function openCli(file, run = spawnSync) {
 }
 
 /**
+ * What the readers open. A read-only connection to a WAL store with no `-wal` beside it creates an
+ * empty `-wal` and a `-shm` in Devin's folder and leaves them there (both readers, seen with SQLite
+ * 3.45 and 3.54). With no `-wal`, no connection holds the store (SQLite deletes it when the last one
+ * closes), so the store opens as `immutable`, which creates nothing. Should Devin open it meanwhile,
+ * its writes go to its new WAL, not to the file read here. With a `-wal`, Devin is running and the
+ * read takes the usual locks.
+ * @param {string} file
+ * @param {(file: string) => boolean} [exists]
+ */
+function storeTarget(file, exists = fs.existsSync) {
+    return exists(`${file}-wal`) ? file : `${pathToFileURL(file).href}?immutable=1`;
+}
+
+/**
  * Opens the store read-only: `node:sqlite` when this Node has it, else the system's `sqlite3`.
  * @param {string} file
  * @param {{ sqlite?: object|null, spawn?: Function }} [deps] - `sqlite: null` stands for a Node without it
@@ -149,9 +164,10 @@ function openStore(file, deps = {}) {
             sqlite = null;
         }
     }
-    if (!sqlite) return openCli(file, deps.spawn);
+    const target = storeTarget(file);
+    if (!sqlite) return openCli(target, deps.spawn);
     try {
-        return openNative(file, sqlite);
+        return openNative(target, sqlite);
     } catch {
         throw new StoreSkip("store unreadable");
     }
@@ -335,4 +351,4 @@ function transcriptText(jsonl) {
         .join("\n\n");
 }
 
-module.exports = { syncTranscript, transcriptText, storePath, openStore, openCli, checkSchema, mainChain, newMessages, cachePath, SCHEMA_RANGE, CACHE_PREFIX, StoreSkip };
+module.exports = { syncTranscript, transcriptText, storePath, openStore, openCli, storeTarget, checkSchema, mainChain, newMessages, cachePath, SCHEMA_RANGE, CACHE_PREFIX, StoreSkip };
