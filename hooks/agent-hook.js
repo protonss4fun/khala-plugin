@@ -22,6 +22,7 @@
 const capture = require("./session-capture");
 const agentIo = require("./agent-io");
 const agentCapture = require("./agent-capture");
+const agentIdle = require("./agent-idle");
 const agentUsage = require("./agent-usage");
 const { AGENT_ENV } = require("./client-version");
 const ADAPTERS = require("./agents");
@@ -113,6 +114,7 @@ async function run(argv, env = process.env, out = process.stdout, deps = {}) {
         const raw = typeof deps.input === "string" ? deps.input : await capture.readStdin(process.stdin);
         const event = eventOf(raw, args, adapter, env);
         if (subagentSilences(args.hook, event)) return null;
+        (deps.startTurn || agentIdle.startTurn)(event, adapter);
         const handOff = Object.prototype.hasOwnProperty.call(HAND_OFF, args.hook) ? HAND_OFF[args.hook] : null;
         if (handOff) {
             handOff(event, adapter, env, deps);
@@ -147,7 +149,17 @@ function runWorker(argv, env = process.env, deps = {}) {
     const event = agentCapture.readEventFile(env[agentCapture.EVENT_FILE_ENV], deps);
     if (!adapter || !event) return Promise.resolve(false);
     if (args.hook === "usage") return (deps.report || agentUsage.report)(event, adapter, env);
-    return (deps.capture || agentCapture.run)(event, adapter, env);
+    const captureRun = deps.capture || agentCapture.run;
+    const at = Date.now();
+    const sent = Promise.resolve().then(() => captureRun(event, adapter, env));
+    if (!adapter.idleMs) return sent;
+    // An agent whose session's end may never come (agent-idle.js): this worker may stay to watch it,
+    // even after a capture that failed.
+    const follow = () => (deps.idle || agentIdle.follow)(event, adapter, env, { capture: captureRun, tmpDir: deps.tmpDir, at });
+    return sent.then(
+        async (result) => (await follow(), result),
+        async () => (await follow(), false),
+    );
 }
 
 /**

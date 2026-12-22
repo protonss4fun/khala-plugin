@@ -1,0 +1,13 @@
+{
+  "name": "khala",
+  "version": "0.26.0",
+  "description": "Khala, by P4F: team memory for Devin. Brings the observations your team's sessions recorded back into each session, hands the map of a large file instead of its whole text, drops stale facts from the MCP answers and sends the session to the server's distillation. Sign in once per machine with scripts/device-login.js (see the README).",
+  "homepage": "https://github.com/protonss4fun/khala-plugin",
+  "repository": "https://github.com/protonss4fun/khala-plugin",
+  "license": "MIT",
+  "keywords": ["memory", "team-memory", "rag", "mcp", "hooks"],
+  "hooks": { "paths": ["hooks/agents/devin.hooks.v1.json"], "exclusive": true },
+  "mcpServers": {
+    "khala": { "type": "http", "url": "https://console.khala.p4f.app/api/mcp" }
+  }
+}

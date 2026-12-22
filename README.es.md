@@ -453,7 +453,7 @@ raíz del plugin.
 | `KHALA_DISTILL_MODEL` | `haiku` | Alias de modelo que la destilación local pasa a `claude -p --model`. | sí |
 | `KHALA_DISTILL_TIMEOUT_MS` | `45000` | Tiempo máximo de la destilación local; superado, la transcripción va al servidor. | sí |
 | `KHALA_CAPTURE_PARTS` | configuración de tu org (desactivado) | `1` destila la sesión en partes mientras corre, al final de cada turno, y no solo en la compactación y al final. Cada destilación lee como máximo los últimos 48.000 caracteres que recibe, así que un tramo largo entre dos de ellas pierde el comienzo. `0` o `false` lo desactiva, sea cual sea la configuración de la org; otro valor deja la decisión a la org. | sí |
-| `KHALA_AGENT_CAPTURE` | activado | Solo en los otros agentes (Codex, Copilot, Grok Build, Antigravity, OpenClaw): `0` o `false` deja de enviar su transcript a `POST /observations/infer`, donde el servidor destila. Activado por defecto e independiente de la captura por partes de la org: sin `claude -p` ahí, es la única captura. | sí |
+| `KHALA_AGENT_CAPTURE` | activado | Solo en los otros agentes (Codex, Devin, Copilot, Grok Build, Antigravity, OpenClaw): `0` o `false` deja de enviar su transcript a `POST /observations/infer`, donde el servidor destila. Activado por defecto e independiente de la captura por partes de la org: sin `claude -p` ahí, es la única captura. | sí |
 | `KHALA_CAPTURE_PART_CHARS` | `30000` | Texto de conversación que forma una parte (4.000 a 40.000). | sí |
 | `KHALA_CAPTURE_PART_MINUTES` | `15` | Pasados esos minutos, la parte se envía con al menos 2.000 caracteres (1 a 120). | sí |
 | `KHALA_AUDIT` | activado | `0` deja de escribir `~/.khala/audit.log`. | sí |
@@ -615,12 +615,26 @@ en Devin Desktop (el antiguo Windsurf), cuyo agente local usa el mismo harness d
 los hooks de Khala con `hooks/agent-hook.js --agent devin`, que traduce los eventos y los nombres
 de herramienta de Devin (`read`, `exec`) a los que los hooks ya entienden. Necesitas Node.js 20 o más
 reciente en la máquina. La configuración de abajo se probó con Devin CLI 3000.16.16, en `devin -p` y
-con `devin acp`, el protocolo que usa el agente local de Devin Desktop.
+con `devin acp`, el protocolo que usa el agente local de Devin Desktop; la captura, con Devin Desktop
+3.18.2; el plugin, con Devin CLI 3000.18.2.
 
-**1. Instala los hooks.** Clona el plugin y pon los hooks de `hooks/agents/devin.hooks.v1.json` en la
-clave `hooks` de tu config de usuario, `~/.config/devin/config.json`: se ejecutan en todo proyecto, y
-ningún archivo con la ruta de tu máquina va a un commit. El comando conserva el resto del archivo y
-reemplaza la clave `hooks`: si ya tienes hooks propios ahí, júntalos a mano.
+**1. Instala el plugin.**
+
+```bash
+devin plugins install protonss4fun/khala-plugin
+```
+
+El plugin trae solo los hooks de `hooks/agents/devin.hooks.v1.json` (su manifest,
+`.devin-plugin/plugin.json`, carga solo esos, nunca el `hooks/hooks.json` de Claude Code), el servidor
+MCP `khala` y la skill `/khala:documentation`, en la CLI y en Devin Desktop. Devin lo registra en tus
+plugins personales; con `--local`, queda solo en esta máquina. `devin plugins update khala` trae una
+versión nueva, y `devin plugins info khala` lista lo que ejecuta.
+
+**Sin el plugin** (el plugin no se probó en Windows; o para ejecutar los hooks desde un clon tuyo), pon los hooks de
+`hooks/agents/devin.hooks.v1.json` en la clave `hooks` de tu config de usuario,
+`~/.config/devin/config.json`: se ejecutan en todo proyecto, y ningún archivo con la ruta de tu
+máquina va a un commit. El comando conserva el resto del archivo y reemplaza la clave `hooks`: si ya
+tienes hooks propios ahí, júntalos a mano.
 
 ```bash
 git clone https://github.com/protonss4fun/khala-plugin.git ~/khala-plugin
@@ -634,28 +648,41 @@ fs.mkdirSync(path.dirname(file), { recursive: true });
 fs.writeFileSync(file, JSON.stringify({ ...config, hooks }, null, 2) + "\n");'
 ```
 
-En Windows, edita el archivo a mano y reemplaza `${PLUGIN_ROOT}` por la carpeta del clon. No pongas
-la plantilla también en el `.devin/hooks.v1.json` de un proyecto: los hooks se ejecutarían dos veces.
-Devin también carga, por defecto, hooks de los archivos de configuración de Claude Code
-(`~/.claude/settings.json`, `.claude/settings.json`); si copiaste hooks de Khala a uno de ellos, pon
-`"read_config_from": { "claude": false }` en la misma config para que no se ejecuten también en Devin.
+En Windows, edita el archivo a mano y reemplaza `${PLUGIN_ROOT}` por la carpeta del clon. Usa un solo
+camino: el plugin, la config de usuario o el `.devin/hooks.v1.json` de un proyecto. Con dos de ellos,
+cada hook se ejecuta dos veces. Devin también carga, por defecto, hooks de los archivos de
+configuración de Claude Code (`~/.claude/settings.json`, `.claude/settings.json`); si copiaste hooks
+de Khala a uno de ellos, pon `"read_config_from": { "claude": false }` en la misma config para que no
+se ejecuten también en Devin.
 
-No instales este repositorio con `devin plugins install`. Devin cargaría de él el `hooks/hooks.json`
-de Claude Code, y esos hooks no sirven en Devin: probado, el hook de inicio de sesión (cuyo matcher
-Devin nunca cumple) y Prism (`Read|Bash`, mientras las herramientas de Devin son `read` y `exec`) no
-se ejecutan, y la captura iniciaría `claude -p` sobre una sesión que Devin no guarda como transcript.
+**Para pasar de la config de usuario al plugin:** borra la clave `hooks` de `~/.config/devin/config.json`
+y quita el servidor que agregaste a mano, para que quede solo el `khala` del plugin:
 
-**2. Inicia sesión.** Devin no tiene comandos de plugin, así que ejecuta el device flow en una
-terminal. La clave va al mismo `~/.khala/credentials`: si ya iniciaste sesión por Claude Code, Codex
-o Copilot, salta este paso.
+```bash
+devin mcp remove --scope user khala
+```
+
+**2. Inicia sesión.** El plugin no tiene comando de inicio de sesión en Devin, así que ejecuta el
+device flow desde un clon de este repositorio (salta el clon si ya tienes uno). La clave va al mismo
+`~/.khala/credentials`: si ya iniciaste sesión por Claude Code, Codex o Copilot, salta este paso.
+
+```bash
+git clone https://github.com/protonss4fun/khala-plugin.git ~/khala-plugin
+```
 
 ```bash
 node ~/khala-plugin/scripts/device-login.js
 ```
 
-**3. Agrega el servidor MCP.** El servidor MCP de Khala acepta OAuth, que Devin soporta: agrega el
-servidor sin clave e inicia sesión una vez. Devin abre Khala en el navegador, se registra y guarda el
-token, así que ninguna clave va a ningún archivo.
+**3. Inicia sesión en el servidor MCP.** El servidor MCP de Khala acepta OAuth, que Devin soporta.
+El plugin ya trae el servidor `khala`: inicia sesión una vez. Devin abre Khala en el navegador, se
+registra y guarda el token, así que ninguna clave va a ningún archivo.
+
+```bash
+devin mcp login khala
+```
+
+Sin el plugin, agrega el servidor antes, sin clave:
 
 ```bash
 devin mcp add --transport http --scope user khala https://console.khala.p4f.app/api/mcp
@@ -686,14 +713,18 @@ herramientas `mcp__khala__*`.
 | Respuesta de la memoria, fragmentos por prompt | `UserPromptSubmit` | Sí. |
 | Prism | `PreToolUse` (`read`, `exec`, `shell_command`) | Sí. El shell (`cat`, `sed`...) y `read` (`file_path`; un fragmento con `offset`/`limit` pasa) se cubren como en Claude Code; la denegación sale como `decision: "block"`, y el modelo lee el mapa del archivo. Un subagente dispara los hooks en la sesión del padre, así que Prism actúa también en los subagentes (en Claude Code, solo con `KHALA_READ_GATE_SUBAGENTS=1`). |
 | Recuerdo de errores | `PostToolUse` (`exec`, `shell_command`) | Sí, para el shell. Devin informa un comando que sale con código distinto de cero como éxito, con la salida terminada en `Exit code: <n>`: el hook lo recuerda por esa salida, y también la falla impresa por un build o prueba con pipe (`npm test 2>&1 \| tail`). Desactivado por defecto (`KHALA_ERROR_RECALL=1`). |
-| Alertas de la sesión | `PostToolUse` (`read`, `exec`, `shell_command`, MCP) | Sí, para un secreto en lo que responde la herramienta. El resto de lo que la org vigila no se busca: el plugin no envía la conversación de Devin. Desactivadas por defecto (configuración de tu org). |
+| Alertas de la sesión | `PostToolUse` (`read`, `exec`, `shell_command`, MCP) | Sí, para un secreto en lo que responde la herramienta. El resto se busca en el servidor, en la conversación que envía la captura, y lo lees en el próximo inicio de sesión. Desactivadas por defecto (configuración de tu org). |
 | Respuestas del MCP frescas | `PostToolUse` (`mcp__khala__search_memory`, `mcp__khala__get_context`) | Sí, con `updatedToolOutput`. Devin corta la respuesta de una herramienta en unos 10.000 caracteres y señala un archivo con la respuesta completa: el hook lee ese archivo, quita los hechos vencidos y pone su aviso al principio, ya que Devin corta la respuesta nueva en el mismo tamaño (esta vez sin archivo). |
-| Captura | ninguno | No. Devin no pasa transcript a los hooks; guarda la conversación en una base propia, que Khala todavía no lee. Las sesiones de Devin no se convierten en observaciones. |
+| Captura | `Stop`, `PreCompact`, `SessionEnd` | Sí, en el servidor. Devin no pasa transcript a los hooks, así que el hook lee la sesión de la base del propio Devin, `~/.local/share/devin/cli/sessions.db` (`DEVIN_SESSIONS_DIR` o `XDG_DATA_HOME` la cambian de lugar), solo para lectura, con el `node:sqlite` de Node o, en un Node más antiguo, con el `sqlite3` del sistema. Solo va lo que escribiste y las respuestas en texto del agente en la cadena principal de la conversación: nada del prompt de sistema, de la salida de herramientas, de un reintento abandonado ni de los turnos de un subagente. Se copian a `~/.khala/tmp/khala-devin-chat-<sesión>.jsonl` (0600, se borra tras una semana) y cada uno se envía una vez desde ahí a la inferencia del servidor, en partes de 30.000 caracteres o tras 15 minutos, y lo que quede en una compactación o al final de la sesión. El formato de la base es de Devin y no está documentado: una base con esquema fuera de 14 a 21, o sin una columna que el hook lee, no se lee, y el registro de auditoría dice `unknown schema`. Las sesiones ocultas y las sesiones en la nube no se capturan. En Devin Desktop, cerrar la pestaña de la sesión no la termina (`SessionEnd` solo se dispara cuando sales de la app), así que una sesión quieta durante 10 minutos envía lo pendiente: un worker de la captura por sesión se queda vigilándola, y un turno aún en curso lo retiene hasta su fin (hasta una hora). |
 | Uso de la sesión | ninguno | No. Los hooks no reciben conteo de tokens; Devin los guarda en esa misma base. |
 | Seguimiento de Prism, grupo de control, costo por branch | ninguno | No. Leen el transcript de Claude Code. |
 | Barra de sesión, comandos `/khala:*` | ninguno | No. Son funciones de Claude Code; inicia sesión con el script de arriba. |
 
-Sin credencial, todo hook de Devin queda mudo, como en Claude Code.
+En Devin la captura siempre pasa por el servidor: la conversación sale de la máquina (hasta 40.000
+caracteres por parte), como en la fila "Transcripción de la sesión" de
+[Qué sale de tu máquina](#qué-sale-de-tu-máquina). Los hooks instalados antes de la 0.26.0 no tienen la
+captura: vuelve a correr el paso 1. `KHALA_AGENT_CAPTURE=0` la desactiva. Sin credencial, todo hook de
+Devin queda mudo, como en Claude Code.
 
 ## Usar en GitHub Copilot
 

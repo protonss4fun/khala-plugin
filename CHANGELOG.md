@@ -1,5 +1,39 @@
 # Changelog
 
+## 0.26.0
+
+### Devin sessions become observations
+
+- The capture now works in Devin (Devin Desktop and the Devin CLI). Devin gives hooks no transcript,
+  so at every turn (`Stop`), before a compaction (`PreCompact`) and at the session's end (`SessionEnd`)
+  the hook reads the session from Devin's own store, `~/.local/share/devin/cli/sessions.db`
+  (`DEVIN_SESSIONS_DIR` or `XDG_DATA_HOME` move it), and sends it to the server's inference like the
+  other agents' captures.
+- The store is opened read-only, through Node's `node:sqlite` or, on a Node without it, the system's
+  `sqlite3`, with the session id as a bound parameter. It is never written.
+- Only what you typed and the agent's text answers on the conversation's main chain go: no system
+  prompt, tool output, abandoned retry or subagent turn (Devin keeps those as other chains).
+- The messages go first to a local file (`~/.khala/tmp/khala-devin-chat-<session>.jsonl`, 0600, removed
+  after a week), and the capture sends each once from there. After a retry or an edit, the new answer
+  follows what was sent, and an answer dropped before it was sent never goes.
+- Devin does not document the store's format. A store whose schema is outside 14 to 21, or lacks a
+  column the hook reads, is not read; the audit trail says why (`unknown schema`, `no store`,
+  `no sqlite`, `hidden`, `unknown session`), never a word of the conversation.
+- Devin Desktop fires `SessionEnd` only when the app quits, never when a session's tab closes. So a
+  session quiet for 10 minutes sends what is pending (from 2,000 characters on), as its end would: one
+  capture worker per session stays to watch it, a newer turn makes it wait longer, and a turn still
+  running (from its prompt to its `Stop`, up to an hour) holds it. A capture the server refused is tried
+  again, up to 3 times. The audit trail marks that capture with `"step":"idle"`.
+- **Install Khala in Devin in one command:** `devin plugins install protonss4fun/khala-plugin`. The new
+  manifest, `.devin-plugin/plugin.json`, loads only the Devin hooks (`hooks/agents/devin.hooks.v1.json`,
+  never Claude Code's `hooks/hooks.json`) and brings the `khala` MCP server, which takes
+  `devin mcp login khala`, and the `/khala:documentation` skill. `devin plugins update khala` updates it.
+  The hooks in the user config still work: if you keep them, install them again from the template,
+  which gained `Stop`, `PreCompact` and `SessionEnd`. Use one way only, or every hook runs twice: to
+  move to the plugin, delete the `hooks` key from `~/.config/devin/config.json` and run
+  `devin mcp remove --scope user khala`.
+  `KHALA_AGENT_CAPTURE=0` turns the capture off.
+
 ## 0.25.1
 
 ### The alert shows the admin the line the AI saw, with the value masked

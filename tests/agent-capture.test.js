@@ -137,6 +137,75 @@ describe("agent-capture — isDue", () => {
     });
 });
 
+describe("agent-capture — Idle (agent-idle.js)", () => {
+    it("sends what is pending from the minimum on, before the interval and without a part's worth", () => {
+        // Arrange
+        const now = Date.now();
+        recordDistilled("s1", 0, { seenOpts: { dir }, now: () => now });
+
+        // Act / Assert
+        expect(agentCapture.isDue(event("Idle"), MIN_PART_CHARS, { env: {}, deps: deps(), now })).toBe(true);
+        expect(agentCapture.isDue(event("Idle"), MIN_PART_CHARS - 1, { env: {}, deps: deps(), now })).toBe(false);
+    });
+
+    it("tries again a part the server failed at Stop, and audits the step as idle", async () => {
+        // Arrange
+        fs.writeFileSync(transcript, `${"x".repeat(MIN_PART_CHARS)}\n`);
+        const failing = posting(false);
+        const working = posting(true);
+        const now = Date.now();
+        recordDistilled("s1", 0, { seenOpts: { dir }, now: () => now - 16 * 60 * 1000 });
+        const trail = [];
+        await agentCapture.run(event("Stop"), ADAPTER, ENV, deps({ postInference: failing.post, now: () => now }));
+
+        // Act
+        const result = await agentCapture.run(event("Idle"), ADAPTER, ENV, deps({ postInference: working.post, now: () => now + 1000, audit: (e) => trail.push(e) }));
+
+        // Assert
+        expect(failing.sent).toHaveLength(1);
+        expect(result).toBe(true);
+        expect(working.sent).toHaveLength(1);
+        expect(trail).toEqual([expect.objectContaining({ step: "idle", outcome: "accepted" })]);
+    });
+
+    it("leaves a line still being written for the next capture: the session goes on", async () => {
+        // Arrange
+        fs.writeFileSync(transcript, `${"x".repeat(MIN_PART_CHARS)}\npartial`);
+        const { sent, post } = posting();
+
+        // Act
+        await agentCapture.run(event("Idle"), ADAPTER, ENV, deps({ postInference: post }));
+
+        // Assert
+        expect(sent).toHaveLength(1);
+        expect(sent[0].transcript).not.toContain("partial");
+        expect(distilledOffset("s1", { seenOpts: { dir } })).toBe(MIN_PART_CHARS + 1);
+    });
+});
+
+describe("agent-capture — onOutcome (agent-idle.js retries on it)", () => {
+    it("reports a refused send and a busy lock, the same entries the audit gets", async () => {
+        // Arrange
+        fs.writeFileSync(transcript, `${"x".repeat(MIN_PART_CHARS)}\n`);
+        const { post } = posting(false);
+        const seen = [];
+        const trail = [];
+        const lockDir = `${require("../hooks/session-seen").seenPath("s1", "agent-capture", dir)}.lock`;
+
+        // Act
+        await agentCapture.run(event("Idle"), ADAPTER, ENV, deps({ postInference: post, onOutcome: (e) => seen.push(e), audit: (e) => trail.push(e) }));
+        fs.mkdirSync(lockDir);
+        await agentCapture.run(event("Idle"), ADAPTER, ENV, deps({ postInference: post, onOutcome: (e) => seen.push(e), audit: (e) => trail.push(e) }));
+
+        // Assert
+        expect(seen).toEqual(trail);
+        expect(seen).toEqual([
+            expect.objectContaining({ outcome: "rejected", status: 400 }),
+            expect.objectContaining({ outcome: "skipped", reason: "busy" }),
+        ]);
+    });
+});
+
 describe("agent-capture — run", () => {
     it("sends the new conversation once and moves the session's offset", async () => {
         // Arrange

@@ -186,6 +186,64 @@ describe("agent-hook — runWorker", () => {
         fs.rmSync(tmpDir, { recursive: true, force: true });
     });
 
+    it("for an agent with idleMs, follows the session after its own capture and keeps the capture's result", async () => {
+        // Arrange
+        const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "khala-agent-worker-"));
+        const file = path.join(tmpDir, `${agentCapture.EVENT_PREFIX}1.json`);
+        fs.writeFileSync(file, JSON.stringify({ session_id: "s1", hook_event_name: "Stop" }));
+        const order = [];
+        const capture = async () => order.push("capture") > 0;
+        const idle = jest.fn(async () => order.push("idle") && false);
+        const adapters = { idler: { ...FAKE, name: "idler", idleMs: 1000 } };
+
+        // Act
+        const result = await entry.runWorker(["capture", "--agent", "idler"], { [agentCapture.EVENT_FILE_ENV]: file }, { adapters, tmpDir, capture, idle });
+
+        // Assert
+        expect(result).toBe(true);
+        expect(order).toEqual(["capture", "idle"]);
+        expect(idle).toHaveBeenCalledWith({ session_id: "s1", hook_event_name: "Stop" }, adapters.idler, expect.any(Object), { capture, tmpDir, at: expect.any(Number) });
+        fs.rmSync(tmpDir, { recursive: true, force: true });
+    });
+
+    it("still follows the session when its own capture failed, and stamps the turn from when the worker began", async () => {
+        // Arrange
+        const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "khala-agent-worker-"));
+        const file = path.join(tmpDir, `${agentCapture.EVENT_PREFIX}1.json`);
+        fs.writeFileSync(file, JSON.stringify({ session_id: "s1", hook_event_name: "Stop" }));
+        const before = Date.now();
+        const idle = jest.fn(async () => false);
+        const adapters = { idler: { ...FAKE, name: "idler", idleMs: 1000 } };
+
+        // Act
+        const result = await entry.runWorker(["capture", "--agent", "idler"], { [agentCapture.EVENT_FILE_ENV]: file }, {
+            adapters, tmpDir, idle, capture: async () => {
+                throw new Error("boom");
+            },
+        });
+
+        // Assert
+        expect(result).toBe(false);
+        expect(idle).toHaveBeenCalledTimes(1);
+        expect(idle.mock.calls[0][3].at).toBeGreaterThanOrEqual(before);
+        fs.rmSync(tmpDir, { recursive: true, force: true });
+    });
+
+    it("does not follow the session for an agent without idleMs", async () => {
+        // Arrange
+        const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "khala-agent-worker-"));
+        const file = path.join(tmpDir, `${agentCapture.EVENT_PREFIX}1.json`);
+        fs.writeFileSync(file, JSON.stringify({ session_id: "s1", hook_event_name: "Stop" }));
+        const idle = jest.fn();
+
+        // Act
+        await entry.runWorker(["capture", "--agent", "fake"], { [agentCapture.EVENT_FILE_ENV]: file }, { adapters: ADAPTERS, tmpDir, capture: async () => true, idle });
+
+        // Assert
+        expect(idle).not.toHaveBeenCalled();
+        fs.rmSync(tmpDir, { recursive: true, force: true });
+    });
+
     it("does nothing without a known agent or a readable event", async () => {
         // Act / Assert
         await expect(entry.runWorker(["capture", "--agent", "nope"], {}, { adapters: ADAPTERS })).resolves.toBe(false);
@@ -214,5 +272,19 @@ describe("agent-hook: the agent in the client header", () => {
 
         // Assert
         expect(env).toEqual({ KHALA_CLIENT_AGENT: "codex" });
+    });
+});
+
+describe("agent-hook: the turn in progress (agent-idle.js)", () => {
+    it("hands every event to startTurn before the hook runs", async () => {
+        // Arrange
+        const startTurn = jest.fn();
+        const input = JSON.stringify({ hook_event_name: "UserPromptSubmit", session_id: "s1", prompt: "hi" });
+
+        // Act
+        await entry.run(["prompt-context", "--agent", "fake"], {}, sink(), { input, adapters: ADAPTERS, startTurn, modules: { "prompt-context": fakeModule(null) } });
+
+        // Assert
+        expect(startTurn).toHaveBeenCalledWith(expect.objectContaining({ hook_event_name: "UserPromptSubmit", session_id: "s1" }), FAKE);
     });
 });

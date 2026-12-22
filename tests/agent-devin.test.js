@@ -66,7 +66,9 @@ describe("devin adapter — registry and shapes", () => {
         expect(entry.adapterOf("devin")).toBe(devin);
         expect(devin.cwdEnv).toBe("DEVIN_PROJECT_DIR");
         expect(devin.output).toEqual({ context: "nested", deny: "decision", mcpOutput: "toolOutput", systemMessage: false, events: { PostToolUseFailure: "PostToolUse" } });
-        expect(devin).not.toHaveProperty("transcriptText");
+        expect(typeof devin.transcriptText).toBe("function");
+        expect(typeof devin.syncTranscript).toBe("function");
+        expect(devin.idleMs).toBe(10 * 60 * 1000);
         expect(devin).not.toHaveProperty("tokenUsage");
     });
 
@@ -538,9 +540,34 @@ describe("devin adapter — silence", () => {
     });
 });
 
+describe("devin plugin manifest (.devin-plugin/plugin.json)", () => {
+    const read = (file) => JSON.parse(fs.readFileSync(path.join(ROOT, file), "utf8"));
+
+    it("loads only the Devin hooks template, never Claude Code's hooks/hooks.json, at the Claude Code plugin's version", () => {
+        // Act
+        const manifest = read(".devin-plugin/plugin.json");
+
+        // Assert: without `exclusive`, Devin also loads hooks.json and hooks/hooks.json from the plugin root.
+        expect(manifest.name).toBe("khala");
+        expect(manifest.version).toBe(read(".claude-plugin/plugin.json").version);
+        expect(manifest.hooks).toEqual({ paths: ["hooks/agents/devin.hooks.v1.json"], exclusive: true });
+        expect(fs.existsSync(path.join(ROOT, manifest.hooks.paths[0]))).toBe(true);
+        expect(fs.existsSync(path.join(ROOT, "hooks.json"))).toBe(false);
+    });
+
+    it("names its MCP server khala, so the freshness hook matches its tools, with no credential in the file", () => {
+        // Act
+        const manifest = read(".devin-plugin/plugin.json");
+
+        // Assert
+        expect(manifest.mcpServers).toEqual({ khala: { type: "http", url: "https://console.khala.p4f.app/api/mcp" } });
+        expect(JSON.stringify(manifest)).not.toMatch(/p4f_live_|Bearer|Authorization/);
+    });
+});
+
 describe("devin hooks template (hooks/agents/devin.hooks.v1.json)", () => {
     // The events Devin documents (lifecycle-hooks): a hook under any other name never fires.
-    const DEVIN_EVENTS = ["PreToolUse", "PostToolUse", "PermissionRequest", "UserPromptSubmit", "Stop", "PostCompaction", "SessionStart", "SessionEnd"];
+    const DEVIN_EVENTS = ["PreToolUse", "PostToolUse", "PermissionRequest", "UserPromptSubmit", "Stop", "PreCompact", "PostCompaction", "SessionStart", "SessionTitle", "SessionEnd"];
     const template = () => JSON.parse(fs.readFileSync(path.join(ROOT, "hooks/agents/devin.hooks.v1.json"), "utf8"));
     const handlers = () => Object.entries(template()).flatMap(([event, groups]) => groups.flatMap((group) => group.hooks.map((hook) => ({ event, group, hook }))));
 
@@ -549,7 +576,7 @@ describe("devin hooks template (hooks/agents/devin.hooks.v1.json)", () => {
         const events = Object.keys(template());
 
         // Assert
-        expect(events.sort()).toEqual(["PostToolUse", "PreToolUse", "SessionStart", "UserPromptSubmit"]);
+        expect(events.sort()).toEqual(["PostToolUse", "PreCompact", "PreToolUse", "SessionEnd", "SessionStart", "Stop", "UserPromptSubmit"]);
         expect(events.every((event) => DEVIN_EVENTS.includes(event))).toBe(true);
     });
 
@@ -558,16 +585,29 @@ describe("devin hooks template (hooks/agents/devin.hooks.v1.json)", () => {
         const all = handlers();
 
         // Assert
-        expect(all.length).toBe(7);
+        expect(all.length).toBe(10);
         for (const { hook } of all) {
-            const match = /^node "\$\{PLUGIN_ROOT\}\/hooks\/agent-hook\.js" ([a-z-]+) --agent devin( --event PostToolUse)?$/.exec(hook.command);
+            const match = /^node "\$\{PLUGIN_ROOT\}\/hooks\/agent-hook\.js" ([a-z-]+) --agent devin( --event (?:PostToolUse|PreCompact|SessionEnd))?$/.exec(hook.command);
             expect(match).not.toBeNull();
             expect(entry.HOOKS).toHaveProperty(match[1]);
             expect(hook.type).toBe("command");
             expect(hook.timeout).toBeLessThanOrEqual(10);
         }
-        // No capture or usage (Devin hands hooks no transcript), no subagent event.
-        expect(all.map((h) => h.hook.command).join("\n")).not.toMatch(/capture|usage|subagent-start/);
+        // No usage (Devin reports none to hooks), no subagent event.
+        expect(all.map((h) => h.hook.command).join("\n")).not.toMatch(/ usage |subagent-start/);
+    });
+
+    it("captures at every turn (Stop), before a compaction and at the end, each under its own event", () => {
+        // Act
+        const captures = handlers().filter((h) => / capture /.test(h.hook.command));
+
+        // Assert — the capture reads the end events as final: what is left goes, whatever its size
+        expect(captures.map((h) => [h.event, h.hook.command.replace(/^.* capture /, "")])).toEqual([
+            ["Stop", "--agent devin"],
+            ["PreCompact", "--agent devin --event PreCompact"],
+            ["SessionEnd", "--agent devin --event SessionEnd"],
+        ]);
+        expect(captures.every((h) => h.group.matcher === undefined)).toBe(true);
     });
 
     it("Prism looks only at the shells and read, the recall only at the shells, the freshness only at Khala's queries", () => {
@@ -590,9 +630,8 @@ describe("devin hooks template (hooks/agents/devin.hooks.v1.json)", () => {
     });
 
     it("leaves no hooks.json or plugin.json at the repository root (Devin's and Copilot's plugin roots)", () => {
-        // Act / Assert
+        // Act / Assert: the Devin plugin's manifest lives in .devin-plugin/ and loads only its own hooks.
         expect(fs.existsSync(path.join(ROOT, "hooks.json"))).toBe(false);
         expect(fs.existsSync(path.join(ROOT, "plugin.json"))).toBe(false);
-        expect(fs.existsSync(path.join(ROOT, ".devin-plugin"))).toBe(false);
     });
 });
