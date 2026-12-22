@@ -622,7 +622,7 @@ MCP server and the `/khala:documentation` skill, in the CLI and in Devin Desktop
 your personal plugins; `--local` keeps it on this machine only. `devin plugins update khala` brings a
 new version, and `devin plugins info khala` lists what it runs.
 
-**Without the plugin** (on Windows, or to run the hooks from a clone you keep), put the hooks of
+**Without the plugin** (the plugin was not tried on Windows; or to run the hooks from a clone you keep), put the hooks of
 `hooks/agents/devin.hooks.v1.json` under the `hooks` key of your user config,
 `~/.config/devin/config.json`, so they run in every project and no file with your machine's path goes
 into a commit. The command keeps the rest of the file and replaces its `hooks` key: if you already
@@ -646,9 +646,20 @@ twice. Devin also loads hooks from Claude Code's settings files (`~/.claude/sett
 `.claude/settings.json`) by default; if you ever copied Khala hooks into one of them, set
 `"read_config_from": { "claude": false }` in the same config so they do not run in Devin as well.
 
+**Moving from the user config to the plugin:** delete the `hooks` key from `~/.config/devin/config.json`
+and remove the server you added by hand, so only the plugin's `khala` is left:
+
+```bash
+devin mcp remove --scope user khala
+```
+
 **2. Sign in.** Devin has no sign-in command for the plugin, so run the device flow from a clone of
-this repository (the first line of the command above makes one). The key goes to the same
+this repository (skip the clone if you already have one). The key goes to the same
 `~/.khala/credentials`: if you already signed in through Claude Code, Codex or Copilot, skip this step.
+
+```bash
+git clone https://github.com/protonss4fun/khala-plugin.git ~/khala-plugin
+```
 
 ```bash
 node ~/khala-plugin/scripts/device-login.js

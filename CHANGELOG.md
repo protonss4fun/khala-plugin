@@ -29,7 +29,9 @@
   never Claude Code's `hooks/hooks.json`) and brings the `khala` MCP server, which takes
   `devin mcp login khala`, and the `/khala:documentation` skill. `devin plugins update khala` updates it.
   The hooks in the user config still work: if you keep them, install them again from the template,
-  which gained `Stop`, `PreCompact` and `SessionEnd`. Use one way only, or every hook runs twice.
+  which gained `Stop`, `PreCompact` and `SessionEnd`. Use one way only, or every hook runs twice: to
+  move to the plugin, delete the `hooks` key from `~/.config/devin/config.json` and run
+  `devin mcp remove --scope user khala`.
   `KHALA_AGENT_CAPTURE=0` turns the capture off.
 
 ## 0.25.1
