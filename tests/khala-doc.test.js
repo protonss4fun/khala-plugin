@@ -935,9 +935,28 @@ describe("khala-doc compare — the reading against the version in Khala", () =>
         expect(code).toBe(0);
         expect(err).toBe("");
         const { from, to, mediaType, hunks, ...printed } = comparison();
-        expect(JSON.parse(out)).toEqual({ ...printed, hunks: hunks.trimEnd() });
+        expect(JSON.parse(out)).toEqual({ ...printed, hunks: hunks.trimEnd(), base: true });
         expect(out).not.toContain(KEY);
         expect(fs.existsSync(json.readingPath)).toBe(true);
+    });
+
+    it("a current version with nothing to compare against (summaries.from null) prints base false, never a comparison of no change", async () => {
+        // Arrange: a legacy PDF without a stored reading, or a Markdown object that is gone
+        const noBase = comparison({
+            lines: { added: 0, removed: 0 },
+            sections: { added: [], removed: [], changed: [] },
+            summaries: { from: null, to: "What the guide says." },
+            hunks: "",
+            truncated: true,
+        });
+
+        // Act
+        const { code, out, err } = await compare(ok(noBase));
+
+        // Assert
+        expect(code).toBe(0);
+        expect(err).toBe("");
+        expect(JSON.parse(out)).toMatchObject({ base: false, summaries: { from: null }, truncated: true });
     });
 
     it("a comparison cut by the server keeps its full counts and says truncated", async () => {

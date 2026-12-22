@@ -560,8 +560,8 @@ function isComparison(body) {
 }
 
 /**
- * The comparison the API answered, with only the fields the command uses and its text cleaned; null
- * when the body is not one. The text came from documents and other people: it is data.
+ * The comparison the API answered, with only the fields the command uses and its text cleaned, plus
+ * `base`: false when Khala had no version to compare with. Null when the body is not one. The text came from documents and other people: it is data.
  */
 function comparisonOf(body) {
     if (!isComparison(body)) return null;
@@ -575,6 +575,9 @@ function comparisonOf(body) {
         summaries: { from: summary(summaries.from), to: summary(summaries.to) },
         hunks: cleanBlock(hunks, MAX_HUNKS_CHARS),
         truncated: truncated || cut,
+        // No summary of the current version: Khala had nothing to compare with (a legacy PDF without
+        // a stored reading, or a Markdown object that is gone). The zeros then mean "unknown".
+        base: summaries.from !== null,
     };
 }
 

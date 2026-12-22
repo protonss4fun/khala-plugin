@@ -13,7 +13,9 @@
   same as the send to the comparison route and prints one JSON (`null` when there is nothing to
   replace). It changes nothing, so the command runs it without asking for permission; for that, it only
   takes a reading the command made of that same file and project, and leaves a line in the audit trail.
-  It cuts a comparison over 200,000 characters and says so.
+  It cuts a comparison over 200,000 characters and says so. When Khala has nothing to compare the current
+  version with (an old PDF without a stored reading, for example), the output says `"base": false` and
+  the command asks without claiming that nothing changes.
 - Needs a Khala server with the comparison route. With an older one, the command says the comparison is
   not available and asks as before.
 

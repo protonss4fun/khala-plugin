@@ -131,6 +131,9 @@ the next one, if there is one.
      with the same `file`, `readingPath` and `projectId`, and with a Bash timeout of 300,000 ms (it sends
      the file again). `compare` changes nothing in Khala. It prints one JSON on stdout: the version in
      Khala against the new one.
+     - If `base` is false (`summaries.from` is null): there is no base to compare with the current version
+       in Khala, so the zeros and empty lists mean nothing. Never say that nothing changes. Tell the user,
+       and ask whether to replace, saying the comparison was not possible.
      - Show the user what goes in and what goes out: the lines added and removed, the sections that
        enter, leave and change, and both summaries. If `truncated` is true, say the diff was cut and
        the counts are whole.
