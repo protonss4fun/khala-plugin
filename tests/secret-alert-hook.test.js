@@ -168,6 +168,47 @@ describe("once per session", () => {
     });
 });
 
+describe("the line it was seen on", () => {
+    const seenOf = async (event) => {
+        const h = harness();
+        await h.fire(event);
+        return h.deps.send.mock.calls[0][0].findings[0].seen;
+    };
+
+    it("goes with the finding, the value masked", async () => {
+        const seen = await seenOf(read("functions/auth/sign-in.js"));
+
+        expect(seen).toMatch(/^const CLIENT_SECRET = ".*••••.*";$/);
+        expect(seen).not.toContain(UUID);
+    });
+
+    it.each([
+        ["grep -n", `functions/auth/sign-in.js:12:${SECRET_LINE}`],
+        ["a context line of grep", `functions/auth/sign-in.js-12-${SECRET_LINE}`],
+        ["cat -n", `     2\t  ${SECRET_LINE}`],
+    ])("without what %s puts before it: the file already says where", async (_name, stdout) => {
+        write("functions/auth/sign-in.js", `const a = 1;\n  ${SECRET_LINE}\n`);
+
+        expect(await seenOf(bash("grep -rn SECRET functions/auth/sign-in.js", stdout))).toMatch(/^const CLIENT_SECRET/);
+    });
+
+    it("keeps a prefix that is not the file, such as the key of a YAML line", async () => {
+        write("config/app.yml", `client_secret: "${UUID}"\n`);
+
+        const seen = await seenOf(read("config/app.yml", `client_secret: "${UUID}"`));
+
+        expect(seen).toMatch(/^client_secret: /);
+        expect(seen).not.toContain(UUID);
+    });
+
+    it("is cut at the API's limit", async () => {
+        const long = `${SECRET_LINE} // ${"x".repeat(400)}`;
+        write("functions/auth/sign-in.js", long);
+
+        expect((await seenOf(read("functions/auth/sign-in.js", long))).length).toBeLessThanOrEqual(hook.SEEN_MAX);
+    });
+});
+
 describe("where it is", () => {
     const whereOf = async (event) => {
         const h = harness();

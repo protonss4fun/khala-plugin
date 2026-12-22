@@ -219,6 +219,19 @@ describe("distill audit — why the local claude -p failed", () => {
         expect(report).toHaveBeenCalledWith({ outcome: "failed", reason: "claude binary not found" });
     });
 
+    it("with alerts to look for, asks the model for the line it saw each one on, the value masked", () => {
+        // Arrange
+        const exec = jest.fn(() => '{"request":"","observations":[],"alerts":[]}');
+
+        // Act
+        distillLocal.distillLocally({ transcript: "x", env: binaryEnv, exec, report: jest.fn(), now: () => 0, alertPrompt: "watch routes" });
+
+        // Assert
+        const input = exec.mock.calls[0][2].input;
+        expect(input).toContain('"why", "action", "seen", "file"?');
+        expect(input).toContain('"seen" is the line where you saw it, copied as it was, with the value replaced by ••••.');
+    });
+
     it("reports the exit code and only the class of the stderr error, captured instead of shown", () => {
         // Arrange
         const report = jest.fn();

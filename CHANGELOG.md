@@ -1,5 +1,19 @@
 # Changelog
 
+## 0.25.1
+
+### The alert shows the admin the line the AI saw, with the value masked
+
+- A session alert now carries the line where the secret or the problem was seen, every secret on it
+  masked (`heimdall.token=••••`). The admin reads it in **Show excerpt**, which stays in the audit trail.
+  Before, the alert had only the title, the file and the AI's reason, and the admin could not see what
+  was found.
+- The secret rule sends the line as it is in the file, without the line numbers of `cat -n` and the
+  `path:12:` of grep. The distillation asks the model for the same line.
+- Of your own life, still only the category.
+- Needs a Khala server that accepts the line. With an older one, the alerts are refused: update the
+  server first.
+
 ## 0.25.0
 
 ### A leaner session bar: what the session cost and what memory saved you
