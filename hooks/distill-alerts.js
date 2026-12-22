@@ -18,7 +18,7 @@ const { isProjectBlocked } = require("./project-access");
 const { readAlertSettings, alertsOn, watchedByProject } = require("./alert-settings");
 const { reportAlerts } = require("./session-alerts");
 const { saveNotices } = require("./alert-notices");
-const { placeOf, safeName, STATE_KIND, FILE_MAX } = require("./secret-alert");
+const { placeOf, safeName, STATE_KIND, FILE_MAX, SEEN_MAX } = require("./secret-alert");
 const { CATEGORY_OF, PERSONAL } = require("./alert-options");
 
 // What the instruction asks for, whatever the model answers.
@@ -47,6 +47,7 @@ function toFinding(raw) {
         title: textOf(raw.title, TITLE_MAX),
         why: textOf(raw.why, SENTENCE_MAX),
         action: textOf(raw.action, SENTENCE_MAX),
+        seen: textOf(raw.seen, SEEN_MAX),
         file: typeof raw.file === "string" && !URL_LIKE.test(raw.file.trim()) ? raw.file.trim().replace(LINE_SUFFIX, "") : null,
     };
 }

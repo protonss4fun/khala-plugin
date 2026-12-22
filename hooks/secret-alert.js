@@ -5,7 +5,7 @@
 // with a real value showed up in what a tool answered.
 //
 // The rules run here, on this machine (`secret-rules.js`). What leaves this process is the rule, the
-// field name and the file: NEVER the value, not to the network, the disk, the audit trail or the
+// field name, the file and the line it was seen on with every secret masked: NEVER the value, not to the network, the disk, the audit trail or the
 // notice. The person reads the notice at once; the org's admin gets an alert when the org turned the
 // session alerts on and this person's findings may be sent (`alert-settings.js`).
 //
@@ -18,6 +18,7 @@
 // Native modules only (the hooks/ directory has no node_modules).
 
 const fs = require("fs");
+const os = require("os");
 const path = require("path");
 const capture = require("./session-capture");
 const files = require("./session-files");
@@ -42,6 +43,11 @@ const DIFF_FILE = /^\+\+\+ (?:b\/)?([^\t\n]+)/;
 // The API's limits for the two names a finding carries.
 const FIELD_MAX = 80;
 const FILE_MAX = 300;
+const SEEN_MAX = 300;
+// What of a long line is cleaned before the mask: well past SEEN_MAX, so no secret is cut there.
+const SEEN_READ = 4096;
+// The person's home folder names them: `/Users/<name>`, `/home/<name>`, `C:\Users\<name>`.
+const HOME_FOLDER = /(?<![\w.~-])(?:\/(?:Users|home)\/|[A-Za-z]:[\\/]Users[\\/])[^\\/\s"'`:]+/gi;
 
 // A test or example file holds made-up values (the API's own pattern, plus the example files).
 const TEST_FILE = /(?:^|[\\/])(?:tests?|__tests__|fixtures?|__fixtures__|mocks?|__mocks__)[\\/]|\.(?:test|spec)\.[a-z0-9]+$/i;
@@ -226,6 +232,21 @@ function safeName(value, max) {
     return value ? cleanLine(maskSecrets(value), max) || null : null;
 }
 
+/**
+ * The line as it is in the file, every secret masked: without the numbers of `cat -n` and Read, and
+ * without the `path:12:` of grep when that path is the file (`file` already says where).
+ */
+function seenOf(text, abs) {
+    // Color codes and invisible characters go before the mask: one in the middle of a secret would hide it.
+    const line = cleanLine(unnumbered(text), SEEN_READ);
+    const name = abs && path.basename(abs);
+    const prefix = name && LINE_PREFIXES.map((re) => re.exec(line)).find((match) => match && path.basename(match[1]) === name);
+    const home = os.homedir();
+    const rest = prefix ? line.slice(prefix[0].length) : line;
+    const bare = (home.length > 1 ? rest.split(home).join("~") : rest).replace(HOME_FOLDER, "~");
+    return safeName(bare.trim(), SEEN_MAX);
+}
+
 /** The text of the answer and the secrets in it. */
 function secretsIn(event) {
     // Some agents hand over a failed command's stderr as the error and its stdout as the answer.
@@ -242,7 +263,7 @@ function findingsOf(event, root, env, { text, secrets } = secretsIn(event)) {
     const found = new Map();
     for (const { rule, option, field, line } of secrets) {
         const { file, projectId, path: abs } = placeOfLine(line);
-        const names = { field: safeName(field, FIELD_MAX), file: safeName(file, FILE_MAX) };
+        const names = { field: safeName(field, FIELD_MAX), file: safeName(file, FILE_MAX), seen: seenOf(lines[line - 1] || "", abs) };
         const finding = { origin: "rule", category: "secret", severity: "high", option, ruleId: rule, ...names, projectId, source, path: abs };
         // A file outside the session's folder has only its name in `file`: its folders count here.
         if (!isMadeUp(abs ? path.relative(root, abs) : file) && !(saysNoSource(file) && isInTestCode(lines, line))) found.set(keyOf(finding), finding);
@@ -320,7 +341,7 @@ async function run(env = process.env, out = process.stdout, deps = {}) {
     }
 }
 
-module.exports = { run, textOf, locator, findingsOf, placeOf, safeName, STATE_KIND, FILE_MAX };
+module.exports = { run, textOf, locator, findingsOf, placeOf, safeName, STATE_KIND, FILE_MAX, SEEN_MAX };
 
 if (require.main === module) {
     capture.loadEnvFallback(process.env);

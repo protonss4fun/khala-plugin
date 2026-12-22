@@ -40,6 +40,14 @@ describe("sendAlerts", () => {
         });
     });
 
+    it("sends the line it was seen on, already masked by whoever found it", async () => {
+        const fetchImpl = jest.fn(async () => answer(201, { data: { created: 1 } }));
+
+        await sending(fetchImpl, { findings: [{ ...FINDING, seen: "CLIENT_SECRET=••••" }] });
+
+        expect(JSON.parse(fetchImpl.mock.calls[0][1].body).findings[0].seen).toBe("CLIENT_SECRET=••••");
+    });
+
     it("sends at most 20 findings", async () => {
         const fetchImpl = jest.fn(async () => answer(201, { data: { created: 20 } }));
 

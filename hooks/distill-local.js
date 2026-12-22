@@ -83,9 +83,10 @@ const ALERTS_INTRO = [
     "",
     "",
     "SECOND TASK, in the same JSON object: the organization asked to be told about some things. Add the key",
-    '"alerts": [ { "option", "severity", "title", "why", "action", "file"? } ], following the instructions below.',
+    '"alerts": [ { "option", "severity", "title", "why", "action", "seen", "file"? } ], following the instructions below.',
     "The rules above are about observations only: an alert counts even when there is no observation at all.",
     'Write "title", "why" and "action" in the language of the conversation; "option" is one of the ids listed below.',
+    '"seen" is the line where you saw it, copied as it was, with the value replaced by ••••.',
     "",
     "",
 ].join("\n");

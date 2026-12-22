@@ -168,6 +168,73 @@ describe("once per session", () => {
     });
 });
 
+describe("the line it was seen on", () => {
+    const seenOf = async (event) => {
+        const h = harness();
+        await h.fire(event);
+        return h.deps.send.mock.calls[0][0].findings[0].seen;
+    };
+
+    it("goes with the finding, the value masked", async () => {
+        const seen = await seenOf(read("functions/auth/sign-in.js"));
+
+        expect(seen).toMatch(/^const CLIENT_SECRET = ".*••••.*";$/);
+        expect(seen).not.toContain(UUID);
+    });
+
+    it.each([
+        ["grep -n", `functions/auth/sign-in.js:12:${SECRET_LINE}`],
+        ["a context line of grep", `functions/auth/sign-in.js-12-${SECRET_LINE}`],
+        ["cat -n", `     2\t  ${SECRET_LINE}`],
+    ])("without what %s puts before it: the file already says where", async (_name, stdout) => {
+        write("functions/auth/sign-in.js", `const a = 1;\n  ${SECRET_LINE}\n`);
+
+        expect(await seenOf(bash("grep -rn SECRET functions/auth/sign-in.js", stdout))).toMatch(/^const CLIENT_SECRET/);
+    });
+
+    it("keeps a prefix that is not the file, such as the key of a YAML line", async () => {
+        write("config/app.yml", `client_secret: "${UUID}"\n`);
+
+        const seen = await seenOf(read("config/app.yml", `client_secret: "${UUID}"`));
+
+        expect(seen).toMatch(/^client_secret: /);
+        expect(seen).not.toContain(UUID);
+    });
+
+    it.each([
+        ["a color code", "\x1b[01;31m\x1b[K", "\x1b[m\x1b[K"],
+        ["a zero-width space", "\u200b", ""],
+    ])("masks a secret that %s splits, joined back by the cleaning", async (_name, before, after) => {
+        const key = "sk_live_51HabcDEF1234567890xyz";
+        const broken = `${key.slice(0, 7)}${before}${key.slice(7, 9)}${after}${key.slice(9)}`;
+        const stdout = `${SECRET_LINE} OTHER=${broken}`;
+        write("functions/auth/sign-in.js", stdout);
+
+        const seen = await seenOf(read("functions/auth/sign-in.js", stdout));
+
+        expect(seen).not.toMatch(/HabcDEF|1234567890xyz/);
+        expect(seen).not.toContain(UUID);
+    });
+
+    it.each([
+        ["macOS", "/Users/joao.silva/work/app/.env"],
+        ["Linux", "/home/joao.silva/work/app/.env"],
+        ["Windows", "C:\\Users\\joao.silva\\work\\app\\.env"],
+    ])("hides the person's home folder (%s), even in a path that does not resolve", async (_name, place) => {
+        const seen = await seenOf(bash("ssh box grep -rn SECRET .", `${place}:3:${SECRET_LINE}`));
+
+        expect(seen).not.toContain("joao.silva");
+        expect(seen).toContain("~");
+    });
+
+    it("is cut at the API's limit", async () => {
+        const long = `${SECRET_LINE} // ${"x".repeat(400)}`;
+        write("functions/auth/sign-in.js", long);
+
+        expect((await seenOf(read("functions/auth/sign-in.js", long))).length).toBeLessThanOrEqual(hook.SEEN_MAX);
+    });
+});
+
 describe("where it is", () => {
     const whereOf = async (event) => {
         const h = harness();

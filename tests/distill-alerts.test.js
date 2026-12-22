@@ -162,17 +162,19 @@ describe("what goes to the API", () => {
 
     it("masks the value the model wrote, in the request and on the machine", async () => {
         const leaked = `DB_PASSWORD=${VALUE}`;
-        await session({ alerts: [{ ...ALERT, title: `Exposed ${leaked}`, why: leaked, action: `Rotate ${leaked}` }] });
+        await session({ alerts: [{ ...ALERT, title: `Exposed ${leaked}`, why: leaked, action: `Rotate ${leaked}`, seen: leaked }] });
 
+        expect(sent()[0].seen).toMatch(/^DB_PASSWORD=.*••••/);
         expect(sent()).toHaveLength(1);
         expect(JSON.stringify(sent())).not.toContain(VALUE);
         expect(JSON.stringify(kept())).not.toContain(VALUE);
     });
 
     it("of the person's own life, only the category: no title, no file", async () => {
-        await session({ alerts: [{ ...ALERT, option: "own_health", title: "The person is ill" }] });
+        await session({ alerts: [{ ...ALERT, option: "own_health", title: "The person is ill", seen: "Diagnosed sick" }] });
 
         expect(JSON.stringify(sent())).not.toContain("ill");
+        expect(JSON.stringify(sent())).not.toContain("Diagnosed");
         expect(sent()[0]).toMatchObject({ category: "personal", severity: "medium", file: null });
         expect(kept()).toEqual([expect.objectContaining({ category: "personal", option: null, title: "", file: null })]);
     });

@@ -2,7 +2,8 @@
 
 // SESSION ALERTS: what the machine found in a session, sent to the API and told to the person.
 //
-// A finding names the rule, the field and the file; it never carries the value. `sendAlerts` takes
+// A finding names the rule, the field, the file and the line it was seen on, that line with every
+// secret masked; it never carries the value. `sendAlerts` takes
 // it to `POST /alerts/session`, which opens the alert the org's admin sees. `secretNotice` is the
 // text the person reads, and `withInstruction` the order for the model to open its next reply with
 // it: the desktop app folds a hook's `systemMessage` away, and the person would never see it.
@@ -25,7 +26,7 @@ const MAX_FINDINGS = 20;
 // Findings named one by one in a notice; the others are counted.
 const MAX_LISTED = 3;
 // The fields the API accepts (an unknown one refuses the whole request).
-const SENT_FIELDS = ["origin", "category", "option", "severity", "ruleId", "field", "file", "title", "why", "action"];
+const SENT_FIELDS = ["origin", "category", "option", "severity", "ruleId", "field", "file", "title", "why", "action", "seen"];
 
 // Besides OUTCOME: the request went in and no alert was opened (the daily limit of this key, or the
 // org does not take it). Nothing to resend, and nobody was told.
