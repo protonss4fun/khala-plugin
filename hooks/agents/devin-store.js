@@ -206,15 +206,11 @@ function mainChain(db, sessionId) {
     const session = db.all("SELECT hidden FROM sessions WHERE id = ?1", [sessionId])[0];
     if (!session) throw new StoreSkip("unknown session");
     if (Number(session.hidden) !== 0) throw new StoreSkip("hidden");
-    const chain = [];
-    const seen = new Set();
-    // From the tip up: a loop repeats its nodes, and the chain is the part before the first repeat.
-    for (const { node, role, text } of db.all(CHAIN_SQL, [sessionId])) {
-        if (seen.has(node)) break;
-        seen.add(node);
-        chain.push({ node, role: role || null, text: typeof text === "string" ? text : null });
-    }
-    return chain.reverse();
+    // CHAIN_SQL gives each node once, from the tip up (a loop's nodes too): root first here.
+    return db
+        .all(CHAIN_SQL, [sessionId])
+        .map(({ node, role, text }) => ({ node, role: role || null, text: typeof text === "string" ? text : null }))
+        .reverse();
 }
 
 /** The local copy of this session's conversation. */
