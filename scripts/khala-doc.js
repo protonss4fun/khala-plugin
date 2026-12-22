@@ -371,6 +371,33 @@ function checkSource(readingFile, session) {
     if (saved.sha256 !== now.sha256) throw refuse("sourceChanged");
 }
 
+/**
+ * Marks, in the reading's record, that a send found a document with this name. `compare` runs
+ * without a permission prompt, so it needs this mark: a send the person said yes to came first.
+ */
+function markExists(readingFile, env) {
+    const dir = ownReadingDir(readingFile, env);
+    if (!dir) return;
+    const file = path.join(dir, SOURCE_FILE);
+    try {
+        writeJson(file, { ...JSON.parse(fs.readFileSync(file, "utf8")), exists: true });
+    } catch {
+        // no mark: compare refuses, and the command asks without the comparison
+    }
+}
+
+/** Is it the `reading.json` that `context` made, not a link, and one a send found taken? */
+function comparableReading(file, env) {
+    const dir = ownReadingDir(file, env);
+    if (!dir || path.basename(file) !== READING_FILE) return false;
+    try {
+        if (fs.lstatSync(file).isSymbolicLink()) return false;
+        return JSON.parse(fs.readFileSync(path.join(dir, SOURCE_FILE), "utf8")).exists === true;
+    } catch {
+        return false;
+    }
+}
+
 /** Deletes the reading and its record only when `newReadingPath` named it; any other file stays. */
 function dropReading(file, env) {
     const dir = ownReadingDir(file, env);
@@ -481,10 +508,13 @@ function documentLink({ url }, projectId, id) {
     return `${url.replace(/\/api$/, "")}/projects/${encodeURIComponent(projectId)}?doc=${encodeURIComponent(id)}`;
 }
 
-/** The error of a refused send. */
-function sendError(failure, session) {
+/** The error of a refused send. A name taken is marked in the reading's record, for `compare`. */
+function sendError(failure, session, readingFile) {
     const { status, code, details } = failure;
-    if (code === "DOCUMENT_EXISTS") return existsError(details, session.document.file);
+    if (code === "DOCUMENT_EXISTS") {
+        markExists(readingFile, session.env);
+        return existsError(details, session.document.file);
+    }
     return GATEWAY_STATUSES.includes(status) ? refuse("gatewayError", { status }) : refusalError(failure, session);
 }
 
@@ -512,7 +542,7 @@ async function send(session) {
         const failure = await docCache.refusalOf(response);
         // Only a code goes to the trail, never free text from the server.
         record({ outcome: "rejected", status, reason: /^[A-Z_]{1,60}$/.test(failure.code || "") ? failure.code : undefined });
-        throw sendError(failure, session);
+        throw sendError(failure, session, readingFile);
     }
     const view = await documentIn(response);
     if (!view) {
@@ -567,17 +597,21 @@ function comparisonOf(body) {
     if (!isComparison(body)) return null;
     const { lines, sections, summaries, truncated } = body;
     const summary = (text) => (text === null ? null : cleanBlock(text, LIMITS.summary));
-    const hunks = cleanBlock(body.hunks, Infinity);
-    const cut = hunks.length > MAX_HUNKS_CHARS || COMPARISON_SECTIONS.some((key) => sections[key].length > LIMITS.sections);
+    // Cut before cleaning, so the cleaning never runs over more than twice the cap.
+    const raw = body.hunks.slice(0, 2 * MAX_HUNKS_CHARS);
+    const hunks = cleanBlock(raw, Infinity);
+    const cut = raw.length < body.hunks.length || hunks.length > MAX_HUNKS_CHARS || COMPARISON_SECTIONS.some((key) => sections[key].length > LIMITS.sections);
+    // The API's comparison "without a base" (a legacy PDF without a stored reading, a Markdown object
+    // that is gone): no summary of the current version, zero counts, no hunks, and truncated. A
+    // Markdown without a stored reading also has no summary, but its hunks and counts are real.
+    const noBase = summaries.from === null && body.hunks === "" && lines.added === 0 && lines.removed === 0 && truncated;
     return {
         lines: { added: lines.added, removed: lines.removed },
         sections: Object.fromEntries(COMPARISON_SECTIONS.map((key) => [key, cleanList(sections[key].slice(0, LIMITS.sections), LIMITS.title)])),
         summaries: { from: summary(summaries.from), to: summary(summaries.to) },
         hunks: cleanBlock(hunks, MAX_HUNKS_CHARS),
         truncated: truncated || cut,
-        // No summary of the current version: Khala had nothing to compare with (a legacy PDF without
-        // a stored reading, or a Markdown object that is gone). The zeros then mean "unknown".
-        base: summaries.from !== null,
+        base: !noBase,
     };
 }
 
@@ -590,11 +624,10 @@ function compareError(failure, session) {
 }
 
 /** The body of an accepted comparison: null for no body (204, or a 200 the server left empty). */
-async function comparisonBody(response) {
-    if (response.status === 204) return null;
+function comparisonBody(text) {
+    if (!text.trim()) return null;
     try {
-        const text = await response.text();
-        return text.trim() ? JSON.parse(text) : null;
+        return JSON.parse(text);
     } catch {
         throw refuse("compareUnexpected"); // the parser's message quotes the content
     }
@@ -604,13 +637,14 @@ async function comparisonBody(response) {
  * Compares the document and its reading with the version in Khala, without changing anything: the
  * same checks and multipart as `send`. Prints the comparison, or `null` when the project has no
  * document with this name. A server without the route gets a notice and exit 0, so the command
- * goes on as before the comparison existed. It runs without a permission prompt, so it takes only a
- * reading that `context` made, tied to this file and project, and leaves its line in the audit trail.
+ * goes on as before the comparison existed. It runs without a permission prompt, so it takes only the
+ * reading that `context` made, tied to this file and project, after a send (which asks) found the name
+ * taken, and leaves its line in the audit trail.
  */
 async function compare(session) {
     const { args, cwd, projectId, env, t } = session;
     const readingFile = pathOf(args.files[1], cwd);
-    if (!ownReadingDir(readingFile, env)) throw refuse("compareNeedsContext");
+    if (!comparableReading(readingFile, env)) throw refuse("compareNeedsContext");
     checkSource(readingFile, session);
     const { json } = readingOf(readingFile, t);
 
@@ -639,10 +673,22 @@ async function refusedComparison(response, session, record) {
 /** Prints the comparison of an accepted answer, or `null`; refuses a body that is not one. */
 async function printComparison(response, session, record) {
     const { status } = response;
-    const body = await comparisonBody(response).catch((error) => {
+    let text = "";
+    try {
+        if (status !== 204) text = await response.text();
+    } catch (error) {
+        // The connection fell or the deadline passed mid-body: a network failure, not a strange answer.
+        const reason = audit.errorLabel(error);
+        record({ outcome: "failed", status, reason });
+        throw refuse("compareUnavailable", { reason });
+    }
+    let body;
+    try {
+        body = comparisonBody(text);
+    } catch (error) {
         record({ outcome: "unknown", status });
         throw error;
-    });
+    }
     const comparison = body === null ? null : comparisonOf(body);
     record({ outcome: body === null ? "none" : comparison ? "compared" : "unknown", status });
     if (body !== null && !comparison) throw refuse("compareUnexpected");

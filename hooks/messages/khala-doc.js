@@ -74,7 +74,7 @@ module.exports = {
         compareUnavailable: "Could not compare with the version in Khala ({reason}). Nothing was changed. Try again later.",
         compareOldApi: "This Khala server cannot compare versions yet: ask whoever runs it to update Khala. Nothing was changed.",
         compareUnexpected: "Khala answered the comparison with something this command does not understand. Nothing was changed.",
-        compareNeedsContext: "compare only compares a reading made by /khala:doc: the readingPath that context printed. Nothing was sent.",
+        compareNeedsContext: "compare only compares a reading made by /khala:doc after send found a document with this name: the same readingPath. Nothing was sent.",
         unexpected: "Unexpected failure ({reason}).",
     },
     "pt-BR": {
@@ -145,7 +145,7 @@ module.exports = {
         compareUnavailable: "Não foi possível comparar com a versão do Khala ({reason}). Nada foi alterado. Tente de novo mais tarde.",
         compareOldApi: "Este servidor do Khala ainda não compara versões: peça a quem o mantém que atualize o Khala. Nada foi alterado.",
         compareUnexpected: "O Khala respondeu à comparação com algo que este comando não entende. Nada foi alterado.",
-        compareNeedsContext: "O compare só compara uma leitura feita pelo /khala:doc: o readingPath que o context imprimiu. Nada foi enviado.",
+        compareNeedsContext: "O compare só compara uma leitura feita pelo /khala:doc depois que o send achou um documento com este nome: o mesmo readingPath. Nada foi enviado.",
         unexpected: "Falha inesperada ({reason}).",
     },
     es: {
@@ -216,7 +216,7 @@ module.exports = {
         compareUnavailable: "No se pudo comparar con la versión de Khala ({reason}). No se cambió nada. Inténtalo más tarde.",
         compareOldApi: "Este servidor de Khala todavía no compara versiones: pide a quien lo mantiene que actualice Khala. No se cambió nada.",
         compareUnexpected: "Khala respondió a la comparación con algo que este comando no entiende. No se cambió nada.",
-        compareNeedsContext: "compare solo compara una lectura hecha por /khala:doc: el readingPath que imprimió context. No se envió nada.",
+        compareNeedsContext: "compare solo compara una lectura hecha por /khala:doc después de que send encontró un documento con este nombre: el mismo readingPath. No se envió nada.",
         unexpected: "Fallo inesperado ({reason}).",
     },
 };

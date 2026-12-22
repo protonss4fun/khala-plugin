@@ -12,7 +12,8 @@
 - New subcommand `node scripts/khala-doc.js compare <file> <reading.json> --project <id>`: it sends the
   same as the send to the comparison route and prints one JSON (`null` when there is nothing to
   replace). It changes nothing, so the command runs it without asking for permission; for that, it only
-  takes a reading the command made of that same file and project, and leaves a line in the audit trail.
+  takes the reading the command made of that same file and project, after a send (which asks) found the name taken,
+  and leaves a line in the audit trail.
   It cuts a comparison over 200,000 characters and says so. When Khala has nothing to compare the current
   version with (an old PDF without a stored reading, for example), the output says `"base": false` and
   the command asks without claiming that nothing changes.
