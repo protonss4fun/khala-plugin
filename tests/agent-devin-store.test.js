@@ -14,6 +14,7 @@ const store = require("../hooks/agents/devin-store");
 const devin = require("../hooks/agents/devin");
 const agentCapture = require("../hooks/agent-capture");
 const { MIN_PART_CHARS } = require("../hooks/capture-parts");
+const { distilledOffset, recordDistilled } = require("../hooks/distill-transcript");
 
 const SID = "0b7e9c52-6f0a-4d1e-9a51-2f6a1c3d4e5f";
 const ENV = { KHALA_API_KEY: "k", KHALA_URL: "https://khala.test", KHALA_PROJECT: "proj" };
@@ -101,7 +102,10 @@ const copyOf = () => fs.readFileSync(store.cachePath(SID, dir), "utf8");
 const linesOf = () => copyOf().trim().split("\n").filter(Boolean).map((line) => JSON.parse(line));
 
 describe.each(READERS)("devin-store — the main chain, read with %s", (_name, reader) => {
-    const sync = (extra = {}) => store.syncTranscript({ session_id: SID }, {}, { devinStore: file, tmpDir: dir, ...reader, ...extra });
+    const seen = () => ({ seenOpts: { dir } });
+    const sync = (extra = {}) => store.syncTranscript({ session_id: SID }, {}, { devinStore: file, tmpDir: dir, ...seen(), ...reader, ...extra });
+    // What the capture does after the server took a part: the offset moves to the copy's end.
+    const markSent = () => recordDistilled(SID, Buffer.byteLength(copyOf()), seen());
 
     it("copies only what the person typed and the agent answered, on the main chain", () => {
         // Arrange
@@ -112,7 +116,7 @@ describe.each(READERS)("devin-store — the main chain, read with %s", (_name, r
 
         // Assert
         expect(result.event.transcript_path).toBe(store.cachePath(SID, dir));
-        expect(result.added).toBe(2);
+        expect(result.pending).toBe(2);
         expect(linesOf()).toEqual([
             { node: 2, role: "user", text: "fix the rounding of invoices" },
             { node: 8, role: "assistant", text: "Rounding now uses banker's rounding." },
@@ -131,11 +135,14 @@ describe.each(READERS)("devin-store — the main chain, read with %s", (_name, r
         expect(fs.statSync(store.cachePath(SID, dir)).mode & 0o777).toBe(0o600);
     });
 
-    it("copies each message once: a second sync adds nothing, a new turn only its own messages", () => {
+    it("never repeats a message: a sync before a send writes the same copy, after a send only the new turn waits", () => {
         // Arrange
         buildStore(file, { sessions: [{ id: SID, tip: 8, nodes: TURN }] });
         sync();
+        const first = copyOf();
         const again = sync();
+        const unchanged = copyOf();
+        markSent();
         addNodes(file, SID, 10, [
             [9, 8, user("now the tests")],
             [10, 9, assistant("Added two tests.")],
@@ -145,13 +152,30 @@ describe.each(READERS)("devin-store — the main chain, read with %s", (_name, r
         const next = sync();
 
         // Assert
-        expect(again.added).toBe(0);
-        expect(next.added).toBe(2);
+        expect(again.pending).toBe(2);
+        expect(unchanged).toBe(first);
+        expect(next.pending).toBe(2);
+        expect(copyOf().startsWith(first)).toBe(true);
         expect(linesOf().map((line) => line.node)).toEqual([2, 8, 9, 10]);
     });
 
-    it("after a retry, copies the new answer from where the branch left the copy", () => {
+    it("after a retry of an answer already sent, the new answer waits after it", () => {
         // Arrange
+        buildStore(file, { sessions: [{ id: SID, tip: 8, nodes: TURN }] });
+        sync();
+        markSent();
+        addNodes(file, SID, 11, [[11, 6, assistant("A better answer.")]]);
+
+        // Act
+        const result = sync();
+
+        // Assert
+        expect(result.pending).toBe(1);
+        expect(linesOf().map((line) => line.text)).toEqual(["fix the rounding of invoices", "Rounding now uses banker's rounding.", "A better answer."]);
+    });
+
+    it("an answer dropped by a retry before it was sent never goes", () => {
+        // Arrange — a Stop copied node 8 but was not due; the person then retried it (node 11)
         buildStore(file, { sessions: [{ id: SID, tip: 8, nodes: TURN }] });
         sync();
         addNodes(file, SID, 11, [[11, 6, assistant("A better answer.")]]);
@@ -160,8 +184,24 @@ describe.each(READERS)("devin-store — the main chain, read with %s", (_name, r
         const result = sync();
 
         // Assert
-        expect(result.added).toBe(1);
-        expect(linesOf().map((line) => line.text)).toEqual(["fix the rounding of invoices", "Rounding now uses banker's rounding.", "A better answer."]);
+        expect(result.pending).toBe(2);
+        expect(linesOf().map((line) => line.node)).toEqual([2, 11]);
+        expect(copyOf()).not.toContain("banker's rounding");
+    });
+
+    it("a copy removed by the weekly prune takes the offset back to 0, never the middle of a line", () => {
+        // Arrange
+        buildStore(file, { sessions: [{ id: SID, tip: 8, nodes: TURN }] });
+        sync();
+        recordDistilled(SID, Buffer.byteLength(copyOf()) + 40, seen());
+        fs.rmSync(store.cachePath(SID, dir));
+
+        // Act
+        const result = sync();
+
+        // Assert
+        expect(result.pending).toBe(2);
+        expect(distilledOffset(SID, seen())).toBe(0);
     });
 
     it("gives an empty copy for a session with no chain yet", () => {
@@ -172,8 +212,20 @@ describe.each(READERS)("devin-store — the main chain, read with %s", (_name, r
         const result = sync();
 
         // Assert
-        expect(result.added).toBe(0);
+        expect(result.pending).toBe(0);
         expect(copyOf()).toBe("");
+    });
+
+    it("stops at a link loop a broken store could hold", () => {
+        // Arrange — 2 → 3 → 2: the chain is read once around the loop
+        buildStore(file, { sessions: [{ id: SID, tip: 3, nodes: [[2, 3, user("first")], [3, 2, assistant("second")]] }] });
+
+        // Act
+        const result = sync();
+
+        // Assert
+        expect(result.pending).toBe(2);
+        expect(linesOf().map((line) => line.text)).toEqual(["first", "second"]);
     });
 
     it("does not read a hidden session, nor one the store does not have", () => {
@@ -217,16 +269,25 @@ describe.each(READERS)("devin-store — the main chain, read with %s", (_name, r
         expect(noColumn).toEqual({ reason: "unknown schema" });
     });
 
-    it("never writes to Devin's store", () => {
-        // Arrange
-        buildStore(file, { sessions: [{ id: SID, tip: 8, nodes: TURN }] });
-        const before = fs.readFileSync(file);
+    it("reads a WAL store while Devin holds it open, and never writes to it nor to its WAL", () => {
+        // Arrange — the store as Devin keeps it: WAL mode, the last turn still in the WAL file
+        buildStore(file, { sessions: [{ id: SID, tip: 2, nodes: TURN.slice(0, 2) }] });
+        execSql(file, "PRAGMA journal_mode = WAL;");
+        const writer = NATIVE ? new NATIVE.DatabaseSync(file) : null;
+        if (writer) {
+            writer.exec("PRAGMA wal_autocheckpoint = 0;");
+            writer.exec(`INSERT INTO message_nodes (session_id, node_id, parent_node_id, chat_message, created_at) VALUES ('${SID}', 30, 2, ${q(assistant("from the WAL"))}, 30); UPDATE sessions SET main_chain_id = 30;`);
+        }
+        const before = [file, `${file}-wal`].map((name) => (fs.existsSync(name) ? fs.readFileSync(name) : null));
 
         // Act
-        sync();
+        const result = sync();
 
         // Assert
-        expect(fs.readFileSync(file).equals(before)).toBe(true);
+        expect(result.pending).toBe(writer ? 2 : 1);
+        const after = [file, `${file}-wal`].map((name) => (fs.existsSync(name) ? fs.readFileSync(name) : null));
+        expect(after.map((bytes, i) => (bytes && before[i] ? bytes.equals(before[i]) : bytes === before[i]))).toEqual([true, true]);
+        if (writer) writer.close();
     });
 });
 
@@ -330,6 +391,23 @@ describe("devin-store — reaching the store", () => {
         expect(opened).toEqual([{ target: file, options: { readOnly: true } }]);
     });
 
+    (HAS_CLI ? it : it.skip)("binds a uuid made of digits as text in the real sqlite3, never as a subtraction", () => {
+        // Act
+        const rows = store.openCli(":memory:").all("SELECT typeof(?1) AS type, ?1 AS value", ["12345678-1234-1234-1234-123456789012"]);
+
+        // Assert
+        expect(rows).toEqual([{ type: "text", value: "12345678-1234-1234-1234-123456789012" }]);
+    });
+
+    it("never hands sqlite3 a value its dot-command reader would take as its own", () => {
+        // Arrange
+        const spawn = jest.fn(() => ({ status: 0, stdout: "" }));
+
+        // Act / Assert
+        for (const value of ['a"b', "a\\b", "a\nb"]) expect(() => store.openCli(file, spawn).all("SELECT ?1", [value])).toThrow("store unreadable");
+        expect(spawn).not.toHaveBeenCalled();
+    });
+
     it("runs sqlite3 read-only, with the session id as a bound parameter, never inside the SQL", () => {
         // Arrange
         const calls = [];
@@ -344,7 +422,7 @@ describe("devin-store — reaching the store", () => {
         // Assert
         expect(calls[0].command).toBe("sqlite3");
         expect(calls[0].args).toEqual(["-readonly", "-bail", file]);
-        expect(calls[0].input).toContain(".parameter set ?1 'it''s-1'");
+        expect(calls[0].input).toContain(`.parameter set ?1 "'it''s-1'"`);
         expect(calls[0].input).toContain("SELECT 1 FROM sessions WHERE id = ?1;");
     });
 });

@@ -13,8 +13,9 @@
   `sqlite3`, with the session id as a bound parameter. It is never written.
 - Only what you typed and the agent's text answers on the conversation's main chain go: no system
   prompt, tool output, abandoned retry or subagent turn (Devin keeps those as other chains).
-- Each message is copied once, first to a local file (`~/.khala/tmp/khala-devin-chat-<session>.jsonl`,
-  0600, removed after a week); the capture sends from there, so nothing goes twice, also after a retry.
+- The messages go first to a local file (`~/.khala/tmp/khala-devin-chat-<session>.jsonl`, 0600, removed
+  after a week), and the capture sends each once from there. After a retry or an edit, the new answer
+  follows what was sent, and an answer dropped before it was sent never goes.
 - Devin does not document the store's format. A store whose schema is outside 14 to 21, or lacks a
   column the hook reads, is not read; the audit trail says why (`unknown schema`, `no store`,
   `no sqlite`, `hidden`, `unknown session`), never a word of the conversation.

@@ -19,10 +19,11 @@
 // `sqlite3`. A schema outside SCHEMA_RANGE, or without the columns read here, is not read at all.
 //
 // What was read goes first to a local copy (CACHE_PREFIX, 0600, in the private scratch directory):
-// one JSON line per message, appended in the chain's order. The capture then reads that copy as any
-// other agent's transcript, by byte offset, so a stretch is never sent twice. A message is copied
-// once: only the chain's messages after the last one already in the copy are added, so a retry or an
-// edit adds its new branch from where it left the copy.
+// one JSON line per message, in the chain's order. The capture then reads that copy as any other
+// agent's transcript, by byte offset, so a stretch is never sent twice. The part already sent never
+// changes; the rest is written again at each sync from the chain's messages after the last one sent.
+// So a retry or an edit continues from where the conversation left what was sent, and an answer it
+// dropped before it was sent never goes.
 //
 // Never written: the store. Never logged: a message's text.
 //
@@ -34,6 +35,7 @@ const path = require("path");
 const { spawnSync } = require("child_process");
 
 const { ensurePrivateTmpDir } = require("../private-tmp");
+const { distilledOffset, recordDistilled } = require("../distill-transcript");
 
 // The schemas this reader knows: 14 to 17 read by other tools, 21 seen in a real store.
 const SCHEMA_RANGE = { min: 14, max: 21 };
@@ -48,8 +50,9 @@ const SESSION_ID = /^[A-Za-z0-9][A-Za-z0-9-]{0,127}$/;
 const CACHE_PREFIX = "khala-devin-chat-";
 // Devin waits on a store another process is writing; so does this reader, a little.
 const BUSY_MS = 2000;
-// The system `sqlite3`: a whole session's messages at most, and never a hung hook.
-const CLI_TIMEOUT_MS = 10000;
+// The system `sqlite3`, per query: the six queries of a sync and the capture's request (45 s at
+// most) stay under the session lock's 90 s, so no second worker takes the lock midway.
+const CLI_TIMEOUT_MS = 5000;
 const CLI_MAX_BUFFER = 256 * 1024 * 1024;
 
 /** A reason the conversation was not read: the capture records it, never the text. */
@@ -101,9 +104,17 @@ function openNative(file, sqlite = require("node:sqlite")) {
     };
 }
 
-/** A value as an SQL literal for `.parameter set`: a number, or text in single quotes. */
+/**
+ * A value for `.parameter set`, which evaluates it as SQL: a number as it is, text as a quoted SQL
+ * string inside double quotes. Without the double quotes the shell drops the single ones, and a
+ * uuid made of digits (`12345678-1234-…`) is evaluated as a subtraction.
+ */
 function literal(value) {
-    return typeof value === "number" && Number.isFinite(value) ? String(value) : `'${String(value).replace(/'/g, "''")}'`;
+    if (typeof value === "number" && Number.isFinite(value)) return String(value);
+    const text = String(value);
+    // The dot-command reader takes `"` and `\` as its own: such a value is never sent.
+    if (/["\\\r\n]/.test(text)) throw new StoreSkip("store unreadable");
+    return `"'${text.replace(/'/g, "''")}'"`;
 }
 
 /**
@@ -162,14 +173,26 @@ function checkSchema(db) {
 
 // The conversation's rule, as Devin's own search applies it: an assistant message, or a user
 // message the person typed, whose content is text. The other nodes come with their links only.
-const CONVERSATIONAL = `json_valid(chat_message)
-    AND json_type(chat_message, '$.content') = 'text'
-    AND (json_extract(chat_message, '$.role') = 'assistant'
-        OR (json_extract(chat_message, '$.role') = 'user' AND json_extract(chat_message, '$.metadata.is_user_input') = 1))`;
-const NODES_SQL = `SELECT node_id AS node, parent_node_id AS parent,
-    CASE WHEN ${CONVERSATIONAL} THEN json_extract(chat_message, '$.role') END AS role,
-    CASE WHEN ${CONVERSATIONAL} THEN json_extract(chat_message, '$.content') END AS text
-    FROM message_nodes WHERE session_id = ?1 ORDER BY row_id`;
+const CONVERSATIONAL = `json_valid(message)
+    AND json_type(message, '$.content') = 'text'
+    AND (json_extract(message, '$.role') = 'assistant'
+        OR (json_extract(message, '$.role') = 'user' AND json_extract(message, '$.metadata.is_user_input') = 1))`;
+// Longest chain followed: a link loop in a broken store ends here instead of running forever.
+const MAX_CHAIN = 50000;
+// Only the main chain is read, from its tip up to its root: the other branches, the subagents'
+// chains and the tools' output never leave the store.
+const CHAIN_SQL = `WITH RECURSIVE chain(node, parent, message, depth) AS (
+        SELECT node_id, parent_node_id, chat_message, 0 FROM message_nodes
+            WHERE session_id = ?1 AND node_id = (SELECT main_chain_id FROM sessions WHERE id = ?1)
+        UNION ALL
+        SELECT m.node_id, m.parent_node_id, m.chat_message, chain.depth + 1
+            FROM message_nodes m JOIN chain ON m.session_id = ?1 AND m.node_id = chain.parent
+            WHERE chain.depth < ${MAX_CHAIN}
+    )
+    SELECT node, parent,
+        CASE WHEN ${CONVERSATIONAL} THEN json_extract(message, '$.role') END AS role,
+        CASE WHEN ${CONVERSATIONAL} THEN json_extract(message, '$.content') END AS text
+    FROM chain ORDER BY depth`;
 
 /**
  * The session's main chain, root first: `{ node, role, text }` per node, `role`/`text` null for a
@@ -177,17 +200,18 @@ const NODES_SQL = `SELECT node_id AS node, parent_node_id AS parent,
  * @throws {StoreSkip} "unknown session" when the store has no such session, "hidden" for a hidden one
  */
 function mainChain(db, sessionId) {
-    const session = db.all("SELECT main_chain_id AS tip, hidden FROM sessions WHERE id = ?1", [sessionId])[0];
+    const session = db.all("SELECT hidden FROM sessions WHERE id = ?1", [sessionId])[0];
     if (!session) throw new StoreSkip("unknown session");
     if (Number(session.hidden) !== 0) throw new StoreSkip("hidden");
-    const nodes = new Map(db.all(NODES_SQL, [sessionId]).map((row) => [row.node, row]));
     const chain = [];
-    // The visited set stops a link loop a broken store could hold.
-    for (let id = session.tip, seen = new Set(); nodes.has(id) && !seen.has(id); id = nodes.get(id).parent) {
-        seen.add(id);
-        chain.push(nodes.get(id));
+    const seen = new Set();
+    // From the tip up: a loop repeats its nodes, and the chain is the part before the first repeat.
+    for (const { node, role, text } of db.all(CHAIN_SQL, [sessionId])) {
+        if (seen.has(node)) break;
+        seen.add(node);
+        chain.push({ node, role: role || null, text: typeof text === "string" ? text : null });
     }
-    return chain.reverse().map(({ node, role, text }) => ({ node, role: role || null, text: typeof text === "string" ? text : null }));
+    return chain.reverse();
 }
 
 /** The local copy of this session's conversation. */
@@ -195,45 +219,58 @@ function cachePath(sessionId, dir) {
     return path.join(dir, `${CACHE_PREFIX}${sessionId}.jsonl`);
 }
 
-/** The nodes already in the copy: a missing copy or a broken line counts as none. */
-function copiedNodes(file) {
-    let text;
-    try {
-        text = fs.readFileSync(file, "utf8");
-    } catch {
-        return new Set();
-    }
+/** The nodes named in a stretch of the copy; a broken line names none. */
+function nodesIn(text) {
     const nodes = new Set();
     for (const line of text.split("\n")) {
         try {
             const entry = JSON.parse(line);
             if (entry && Number.isInteger(entry.node)) nodes.add(entry.node);
         } catch {
-            // a broken line copies nothing
+            // a broken line names no node
         }
     }
     return nodes;
 }
 
 /**
- * The chain's messages the copy does not have yet: those after the last chain node already in it
- * (all of them when none is). Nodes that are not conversation are left out.
+ * The chain's messages after the last chain node already sent (all of them when none is). Nodes
+ * that are not conversation are left out.
  * @param {Array<{ node: number, role: (string|null), text: (string|null) }>} chain
- * @param {Set<number>} copied
+ * @param {Set<number>} sent
  */
-function newMessages(chain, copied) {
+function newMessages(chain, sent) {
     let last = -1;
     chain.forEach((entry, i) => {
-        if (copied.has(entry.node)) last = i;
+        if (sent.has(entry.node)) last = i;
     });
     return chain.slice(last + 1).filter((entry) => entry.role && entry.text && entry.text.trim());
 }
 
-/** Appends the messages to the copy, 0600 (also an older copy left looser). */
-function appendCopy(file, messages) {
-    const lines = messages.map(({ node, role, text }) => `${JSON.stringify({ node, role, text })}\n`).join("");
-    fs.appendFileSync(file, lines, { encoding: "utf8", mode: 0o600 });
-    fs.chmodSync(file, 0o600);
+/**
+ * The part of the copy the capture already sent: its first `offset` bytes. A copy shorter than the
+ * offset was removed (the weekly prune) or cut: the offset goes back to 0 with it, so the capture
+ * never reads from the middle of a line.
+ */
+function sentPart(copy, sessionId, deps) {
+    let bytes;
+    try {
+        bytes = fs.readFileSync(copy);
+    } catch {
+        bytes = Buffer.alloc(0);
+    }
+    const offset = distilledOffset(sessionId, deps);
+    if (offset <= bytes.length) return { sent: bytes.subarray(0, offset).toString("utf8"), whole: bytes.toString("utf8") };
+    recordDistilled(sessionId, 0, deps);
+    return { sent: "", whole: bytes.toString("utf8") };
+}
+
+/** Writes the copy, 0600, whole and at once (tmp + rename): a reader never sees half of it. */
+function writeCopy(file, text) {
+    const tmp = `${file}.${process.pid}.tmp`;
+    fs.writeFileSync(tmp, text, { encoding: "utf8", mode: 0o600 });
+    fs.chmodSync(tmp, 0o600);
+    fs.renameSync(tmp, file);
 }
 
 /** The session's main chain from the store; `{ reason }` when it cannot be read. */
@@ -256,10 +293,10 @@ function readChain(file, sessionId, deps) {
  * event at it. Called by agent-capture.js in its worker, under the session's lock.
  * @param {object} event - the normalized event, with `session_id`
  * @param {object} [env=process.env]
- * @param {{ tmpDir?: string, devinStore?: string, sqlite?: object|null, spawn?: Function, home?: string }} [deps] -
- *   `devinStore`: the store's file (tests); else storePath
- * @returns {{ event: object, added: number } | { reason: string }} the event with `transcript_path`
- *   set to the copy, or why nothing was read (no text in it)
+ * @param {{ tmpDir?: string, seenOpts?: object, devinStore?: string, sqlite?: object|null, spawn?: Function, home?: string }} [deps] -
+ *   `devinStore`: the store's file (tests); else storePath. `seenOpts`: where the capture keeps its offset
+ * @returns {{ event: object, pending: number } | { reason: string }} the event with `transcript_path`
+ *   set to the copy and how many messages wait to be sent, or why nothing was read (no text in it)
  */
 function syncTranscript(event, env = process.env, deps = {}) {
     const sessionId = event && event.session_id;
@@ -269,9 +306,13 @@ function syncTranscript(event, env = process.env, deps = {}) {
     const chain = readChain(file, sessionId, deps);
     if (!Array.isArray(chain)) return chain;
     const copy = cachePath(sessionId, deps.tmpDir || ensurePrivateTmpDir(env));
-    const messages = newMessages(chain, copiedNodes(copy));
-    if (messages.length || !fs.existsSync(copy)) appendCopy(copy, messages);
-    return { event: { ...event, transcript_path: copy }, added: messages.length };
+    // What was sent stays as it is (the capture's offset points into it). What was not is written
+    // again from the chain as it is now: an answer dropped by a retry before it was sent never goes.
+    const { sent, whole } = sentPart(copy, sessionId, deps);
+    const pending = newMessages(chain, nodesIn(sent));
+    const text = sent + pending.map(({ node, role, text: message }) => `${JSON.stringify({ node, role, text: message })}\n`).join("");
+    if (text !== whole || !fs.existsSync(copy)) writeCopy(copy, text);
+    return { event: { ...event, transcript_path: copy }, pending: pending.length };
 }
 
 /**

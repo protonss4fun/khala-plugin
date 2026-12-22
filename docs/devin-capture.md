@@ -69,15 +69,17 @@ sistema, os lembretes que o Devin injeta como `user`, as chamadas e as saídas d
    - abre o banco só para leitura, com o `node:sqlite` ou, sem ele, com o `sqlite3 -readonly` do
      sistema, e o id da sessão vai como parâmetro;
    - confere o esquema: versão de 14 a 21 e as colunas acima;
-   - percorre a cadeia principal;
-   - anexa à cópia local `~/.khala/tmp/khala-devin-chat-<sessão>.jsonl` (0600) as mensagens que vêm
-     depois da última que a cópia já tem.
+   - lê só a cadeia principal, numa CTE recursiva que sobe do `main_chain_id` à raiz (os outros
+     ramos e as saídas de ferramenta não saem do banco);
+   - reescreve a cópia local `~/.khala/tmp/khala-devin-chat-<sessão>.jsonl` (0600, tmp + rename): a
+     parte já enviada fica como está, e o resto vem da cadeia atual, depois da última mensagem enviada.
 3. A captura lê a cópia por offset de bytes, como o transcript dos outros agentes, e envia a
    `POST /observations/infer` quando chega a hora. Isso acontece a cada 30.000 caracteres ou 15
    minutos, e no fim.
 
-**Idempotência.** Cada mensagem entra uma vez na cópia, marcada pelo `node_id`, e o offset impede
-reenviar um trecho. Depois de um retry, o ramo novo entra a partir do último nó que a cópia já tem.
+**Idempotência.** O offset da captura aponta para a parte já enviada da cópia, que nunca muda; cada
+mensagem é marcada pelo `node_id`. Depois de um retry, a resposta nova entra depois do último nó
+enviado; uma resposta que o retry descartou antes de ser enviada sai da cópia e nunca vai.
 
 **Log.** O audit registra só o motivo de pular: `no store`, `no sqlite`, `unknown schema`, `hidden`,
 `unknown session`, `store unreadable` e `not due`. Nunca registra texto da conversa: o audit só
@@ -108,6 +110,14 @@ grep '"hook":"agent-capture"' ~/.khala/audit.log | tail -5
   limite.
 - **Node sem `node:sqlite` e sem `sqlite3` no sistema.** O audit diz `no sqlite` e a sessão não é
   capturada.
+- **Esquema novo.** Uma atualização do Devin para um esquema acima de 21 desliga a captura em
+  silêncio: só o audit registra `unknown schema`, a pessoa não recebe aviso.
+- **Compactação.** Não foi vista num banco real. Se o Devin recriar a cadeia com `node_id` novos, a
+  conversa mantida vai de novo uma vez.
+- **Projeto restrito.** A cópia local é escrita antes da checagem de acesso do projeto: a conversa
+  fica em `~/.khala/tmp` (0600, a mesma que o Devin já guarda no banco), mas não é enviada.
+- **Sessões sem linha no banco.** O Devin dispara hooks com ids que não estão em `sessions` (visto ao
+  vivo: uma sessão auxiliar). O audit diz `unknown session` e nada é lido.
 
 ## Testes
 
@@ -115,7 +125,11 @@ grep '"hook":"agent-capture"' ~/.khala/audit.log | tail -5
   dois leitores disponíveis na máquina (`node:sqlite` e `sqlite3`). Cobre:
   - a cadeia principal e o ruído deixado de fora;
   - a cópia em 0600;
-  - a idempotência, com e sem retry;
+  - a idempotência: sync repetido, retry depois do envio, retry antes do envio e cópia apagada pelo
+    prune;
+  - banco em WAL com o escritor aberto, sem tocar no banco nem no `-wal`;
+  - uuid só de dígitos vinculado como texto no `sqlite3` real;
+  - laço de links num banco quebrado;
   - sessão oculta, sessão desconhecida e esquema fora da faixa;
   - banco travado ou ilegível;
   - parâmetro vinculado no `sqlite3`;
