@@ -54,6 +54,23 @@ jobs:
           node-version: 20
       - run: npm test -- --randomize
 
+  # Node 24, the active LTS: node:sqlite without the experimental flag, the reader the Devin capture
+  # prefers (tests/agent-devin-store.test.js fails when a Node that has it skips it). Its own job, so
+  # the required check `test` keeps its name.
+  test-node24:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      - run: npm test -- --randomize
+
   # The session bar (hooks/session-bar.tsx) and the manifest are checked by the Claude Code CLI,
   # not by Jest: strict validation type-checks the module, `plugin test` runs its suite.
   plugin:

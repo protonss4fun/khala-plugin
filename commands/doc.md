@@ -134,6 +134,9 @@ the next one, if there is one.
      - If `base` is false (Khala had no version to compare with): there is no base to compare with the current version
        in Khala, so the zeros and empty lists mean nothing. Never say that nothing changes. Tell the user,
        and ask whether to replace, saying the comparison was not possible. Then skip the next three bullets: no counts, no word about `truncated` and no recommendation on the merits.
+     - If `countsOnly` is true: Khala gave only the line counts, because this connection belongs to the platform's team and the
+       project is in an organization that is not its own, so the current version's text does not come.
+       Show only the lines added and removed, and say why nothing else came. Then skip the next three bullets: no sections, no summaries, no losses, no contradictions and no recommendation on the merits. Then ask whether to replace.
      - Show the user what goes in and what goes out: the lines added and removed, the sections that
        enter, leave and change, and both summaries (the current one may be null when Khala kept no reading of it). If `truncated` is true, say the diff was cut and
        the counts are whole.

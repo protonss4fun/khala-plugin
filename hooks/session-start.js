@@ -49,6 +49,8 @@ const { viewFor, markerFor } = require("./session-view");
 const { formatTimeline, formatSummary, formatAppSummary, isTerminal, mostRecent } = require("./session-summary");
 
 const REQUEST_TIMEOUT_MS = 4000;
+// How long the record of what a Devin session sent stays (agents/devin-store.js).
+const DEVIN_SENT_MAX_AGE_MS = 90 * 24 * 60 * 60 * 1000;
 // With the answer written, how long the process may take to end by itself.
 const EXIT_GRACE_MS = 500;
 
@@ -446,6 +448,9 @@ function recordForBar(sessionId, projectId, deps) {
         (deps.privateTmp || privateTmp).pruneOld("login-");
         // Fork summaries carry the conversation: they go after a week like the rest.
         (deps.privateTmp || privateTmp).pruneOld("fork-");
+        // What a Devin session already sent (node ids, no text): kept longer than its copy, so a
+        // session resumed after a week sends only what is new (agents/devin-store.js).
+        (deps.privateTmp || privateTmp).pruneOld("devin-sent-", { maxAgeMs: DEVIN_SENT_MAX_AGE_MS });
         if (sessionId && projectId) state.recordProject(sessionId, projectId);
     } catch {
         // the bar goes without the project; the session start carries on

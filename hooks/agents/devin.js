@@ -150,6 +150,7 @@ module.exports = {
     cwdEnv: "DEVIN_PROJECT_DIR",
     // The capture: Devin's store → a local copy (devin-store.js) → agent-capture.js.
     syncTranscript: store.syncTranscript,
+    recordSent: store.recordSent,
     transcriptText: store.transcriptText,
     // Devin Desktop fires SessionEnd only when the app quits, never when a tab closes: a session
     // quiet for 10 minutes sends what is pending (agent-idle.js).
