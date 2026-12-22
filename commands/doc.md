@@ -133,7 +133,7 @@ the next one, if there is one.
      Khala against the new one.
      - If `base` is false (`summaries.from` is null): there is no base to compare with the current version
        in Khala, so the zeros and empty lists mean nothing. Never say that nothing changes. Tell the user,
-       and ask whether to replace, saying the comparison was not possible.
+       and ask whether to replace, saying the comparison was not possible. Then skip the next three bullets: no counts, no word about `truncated` and no recommendation on the merits.
      - Show the user what goes in and what goes out: the lines added and removed, the sections that
        enter, leave and change, and both summaries. If `truncated` is true, say the diff was cut and
        the counts are whole.
