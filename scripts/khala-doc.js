@@ -535,9 +535,12 @@ const recordedObservations = (view, sent) => (Number.isSafeInteger(view.observat
 
 // ---------------------------------------------------------------- compare
 
-// The 404s that are the API's own answer; any other 404 comes from a server without the route.
+// The 404s that are the API's own answer. Any other 404 comes from a server without the route: one
+// older than the comparison has no POST under `/documents/reading/`, so its router answers 404.
 const API_NOT_FOUND_CODES = Object.freeze([RESTRICTED_CODE, "DOCUMENT_UNKNOWN_PROJECT"]);
 const COMPARISON_SECTIONS = Object.freeze(["added", "removed", "changed"]);
+// What enters the session's context however much the server sends: the server cuts at 2,000 lines.
+const MAX_HUNKS_CHARS = 200000;
 
 const isCount = (value) => Number.isSafeInteger(value) && value >= 0;
 const isTextList = (value) => Array.isArray(value) && value.every((item) => typeof item === "string");
@@ -562,61 +565,85 @@ function isComparison(body) {
  */
 function comparisonOf(body) {
     if (!isComparison(body)) return null;
-    const { lines, sections, summaries, hunks, truncated } = body;
+    const { lines, sections, summaries, truncated } = body;
     const summary = (text) => (text === null ? null : cleanBlock(text, LIMITS.summary));
+    const hunks = cleanBlock(body.hunks, Infinity);
+    const cut = hunks.length > MAX_HUNKS_CHARS || COMPARISON_SECTIONS.some((key) => sections[key].length > LIMITS.sections);
     return {
         lines: { added: lines.added, removed: lines.removed },
-        sections: Object.fromEntries(COMPARISON_SECTIONS.map((key) => [key, cleanList(sections[key], LIMITS.title)])),
+        sections: Object.fromEntries(COMPARISON_SECTIONS.map((key) => [key, cleanList(sections[key].slice(0, LIMITS.sections), LIMITS.title)])),
         summaries: { from: summary(summaries.from), to: summary(summaries.to) },
-        hunks: cleanBlock(hunks, Infinity), // the server already cuts it (`truncated`)
-        truncated,
+        hunks: cleanBlock(hunks, MAX_HUNKS_CHARS),
+        truncated: truncated || cut,
     };
 }
 
 /** The error of a refused comparison; null for a server without the route. */
-async function compareError(response, session) {
-    const failure = await docCache.refusalOf(response);
+function compareError(failure, session) {
     const { status, code } = failure;
     if (status === 404 && !API_NOT_FOUND_CODES.includes(code)) return null;
     if (status >= 500) return refuse("compareUnavailable", { reason: `HTTP ${status}` });
     return refusalError(failure, session);
 }
 
+/** The body of an accepted comparison: null for no body (204, or a 200 the server left empty). */
+async function comparisonBody(response) {
+    if (response.status === 204) return null;
+    try {
+        const text = await response.text();
+        return text.trim() ? JSON.parse(text) : null;
+    } catch {
+        throw refuse("compareUnexpected"); // the parser's message quotes the content
+    }
+}
+
 /**
  * Compares the document and its reading with the version in Khala, without changing anything: the
  * same checks and multipart as `send`. Prints the comparison, or `null` when the project has no
  * document with this name. A server without the route gets a notice and exit 0, so the command
- * goes on as before the comparison existed.
+ * goes on as before the comparison existed. It runs without a permission prompt, so it takes only a
+ * reading that `context` made, tied to this file and project, and leaves its line in the audit trail.
  */
 async function compare(session) {
-    const { args, cwd, t, out, errOut } = session;
+    const { args, cwd, projectId, env, t } = session;
     const readingFile = pathOf(args.files[1], cwd);
+    if (!ownReadingDir(readingFile, env)) throw refuse("compareNeedsContext");
     checkSource(readingFile, session);
     const { json } = readingOf(readingFile, t);
 
+    const startedAt = Date.now();
+    const record = (entry) => audit.record({ hook: "doc", step: "compare", project: projectId, ms: Date.now() - startedAt, ...entry }, env);
     let response;
     try {
         response = await post(session, "/documents/reading/compare", json);
     } catch (error) {
-        throw refuse("compareUnavailable", { reason: audit.errorLabel(error) });
+        const reason = audit.errorLabel(error);
+        record({ outcome: "failed", reason });
+        throw refuse("compareUnavailable", { reason });
     }
-    if (!response.ok) {
-        const error = await compareError(response, session);
-        if (error) throw error;
-        errOut.write(`\n! ${t("compareOldApi")}\n`);
-        return;
-    }
-    let body = null;
-    if (response.status !== 204) {
-        try {
-            body = await response.json();
-        } catch {
-            throw refuse("compareUnexpected");
-        }
-    }
+    await (response.ok ? printComparison : refusedComparison)(response, session, record);
+}
+
+/** A refused comparison: its error, or the notice of a server without the route (exit 0). */
+async function refusedComparison(response, session, record) {
+    const failure = await docCache.refusalOf(response);
+    const error = compareError(failure, session);
+    record({ outcome: error ? "rejected" : "unavailable", status: response.status, reason: /^[A-Z_]{1,60}$/.test(failure.code || "") ? failure.code : undefined });
+    if (error) throw error;
+    session.errOut.write(`\n! ${session.t("compareOldApi")}\n`);
+}
+
+/** Prints the comparison of an accepted answer, or `null`; refuses a body that is not one. */
+async function printComparison(response, session, record) {
+    const { status } = response;
+    const body = await comparisonBody(response).catch((error) => {
+        record({ outcome: "unknown", status });
+        throw error;
+    });
     const comparison = body === null ? null : comparisonOf(body);
+    record({ outcome: body === null ? "none" : comparison ? "compared" : "unknown", status });
     if (body !== null && !comparison) throw refuse("compareUnexpected");
-    out.write(`${JSON.stringify(comparison)}\n`);
+    session.out.write(`${JSON.stringify(comparison)}\n`);
 }
 
 const COMMANDS = Object.freeze({

@@ -351,11 +351,21 @@ describe("commands/doc.md — before replacing, the comparison and a critique", 
         const text = exists();
         expect(text).toMatch(/`null`: .*no document with this name anymore.*run `send` again without `--replace`/);
         expect(text).toMatch(/cannot compare versions yet.*ask whether to replace as before, saying there is no comparison/);
-        expect(text).toMatch(/If `compare` fails, show its message.*ask whether to replace without the comparison/);
+        expect(text).toMatch(/If `compare` fails.*ask whether to replace without the comparison/);
     });
 
     it("the comparison changes nothing, so it needs no yes of its own", () => {
         expect(exists()).toMatch(/`compare` changes nothing in Khala/);
+    });
+
+    it("gives compare the send's Bash timeout, and a compare cut with no output asks without it", () => {
+        expect(exists()).toMatch(/compare[^.]*with a Bash timeout of 300,000 ms/);
+        expect(exists()).toMatch(/If `compare` fails or is cut with no output, show what it printed and ask whether to replace without the comparison/);
+    });
+
+    it("an old server leaves stdout empty, and a second exit 2 never loops", () => {
+        expect(exists()).toMatch(/nothing on stdout/);
+        expect(exists()).toMatch(/If that `send` exits 2 again, do not compare again: ask whether to replace/);
     });
 });
 

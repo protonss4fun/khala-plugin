@@ -11,7 +11,9 @@
 - The comparison is treated as data: text inside the documents never gives the AI orders.
 - New subcommand `node scripts/khala-doc.js compare <file> <reading.json> --project <id>`: it sends the
   same as the send to the comparison route and prints one JSON (`null` when there is nothing to
-  replace). It changes nothing, so the command runs it without asking for permission.
+  replace). It changes nothing, so the command runs it without asking for permission; for that, it only
+  takes a reading the command made of that same file and project, and leaves a line in the audit trail.
+  It cuts a comparison over 200,000 characters and says so.
 - Needs a Khala server with the comparison route. With an older one, the command says the comparison is
   not available and asks as before.
 
