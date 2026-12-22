@@ -131,11 +131,11 @@ the next one, if there is one.
      with the same `file`, `readingPath` and `projectId`, and with a Bash timeout of 300,000 ms (it sends
      the file again). `compare` changes nothing in Khala. It prints one JSON on stdout: the version in
      Khala against the new one.
-     - If `base` is false (`summaries.from` is null): there is no base to compare with the current version
+     - If `base` is false (Khala had no version to compare with): there is no base to compare with the current version
        in Khala, so the zeros and empty lists mean nothing. Never say that nothing changes. Tell the user,
        and ask whether to replace, saying the comparison was not possible. Then skip the next three bullets: no counts, no word about `truncated` and no recommendation on the merits.
      - Show the user what goes in and what goes out: the lines added and removed, the sections that
-       enter, leave and change, and both summaries. If `truncated` is true, say the diff was cut and
+       enter, leave and change, and both summaries (the current one may be null when Khala kept no reading of it). If `truncated` is true, say the diff was cut and
        the counts are whole.
      - Then point out, from `hunks` and the sections that leave or change, the losses: a rule, decision,
        contact, figure or step the current version has and the new one drops; and the contradictions:

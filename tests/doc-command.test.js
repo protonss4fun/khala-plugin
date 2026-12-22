@@ -345,7 +345,8 @@ describe("commands/doc.md — before replacing, the comparison and a critique", 
 
     it("base false: no base to compare with, said as such, never as no change, and the question still comes", () => {
         const text = exists();
-        expect(text).toMatch(/`base` is false \(`summaries\.from` is null\): there is no base to compare with the current version/);
+        expect(text).toMatch(/`base` is false \(Khala had no version to compare with\): there is no base to compare with the current version/);
+        expect(text).not.toMatch(/`base` is false \(`summaries\.from` is null\)/);
         expect(text).toMatch(/Never say that nothing changes/);
         expect(text).toMatch(/ask whether to replace, saying the comparison was not possible/);
         expect(text).toMatch(/`base` is false[^]*skip the next three bullets: no counts, no word about `truncated` and no recommendation on the merits/);

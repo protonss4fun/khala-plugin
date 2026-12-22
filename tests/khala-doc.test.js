@@ -1123,7 +1123,7 @@ describe("khala-doc compare — the reading against the version in Khala", () =>
         expect(fetchImpl).not.toHaveBeenCalled();
     });
 
-    it("takes no reading before a send found the name taken: context alone, a send that went through or one that failed", async () => {
+    it("takes no reading before a send found the name taken: context alone, or a send that failed", async () => {
         // Arrange: the command's own folder, with no send yet
         const { json } = await context();
         writeReading(reading(), json.readingPath);
