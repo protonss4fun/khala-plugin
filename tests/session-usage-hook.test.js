@@ -303,9 +303,16 @@ describe("session-usage — dispatch", () => {
         expect(d.spawn).not.toHaveBeenCalled();
     });
 
-    it("a Stop inside the interval starts the worker for the bar alone, without marking a report", () => {
+    // Reported a moment ago; the bar's lock, only when `barLockAt` says when it was taken.
+    const statOf = (barLockAt = null) => (file) => {
+        if (path.basename(file).startsWith("khala-usage-last-")) return { mtimeMs: Date.now() };
+        if (barLockAt !== null && path.basename(file).startsWith("khala-bar-usage-")) return { mtimeMs: barLockAt };
+        throw new Error("ENOENT");
+    };
+
+    it("a Stop inside the interval starts the worker for the bar alone, with its lock, without marking a report", () => {
         // Arrange
-        const d = deps({ stat: () => ({ mtimeMs: Date.now() }) });
+        const d = deps({ stat: statOf() });
         const stop = JSON.stringify({ hook_event_name: "Stop", session_id: "s1", transcript_path: "/t/s1.jsonl" });
 
         // Act
@@ -313,19 +320,38 @@ describe("session-usage — dispatch", () => {
 
         // Assert
         expect(file).not.toBeNull();
-        expect(d.markFile).not.toHaveBeenCalled();
-        expect(d.spawn.mock.calls[0][2].env).toMatchObject({ KHALA_USAGE_WORKER: "1", KHALA_USAGE_MODE: "bar" });
+        expect(d.markFile).toHaveBeenCalledTimes(1);
+        expect(d.markFile).toHaveBeenCalledWith("/tmp/state/khala-bar-usage-s1");
+        expect(d.spawn.mock.calls[0][2].env).toMatchObject({ KHALA_USAGE_WORKER: "1", KHALA_USAGE_MODE: "bar", KHALA_BAR_LOCK: "/tmp/state/khala-bar-usage-s1" });
     });
 
-    it("a due report runs in report mode, even with a stray KHALA_USAGE_MODE in the environment", () => {
+    it("while the session's bar worker runs, another Stop starts none; a lock over 2 minutes old is taken again", () => {
+        // Arrange
+        const stop = JSON.stringify({ hook_event_name: "Stop", session_id: "s1", transcript_path: "/t/s1.jsonl" });
+        const busy = deps({ stat: statOf(Date.now() - 30_000) });
+        const stale = deps({ stat: statOf(Date.now() - 3 * 60_000) });
+
+        // Act
+        const none = usage.dispatch(stop, ENV, busy);
+        const again = usage.dispatch(stop, ENV, stale);
+
+        // Assert
+        expect(none).toBeNull();
+        expect(busy.spawn).not.toHaveBeenCalled();
+        expect(busy.writeFile).not.toHaveBeenCalled();
+        expect(again).not.toBeNull();
+        expect(stale.spawn.mock.calls[0][2].env.KHALA_USAGE_MODE).toBe("bar");
+    });
+
+    it("a due report runs in report mode, even with a stray KHALA_USAGE_MODE or KHALA_BAR_LOCK in the environment", () => {
         // Arrange
         const d = deps();
 
         // Act
-        usage.dispatch(raw, { ...ENV, KHALA_USAGE_MODE: "bar" }, d);
+        usage.dispatch(raw, { ...ENV, KHALA_USAGE_MODE: "bar", KHALA_BAR_LOCK: "/home/x/.ssh/id_rsa" }, d);
 
         // Assert
-        expect(d.spawn.mock.calls[0][2].env.KHALA_USAGE_MODE).toBe("report");
+        expect(d.spawn.mock.calls[0][2].env).toMatchObject({ KHALA_USAGE_MODE: "report", KHALA_BAR_LOCK: "" });
     });
 
     it("dispatches nothing for an event without a session or a transcript", () => {
@@ -435,6 +461,44 @@ describe("session-usage — the bar's cost", () => {
         expect(deps.postUsage).toHaveBeenCalled();
     });
 
+    it("in bar mode, frees the session's lock when done, and never deletes a file that is not a lock", async () => {
+        // Arrange
+        const os = require("os");
+        const fs = require("fs");
+        const dir = fs.mkdtempSync(path.join(os.tmpdir(), "khala-bar-lock-"));
+        const lock = path.join(dir, "khala-bar-usage-s1");
+        const other = path.join(dir, "notes.txt");
+        fs.writeFileSync(lock, "");
+        fs.writeFileSync(other, "keep");
+        const deps = { readUsage: jest.fn(async () => ({ buckets: [], branches: null })), recordUsage: jest.fn() };
+
+        // Act
+        await usage.report(raw, { ...ENV, KHALA_USAGE_MODE: "bar", KHALA_BAR_LOCK: lock }, deps);
+        await usage.report(raw, { ...ENV, KHALA_USAGE_MODE: "bar", KHALA_BAR_LOCK: other }, deps);
+
+        // Assert
+        expect(fs.existsSync(lock)).toBe(false);
+        expect(fs.readFileSync(other, "utf8")).toBe("keep");
+        fs.rmSync(dir, { recursive: true, force: true });
+    });
+
+    it("frees the lock even when the transcript cannot be read", async () => {
+        // Arrange
+        const os = require("os");
+        const fs = require("fs");
+        const dir = fs.mkdtempSync(path.join(os.tmpdir(), "khala-bar-lock-"));
+        const lock = path.join(dir, "khala-bar-usage-s1");
+        fs.writeFileSync(lock, "");
+        const deps = { readUsage: jest.fn(async () => { throw new Error("EACCES"); }), recordUsage: jest.fn() };
+
+        // Act
+        await usage.report(raw, { ...ENV, KHALA_USAGE_MODE: "bar", KHALA_BAR_LOCK: lock }, deps);
+
+        // Assert
+        expect(fs.existsSync(lock)).toBe(false);
+        fs.rmSync(dir, { recursive: true, force: true });
+    });
+
     it("writes the real bar state, with numbers only", async () => {
         // Arrange
         const bar = require("../hooks/bar-state");
@@ -492,11 +556,12 @@ describe("session-usage — the report", () => {
         expect(deps.audit).toHaveBeenCalledWith({ hook: "usage", step: "report", session: "s1", project: "khala", outcome: "recorded", status: 200, ms: 12, count: 1 });
     });
 
-    it("sends nothing and reads no transcript when the project is blocked for the account", async () => {
+    it("sends nothing when the project is blocked for the account; only the bar's cost stays on this machine", async () => {
         // Arrange
         const deps = {
             store: { ownerOf: jest.fn(() => "o1"), loadAccess: jest.fn(() => "none") },
             readUsage: jest.fn(async () => ({ buckets, branches: null })),
+            recordUsage: jest.fn(),
             postUsage: jest.fn(),
             postFollowups: jest.fn(),
             audit: jest.fn(),
@@ -506,7 +571,8 @@ describe("session-usage — the report", () => {
         await usage.report(raw, ENV, deps);
 
         // Assert
-        expect(deps.readUsage).not.toHaveBeenCalled();
+        expect(deps.readUsage).toHaveBeenCalledWith("/t/s1.jsonl", "s1");
+        expect(deps.recordUsage).toHaveBeenCalledWith("s1", expect.any(Object));
         expect(deps.postUsage).not.toHaveBeenCalled();
         expect(deps.postFollowups).not.toHaveBeenCalled();
         expect(deps.audit).toHaveBeenCalledWith({ hook: "usage", step: "report", session: "s1", project: "khala", outcome: "skipped", reason: "restricted" });
@@ -579,15 +645,16 @@ describe("session-usage — the report", () => {
         expect(deps.audit).toHaveBeenCalledWith({ hook: "usage", step: "report", session: "s1", project: "khala", outcome: "empty", count: 0 });
     });
 
-    it("says skipped in the trail when there is no credential", async () => {
+    it("says skipped in the trail when there is no credential, and the bar still gets the session's tokens", async () => {
         // Arrange
-        const deps = { readUsage: jest.fn(), postUsage: jest.fn(), audit: jest.fn() };
+        const deps = { readUsage: jest.fn(async () => ({ buckets, branches: null })), recordUsage: jest.fn(), postUsage: jest.fn(), audit: jest.fn() };
 
         // Act
         await usage.report(raw, {}, deps);
 
         // Assert
-        expect(deps.readUsage).not.toHaveBeenCalled();
+        expect(deps.postUsage).not.toHaveBeenCalled();
+        expect(deps.recordUsage).toHaveBeenCalledWith("s1", expect.any(Object));
         expect(deps.audit).toHaveBeenCalledWith({ hook: "usage", step: "report", session: "s1", outcome: "skipped", reason: "no project" });
     });
 

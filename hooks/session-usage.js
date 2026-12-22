@@ -99,6 +99,39 @@ function markReported(sessionId, { dir, writeFile } = {}) {
     }
 }
 
+// The bar's worker: one per session at a time. A lock older than this is from a worker that died.
+const BAR_LOCK_PREFIX = "khala-bar-usage-";
+const BAR_LOCK_STALE_MS = 2 * 60 * 1000;
+
+/**
+ * Takes the bar's turn for the session: the lock file, or null while another bar worker of the
+ * session runs (its lock under 2 minutes). The worker deletes it when done.
+ */
+function takeBarTurn(sessionId, { dir, now = Date.now(), stat = fs.statSync, writeFile } = {}) {
+    const file = path.join(dir, `${BAR_LOCK_PREFIX}${safe(sessionId)}`);
+    try {
+        if (now - stat(file).mtimeMs < BAR_LOCK_STALE_MS) return null;
+    } catch {
+        // no lock: the turn is free
+    }
+    try {
+        (writeFile || ((p) => fs.writeFileSync(p, "", { mode: 0o600 })))(file);
+        return file;
+    } catch {
+        return null;
+    }
+}
+
+/** Frees the bar's turn: only a lock of ours, by its name. */
+function freeBarTurn(file) {
+    if (typeof file !== "string" || !path.basename(file).startsWith(BAR_LOCK_PREFIX)) return;
+    try {
+        fs.rmSync(file, { force: true });
+    } catch {
+        // the lock goes stale in 2 minutes
+    }
+}
+
 /** Does the event name a session and its transcript? */
 const hasTranscript = (event) =>
     Boolean(event) && typeof event.session_id === "string" && typeof event.transcript_path === "string" && Boolean(event.session_id && event.transcript_path);
@@ -399,10 +432,18 @@ async function reportFollowups(target, event, env, record, deps) {
 async function report(raw, env = process.env, deps = {}) {
     try {
         const event = JSON.parse(raw);
-        if (env.KHALA_USAGE_MODE === BAR_ONLY) {
-            // Not due yet: only the bar's numbers, read on this machine.
+        // Only the bar's numbers, read on this machine: nothing goes out.
+        const barOnly = async () => {
             const { buckets } = await (deps.readUsage || readUsage)(event.transcript_path, event.session_id);
             recordBarUsage(event.session_id, buckets, deps);
+        };
+        if (env.KHALA_USAGE_MODE === BAR_ONLY) {
+            // Not due yet.
+            try {
+                await barOnly();
+            } finally {
+                freeBarTurn(env.KHALA_BAR_LOCK);
+            }
             return;
         }
         const record = deps.audit || ((entry) => audit.record(entry, env));
@@ -411,11 +452,13 @@ async function report(raw, env = process.env, deps = {}) {
             // In practice: no project (the hook already checked the credential and the session). Said
             // in the trail, since the session is already marked as reported for the next 10 minutes.
             record({ hook: "usage", step: "report", session: event && event.session_id, outcome: "skipped", reason: "no project" });
+            await barOnly();
             return;
         }
-        // No access to a restricted project: no request and nothing written.
+        // No access to a restricted project: no request, and only the bar's numbers on this machine.
         if (isProjectBlocked(target.projectId, { ...target.auth, store: deps.store })) {
             record({ hook: "usage", step: "report", session: event.session_id, project: target.projectId, outcome: "skipped", reason: "restricted" });
+            await barOnly();
             return;
         }
         for (const step of [() => reportUsage(target, env, record, deps), () => reportFollowups(target, event, env, record, deps)]) {
@@ -492,14 +535,25 @@ function writeEvent(raw, dir, deps) {
     return file;
 }
 
-/** Starts the detached process that reads the transcript and sends the report (or, `barOnly`, only updates the bar). */
-function startWorker(file, env, deps, barOnly = false) {
+/** Starts the detached process that reads the transcript and sends the report (or, with the bar's lock, only updates the bar). */
+function startWorker(file, env, deps, barLock = null) {
+    const mode = barLock ? { KHALA_USAGE_MODE: BAR_ONLY, KHALA_BAR_LOCK: barLock } : { KHALA_USAGE_MODE: "report", KHALA_BAR_LOCK: "" };
     const child = (deps.spawn || spawn)(process.execPath, [__filename], {
         detached: true,
         stdio: "ignore",
-        env: { ...env, KHALA_USAGE_WORKER: "1", KHALA_USAGE_EVENT_FILE: file, KHALA_USAGE_MODE: barOnly ? BAR_ONLY : "report" },
+        env: { ...env, KHALA_USAGE_WORKER: "1", KHALA_USAGE_EVENT_FILE: file, ...mode },
     });
     if (child && typeof child.unref === "function") child.unref();
+}
+
+/**
+ * Which worker this event starts: the report when due; else, for the bar's cost alone, one per
+ * session at a time (its lock); null when that one is still running.
+ */
+function workerTurn(event, dir, deps) {
+    if (shouldReport(event, { dir, now: deps.now, stat: deps.stat })) return { due: true, barLock: null };
+    const barLock = takeBarTurn(event.session_id, { dir, now: deps.now, stat: deps.stat, writeFile: deps.markFile });
+    return barLock ? { due: false, barLock } : null;
 }
 
 /**
@@ -515,11 +569,11 @@ function dispatch(raw, env = process.env, deps = {}) {
         const event = JSON.parse(raw);
         if (!hasTranscript(event)) return null;
         const dir = deps.tmpDir || ensurePrivateTmpDir();
-        const due = shouldReport(event, { dir, now: deps.now, stat: deps.stat });
+        const turn = workerTurn(event, dir, deps);
+        if (!turn) return null;
         const file = writeEvent(raw, dir, deps);
-        if (due) markReported(event.session_id, { dir, writeFile: deps.markFile });
-        // Not due: the worker still reads the transcript, for the bar's cost alone.
-        startWorker(file, env, deps, !due);
+        if (turn.due) markReported(event.session_id, { dir, writeFile: deps.markFile });
+        startWorker(file, env, deps, turn.barLock);
         return file;
     } catch {
         return null; // Silence: the turn goes on.
@@ -549,7 +603,7 @@ function main(env = process.env, deps = {}) {
         .catch(() => undefined);
 }
 
-module.exports = { main, dispatch, report, readUsage, barUsageOf, postUsage, memoryOf, postFollowups, deniedSizes, shouldReport, reportedRecently, markPath, isEventFile, readEventFile, isEnabled, DEFAULT_INTERVAL_MS };
+module.exports = { main, dispatch, report, readUsage, barUsageOf, takeBarTurn, postUsage, memoryOf, postFollowups, deniedSizes, shouldReport, reportedRecently, markPath, isEventFile, readEventFile, isEnabled, DEFAULT_INTERVAL_MS };
 
 // Direct execution (Claude Code runs `node hooks/session-usage.js`).
 if (require.main === module) main();

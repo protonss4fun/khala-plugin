@@ -184,6 +184,18 @@ describe("bar-state — the session's usage, for the cost", () => {
         expect(bar.load("s1", { dir }).usage).toEqual({ "claude-opus-5-5": { input: 10, write5m: 20, write1h: 30, read: 40, output: 50 } });
     });
 
+    it("never goes back: a worker that read earlier and finishes later keeps the higher totals", () => {
+        // Act
+        bar.recordUsage("s1", { "claude-opus-5-5": { input: 10, write5m: 20, write1h: 30, read: 40, output: 50 } }, { dir });
+        bar.recordUsage("s1", { "claude-opus-5-5": { input: 1, write5m: 2, write1h: 3, read: 4, output: 5 }, "claude-haiku-5-5": { input: 7 } }, { dir });
+
+        // Assert
+        expect(bar.load("s1", { dir }).usage).toEqual({
+            "claude-opus-5-5": { input: 10, write5m: 20, write1h: 30, read: 40, output: 50 },
+            "claude-haiku-5-5": { input: 7, write5m: 0, write1h: 0, read: 0, output: 0 },
+        });
+    });
+
     it("drops what is not a token count or a model id, and keeps the rest of the state", () => {
         // Arrange
         bar.recordSaved("s1", { projectId: "khala", tokens: 900 }, { dir });

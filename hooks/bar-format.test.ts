@@ -370,8 +370,13 @@ describe('portal preferences: parts, ranking and the bottom line', () => {
     // A clock that went back does not trust the copy.
     expect(freshRanking(memo, 'u1', 'https://k', 999)).toBeNull()
     for (const junk of [null, 'x', { ...memo, ranking: { rank: '2', savedTokens: 1 } }, { ...memo, at: 'now' }]) expect(freshRanking(junk, 'u1', 'https://k', 1_001)).toBeNull()
-    expect(accountOf(JSON.stringify({ userId: 'u1' }))).toBe('u1')
-    expect(accountOf(JSON.stringify({ userId: 7 }))).toBeNull()
+    expect(accountOf(JSON.stringify({ userId: 'u1', tenantId: 't1' }))).toBe('u1@t1')
+    // The same person in another org is another account: the ranking is the org's.
+    expect(accountOf(JSON.stringify({ userId: 'u1', tenantId: 't2' }))).toBe('u1@t2')
+    expect(accountOf(JSON.stringify({ userId: 'u1' }))).toBe('u1@')
+    expect(accountOf(JSON.stringify({ userId: 7, tenantId: 3 }))).toBe('7@3')
+    expect(accountOf(JSON.stringify({ userId: 1.5 }))).toBeNull()
+    expect(accountOf(JSON.stringify({ tenantId: 't1' }))).toBeNull()
     expect(accountOf('<html>')).toBeNull()
   })
 

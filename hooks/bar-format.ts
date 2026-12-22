@@ -440,15 +440,23 @@ export const RANKING_TTL_MS = 5 * 60_000
 /** The ranking the bar keeps between reads, per account and server. */
 export type RankingMemo = { account: string; url: string; at: number; ranking: Ranking }
 
-/** The signed-in person's id from a GET /me body (`userId`), to keep the ranking per account; null when absent. */
+/**
+ * The account from a GET /me body, to keep the ranking per account: the person (`userId`) and the
+ * organization (`tenantId`), for the same person may sign in to two orgs. Null without the person.
+ */
 export function accountOf(text: unknown): string | null {
   try {
-    const id = (JSON.parse(String(text)) as { userId?: unknown } | null)?.userId
-    return typeof id === 'string' && id ? id : null
+    const me = JSON.parse(String(text)) as { userId?: unknown; tenantId?: unknown } | null
+    const user = idText(me?.userId)
+    return user ? `${user}@${idText(me?.tenantId) ?? ''}` : null
   } catch {
     return null
   }
 }
+
+/** An id as text: a non-empty string, or a whole number (older APIs); else null. */
+const idText = (id: unknown): string | null =>
+  (typeof id === 'string' && id) || (typeof id === 'number' && Number.isSafeInteger(id)) ? String(id) : null
 
 /** The kept ranking, when it is this account's, from this server and still within `RANKING_TTL_MS`; else null. */
 export function freshRanking(memo: unknown, account: string | null, url: string, now: number): Ranking | null {

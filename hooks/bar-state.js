@@ -174,7 +174,21 @@ function recordSaved(sessionId, { projectId, tokens }, opts = {}) {
 function recordUsage(sessionId, usage, opts = {}) {
     const next = normalizeUsage(usage);
     if (!next) return false;
-    return mutate(sessionId, (state) => ({ ...state, usage: next }), opts);
+    return mutate(sessionId, (state) => ({ ...state, usage: normalizeUsage(highest(state.usage, next)) || next }), opts);
+}
+
+/**
+ * Each meter at its highest of the two readings. A session's totals only grow, so a worker that
+ * read the transcript earlier and finishes later never takes the cost back.
+ */
+function highest(kept, next) {
+    const merged = { ...next };
+    for (const [model, meters] of Object.entries(kept || {})) {
+        const fresh = merged[model];
+        if (!fresh) continue;
+        merged[model] = Object.fromEntries(USAGE_METERS.map((key) => [key, Math.max(meters[key] || 0, fresh[key] || 0)]));
+    }
+    return merged;
 }
 
 /** Only the project (session start). */

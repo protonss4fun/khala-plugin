@@ -471,9 +471,15 @@ transcript (the subagents' too) and sends the totals per UTC day and model to
 | only lines whose session id is this session's count | a resumed or forked session starts with a copy of the earlier session's lines; counting them again inflated the totals by about 20% (measured) |
 | above 200 (day, model) rows, the rows go in several reports | the server takes 200 in one |
 
-`KHALA_SESSION_USAGE=0` turns it off. Each report writes one line to the audit trail (`usage
+`KHALA_SESSION_USAGE=0` turns it off, and the session bar's cost with it. Each report writes one line to the audit trail (`usage
 report`, with `recorded`, `rejected` and the HTTP status, or `failed` and the error class). Any
 failure is silent.
+
+Every `Stop` between two reports also starts a worker, for the session bar's cost alone: it reads
+the same totals and leaves them per model in `~/.khala/bar/<session>.json`, with no request. One per
+session at a time (a lock file in the private temp folder, taken again after 2 minutes if a worker
+died), and the totals never go back, so a slower worker does not undo a newer reading. A session
+without a project, or with a restricted one, still gets its cost on the bar; nothing is sent.
 
 ### Prism's control group — `read-gate-arm.js`
 

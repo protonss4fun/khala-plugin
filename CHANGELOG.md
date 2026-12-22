@@ -18,7 +18,8 @@
 - **Restart shows only while it is lit** (a heavy chat or a cold cache). **Fork** is off unless you turn it on in
   Preferences. Summarize, update and your phrase buttons stay as they were.
 - Sharing shows only when you are isolated (`⊘ solo`). The plugin version left the line: `/khala debug` says it.
-- If your **cost** piece is off in Preferences, turn it on there to see the session cost.
+- If your **cost** piece is off in Preferences, turn it on there to see the session cost. `KHALA_SESSION_USAGE=0`
+  turns the usage report off, and the session cost with it.
 
 ## 0.24.0
 

@@ -967,11 +967,11 @@ describe('bar parts, sharing, ranking and the bottom line from the portal', () =
     await bar.unmount()
   })
 
-  test('the kept ranking is per account: another login asks again', async ($, on) => {
-    // Arrange: a copy kept a moment ago for another account, on this server.
-    engine(on, 30, [], ENV, { rankingMemo: { account: 'u-other', url: 'http://khala.test:5001', at: 0, ranking: { rank: 1, savedTokens: 99_000 } } })
+  test('the kept ranking is per account: the same person in another org asks again', async ($, on) => {
+    // Arrange: a copy kept a moment ago for the same person in another org, on this server.
+    engine(on, 30, [], ENV, { rankingMemo: { account: 'u-1@t-other', url: 'http://khala.test:5001', at: 0, ranking: { rank: 1, savedTokens: 99_000 } } })
     answers(on)
-    const calls = portal(on, { userId: 'u-1', barParts: ['saved'], barBottom: 'always', sharedConsciousness: true })
+    const calls = portal(on, { userId: 'u-1', tenantId: 't-1', barParts: ['saved'], barBottom: 'always', sharedConsciousness: true })
 
     // Act
     const { bar } = await mounted($, on)
@@ -999,7 +999,7 @@ describe('bar parts, sharing, ranking and the bottom line from the portal', () =
 
     // Assert
     const memo = writes.find(write => write.key === 'rankingMemo')?.value as { account: string; url: string; at: number; ranking: unknown }
-    expect(memo).toMatchObject({ account: 'u-1', url: 'http://khala.test:5001', ranking: { rank: 2, savedTokens: 900 } })
+    expect(memo).toMatchObject({ account: 'u-1@', url: 'http://khala.test:5001', ranking: { rank: 2, savedTokens: 900 } })
     expect(typeof memo.at).toBe('number')
     expect(JSON.stringify(writes)).not.toContain('p4f_live_test')
     await bar.unmount()
