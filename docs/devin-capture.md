@@ -1,0 +1,124 @@
+---
+title: Captura do Devin
+date: 2026-12-22
+status: ativo
+tags: [khala-plugin, devin, captura]
+---
+
+# Captura do Devin: como o Khala lê a conversa
+
+> **TL;DR:** desde a 0.26.0, as sessões do Devin (Desktop e CLI) viram observações no Khala. Como o
+> Devin não entrega a conversa aos hooks, o plugin lê o banco SQLite do próprio Devin, só para leitura,
+> e envia só o que você digitou e o que o agente respondeu.
+
+**Para quem:** quem mantém o plugin. Ao terminar, você sabe:
+
+- por que a captura lê o banco;
+- como ela evita mandar a mesma mensagem duas vezes;
+- o que fazer quando o Devin mudar o esquema.
+
+```mermaid
+sequenceDiagram
+    participant D as Devin (Stop / PreCompact / SessionEnd)
+    participant H as agent-hook.js capture
+    participant W as worker (agent-capture.js)
+    participant S as sessions.db (só leitura)
+    participant C as cópia local 0600
+    participant K as Khala /observations/infer
+    D->>H: payload com session_id
+    H->>W: evento (processo destacado)
+    W->>S: esquema + cadeia principal
+    W->>C: anexa as mensagens novas
+    W->>K: trecho novo, quando chega a hora
+```
+
+## Por que ler o banco
+
+- Os hooks do Devin não recebem transcript. Nenhum payload documentado traz caminho de conversa; o
+  `SessionEnd` traz só `reason` ([lifecycle hooks](https://docs.devin.ai/cli/extensibility/hooks/lifecycle-hooks)).
+- O único caminho oficial é `devin --export <arquivo>` (ATIF a cada turno). Ele é uma flag de cada
+  execução do CLI e não cobre o Devin Desktop.
+- O Desktop e o CLI gravam no mesmo banco SQLite: `~/.local/share/devin/cli/sessions.db` (WAL).
+  `DEVIN_SESSIONS_DIR` e `XDG_DATA_HOME` mudam o lugar.
+
+Por isso, a captura lê esse banco só para leitura. Essa escolha foi aprovada pelo dono em 2026-12-22.
+
+## O esquema (interno, não documentado)
+
+O esquema foi visto num banco real: Devin Desktop 3.18.2, migração 21.
+
+| Tabela | Colunas usadas | Papel |
+| --- | --- | --- |
+| `refinery_schema_history` | `version` | A maior versão é o esquema do banco |
+| `sessions` | `id`, `main_chain_id`, `hidden` | `id` é o `session_id` que os hooks recebem |
+| `message_nodes` | `row_id`, `session_id`, `node_id`, `parent_node_id`, `chat_message` | Floresta de mensagens por sessão; `chat_message` é JSON com `role`, `content` e `metadata.is_user_input` |
+
+A conversa visível é a cadeia que começa em `sessions.main_chain_id` e sobe por `parent_node_id`.
+Retry e edição criam ramos. Os subagentes são outras cadeias da mesma floresta (`subagent_heads`), e
+por isso ficam de fora.
+
+A captura segue o que a busca do próprio Devin indexa como conversa: mensagens `assistant`, e
+mensagens `user` com `is_user_input = 1`, desde que o `content` seja texto. Ficam de fora o prompt de
+sistema, os lembretes que o Devin injeta como `user`, as chamadas e as saídas de ferramenta.
+
+## Fluxo
+
+1. Os hooks `Stop`, `PreCompact` e `SessionEnd` (`capture --agent devin`) entregam o evento a um
+   worker destacado (`hooks/agent-capture.js`).
+2. O worker trava a sessão e chama `syncTranscript` (`hooks/agents/devin-store.js`):
+   - abre o banco só para leitura, com o `node:sqlite` ou, sem ele, com o `sqlite3 -readonly` do
+     sistema, e o id da sessão vai como parâmetro;
+   - confere o esquema: versão de 14 a 21 e as colunas acima;
+   - percorre a cadeia principal;
+   - anexa à cópia local `~/.khala/tmp/khala-devin-chat-<sessão>.jsonl` (0600) as mensagens que vêm
+     depois da última que a cópia já tem.
+3. A captura lê a cópia por offset de bytes, como o transcript dos outros agentes, e envia a
+   `POST /observations/infer` quando chega a hora. Isso acontece a cada 30.000 caracteres ou 15
+   minutos, e no fim.
+
+**Idempotência.** Cada mensagem entra uma vez na cópia, marcada pelo `node_id`, e o offset impede
+reenviar um trecho. Depois de um retry, o ramo novo entra a partir do último nó que a cópia já tem.
+
+**Log.** O audit registra só o motivo de pular: `no store`, `no sqlite`, `unknown schema`, `hidden`,
+`unknown session`, `store unreadable` e `not due`. Nunca registra texto da conversa: o audit só
+aceita campos de uma lista fechada (`hooks/audit-log.js`), e o id da sessão fica com 8 caracteres. Ele
+não guarda o nome do agente; para achar uma sessão do Devin, use o começo do id dela. As últimas
+capturas de outros agentes, da sua máquina:
+
+```bash
+grep '"hook":"agent-capture"' ~/.khala/audit.log | tail -5
+```
+
+## Quando o Devin mudar o esquema
+
+- Se a versão estiver fora de 14 a 21 ou faltar uma coluna, o banco não é lido e o audit diz
+  `unknown schema`. A sessão não é capturada, mas nada quebra.
+- Para suportar uma versão nova:
+  1. leia a estrutura do banco real (`sqlite3 -readonly <banco> .schema`), sem ler conteúdo;
+  2. confira as colunas da tabela acima;
+  3. suba `SCHEMA_RANGE.max` em `hooks/agents/devin-store.js`;
+  4. atualize o fixture em `tests/agent-devin-store.test.js`.
+
+## Limites conhecidos
+
+- **Sessões na nuvem.** Não têm hooks locais nem `SessionEnd`, e precisariam de um job no servidor.
+- **Uso de tokens.** Os hooks não recebem contagens, e o banco não foi lido para isso.
+- **Sessão retomada depois de 7 dias.** Se ficou parada mais de 7 dias, a cópia e o offset podem ter
+  sido apagados pela limpeza semanal, e a conversa é enviada de novo uma vez. O Claude Code tem o mesmo
+  limite.
+- **Node sem `node:sqlite` e sem `sqlite3` no sistema.** O audit diz `no sqlite` e a sessão não é
+  capturada.
+
+## Testes
+
+- `tests/agent-devin-store.test.js` monta um banco fixture com o esquema real e roda os casos com os
+  dois leitores disponíveis na máquina (`node:sqlite` e `sqlite3`). Cobre:
+  - a cadeia principal e o ruído deixado de fora;
+  - a cópia em 0600;
+  - a idempotência, com e sem retry;
+  - sessão oculta, sessão desconhecida e esquema fora da faixa;
+  - banco travado ou ilegível;
+  - parâmetro vinculado no `sqlite3`;
+  - link simbólico recusado;
+  - captura de ponta a ponta, sem texto no audit.
+- `tests/agent-devin.test.js` confere o template dos hooks.

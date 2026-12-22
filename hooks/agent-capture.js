@@ -171,15 +171,26 @@ function skipReason(event, fresh, { offset, now, env, deps }) {
     return backingOff(event, { offset, newChars: fresh.conversation.length, now, settings, deps }) ? "backing off" : "";
 }
 
-/** Does the event point at a transcript this adapter can read? */
+/** Does the event point at a transcript this adapter can read, or can the adapter make one (`syncTranscript`)? */
 function hasTranscript(event, adapter) {
-    return Boolean(event && event.session_id && event.transcript_path && typeof adapter.transcriptText === "function");
+    const source = event && (event.transcript_path || typeof adapter.syncTranscript === "function");
+    return Boolean(event && event.session_id && source && typeof adapter.transcriptText === "function");
+}
+
+/**
+ * The event with its transcript: an agent that keeps its conversation in a store of its own (Devin)
+ * brings its local copy up to date first, under the session's lock; the copy is then read like any
+ * transcript. `{ reason }` when the adapter could not.
+ */
+function synced(event, adapter, env, deps) {
+    return typeof adapter.syncTranscript === "function" ? adapter.syncTranscript(event, env, deps) : { event };
 }
 
 /**
  * Captures what is new in the agent's transcript, when it is due.
  * @param {object} event - the normalized event: `session_id`, `transcript_path`, `cwd`, `hook_event_name`
- * @param {import("./agent-io").AgentAdapter} adapter - must have `transcriptText`
+ * @param {import("./agent-io").AgentAdapter} adapter - must have `transcriptText`; with
+ *   `syncTranscript`, the event needs no `transcript_path`: the adapter makes one
  * @param {object} [env=process.env]
  * @param {{ postInference?: Function, tmpDir?: string, seenOpts?: object, now?: Function, lockWaitMs?: number, audit?: Function }} [deps]
  * @returns {Promise<boolean>} true only when the server accepted a part
@@ -197,7 +208,9 @@ async function run(event, adapter, env = process.env, deps = {}) {
     const release = await lockSession(event.session_id, deps);
     if (!release) return skip("busy");
     try {
-        const how = await sendNew(event, adapter, auth, env, deps);
+        const ready = synced(event, adapter, env, deps);
+        if (ready.reason) return skip(ready.reason);
+        const how = await sendNew(ready.event, adapter, auth, env, deps);
         trail({ ...base, ...how });
         return how.outcome === "accepted";
     } catch (error) {

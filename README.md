@@ -448,7 +448,7 @@ at the plugin root.
 | `KHALA_DISTILL_MODEL` | `haiku` | Model alias the local distillation passes to `claude -p --model`. | yes |
 | `KHALA_DISTILL_TIMEOUT_MS` | `45000` | Time limit of the local distillation; past it, the transcript goes to the server instead. | yes |
 | `KHALA_CAPTURE_PARTS` | your org's setting (off) | `1` distills the session in parts while it runs, at the end of a turn, not only at compaction and at the end. Each distillation reads at most the last 48,000 characters it was handed, so a long stretch between them loses its beginning. `0` or `false` turns it off, whatever the org set; any other value leaves it to the org. | yes |
-| `KHALA_AGENT_CAPTURE` | on | Other agents only (Codex, Copilot, Grok Build, Antigravity, OpenClaw): `0` or `false` stops sending their transcript to `POST /observations/infer`, where the server distills it. On by default, and not tied to the org's capture in parts: with no `claude -p` there, it is the only capture. | yes |
+| `KHALA_AGENT_CAPTURE` | on | Other agents only (Codex, Devin, Copilot, Grok Build, Antigravity, OpenClaw): `0` or `false` stops sending their transcript to `POST /observations/infer`, where the server distills it. On by default, and not tied to the org's capture in parts: with no `claude -p` there, it is the only capture. | yes |
 | `KHALA_CAPTURE_PART_CHARS` | `30000` | Conversation text that makes a part (4,000 to 40,000). | yes |
 | `KHALA_CAPTURE_PART_MINUTES` | `15` | After this many minutes, a part goes with at least 2,000 characters (1 to 120). | yes |
 | `KHALA_AUDIT` | on | `0` stops writing `~/.khala/audit.log`. | yes |
@@ -676,14 +676,18 @@ Name the server `khala`: the freshness check below acts only on `mcp__khala__*` 
 | Answer from memory, per-prompt snippets | `UserPromptSubmit` | Yes. |
 | Prism | `PreToolUse` (`read`, `exec`, `shell_command`) | Yes. The shell (`cat`, `sed`...) and `read` (`file_path`, a slice with `offset`/`limit` passes) are covered as in Claude Code; the denial goes out as `decision: "block"`, and the model reads the file's map. A subagent fires the hooks under its parent's session, so Prism acts in subagents too (in Claude Code, only with `KHALA_READ_GATE_SUBAGENTS=1`). |
 | Error recall | `PostToolUse` (`exec`, `shell_command`) | Yes, for the shell. Devin reports a command that exits non-zero as a success whose output ends in `Exit code: <n>`: the hook recalls it from that output, and a failure printed by a piped build or test run (`npm test 2>&1 \| tail`) too. Off by default (`KHALA_ERROR_RECALL=1`). |
-| Session alerts | `PostToolUse` (`read`, `exec`, `shell_command`, MCP) | Yes, for a secret in what a tool answers. The rest of what the org watches is not looked for: the plugin does not send Devin's conversation. Off by default (your org's setting). |
+| Session alerts | `PostToolUse` (`read`, `exec`, `shell_command`, MCP) | Yes, for a secret in what a tool answers. The rest is looked for on the server, in the conversation the capture sends, and you read it at the next session start. Off by default (your org's setting). |
 | Fresh MCP answers | `PostToolUse` (`mcp__khala__search_memory`, `mcp__khala__get_context`) | Yes, through `updatedToolOutput`. Devin cuts a tool answer at about 10,000 characters and names a file with the whole one: the hook reads that file, takes the stale facts out and puts its notice first, since Devin cuts the new answer at the same size (with no file this time). |
-| Capture | none | No. Devin gives hooks no transcript; it keeps the conversation in a database of its own, which Khala does not read yet. Devin sessions do not become observations. |
+| Capture | `Stop`, `PreCompact`, `SessionEnd` | Yes, on the server. Devin gives hooks no transcript, so the hook reads the session from Devin's own store, `~/.local/share/devin/cli/sessions.db` (`DEVIN_SESSIONS_DIR` or `XDG_DATA_HOME` move it), read-only, through Node's `node:sqlite` or, on an older Node, the system's `sqlite3`. Only what you typed and the agent's text answers on the conversation's main chain go: no system prompt, tool output, abandoned retry or subagent turn. Each message is copied once to `~/.khala/tmp/khala-devin-chat-<session>.jsonl` (0600, removed after a week) and sent from there to the server's inference, in parts of 30,000 characters or after 15 minutes, and what is left at a compaction or at the session's end. The store's format is Devin's own and undocumented: a store whose schema is outside 14 to 21, or lacks a column the hook reads, is not read, and the audit trail says `unknown schema`. Hidden sessions and cloud sessions are not captured. |
 | Session usage | none | No. Hooks get no token counts; Devin keeps them in that same database. |
 | Prism follow-up, control group, cost by branch | none | No. They read Claude Code's transcript. |
 | Session bar, `/khala:*` commands | none | No. They are Claude Code features; sign in with the script above. |
 
-Without a credential every Devin hook stays silent, as in Claude Code.
+In Devin the capture always goes through the server: the conversation leaves the machine (up to
+40,000 characters per part), as in the "Session transcript" row of
+[What leaves your machine](#what-leaves-your-machine). Hooks installed before 0.26.0 have no capture:
+run step 1 again. `KHALA_AGENT_CAPTURE=0` turns it off. Without a credential every Devin hook stays
+silent, as in Claude Code.
 
 ## Use it in GitHub Copilot
 

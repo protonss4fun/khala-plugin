@@ -1,0 +1,298 @@
+"use strict";
+
+// DEVIN'S CONVERSATION, READ FROM ITS OWN SESSION STORE, for the capture (agent-capture.js).
+//
+// Devin (CLI, and Devin Desktop's local agent, which shares the CLI's harness) passes no transcript
+// to its hooks. It keeps every session in one SQLite file, `<data>/devin/cli/sessions.db` (WAL), whose
+// format is internal and undocumented. Seen in a real store (Devin Desktop 3.18.2, schema 21):
+//   - `refinery_schema_history(version)`: the store's migrations; the highest is its schema;
+//   - `sessions(id, main_chain_id, hidden, ...)`: `id` is the hooks' `session_id`;
+//   - `message_nodes(row_id, session_id, node_id, parent_node_id, chat_message, ...)`: a forest per
+//     session. `chat_message` is JSON with `role`, `content` and `metadata.is_user_input`. A retry or
+//     an edit starts a branch; the conversation shown is the chain from `sessions.main_chain_id` up
+//     through `parent_node_id`. A subagent's messages are another chain of the same forest
+//     (`subagent_heads`), so following the main chain leaves them out;
+//   - Devin's own search indexes, as the conversation, the `assistant` messages and the `user`
+//     messages with `is_user_input`, whose `content` is text: the same rule is applied here.
+//
+// The store is opened read-only, through Node's `node:sqlite` or, on a Node without it, the system's
+// `sqlite3`. A schema outside SCHEMA_RANGE, or without the columns read here, is not read at all.
+//
+// What was read goes first to a local copy (CACHE_PREFIX, 0600, in the private scratch directory):
+// one JSON line per message, appended in the chain's order. The capture then reads that copy as any
+// other agent's transcript, by byte offset, so a stretch is never sent twice. A message is copied
+// once: only the chain's messages after the last one already in the copy are added, so a retry or an
+// edit adds its new branch from where it left the copy.
+//
+// Never written: the store. Never logged: a message's text.
+//
+// Native modules only (hooks/ has no node_modules).
+
+const fs = require("fs");
+const os = require("os");
+const path = require("path");
+const { spawnSync } = require("child_process");
+
+const { ensurePrivateTmpDir } = require("../private-tmp");
+
+// The schemas this reader knows: 14 to 17 read by other tools, 21 seen in a real store.
+const SCHEMA_RANGE = { min: 14, max: 21 };
+// The columns read here; a store without one of them is not read.
+const REQUIRED_COLUMNS = {
+    sessions: ["id", "main_chain_id", "hidden"],
+    message_nodes: ["row_id", "session_id", "node_id", "parent_node_id", "chat_message"],
+};
+// A session id Devin hands its hooks (a uuid): never a path nor SQL of its own.
+const SESSION_ID = /^[A-Za-z0-9][A-Za-z0-9-]{0,127}$/;
+// `khala-`: the weekly prune at session start removes a copy no capture touched for a week.
+const CACHE_PREFIX = "khala-devin-chat-";
+// Devin waits on a store another process is writing; so does this reader, a little.
+const BUSY_MS = 2000;
+// The system `sqlite3`: a whole session's messages at most, and never a hung hook.
+const CLI_TIMEOUT_MS = 10000;
+const CLI_MAX_BUFFER = 256 * 1024 * 1024;
+
+/** A reason the conversation was not read: the capture records it, never the text. */
+class StoreSkip extends Error {
+    constructor(reason) {
+        super(reason);
+        this.reason = reason;
+    }
+}
+
+/**
+ * Where Devin keeps its store: `DEVIN_SESSIONS_DIR`, else `$XDG_DATA_HOME/devin/cli`, else
+ * `~/.local/share/devin/cli` (and `%APPDATA%\devin\cli` on Windows). The first that holds a regular
+ * `sessions.db` owned by this user, not a link; null when none does.
+ * @param {object} [env=process.env]
+ * @param {{ home?: string, lstat?: Function }} [deps]
+ * @returns {(string|null)}
+ */
+function storePath(env = process.env, deps = {}) {
+    const lstat = deps.lstat || fs.lstatSync;
+    const files = storeDirs(env, deps.home || os.homedir()).map((dir) => path.join(dir, "sessions.db"));
+    return files.find((file) => isOwnFile(file, lstat)) || null;
+}
+
+/** The folders that may hold the store, in the order Devin itself looks. */
+function storeDirs(env, home) {
+    const dirs = [env.DEVIN_SESSIONS_DIR, env.XDG_DATA_HOME && path.join(env.XDG_DATA_HOME, "devin", "cli"), path.join(home, ".local", "share", "devin", "cli"), env.APPDATA && path.join(env.APPDATA, "devin", "cli")];
+    return dirs.filter((value) => typeof value === "string" && value);
+}
+
+/** A regular file (not a link) owned by this user; false when it is not there. */
+function isOwnFile(file, lstat) {
+    const owner = typeof process.getuid === "function" ? process.getuid() : null;
+    try {
+        const stat = lstat(file);
+        return stat.isFile() && (owner === null || stat.uid === owner);
+    } catch {
+        return false;
+    }
+}
+
+/** The store through `node:sqlite`, read-only. Throws when this Node has no `node:sqlite`. */
+function openNative(file, sqlite = require("node:sqlite")) {
+    const db = new sqlite.DatabaseSync(file, { readOnly: true });
+    db.exec(`PRAGMA busy_timeout = ${BUSY_MS}`);
+    return {
+        all: (sql, params = []) => db.prepare(sql).all(...params),
+        close: () => db.close(),
+    };
+}
+
+/** A value as an SQL literal for `.parameter set`: a number, or text in single quotes. */
+function literal(value) {
+    return typeof value === "number" && Number.isFinite(value) ? String(value) : `'${String(value).replace(/'/g, "''")}'`;
+}
+
+/**
+ * The store through the system's `sqlite3`, read-only (`-readonly`), one process per query. The
+ * values go as bound parameters (`.parameter set ?1 …`), never inside the SQL.
+ */
+function openCli(file, run = spawnSync) {
+    return {
+        all(sql, params = []) {
+            const lines = [`.timeout ${BUSY_MS}`, ".mode json", ...params.map((value, i) => `.parameter set ?${i + 1} ${literal(value)}`), `${sql};`];
+            const result = run("sqlite3", ["-readonly", "-bail", file], { input: `${lines.join("\n")}\n`, encoding: "utf8", timeout: CLI_TIMEOUT_MS, maxBuffer: CLI_MAX_BUFFER });
+            if (result.error && result.error.code === "ENOENT") throw new StoreSkip("no sqlite");
+            if (result.error || result.status !== 0) throw new StoreSkip("store unreadable");
+            const out = String(result.stdout || "").trim();
+            return out ? JSON.parse(out) : [];
+        },
+        close: () => undefined,
+    };
+}
+
+/**
+ * Opens the store read-only: `node:sqlite` when this Node has it, else the system's `sqlite3`.
+ * @param {string} file
+ * @param {{ sqlite?: object|null, spawn?: Function }} [deps] - `sqlite: null` stands for a Node without it
+ */
+function openStore(file, deps = {}) {
+    let sqlite = deps.sqlite;
+    if (sqlite === undefined) {
+        try {
+            sqlite = require("node:sqlite");
+        } catch {
+            sqlite = null;
+        }
+    }
+    if (!sqlite) return openCli(file, deps.spawn);
+    try {
+        return openNative(file, sqlite);
+    } catch {
+        throw new StoreSkip("store unreadable");
+    }
+}
+
+/** The store's schema: the highest migration applied. Throws StoreSkip when it is not one known here. */
+function checkSchema(db) {
+    // Asked first, so a store without the table reads as an unknown schema on both readers, and a
+    // query that fails afterwards as an unreadable store.
+    if (!db.all("SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'refinery_schema_history'").length) throw new StoreSkip("unknown schema");
+    const version = Number(db.all("SELECT MAX(version) AS version FROM refinery_schema_history")[0].version);
+    if (!Number.isInteger(version) || version < SCHEMA_RANGE.min || version > SCHEMA_RANGE.max) throw new StoreSkip("unknown schema");
+    for (const [table, columns] of Object.entries(REQUIRED_COLUMNS)) {
+        const names = new Set(db.all(`SELECT name FROM pragma_table_info('${table}')`).map((row) => row.name));
+        if (!columns.every((column) => names.has(column))) throw new StoreSkip("unknown schema");
+    }
+    return version;
+}
+
+// The conversation's rule, as Devin's own search applies it: an assistant message, or a user
+// message the person typed, whose content is text. The other nodes come with their links only.
+const CONVERSATIONAL = `json_valid(chat_message)
+    AND json_type(chat_message, '$.content') = 'text'
+    AND (json_extract(chat_message, '$.role') = 'assistant'
+        OR (json_extract(chat_message, '$.role') = 'user' AND json_extract(chat_message, '$.metadata.is_user_input') = 1))`;
+const NODES_SQL = `SELECT node_id AS node, parent_node_id AS parent,
+    CASE WHEN ${CONVERSATIONAL} THEN json_extract(chat_message, '$.role') END AS role,
+    CASE WHEN ${CONVERSATIONAL} THEN json_extract(chat_message, '$.content') END AS text
+    FROM message_nodes WHERE session_id = ?1 ORDER BY row_id`;
+
+/**
+ * The session's main chain, root first: `{ node, role, text }` per node, `role`/`text` null for a
+ * node that is not conversation. Empty when the session has no chain yet.
+ * @throws {StoreSkip} "unknown session" when the store has no such session, "hidden" for a hidden one
+ */
+function mainChain(db, sessionId) {
+    const session = db.all("SELECT main_chain_id AS tip, hidden FROM sessions WHERE id = ?1", [sessionId])[0];
+    if (!session) throw new StoreSkip("unknown session");
+    if (Number(session.hidden) !== 0) throw new StoreSkip("hidden");
+    const nodes = new Map(db.all(NODES_SQL, [sessionId]).map((row) => [row.node, row]));
+    const chain = [];
+    // The visited set stops a link loop a broken store could hold.
+    for (let id = session.tip, seen = new Set(); nodes.has(id) && !seen.has(id); id = nodes.get(id).parent) {
+        seen.add(id);
+        chain.push(nodes.get(id));
+    }
+    return chain.reverse().map(({ node, role, text }) => ({ node, role: role || null, text: typeof text === "string" ? text : null }));
+}
+
+/** The local copy of this session's conversation. */
+function cachePath(sessionId, dir) {
+    return path.join(dir, `${CACHE_PREFIX}${sessionId}.jsonl`);
+}
+
+/** The nodes already in the copy: a missing copy or a broken line counts as none. */
+function copiedNodes(file) {
+    let text;
+    try {
+        text = fs.readFileSync(file, "utf8");
+    } catch {
+        return new Set();
+    }
+    const nodes = new Set();
+    for (const line of text.split("\n")) {
+        try {
+            const entry = JSON.parse(line);
+            if (entry && Number.isInteger(entry.node)) nodes.add(entry.node);
+        } catch {
+            // a broken line copies nothing
+        }
+    }
+    return nodes;
+}
+
+/**
+ * The chain's messages the copy does not have yet: those after the last chain node already in it
+ * (all of them when none is). Nodes that are not conversation are left out.
+ * @param {Array<{ node: number, role: (string|null), text: (string|null) }>} chain
+ * @param {Set<number>} copied
+ */
+function newMessages(chain, copied) {
+    let last = -1;
+    chain.forEach((entry, i) => {
+        if (copied.has(entry.node)) last = i;
+    });
+    return chain.slice(last + 1).filter((entry) => entry.role && entry.text && entry.text.trim());
+}
+
+/** Appends the messages to the copy, 0600 (also an older copy left looser). */
+function appendCopy(file, messages) {
+    const lines = messages.map(({ node, role, text }) => `${JSON.stringify({ node, role, text })}\n`).join("");
+    fs.appendFileSync(file, lines, { encoding: "utf8", mode: 0o600 });
+    fs.chmodSync(file, 0o600);
+}
+
+/** The session's main chain from the store; `{ reason }` when it cannot be read. */
+function readChain(file, sessionId, deps) {
+    try {
+        const db = openStore(file, deps);
+        try {
+            checkSchema(db);
+            return mainChain(db, sessionId);
+        } finally {
+            db.close();
+        }
+    } catch (error) {
+        return { reason: error instanceof StoreSkip ? error.reason : "store unreadable" };
+    }
+}
+
+/**
+ * Brings the local copy of the session's conversation up to date from Devin's store, and points the
+ * event at it. Called by agent-capture.js in its worker, under the session's lock.
+ * @param {object} event - the normalized event, with `session_id`
+ * @param {object} [env=process.env]
+ * @param {{ tmpDir?: string, devinStore?: string, sqlite?: object|null, spawn?: Function, home?: string }} [deps] -
+ *   `devinStore`: the store's file (tests); else storePath
+ * @returns {{ event: object, added: number } | { reason: string }} the event with `transcript_path`
+ *   set to the copy, or why nothing was read (no text in it)
+ */
+function syncTranscript(event, env = process.env, deps = {}) {
+    const sessionId = event && event.session_id;
+    if (typeof sessionId !== "string" || !SESSION_ID.test(sessionId)) return { reason: "no session" };
+    const file = deps.devinStore || storePath(env, deps);
+    if (!file) return { reason: "no store" };
+    const chain = readChain(file, sessionId, deps);
+    if (!Array.isArray(chain)) return chain;
+    const copy = cachePath(sessionId, deps.tmpDir || ensurePrivateTmpDir(env));
+    const messages = newMessages(chain, copiedNodes(copy));
+    if (messages.length || !fs.existsSync(copy)) appendCopy(copy, messages);
+    return { event: { ...event, transcript_path: copy }, added: messages.length };
+}
+
+/**
+ * A stretch of the local copy as `role: text` blocks (agent-capture.js).
+ * @param {string} jsonl
+ * @returns {string}
+ */
+function transcriptText(jsonl) {
+    return String(jsonl || "")
+        .split("\n")
+        .map((line) => {
+            try {
+                const entry = JSON.parse(line);
+                const text = entry && typeof entry.text === "string" ? entry.text.trim() : "";
+                return text && (entry.role === "user" || entry.role === "assistant") ? `${entry.role}: ${text}` : "";
+            } catch {
+                return ""; // a line still being written, or one that is not this copy's
+            }
+        })
+        .filter(Boolean)
+        .join("\n\n");
+}
+
+module.exports = { syncTranscript, transcriptText, storePath, openStore, openCli, checkSchema, mainChain, newMessages, cachePath, SCHEMA_RANGE, CACHE_PREFIX, StoreSkip };

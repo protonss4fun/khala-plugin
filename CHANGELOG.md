@@ -1,5 +1,26 @@
 # Changelog
 
+## 0.26.0
+
+### Devin sessions become observations
+
+- The capture now works in Devin (Devin Desktop and the Devin CLI). Devin gives hooks no transcript,
+  so at every turn (`Stop`), before a compaction (`PreCompact`) and at the session's end (`SessionEnd`)
+  the hook reads the session from Devin's own store, `~/.local/share/devin/cli/sessions.db`
+  (`DEVIN_SESSIONS_DIR` or `XDG_DATA_HOME` move it), and sends it to the server's inference like the
+  other agents' captures.
+- The store is opened read-only, through Node's `node:sqlite` or, on a Node without it, the system's
+  `sqlite3`, with the session id as a bound parameter. It is never written.
+- Only what you typed and the agent's text answers on the conversation's main chain go: no system
+  prompt, tool output, abandoned retry or subagent turn (Devin keeps those as other chains).
+- Each message is copied once, first to a local file (`~/.khala/tmp/khala-devin-chat-<session>.jsonl`,
+  0600, removed after a week); the capture sends from there, so nothing goes twice, also after a retry.
+- Devin does not document the store's format. A store whose schema is outside 14 to 21, or lacks a
+  column the hook reads, is not read; the audit trail says why (`unknown schema`, `no store`,
+  `no sqlite`, `hidden`, `unknown session`), never a word of the conversation.
+- To get it, install the hooks again from `hooks/agents/devin.hooks.v1.json` (step 1 of "Use it in
+  Devin"): the template gained `Stop`, `PreCompact` and `SessionEnd`. `KHALA_AGENT_CAPTURE=0` turns it off.
+
 ## 0.25.1
 
 ### The alert shows the admin the line the AI saw, with the value masked

@@ -19,11 +19,13 @@
 //     10,000 characters Devin cuts the answer and appends a notice naming a file with the whole one
 //     (`get_context` usually passes that size);
 //   - no `cwd` in the payload (the project is `DEVIN_PROJECT_DIR`), and no `transcript_path`: the
-//     conversation is in Devin's own SQLite store, which the capture does not read yet;
+//     conversation is in Devin's own SQLite store, which devin-store.js reads for the capture;
 //   - a subagent (`run_subagent`) fires the hooks with the parent's `session_id` and no `agent_id`,
 //     so its tool calls are seen as the main session's. No subagent event, no usage in a payload.
 
 const fs = require("fs");
+
+const store = require("./devin-store");
 
 // Devin's shells and reader, in Claude Code's names.
 const TOOLS = { read: "Read", exec: "Bash", shell_command: "Bash" };
@@ -146,5 +148,8 @@ module.exports = {
     toolResponse,
     toolError,
     cwdEnv: "DEVIN_PROJECT_DIR",
+    // The capture: Devin's store → a local copy (devin-store.js) → agent-capture.js.
+    syncTranscript: store.syncTranscript,
+    transcriptText: store.transcriptText,
     output: { context: "nested", deny: "decision", mcpOutput: "toolOutput", systemMessage: false, events: { PostToolUseFailure: "PostToolUse" } },
 };
