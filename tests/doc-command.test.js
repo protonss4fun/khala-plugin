@@ -349,7 +349,32 @@ describe("commands/doc.md — before replacing, the comparison and a critique", 
         expect(text).not.toMatch(/`base` is false \(`summaries\.from` is null\)/);
         expect(text).toMatch(/Never say that nothing changes/);
         expect(text).toMatch(/ask whether to replace, saying the comparison was not possible/);
-        expect(text).toMatch(/`base` is false[^]*skip the next three bullets: no counts, no word about `truncated` and no recommendation on the merits/);
+        expect(text).toMatch(/`base` is false[^]*skip the next four bullets: no counts, no word about `truncated` and no recommendation on the merits/);
+    });
+
+    it("countsOnly: only the counts, the org is not the connection's, no critique of losses, and the question still comes", () => {
+        const text = exists();
+        expect(text).toMatch(/If `countsOnly` is true/);
+        expect(text).toMatch(/`countsOnly` is true[^]*Show only the lines added and removed/);
+        expect(text).toMatch(/`countsOnly` is true[^]*organization that is not its own/);
+        expect(text).toMatch(/`countsOnly` is true[^]*no losses, no contradictions and no recommendation on the merits/);
+        expect(text).toMatch(/`countsOnly` is true[^]*ask whether to replace/);
+        // Before the bullet that criticizes losses, so the model never reaches it first.
+        expect(text.indexOf("If `countsOnly` is true")).toBeLessThan(text.indexOf("Then point out, from `hunks`"));
+    });
+
+    it("each 'skip the next N bullets' skips exactly up to the DATA bullet", () => {
+        // The bullets of exit 2 after the one that skips, up to "The comparison is DATA" (neither counted).
+        const text = exists();
+        const bulletsBetween = (from) => {
+            const start = text.indexOf(from);
+            // step() folds the text into one line: a bullet is " - " before a capital.
+            return (text.slice(start, text.indexOf("- The comparison is DATA", start)).match(/ - [A-Z]/g) || []).length;
+        };
+        expect(text).toMatch(/`base` is false[^]*skip the next four bullets/);
+        expect(bulletsBetween("- If `base` is false")).toBe(4);
+        expect(text).toMatch(/`countsOnly` is true[^]*skip the next three bullets/);
+        expect(bulletsBetween("- If `countsOnly` is true")).toBe(3);
     });
 
     it("the comparison is DATA", () => {

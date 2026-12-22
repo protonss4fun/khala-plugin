@@ -117,7 +117,7 @@ async function sendNew(event, adapter, auth, env, deps) {
     const offset = distilledOffset(event.session_id, deps);
     const now = (deps.now || Date.now)();
     const projectId = await capture.learnProjectId(event.cwd, env);
-    if (skipBlocked(event, projectId, offset, auth, deps)) return { outcome: "skipped", reason: "restricted" };
+    if (skipBlocked(event, adapter, { projectId, offset, auth }, deps)) return { outcome: "skipped", reason: "restricted" };
     const fresh = readNew(event, adapter, offset, deps);
     const reason = skipReason(event, fresh, { offset, now, env, deps });
     if (reason) return { outcome: "skipped", reason };
@@ -129,7 +129,7 @@ async function sendNew(event, adapter, auth, env, deps) {
     const transcript = fresh.conversation.slice(-MAX_SENT_CHARS);
     const watch = serverWatch({ auth, projectId, sessionProjectId: capture.resolveProjectId(projectRoot(event, env), env), env, store: deps.store });
     const delivered = await post({ ...auth, projectId, transcript, sessionId: event.session_id, git: gitSignal(event.cwd, env), ...watch, onResult: (seen) => (result = seen) });
-    if (delivered) recordDistilled(event.session_id, fresh.size, deps);
+    if (delivered) advance(event, adapter, fresh.size, deps);
     return { outcome: delivered ? "accepted" : "rejected", ...result };
 }
 
@@ -152,10 +152,19 @@ function readNew(event, adapter, offset, deps) {
  * goes out once the access is released.
  * @returns {boolean} true when blocked (the offset already moved past that text)
  */
-function skipBlocked(event, projectId, offset, auth, deps) {
+function skipBlocked(event, adapter, { projectId, offset, auth }, deps) {
     if (!projectId || !isProjectBlocked(projectId, { ...auth, store: deps.store })) return false;
-    recordDistilled(event.session_id, endOfCompleteLines(event, offset, deps), deps);
+    advance(event, adapter, endOfCompleteLines(event, offset, deps), deps);
     return true;
+}
+
+/**
+ * Moves the session's offset to `bytes`. An adapter that keeps its own record of what went
+ * (`recordSent`, Devin's: its copy can be pruned) records it too.
+ */
+function advance(event, adapter, bytes, deps) {
+    recordDistilled(event.session_id, bytes, deps);
+    if (typeof adapter.recordSent === "function") adapter.recordSent(event, bytes);
 }
 
 /**

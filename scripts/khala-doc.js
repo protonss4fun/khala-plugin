@@ -591,7 +591,10 @@ function isComparison(body) {
 
 /**
  * The comparison the API answered, with only the fields the command uses and its text cleaned, plus
- * `base`: false when Khala had no version to compare with. Null when the body is not one. The text came from documents and other people: it is data.
+ * `base`: false when Khala had no version to compare with, and `countsOnly`: true when Khala gave
+ * only the line counts (the platform's team, connected in an organization that is not its own: no
+ * hunks, no sections, no summary of the current version). Null when the body is not one. The text
+ * came from documents and other people: it is data.
  */
 function comparisonOf(body) {
     if (!isComparison(body)) return null;
@@ -612,6 +615,7 @@ function comparisonOf(body) {
         hunks: cleanBlock(hunks, MAX_HUNKS_CHARS),
         truncated: truncated || cut,
         base: !noBase,
+        countsOnly: body.countsOnly === true,
     };
 }
 

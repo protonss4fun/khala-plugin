@@ -7,7 +7,7 @@ tags: [khala-plugin, devin, captura]
 
 # Captura do Devin: como o Khala lê a conversa
 
-> **TL;DR:** desde a 0.26.0, as sessões do Devin (Desktop e CLI) viram observações no Khala. Como o
+> **TL;DR:** desde a 0.26.0 (correções da revisão na 0.26.1), as sessões do Devin (Desktop e CLI) viram observações no Khala. Como o
 > Devin não entrega a conversa aos hooks, o plugin lê o banco SQLite do próprio Devin, só para leitura,
 > e envia só o que você digitou e o que o agente respondeu.
 
@@ -67,10 +67,18 @@ sistema, os lembretes que o Devin injeta como `user`, as chamadas e as saídas d
    worker destacado (`hooks/agent-capture.js`).
 2. O worker trava a sessão e chama `syncTranscript` (`hooks/agents/devin-store.js`):
    - abre o banco só para leitura, com o `node:sqlite` ou, sem ele, com o `sqlite3 -readonly` do
-     sistema, e o id da sessão vai como parâmetro. Sem `-wal` ao lado do banco, o Devin está fechado,
-     e a leitura abre o banco como `immutable`: sem isso, as duas formas de ler criam um `-wal` vazio e
-     um `-shm` na pasta do Devin (visto com o SQLite 3.40, 3.45 e 3.54) e os deixam lá;
-   - confere o esquema: versão de 14 a 21 e as colunas acima;
+     sistema, e o id da sessão vai como parâmetro;
+   - abre como `immutable` só um banco em WAL (bytes 18 e 19 do cabeçalho iguais a 2) sem `-wal` ao
+     lado, isto é, com o Devin fechado. Sem isso, as duas formas de ler criam um `-wal` vazio e um
+     `-shm` na pasta do Devin (visto com o SQLite 3.40, 3.45 e 3.54) e os deixam lá. Com `-wal`, ou num
+     banco em journal de rollback (`DELETE`), a leitura pega as travas: nesse modo o Devin escreve no
+     próprio arquivo, e `immutable` leria uma escrita pela metade;
+   - o `node:sqlite` só entende URI a partir do Node 22.15 e do 23.10. Do 22.13 ao 22.14 e do 23.4 ao
+     23.9, ele toma `file:…?immutable=1` como nome de arquivo e falha; aí a leitura cai para o
+     `sqlite3` do sistema e, sem ele, o audit diz `sqlite without uri` (num Node mais novo, a falha
+     é do banco e, sem `sqlite3`, o audit diz `store unreadable`);
+   - confere o esquema: versão de 14 a 21 e as colunas acima. Só 14 a 17 (em outras ferramentas) e 21
+     (no banco real) foram vistos; 18 a 20 passam porque a checagem das colunas os protege;
    - lê só a cadeia principal, numa CTE recursiva que sobe do `main_chain_id` à raiz (os outros
      ramos e as saídas de ferramenta não saem do banco);
    - reescreve a cópia local `~/.khala/tmp/khala-devin-chat-<sessão>.jsonl` (0600, tmp + rename): a
@@ -121,7 +129,13 @@ código; mais, e a conversa demora a chegar ao time.
 mensagem é marcada pelo `node_id`. Depois de um retry, a resposta nova entra depois do último nó
 enviado; uma resposta que o retry descartou antes de ser enviada sai da cópia e nunca vai.
 
-**Log.** O audit registra só o motivo de pular: `no store`, `no sqlite`, `unknown schema`, `hidden`,
+Os `node_id` enviados também ficam fora da cópia, em `~/.khala/tmp/devin-sent-<sessão>.json` (0600,
+só números). A captura os grava quando move o offset (`recordSent`, chamado por `advance` em
+`hooks/agent-capture.js`, também quando pula um projeto restrito). O prefixo não é `khala-`, então a
+limpeza semanal não o apaga: o `session-start.js` o remove depois de 90 dias sem mudança. Se a cópia
+ou o offset sumirem, a sincronização junta esses nós aos da cópia e manda só o que vem depois.
+
+**Log.** O audit registra só o motivo de pular: `no store`, `no sqlite`, `sqlite without uri`, `unknown schema`, `hidden`,
 `unknown session`, `store unreadable` e `not due`. Nunca registra texto da conversa: o audit só
 aceita campos de uma lista fechada (`hooks/audit-log.js`), e o id da sessão fica com 8 caracteres. Ele
 não guarda o nome do agente; para achar uma sessão do Devin, use o começo do id dela. As últimas
@@ -185,15 +199,12 @@ OAuth nele como num servidor adicionado à mão.
 
 - **Sessões na nuvem.** Não têm hooks locais nem `SessionEnd`, e precisariam de um job no servidor.
 - **Uso de tokens.** Os hooks não recebem contagens, e o banco não foi lido para isso.
-- **Sessão retomada depois de 7 dias.** Se ficou parada mais de 7 dias, a cópia e o offset podem ter
-  sido apagados pela limpeza semanal, e a conversa é enviada de novo uma vez. O Claude Code tem o mesmo
-  limite.
+- **Sessão retomada depois de 90 dias.** O registro dos nós enviados vai embora depois de 90 dias
+  parado, e a conversa mantida é enviada de novo uma vez. Antes da 0.26.1 isso valia para 7 dias.
 - **Node sem `node:sqlite` e sem `sqlite3` no sistema.** O audit diz `no sqlite` e a sessão não é
   capturada.
 - **Esquema novo.** Uma atualização do Devin para um esquema acima de 21 desliga a captura em
   silêncio: só o audit registra `unknown schema`, a pessoa não recebe aviso.
-- **Cópia apagada pelo prune com a sessão viva.** Se a cópia some e o offset fica, o offset volta a 0
-  e a conversa mantida vai de novo uma vez, a partir da janela de 15 minutos seguinte.
 - **Compactação.** Não foi vista num banco real. Se o Devin recriar a cadeia com `node_id` novos, a
   conversa mantida vai de novo uma vez.
 - **Projeto restrito.** A cópia local é escrita antes da checagem de acesso do projeto: a conversa
@@ -207,9 +218,18 @@ OAuth nele como num servidor adicionado à mão.
   dois leitores disponíveis na máquina (`node:sqlite` e `sqlite3`). Cobre:
   - a cadeia principal e o ruído deixado de fora;
   - a cópia em 0600;
-  - a idempotência: sync repetido, retry depois do envio, retry antes do envio e cópia apagada pelo
-    prune;
-  - banco em WAL com o escritor aberto, sem tocar no banco nem no `-wal`;
+  - a idempotência: sync repetido, retry depois do envio, retry antes do envio, cópia apagada pelo
+    prune, cópia e offset apagados (sessão retomada depois de uma semana) e o registro em 0600 sem texto;
+  - banco em WAL com o escritor aberto, sem tocar no banco nem no `-wal` (só com `node:sqlite`: um
+    processo `sqlite3` não fica aberto; sem ele, o teste é pulado);
+  - banco em `DELETE`, lido com travas, e o cabeçalho que diz se o banco está em WAL;
+  - `node:sqlite` que não abre URI: cai para o `sqlite3` real ou, sem ele, `sqlite without uri`;
+  - `DEVIN_SESSIONS_DIR` ou `XDG_DATA_HOME` relativo é ignorado (o hook não sabe a pasta em que o
+    Devin roda);
+  - projeto restrito: o texto pulado entra no registro dos nós e nunca vai, nem depois da poda;
+  - a trava do CI: num Node com `node:sqlite` (22.13+, 23.4+, 24+), o leitor nativo não pode ser
+    pulado, e no CI o `sqlite3` precisa existir. O job `test` roda no Node 22 (com `node:sqlite`) e
+    no 20 (sem); o `test-node24` roda no 24;
   - uuid só de dígitos vinculado como texto no `sqlite3` real;
   - laço de links num banco quebrado;
   - sessão oculta, sessão desconhecida e esquema fora da faixa;

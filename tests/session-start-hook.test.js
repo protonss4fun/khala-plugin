@@ -467,6 +467,8 @@ describe("session-start hook — the project for the session bar", () => {
         expect(privateTmp.pruneOld).toHaveBeenCalledWith("khala-");
         expect(privateTmp.pruneOld).toHaveBeenCalledWith("fork-");
         expect(privateTmp.pruneOld).toHaveBeenCalledWith("login-");
+        // What a Devin session already sent outlives the week of its copy, so a resumed one sends only what is new.
+        expect(privateTmp.pruneOld).toHaveBeenCalledWith("devin-sent-", { maxAgeMs: 90 * 24 * 60 * 60 * 1000 });
         expect(barState.recordProject).toHaveBeenCalledWith("s9", "khala");
     });
 

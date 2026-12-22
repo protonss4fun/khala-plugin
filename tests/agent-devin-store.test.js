@@ -104,8 +104,13 @@ const linesOf = () => copyOf().trim().split("\n").filter(Boolean).map((line) => 
 describe.each(READERS)("devin-store — the main chain, read with %s", (_name, reader) => {
     const seen = () => ({ seenOpts: { dir } });
     const sync = (extra = {}) => store.syncTranscript({ session_id: SID }, {}, { devinStore: file, tmpDir: dir, ...seen(), ...reader, ...extra });
-    // What the capture does after the server took a part: the offset moves to the copy's end.
-    const markSent = () => recordDistilled(SID, Buffer.byteLength(copyOf()), seen());
+    // What the capture does after the server took a part: the offset moves to the copy's end, and the
+    // adapter records the nodes that went (agent-capture.js `advance`).
+    const markSent = () => {
+        const bytes = Buffer.byteLength(copyOf());
+        recordDistilled(SID, bytes, seen());
+        store.recordSent({ session_id: SID, transcript_path: store.cachePath(SID, dir) }, bytes);
+    };
 
     it("copies only what the person typed and the agent answered, on the main chain", () => {
         // Arrange
@@ -204,6 +209,57 @@ describe.each(READERS)("devin-store — the main chain, read with %s", (_name, r
         expect(distilledOffset(SID, seen())).toBe(0);
     });
 
+    it("a copy removed by the prune after a send sends nothing again: what went is recorded outside the copy", () => {
+        // Arrange
+        buildStore(file, { sessions: [{ id: SID, tip: 8, nodes: TURN }] });
+        sync();
+        markSent();
+        fs.rmSync(store.cachePath(SID, dir));
+
+        // Act
+        const result = sync();
+
+        // Assert
+        expect(result.pending).toBe(0);
+        expect(copyOf()).toBe("");
+        expect(distilledOffset(SID, seen())).toBe(0);
+    });
+
+    it("a session resumed after a week (the copy and the offset pruned) sends only the new turn", () => {
+        // Arrange
+        buildStore(file, { sessions: [{ id: SID, tip: 8, nodes: TURN }] });
+        sync();
+        markSent();
+        fs.rmSync(store.cachePath(SID, dir));
+        fs.rmSync(require("../hooks/session-seen").seenPath(SID, "distilled", dir));
+        addNodes(file, SID, 10, [
+            [9, 8, user("now the tests")],
+            [10, 9, assistant("Added two tests.")],
+        ]);
+
+        // Act
+        const result = sync();
+
+        // Assert
+        expect(result.pending).toBe(2);
+        expect(linesOf().map((line) => line.node)).toEqual([9, 10]);
+    });
+
+    it("keeps the record of what went closed to other users (0600), out of the weekly prune's prefix", () => {
+        // Arrange
+        buildStore(file, { sessions: [{ id: SID, tip: 8, nodes: TURN }] });
+        sync();
+
+        // Act
+        markSent();
+
+        // Assert
+        const record = store.sentPath(SID, dir);
+        expect(path.basename(record).startsWith("khala-")).toBe(false);
+        expect(fs.statSync(record).mode & 0o777).toBe(0o600);
+        expect(fs.readFileSync(record, "utf8")).not.toMatch(/rounding/);
+    });
+
     it("gives an empty copy for a session with no chain yet", () => {
         // Arrange
         buildStore(file, { sessions: [{ id: SID }] });
@@ -269,25 +325,39 @@ describe.each(READERS)("devin-store — the main chain, read with %s", (_name, r
         expect(noColumn).toEqual({ reason: "unknown schema" });
     });
 
-    it("reads a WAL store while Devin holds it open, and never writes to it nor to its WAL", () => {
+    // The writer is a connection that stays open with the turn in its WAL, as Devin's: only node:sqlite
+    // holds one open in this process (a sqlite3 process ends with its query and checkpoints).
+    (NATIVE ? it : it.skip)("reads a WAL store while Devin holds it open, and never writes to it nor to its WAL", () => {
         // Arrange — the store as Devin keeps it: WAL mode, the last turn still in the WAL file
         buildStore(file, { sessions: [{ id: SID, tip: 2, nodes: TURN.slice(0, 2) }] });
         execSql(file, "PRAGMA journal_mode = WAL;");
-        const writer = NATIVE ? new NATIVE.DatabaseSync(file) : null;
-        if (writer) {
-            writer.exec("PRAGMA wal_autocheckpoint = 0;");
-            writer.exec(`INSERT INTO message_nodes (session_id, node_id, parent_node_id, chat_message, created_at) VALUES ('${SID}', 30, 2, ${q(assistant("from the WAL"))}, 30); UPDATE sessions SET main_chain_id = 30;`);
-        }
-        const before = [file, `${file}-wal`].map((name) => (fs.existsSync(name) ? fs.readFileSync(name) : null));
+        const writer = new NATIVE.DatabaseSync(file);
+        writer.exec("PRAGMA wal_autocheckpoint = 0;");
+        writer.exec(`INSERT INTO message_nodes (session_id, node_id, parent_node_id, chat_message, created_at) VALUES ('${SID}', 30, 2, ${q(assistant("from the WAL"))}, 30); UPDATE sessions SET main_chain_id = 30;`);
+        const before = [file, `${file}-wal`].map((name) => fs.readFileSync(name));
 
         // Act
         const result = sync();
 
         // Assert
-        expect(result.pending).toBe(writer ? 2 : 1);
-        const after = [file, `${file}-wal`].map((name) => (fs.existsSync(name) ? fs.readFileSync(name) : null));
-        expect(after.map((bytes, i) => (bytes && before[i] ? bytes.equals(before[i]) : bytes === before[i]))).toEqual([true, true]);
-        if (writer) writer.close();
+        expect(result.pending).toBe(2);
+        const after = [file, `${file}-wal`].map((name) => fs.readFileSync(name));
+        expect(after.map((bytes, i) => bytes.equals(before[i]))).toEqual([true, true]);
+        writer.close();
+    });
+
+    it("reads a store in rollback-journal mode (DELETE) with its locks, never as immutable", () => {
+        // Arrange — not WAL: an immutable read would skip the lock a writer of this mode takes
+        buildStore(file, { sessions: [{ id: SID, tip: 8, nodes: TURN }] });
+
+        // Act
+        const target = store.storeTarget(file);
+        const result = sync();
+
+        // Assert
+        expect(target).toBe(file);
+        expect(result.pending).toBe(2);
+        expect([`${file}-wal`, `${file}-shm`, `${file}-journal`].filter((name) => fs.existsSync(name))).toEqual([]);
     });
 
     it("reads a WAL store no one holds open without leaving a -wal or a -shm beside it", () => {
@@ -306,18 +376,118 @@ describe.each(READERS)("devin-store — the main chain, read with %s", (_name, r
     });
 });
 
+describe("devin-store — the readers this machine runs", () => {
+    // node:sqlite ships unflagged in 22.13 and 23.4: on those, a test that skipped the native reader
+    // would hide it. CI must also have sqlite3, the reader of a Node without node:sqlite.
+    const [major, minor] = process.versions.node.split(".").map(Number);
+    const nativeExpected = major >= 24 || (major === 23 && minor >= 4) || (major === 22 && minor >= 13);
+
+    it("runs the node:sqlite reader on every Node that has it, and sqlite3 in CI", () => {
+        // One way only: Node 22.5 to 22.12 also has it behind --experimental-sqlite.
+        if (nativeExpected) expect(NATIVE).toBeTruthy();
+        if (process.env.CI) expect(HAS_CLI).toBe(true);
+    });
+});
+
 describe("devin-store — reaching the store", () => {
     it("opens the store as it is while Devin holds its WAL, and as an immutable file URI when no WAL is there", () => {
         // Arrange
         const odd = "/data/de vin/a?b#c.db";
 
         // Act
-        const held = store.storeTarget(odd, (name) => name === `${odd}-wal`);
-        const idle = store.storeTarget(odd, () => false);
+        const held = store.storeTarget(odd, { exists: (name) => name === `${odd}-wal`, isWal: () => true });
+        const idle = store.storeTarget(odd, { exists: () => false, isWal: () => true });
+        const rollback = store.storeTarget(odd, { exists: () => false, isWal: () => false });
 
         // Assert: `?` and `#` in the folder's name stay part of the path, never the URI's query
         expect(held).toBe(odd);
         expect(idle).toBe("file:///data/de%20vin/a%3Fb%23c.db?immutable=1");
+        expect(rollback).toBe(odd);
+    });
+
+    it("tells a WAL store by bytes 18 and 19 of its header, both 2", () => {
+        // Arrange
+        const header = (b18, b19) => {
+            const bytes = Buffer.alloc(100);
+            bytes.write("SQLite format 3\0", 0, "latin1");
+            bytes[18] = b18;
+            bytes[19] = b19;
+            fs.writeFileSync(file, bytes);
+        };
+
+        // Act / Assert
+        header(2, 2);
+        expect(store.isWalStore(file)).toBe(true);
+        header(1, 1);
+        expect(store.isWalStore(file)).toBe(false);
+        header(2, 1);
+        expect(store.isWalStore(file)).toBe(false);
+        fs.writeFileSync(file, "short");
+        expect(store.isWalStore(file)).toBe(false);
+        expect(store.isWalStore(path.join(dir, "missing.db"))).toBe(false);
+    });
+
+    // node:sqlite before 22.15 and 23.10 takes `file:…?immutable=1` as a file name and cannot open it.
+    const refusesUri = (opened = []) => ({
+        DatabaseSync: function DatabaseSync(target) {
+            opened.push(target);
+            if (String(target).startsWith("file:")) throw new Error("unable to open database file");
+            return { exec: () => undefined, close: () => undefined, prepare: () => ({ all: () => [] }) };
+        },
+    });
+    const walStore = () => {
+        buildStore(file, { sessions: [{ id: SID, tip: 8, nodes: TURN }] });
+        execSql(file, "PRAGMA journal_mode = WAL;");
+    };
+
+    it.each([
+        ["22.14.0", "sqlite without uri"],
+        ["23.9.0", "sqlite without uri"],
+        ["22.15.0", "store unreadable"],
+        ["23.10.0", "store unreadable"],
+        ["24.0.0", "store unreadable"],
+    ])("a node:sqlite %s that fails on the URI, with no sqlite3 in the system: %s", (nodeVersion, reason) => {
+        // Arrange — only a Node older than 22.15 / 23.10 fails because of the URI itself
+        walStore();
+        const spawn = () => ({ error: Object.assign(new Error("spawn sqlite3 ENOENT"), { code: "ENOENT" }) });
+
+        // Act
+        const result = sync({ devinStore: file, sqlite: refusesUri(), spawn, nodeVersion });
+
+        // Assert
+        expect(result).toEqual({ reason });
+    });
+
+    (HAS_CLI ? it : it.skip)("on a node:sqlite that cannot open a URI, reads the idle store with the system's sqlite3", () => {
+        // Arrange
+        walStore();
+        const opened = [];
+
+        // Act
+        const result = sync({ devinStore: file, sqlite: refusesUri(opened), seenOpts: { dir } });
+
+        // Assert
+        expect(opened).toEqual([`${require("url").pathToFileURL(file).href}?immutable=1`]);
+        expect(result.pending).toBe(2);
+        expect([`${file}-wal`, `${file}-shm`].filter((name) => fs.existsSync(name))).toEqual([]);
+    });
+
+    it("a node:sqlite that fails on a plain path is not retried with sqlite3", () => {
+        // Arrange — a store in DELETE mode opens by its path: that failure is the store's, not the URI's
+        buildStore(file, { sessions: [{ id: SID, tip: 8, nodes: TURN }] });
+        const spawn = jest.fn();
+        const sqlite = {
+            DatabaseSync: function DatabaseSync() {
+                throw new Error("database is locked");
+            },
+        };
+
+        // Act
+        const result = sync({ devinStore: file, sqlite, spawn });
+
+        // Assert
+        expect(result).toEqual({ reason: "store unreadable" });
+        expect(spawn).not.toHaveBeenCalled();
     });
 
     const sync = (deps) => store.syncTranscript({ session_id: SID }, {}, { tmpDir: dir, ...deps });
@@ -404,6 +574,7 @@ describe("devin-store — reaching the store", () => {
 
     it("opens node:sqlite read-only, immutable when Devin holds no WAL", () => {
         // Arrange
+        walStore();
         const opened = [];
         const sqlite = {
             DatabaseSync: function DatabaseSync(target, options) {
@@ -472,6 +643,21 @@ describe("devin-store — storePath", () => {
         // Assert
         expect(found).toBeNull();
         expect(seen).toEqual([path.join("/d", "sessions.db"), path.join("/x", "devin", "cli", "sessions.db"), path.join("/h", ".local", "share", "devin", "cli", "sessions.db")]);
+    });
+
+    it("ignores a relative DEVIN_SESSIONS_DIR or XDG_DATA_HOME: the hook does not know the folder Devin runs in", () => {
+        // Arrange
+        const seen = [];
+        const lstat = (target) => {
+            seen.push(target);
+            throw Object.assign(new Error("missing"), { code: "ENOENT" });
+        };
+
+        // Act
+        store.storePath({ DEVIN_SESSIONS_DIR: "rel", XDG_DATA_HOME: "data" }, { home: "/h", lstat });
+
+        // Assert
+        expect(seen).toEqual([path.join("/h", ".local", "share", "devin", "cli", "sessions.db")]);
     });
 
     it("takes the first regular file owned by this user", () => {
@@ -549,6 +735,52 @@ describe.each(READERS)("devin capture end to end, read with %s", (_name, reader)
         expect(sent[0].transcript).toBe(`user: question ${long}\n\nassistant: answer`);
         expect(sent[0].sessionId).toBe(SID);
         expect(sent[1].transcript).toBe(`user: more ${long}\n\nassistant: done`);
+    });
+
+    it("after the weekly prune took the copy and the offset, a resumed session sends only its new turn", async () => {
+        // Arrange
+        buildStore(file, { sessions: [{ id: SID, tip: 2, nodes: [[1, null, user(`question ${long}`)], [2, 1, assistant("answer")]] }] });
+        const { sent, post } = posting();
+        const event = { hook_event_name: "SessionEnd", session_id: SID, cwd: dir };
+        await agentCapture.run(event, devin, ENV, deps({ postInference: post }));
+        fs.rmSync(store.cachePath(SID, dir));
+        fs.rmSync(require("../hooks/session-seen").seenPath(SID, "distilled", dir));
+        addNodes(file, SID, 4, [
+            [3, 2, user(`more ${long}`)],
+            [4, 3, assistant("done")],
+        ]);
+
+        // Act
+        await agentCapture.run(event, devin, ENV, deps({ postInference: post }));
+
+        // Assert
+        expect(sent).toHaveLength(2);
+        expect(sent[1].transcript).toBe(`user: more ${long}\n\nassistant: done`);
+    });
+
+    it("text skipped while the project was restricted never goes, even after the prune took the copy and the offset", async () => {
+        // Arrange — the session runs while the account has no access to the project
+        buildStore(file, { sessions: [{ id: SID, tip: 2, nodes: [[1, null, user(`BLOCKEDTEXT ${long}`)], [2, 1, assistant("answer")]] }] });
+        const { sent, post } = posting();
+        const event = { hook_event_name: "SessionEnd", session_id: SID, cwd: dir };
+        let access = "none";
+        const store_ = { ownerOf: () => "o1", loadAlerts: () => null, loadAccess: () => access };
+        await agentCapture.run(event, devin, ENV, deps({ postInference: post, store: store_ }));
+        fs.rmSync(store.cachePath(SID, dir));
+        fs.rmSync(require("../hooks/session-seen").seenPath(SID, "distilled", dir));
+        access = "open";
+        addNodes(file, SID, 4, [
+            [3, 2, user(`more ${long}`)],
+            [4, 3, assistant("done")],
+        ]);
+
+        // Act
+        await agentCapture.run(event, devin, ENV, deps({ postInference: post, store: store_ }));
+
+        // Assert
+        expect(sent).toHaveLength(1);
+        expect(sent[0].transcript).toBe(`user: more ${long}\n\nassistant: done`);
+        expect(JSON.stringify(sent)).not.toContain("BLOCKEDTEXT");
     });
 
     it("records why it skipped, never a word of the conversation", async () => {

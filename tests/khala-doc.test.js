@@ -939,7 +939,7 @@ describe("khala-doc compare — the reading against the version in Khala", () =>
         expect(code).toBe(0);
         expect(err).toBe("");
         const { from, to, mediaType, hunks, ...printed } = comparison();
-        expect(JSON.parse(out)).toEqual({ ...printed, hunks: hunks.trimEnd(), base: true });
+        expect(JSON.parse(out)).toEqual({ ...printed, hunks: hunks.trimEnd(), base: true, countsOnly: false });
         expect(out).not.toContain(KEY);
         expect(fs.existsSync(file)).toBe(true);
     });
@@ -961,6 +961,31 @@ describe("khala-doc compare — the reading against the version in Khala", () =>
         expect(code).toBe(0);
         expect(err).toBe("");
         expect(JSON.parse(out)).toMatchObject({ base: false, summaries: { from: null }, truncated: true });
+    });
+
+    it("counts only (the platform's team in an org that is not its own): prints countsOnly true, the counts, and still a base", async () => {
+        // Arrange: the server's answer, with nothing of the current version's text
+        const countsOnly = comparison({
+            lines: { added: 40, removed: 12 },
+            sections: { added: [], removed: [], changed: [] },
+            summaries: { from: null, to: "What the guide says." },
+            hunks: "",
+            truncated: false,
+            countsOnly: true,
+        });
+
+        // Act
+        const { code, out, err } = await compare(ok(countsOnly));
+
+        // Assert
+        expect(code).toBe(0);
+        expect(err).toBe("");
+        expect(JSON.parse(out)).toMatchObject({ countsOnly: true, base: true, lines: { added: 40, removed: 12 }, hunks: "", summaries: { from: null } });
+    });
+
+    it.each([["absent", {}], ["false", { countsOnly: false }], ["not a boolean", { countsOnly: "yes" }]])("countsOnly %s: prints countsOnly false, the whole comparison", async (_label, over) => {
+        const { out } = await compare(ok(comparison(over)));
+        expect(JSON.parse(out)).toMatchObject({ countsOnly: false, sections: { removed: ["Refunds", "Team"] } });
     });
 
     it("a comparison cut by the server keeps its full counts and says truncated", async () => {

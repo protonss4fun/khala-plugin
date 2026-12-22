@@ -1,5 +1,29 @@
 # Changelog
 
+## 0.26.1
+
+### Devin capture: fixes from the review
+
+- On Node 22.13 to 22.14 and 23.4 to 23.9, `node:sqlite` takes a `file:` URI as a file name, so a
+  store with Devin closed could never be read (`store unreadable`). Now that open falls back to the
+  system's `sqlite3`; without one, the audit trail says `sqlite without uri`.
+- A store opens as `immutable` only when its header says WAL (bytes 18 and 19) and no `-wal` is
+  beside it. A store in rollback-journal mode is read with its locks, so a write in progress is never
+  read half done.
+- The ids of the messages already sent stay 90 days in `~/.khala/tmp/devin-sent-<session>.json`
+  (0600, no text). A session resumed after the weekly prune took its copy and its offset sends only
+  what is new, never the whole conversation again.
+- A relative `DEVIN_SESSIONS_DIR` or `XDG_DATA_HOME` is ignored: Devin resolves it against a folder
+  the hook does not know (and the XDG spec ignores a relative `XDG_DATA_HOME`).
+- CI runs the suite on Node 24 too, and a test fails if a Node that has `node:sqlite` skips that reader.
+
+### `/khala:doc`: a comparison with counts only
+
+- When Khala answers the comparison with only the line counts (`countsOnly: true`: a connection of the
+  platform's team in an organization that is not its own), the command shows the counts, says why
+  nothing else came and asks whether to replace, without asking the AI to judge losses on a diff that
+  did not come.
+
 ## 0.26.0
 
 ### Devin sessions become observations
