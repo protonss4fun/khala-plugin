@@ -1,7 +1,7 @@
 import { describe, expect, mock, test } from 'claude-code/testing'
 import type { On } from 'claude-code'
 import type { Engine } from 'claude-code/testing'
-import { answers, BAND, bandOf, drawn, engine, lastStatus, recordStatus, SHORT_CACHE, shown, start, STATE, statusLines, step, TERMINAL } from './bar-test-kit'
+import { answers, apiText, BAND, bandOf, drawn, engine, lastStatus, recordStatus, SHORT_CACHE, shown, start, STATE, statusLines, step, TERMINAL, WITH_FORK } from './bar-test-kit'
 
 /*
  * The bar module through the engine: the line above and under the prompt, Compact and Handoff,
@@ -12,7 +12,7 @@ import { answers, BAND, bandOf, drawn, engine, lastStatus, recordStatus, SHORT_C
 /** What the command hooks left, the /health/ready answer and the session model. */
 function sessionFacts(
   on: On,
-  { up = true, model = 'Opus 5.5', file = STATE, fetch }: { up?: boolean; model?: string; file?: string | null; fetch?: () => unknown } = {},
+  { up = true, model = 'Opus 5.5', file = STATE, fetch }: { up?: boolean; model?: string; file?: string | null; fetch?: (url: string) => unknown } = {},
 ) {
   const fetched: string[] = []
   on('session.id', () => ({ value: 'sess-1' }) as never)
@@ -24,8 +24,8 @@ function sessionFacts(
   })
   on('http.fetch', (_$, e) => {
     fetched.push(e.url)
-    if (fetch) return fetch() as never
-    return { value: { ok: up, status: up ? 200 : 503, headers: {}, text: '{}' } } as never
+    if (fetch) return fetch(e.url) as never
+    return { value: { ok: up, status: up ? 200 : 503, headers: {}, text: apiText(e.url) } } as never
   })
   return fetched
 }
@@ -45,7 +45,7 @@ async function barAfterReply($: Engine, on: On, band = BAND) {
 }
 
 describe('the bar above the prompt', () => {
-  test('shows the countdown, and no longer the context % (the status line already does)', async ($, on) => {
+  test('a fresh reply shows no cache clock (only an alert does), and no context % (the status line has it)', async ($, on) => {
     // Arrange
     engine(on, 38)
     answers(on)
@@ -54,7 +54,7 @@ describe('the bar above the prompt', () => {
     const { tree } = await barAfterReply($, on)
 
     // Assert
-    expect(tree).toContain('cache 59m')
+    expect(tree).not.toContain('cache')
     expect(tree).not.toMatch(/\d%/)
   })
 
@@ -95,7 +95,7 @@ describe('the bar above the prompt', () => {
 
     // Assert
     expect(fetched).toContain('https://console.khala.p4f.app/api/health/ready')
-    expect(text).toContain('khala · khala ● · cache 59m · next msg ~$0.06 · saved ~18k tok')
+    expect(text).toContain('khala · khala ● · session $0.06 · saved ~18k tok/wk')
   })
 
   test('Khala down shows the hollow dot, and a bar without hook state just omits those parts', async ($, on) => {
@@ -110,8 +110,9 @@ describe('the bar above the prompt', () => {
     // Assert
     expect(tree).toContain('khala ○ offline')
     expect(tree).not.toContain('memory')
-    // The savings always show, at 0 before the hooks wrote anything.
-    expect(tree).toContain('saved ~0 tok')
+    // Without the ranking (Khala down) the week's savings are not known: they leave; no hook state, no cost.
+    expect(tree).not.toContain('saved')
+    expect(tree).not.toContain('session')
   })
 
   test('a network failure counts as down', async ($, on) => {
@@ -178,19 +179,47 @@ describe('the bar above the prompt', () => {
     expect(calls).toBe(2)
   })
 
-  test('a narrow terminal drops the cost before the savings, and keeps the cache', async ($, on) => {
+  test('a narrow bar drops the cost before the savings', async ($, on) => {
     // Arrange
     engine(on, 30, [], WITH_HOME)
     answers(on)
     sessionFacts(on)
 
     // Act
-    const { tree } = await barAfterReply($, on, bandOf(90))
+    const { tree } = await barAfterReply($, on, bandOf(52))
 
     // Assert
-    expect(tree).toContain('cache 59m')
-    expect(tree).toContain('saved ~18k tok')
+    expect(tree).toContain('saved ~18k tok/wk')
     expect(tree).not.toContain('$0.06')
+  })
+
+  test('restart shows only while it is lit: a heavy chat brings it, a light one hides it', async ($, on) => {
+    // Arrange
+    let percent = 30
+    mock.store(on, {})
+    mock.env(on, WITH_HOME)
+    recordStatus(on)
+    on('session.usage', () => ({ value: { context: { tokens: percent * 10_000, window: 1_000_000, percent } } }) as never)
+    on('session.start', (_$, e) => ({ cwd: e.cwd }) as never)
+    answers(on)
+    sessionFacts(on)
+    const clock = mock.clock(on)
+    await start($)
+    await step($)
+    await clock.advance(16_000)
+
+    // Act
+    const light = await drawn(await $.ui.mount(BAND))
+    percent = 65
+    await clock.advance(16_000)
+    const heavy = await drawn(await $.ui.mount(BAND))
+
+    // Assert
+    expect(light).toContain('"key":"khala-compact"')
+    expect(light).not.toContain('"key":"khala-handoff"')
+    expect(heavy).toContain('"key":"khala-handoff"')
+    // Fork is off for whoever never chose it.
+    expect(heavy).not.toContain('"key":"khala-fork"')
   })
 
   test('goes cold once the TTL the response gave runs out', async ($, on) => {
@@ -265,8 +294,8 @@ describe('the bar above the prompt', () => {
   })
 
   test('a fork that writes nothing clears nothing, and says so', async ($, on) => {
-    // Arrange
-    engine(on)
+    // Arrange: a heavy chat, so restart is lit and drawn.
+    engine(on, 70)
     answers(on)
     const ran: string[] = []
     const toasts: string[] = []
@@ -300,7 +329,7 @@ describe('the bar above the prompt', () => {
     on: On,
     opts: { summary?: string; saved?: { exitCode: number; stdout: string; stderr?: string }; clipboard?: boolean; env?: Record<string, string> } = {},
   ) {
-    engine(on, 30, [], { KHALA_API_KEY: 'p4f_live_test', ...opts.env })
+    engine(on, 30, [], { KHALA_API_KEY: 'p4f_live_test', ...opts.env }, WITH_FORK)
     answers(on)
     const ran: string[] = []
     const runs: { argv: string; stdin: string }[] = []
@@ -389,10 +418,11 @@ describe('the bar above the prompt', () => {
   })
 
   test('the line and the buttons fit the terminal; too narrow, fork leaves before the line breaks', async ($, on) => {
-    // Arrange
-    engine(on)
+    // Arrange: fork turned on, and a heavy chat so restart is drawn.
+    engine(on, 70, [], { KHALA_API_KEY: 'p4f_live_test' }, WITH_FORK)
     answers(on)
-    sessionFacts(on)
+    const me = JSON.stringify({ barButtons: ['summarize', 'restart', 'fork'] })
+    sessionFacts(on, { fetch: url => ({ value: { ok: true, status: 200, headers: {}, text: url.endsWith('/me') ? me : apiText(url) } }) })
     const fits = (tree: string, text: string, columns: number) => {
       const labels = [...tree.matchAll(/"label":"([^"]+)"/g)].map(match => match[1] as string)
       return text.length + labels.reduce((n, label) => n + label.length + 8, 0) <= columns
@@ -411,14 +441,14 @@ describe('the bar above the prompt', () => {
 
     // Act
     const wide = await at(100)
-    const narrow = await at(60)
+    const narrow = await at(45)
 
     // Assert
     expect(wide.tree).toContain('"key":"khala-fork"')
     expect(fits(wide.tree, wide.text, 100)).toBe(true)
     expect(narrow.tree).not.toContain('"key":"khala-fork"')
     expect(narrow.tree).toContain('"key":"khala-handoff"')
-    expect(fits(narrow.tree, narrow.text, 60)).toBe(true)
+    expect(fits(narrow.tree, narrow.text, 45)).toBe(true)
   })
 
   test('on Windows no command is built: the toast names the file to read in a new session', async ($, on) => {
@@ -602,7 +632,7 @@ describe('in the terminal: the bar above the prompt and the line under it, both 
       if (String((e as { path?: string }).path) === '/home/dev/.khala/bar/sess-1.json') return { value: STATE } as never
       throw new Error('ENOENT')
     })
-    on('http.fetch', () => ({ value: { ok: true, status: 200, headers: {}, text: '{}' } }) as never)
+    on('http.fetch', (_$, e) => ({ value: { ok: true, status: 200, headers: {}, text: apiText(e.url) } }) as never)
   }
 
   test('light chat and warm cache: the coloured bar above, and the same line under it without the folder', async ($, on) => {
@@ -617,7 +647,7 @@ describe('in the terminal: the bar above the prompt and the line under it, both 
     // Assert
     expect(text).toMatch(/^khala · /)
     expect(tree).toContain('"label":"summarize"')
-    expect(lastStatus()).toContain('khala · khala ● · cache 59m · next msg ~$0.06 · saved ~18k tok')
+    expect(lastStatus()).toContain('khala · khala ● · session $0.06 · saved ~18k tok/wk')
     // The status line already shows the folder.
     expect(lastStatus()).not.toContain('~/')
     // The same text is not sent again on every redraw.
@@ -634,7 +664,7 @@ describe('in the terminal: the bar above the prompt and the line under it, both 
     const { text, tree } = await barAfterReply($, on, TERMINAL)
 
     // Assert
-    expect(text).toContain('cache 59m')
+    expect(text).toContain('session $0.06')
     expect(tree).toContain('"label":"summarize"')
     expect(tree).toContain('"label":"restart","variant":"primary"')
   })
@@ -675,14 +705,14 @@ describe('in the terminal: the bar above the prompt and the line under it, both 
     await step($)
     const bar = await $.ui.mount(TERMINAL)
     await clock.advance(16_000)
-    expect(lastStatus()).toMatch(/^khala · /)
+    expect(lastStatus()).toMatch(/^khala/)
 
     // Act: the person picks win95 on the portal; nobody redraws the bar.
     style = 'win95'
     await clock.advance(61_000)
 
     // Assert
-    expect(lastStatus()).toMatch(/^▣ khala\.exe │ /)
+    expect(lastStatus()).toMatch(/^▣ khala\.exe │/)
     await bar.unmount()
   })
 
@@ -712,7 +742,7 @@ describe('in the terminal: the bar above the prompt and the line under it, both 
     const { text } = await barAfterReply($, on, bandOf(200))
 
     // Assert
-    expect(text).toContain('khala · ~/…/nodejs/portal (main) · khala ● · cache 59m')
+    expect(text).toContain('khala · ~/…/nodejs/portal (main) · khala ● · session $0.06')
   })
 })
 
@@ -768,7 +798,7 @@ describe('the locale through the engine', () => {
     const { text, tree } = await barAfterReply($, on, bandOf(140))
 
     // Assert
-    expect(text).toContain('khala · khala ● · cache 59m · próx. msg ~$0.06 · poupou ~18k tok')
+    expect(text).toContain('khala · khala ● · sessão $0,06 · poupou ~18k tok/sem')
     expect(tree).toContain('"label":"resumir"')
     expect(lastStatus()).toContain('poupou ~18k tok')
   })

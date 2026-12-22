@@ -1,5 +1,25 @@
 # Changelog
 
+## 0.25.0
+
+### A leaner session bar: what the session cost and what memory saved you
+
+- **What the session cost so far** (`session $1.23`): input, cache writes, cache reads and output of every
+  model in the session, at list price. The hooks read the token counts from the transcript at the end of each
+  turn and leave them on this machine (`~/.khala/bar`); nothing new is sent. For a subscription, it is what the
+  same use costs on the API, like the portal's real cost. It replaces the next-message cost.
+- **What memory saved you this week** (`saved ~38k tok/wk`), the same number as the portal's ranking, with
+  your position next to it. It replaces the read gate's estimate for the session, which was 0 in most
+  sessions and now shows in `/khala debug`. The bar keeps the ranking for 5 minutes per account, in its own
+  store, and does not ask again in that time.
+- Everyone sees their own numbers, member or admin. The organization's totals stay in the portal.
+- **The cache shows only as an alert**: under 5 minutes left, or cold. When cold, it says what the next
+  message costs to resend the context (`❄ cache cold · next msg ~$0.90`).
+- **Restart shows only while it is lit** (a heavy chat or a cold cache). **Fork** is off unless you turn it on in
+  Preferences. Summarize, update and your phrase buttons stay as they were.
+- Sharing shows only when you are isolated (`⊘ solo`). The plugin version left the line: `/khala debug` says it.
+- If your **cost** piece is off in Preferences, turn it on there to see the session cost.
+
 ## 0.24.0
 
 ### Before replacing a document, the AI compares it and tells you what changes

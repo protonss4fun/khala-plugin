@@ -634,15 +634,14 @@ prompt and reacts to clicks. The idea and the mechanics come from
 | who | Who is signed in and the organization (`ana@acme`), from `GET /me` (`name`, else the e-mail, and `tenantName`). |
 | folder and branch | The current folder and git branch (the desktop app does not draw the terminal status line). |
 | project | The session's project, and whether Khala answers `/health/ready` (checked every 60 s, only with a credential). |
-| cache | Time left on the prompt cache, counted from the last main-chat response; the TTL (5 min or 1 h) comes from the response itself. |
-| next message cost | The floor of what the next message pays to resend the context, per model price; hidden for unknown models. |
-| saved | The session's sum of what Prism saved (an estimate); it shows from 0, so the savings never hide. |
-| sharing | Whether you share with the team or are isolated (`sharedConsciousness` from `GET /me`). |
-| ranking | Your position in the week's savings ranking (`GET /ranking?limit=1`); hidden when you are not in it. |
-| version | This plugin's version (`v0.22.0`), read from its manifest at session start; last on the line, in the colour the style gives it (a dimmer one where it still reads at 4.5:1). |
+| cache | Only as an alert: under 5 minutes left on the prompt cache, or cold. Counted from the last main-chat response; the TTL (5 min or 1 h) comes from the response itself. When cold, it also says what the next message costs to resend the whole context (`next $0.90`). |
+| session cost | What the session cost so far at list price (`session $1.23`): input, cache writes, cache reads and output, per model, read from the transcript by `session-usage.js` at the end of each turn. For a subscription, it is what the same use costs on the API. Hidden for a model outside the price table. |
+| saved | What memory saved you this week (`saved ~38k tok/wk`), the same number as the portal's ranking: `me.savedTokens` of `GET /ranking?limit=1`, kept per account for 5 minutes in the plugin's store. Hidden while isolated or before the first read. What Prism saved in this session is in `/khala debug`. |
+| sharing | Only when you are isolated (`⊘ solo`); sharing with the team is the usual state and says nothing. |
+| ranking | Your position in the week's savings ranking, from the same read; hidden when you are not in it. |
 | **summarize** | Runs `/compact` in place; Khala's `PreCompact` distills the session first. |
-| **restart** | Writes a summary by forking the model over the chat, runs `/clear` and sends the summary to the clean chat. `/clear` fires `SessionEnd`, so the session still reaches memory. Lights up from 60% context, or from 20% with a cold cache. |
-| **fork** | Writes the same summary, but leaves this chat as it is: the summary goes to a private file (`fork-summary.js`, `~/.khala/tmp`, 0600) and the bar copies `claude "$(cat …)"`, which opens a new session with it, to the clipboard (or shows it in a toast when there is no clipboard). The new session starts light, without this chat's context. On Windows no command is built: the toast names the file (`~/.khala/tmp/fork-*.md`, the newest is the last fork) to read in a new session. A terminal too narrow for three buttons drops fork; below 72 columns some styles can break into two lines. |
+| **restart** | Writes a summary by forking the model over the chat, runs `/clear` and sends the summary to the clean chat. `/clear` fires `SessionEnd`, so the session still reaches memory. Shows only while lit: from 60% context, or from 20% with a cold cache. |
+| **fork** | Off unless turned on in Preferences. Writes the same summary, but leaves this chat as it is: the summary goes to a private file (`fork-summary.js`, `~/.khala/tmp`, 0600) and the bar copies `claude "$(cat …)"`, which opens a new session with it, to the clipboard (or shows it in a toast when there is no clipboard). The new session starts light, without this chat's context. On Windows no command is built: the toast names the file (`~/.khala/tmp/fork-*.md`, the newest is the last fork) to read in a new session. A terminal too narrow for three buttons drops fork; below 72 columns some styles can break into two lines. |
 | **update** | Shows with the version (`update 0.17.0`) only while there is a newer plugin, and not before the login. Runs `claude plugin marketplace update khala` and then `claude plugin update khala@khala --json`, one process after the other. In the terminal it then runs `/reload-plugins`, and this session changes to the new version when the current reply ends. The desktop app, the editors and the Agent SDK refuse that command from a plugin, so there a toast asks you to type it or open a new session. When a step fails, a toast gives the reason and the commands, and the button stays. `claude` is looked up on the PATH, then in `~/.local/bin`, then (on Windows) as `claude.cmd`. On a bar of 80 columns or less, some styles can break into two lines while it shows. |
 | **phrase buttons** | Up to 3 of the person's own (`barPhrases` from `GET /me`), last on the bar. A press sends the phrase as the person's message (`$.prompt.submit` with `asUser`); while a reply is running it waits in the queue. The same phrase is not sent again until it leaves the queue and 2 s pass; a different one may queue. Each takes its name plus 8 columns in the terminal, or 2 elsewhere. Without room, the line's parts shorten first; then the phrases leave from the last one, before fork. A refused phrase shows a toast with the reason. `@file` in a phrase is not expanded. An item that is too long, starts with `/`, or has a control character, a zero-width space or a text-direction mark is ignored. |
 
@@ -651,15 +650,15 @@ In the portal, **account menu → Preferences** (`/preferences`), each person pi
 `avalanche` and `ninja`; and `matrix`, `messenger` and `pager`), which pieces to show, and when a
 copy of the bar appears below the prompt next to the status line (`never`, `alerts` or `always`),
 writes the phrase buttons, and turns **summarize**, **restart** and **fork** on or off (`barButtons`
-from `GET /me`: the ones turned on; without the field, the three; **update** and the phrases do not
-turn off). A button turned off takes no room on the bar. With **restart** off, the bar no longer lights it up
+from `GET /me`: the ones turned on; without the field, **summarize** and **restart**; **update** and the phrases do not
+turn off). The **version** piece is still accepted from the portal but no longer draws: `/khala debug` says the version. A button turned off takes no room on the bar. With **restart** off, the bar no longer lights it up
 when the chat gets heavy.
 Everything in the bar is lowercase, in every style. The choice lives on the user and applies on
 every machine; the bar reads it from `GET /me` with the hooks' key, sent only to the host paired
-with that key. A narrow terminal drops pieces in a fixed order (version, folder, sharing, ranking, cost,
-project, who, savings); the cache stays.
+with that key. A narrow terminal drops pieces in a fixed order (folder, sharing, ranking, cost,
+project, who, savings); the cache alert stays.
 
-The bar learns project, memory and savings from the command hooks through
+The bar learns project, the session's tokens and Prism's savings from the command hooks through
 `~/.khala/bar/<session>.json` (`bar-state.js`: file `0600`, atomic write, no secret and no text you
 wrote), read every 15 s and at the end of each response.
 

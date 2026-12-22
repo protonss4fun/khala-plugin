@@ -170,7 +170,7 @@ describe('the update button', () => {
       styledWithButtons(style, facts, columns, 'en', null, 8, update).showFork
     for (const style of BAR_STYLES) {
       // The narrowest bar of this style that still has the three buttons.
-      let columns = 72
+      let columns = 20
       while (!showFork(style, columns, null)) columns++
 
       expect({ style, fork: showFork(style, columns, 'update 99.0.1') }).toEqual({ style, fork: false })

@@ -17,12 +17,16 @@ declare module 'claude-code' {
         | null
       /** Where the credential comes from (`/khala debug` names it); `none` = the bar offers Connect; null before the first read. */
       credential: 'env' | 'projectEnv' | 'machine' | 'pluginEnv' | 'none' | null
-      /** Context tokens and the session model (for the next-message cost); null before the first read. */
+      /** Context tokens and the session model (for the next-message cost, shown next to a cold cache); null before the first read. */
       meter: { tokens: number; model: string | null } | null
       /** What the command hooks left for the bar (hooks/bar-state.js); null without a file. */
       sessionBar: {
         projectId: string | null
+        /** What the read gate (Prism) saved this session: `/khala debug` says it. */
         saved: { tokens: number; reads: number }
+        access?: 'none'
+        /** The session's tokens per model so far (the bar turns them into the session's cost). */
+        usage?: Record<string, { input: number; write5m: number; write1h: number; read: number; output: number }>
       } | null
       /** Did Khala answer /health/ready on the last check? null before the first. */
       online: boolean | null
@@ -39,13 +43,11 @@ declare module 'claude-code' {
         sharing: boolean | null
         /** The person's phrase buttons (GET /me `barPhrases`), in the order of the bar. */
         phrases: Array<{ label: string; text: string }>
-        /** summarize, restart and fork turned on (GET /me `barButtons`), in bar order; without the field, the three. */
+        /** summarize, restart and fork turned on (GET /me `barButtons`), in bar order; without the field, summarize and restart. */
         buttons: Array<'summarize' | 'restart' | 'fork'>
       } | null
-      /** The position in the weekly ranking (GET /ranking); null outside it or before the first read. */
-      rank: number | null
-      /** This plugin's version (`x.y.z`, from its manifest), read at session start; null when it could not be read. */
-      installedVersion: string | null
+      /** The person in the weekly ranking (GET /ranking `me`): position (null outside it) and what memory saved them this week; null before the first read or when isolated. */
+      ranking: { rank: number | null; savedTokens: number } | null
     }
   }
 }

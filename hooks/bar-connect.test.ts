@@ -848,14 +848,19 @@ describe('the bar style from GET /me', () => {
 })
 
 describe('bar parts, sharing, ranking and the bottom line from the portal', () => {
-  // The API's default for someone who never chose: everything but the session savings.
   // The API's default for someone who never chose: every part, savings included.
   const DEFAULT_PARTS = [...BAR_PARTS]
   const ENV = { KHALA_API_KEY: 'p4f_live_test', KHALA_URL: 'http://khala.test:5001', HOME: '/home/dev' }
   const WIDE = bandOf(200, 'terminal')
 
   /** The portal backend: /health/ready up, /me with the choices, /ranking with the position. */
-  function portal(on: On, me: Record<string, unknown>, rankOf: number | null | (() => number | null | 'fail' | 'throw') = 2, manifest: string | null = null) {
+  function portal(
+    on: On,
+    me: Record<string, unknown>,
+    rankOf: number | null | (() => number | null | 'fail' | 'throw') = 2,
+    manifest: string | null = null,
+    savedOf: () => number = () => 900,
+  ) {
     const calls: { url: string; key?: string }[] = []
     on('session.id', () => ({ value: 'sess-1' }) as never)
     on('session.model', () => ({ value: 'Opus 5.5' }) as never)
@@ -872,7 +877,7 @@ describe('bar parts, sharing, ranking and the bottom line from the portal', () =
       const rank = typeof rankOf === 'function' ? rankOf() : rankOf
       if (e.url.includes('/ranking') && rank === 'throw') throw new Error('ECONNRESET')
       if (e.url.includes('/ranking') && rank === 'fail') return { value: { ok: false, status: 500, headers: {}, text: '' } } as never
-      const ranking = JSON.stringify({ data: [], me: rank === null ? null : { rank, savedTokens: 900 } })
+      const ranking = JSON.stringify({ data: [], me: rank === null ? null : { rank, savedTokens: savedOf() } })
       const text = e.url.endsWith('/me') ? JSON.stringify({ barStyle: 'classic', ...me }) : e.url.includes('/ranking') ? ranking : '{}'
       return { value: { ok: true, status: 200, headers: {}, text } } as never
     })
@@ -901,13 +906,14 @@ describe('bar parts, sharing, ranking and the bottom line from the portal', () =
     const ranking = calls.find(call => call.url.includes('/ranking'))
     expect(ranking?.url).toBe('http://khala.test:5001/ranking?limit=1')
     expect(ranking?.key).toBe('p4f_live_test')
-    expect(await shown(bar)).toContain('khala ● · ∞ team · cache 59m')
-    expect(await shown(bar)).toContain('saved ~18k tok · 🏆 #2')
-    expect(lastStatus()).toContain('∞ team')
+    // The week's savings come from /ranking (`me.savedTokens`); sharing with the team says nothing.
+    expect(await shown(bar)).toContain('khala ● · session $0.06 · saved ~900 tok/wk · 🏆 #2')
+    expect(await shown(bar)).not.toContain('∞')
+    expect(lastStatus()).toContain('saved ~900 tok/wk')
     await bar.unmount()
   })
 
-  test('without the ranking part, the bar does not ask /ranking; isolated shows as ⊘', async ($, on) => {
+  test('without the ranking and the savings parts, the bar does not ask /ranking; isolated shows as ⊘', async ($, on) => {
     // Arrange
     engine(on, 30, [], ENV)
     answers(on)
@@ -918,7 +924,84 @@ describe('bar parts, sharing, ranking and the bottom line from the portal', () =
 
     // Assert
     expect(calls.some(call => call.url.includes('/ranking'))).toBe(false)
-    expect(await shown(bar)).toBe('khala · khala ● · ⊘ solo · cache 59m')
+    expect(await shown(bar)).toBe('khala · khala ● · ⊘ solo')
+    await bar.unmount()
+  })
+
+  test('the savings part alone asks /ranking too: it carries what memory saved this week', async ($, on) => {
+    // Arrange
+    engine(on, 30, [], ENV)
+    answers(on)
+    const calls = portal(on, { barParts: ['saved'], barBottom: 'always', sharedConsciousness: true })
+
+    // Act
+    const { bar } = await mounted($, on)
+
+    // Assert
+    expect(calls.some(call => call.url.includes('/ranking'))).toBe(true)
+    expect(await shown(bar)).toBe('khala · saved ~900 tok/wk')
+    await bar.unmount()
+  })
+
+  test('the 2nd /ranking read within the 5 minutes makes no request; past them, it asks again', async ($, on) => {
+    // Arrange: /me names the account, so the answer is kept for it.
+    engine(on, 30, [], ENV)
+    answers(on)
+    let saved = 900
+    const calls = portal(on, { userId: 'u-1', barParts: ['saved', 'rank'], barBottom: 'always', sharedConsciousness: true }, 2, null, () => saved)
+    const { bar, clock } = await mounted($, on, WIDE)
+    const rankings = () => calls.filter(call => call.url.includes('/ranking')).length
+    const first = rankings()
+    expect(first).toBe(1)
+
+    // Act: the health check asks /me every minute; the ranking is kept for 5.
+    saved = 5_000
+    await clock.advance(61_000)
+    const within = rankings()
+    await clock.advance(5 * 61_000)
+
+    // Assert
+    expect(within).toBe(first)
+    expect(rankings()).toBeGreaterThan(first)
+    expect(await shown(bar)).toContain('saved ~5k tok/wk')
+    await bar.unmount()
+  })
+
+  test('the kept ranking is per account: another login asks again', async ($, on) => {
+    // Arrange: a copy kept a moment ago for another account, on this server.
+    engine(on, 30, [], ENV, { rankingMemo: { account: 'u-other', url: 'http://khala.test:5001', at: 0, ranking: { rank: 1, savedTokens: 99_000 } } })
+    answers(on)
+    const calls = portal(on, { userId: 'u-1', barParts: ['saved'], barBottom: 'always', sharedConsciousness: true })
+
+    // Act
+    const { bar } = await mounted($, on)
+
+    // Assert
+    expect(calls.some(call => call.url.includes('/ranking'))).toBe(true)
+    expect(await shown(bar)).toBe('khala · saved ~900 tok/wk')
+    await bar.unmount()
+  })
+
+  test('the ranking is kept in the store with the account, the server and the time, never the key', async ($, on) => {
+    // Arrange
+    engine(on, 30, [], ENV, null)
+    answers(on)
+    portal(on, { userId: 'u-1', barParts: ['saved'], barBottom: 'always', sharedConsciousness: true })
+    const writes: { key: string; value: unknown }[] = []
+    on('store.get', () => ({ value: null }) as never)
+    on('store.set', (_$, e) => {
+      writes.push({ key: e.key, value: e.value })
+      return { value: undefined } as never
+    })
+
+    // Act
+    const { bar } = await mounted($, on)
+
+    // Assert
+    const memo = writes.find(write => write.key === 'rankingMemo')?.value as { account: string; url: string; at: number; ranking: unknown }
+    expect(memo).toMatchObject({ account: 'u-1', url: 'http://khala.test:5001', ranking: { rank: 2, savedTokens: 900 } })
+    expect(typeof memo.at).toBe('number')
+    expect(JSON.stringify(writes)).not.toContain('p4f_live_test')
     await bar.unmount()
   })
 
@@ -926,58 +1009,38 @@ describe('bar parts, sharing, ranking and the bottom line from the portal', () =
     // Arrange
     engine(on, 30, [], ENV)
     answers(on)
-    portal(on, { barParts: ['cache', 'rank'], barBottom: 'always', sharedConsciousness: true }, null)
+    portal(on, { barParts: ['project', 'rank'], barBottom: 'always', sharedConsciousness: true }, null)
 
     // Act
     const { bar } = await mounted($, on)
 
     // Assert
-    expect(await shown(bar)).toBe('khala · cache 59m')
+    expect(await shown(bar)).toBe('khala · khala ●')
     await bar.unmount()
   })
 
-  test('the version part: the manifest version closes the bar; turned off, it does not show', async ($, on) => {
+  test('the version part chosen on the portal no longer draws: /khala debug says the version', async ($, on) => {
     // Arrange
     engine(on, 30, [], ENV)
     answers(on)
-    portal(on, { barParts: ['cache', 'version'], barBottom: 'always', sharedConsciousness: true }, null, JSON.stringify({ version: '0.22.0' }))
+    portal(on, { barParts: ['project', 'version'], barBottom: 'always', sharedConsciousness: true }, null, JSON.stringify({ version: '0.22.0' }))
 
     // Act
     const { bar } = await mounted($, on)
 
     // Assert
-    expect(await shown(bar)).toBe('khala · cache 59m · v0.22.0')
+    expect(await shown(bar)).toBe('khala · khala ●')
     await bar.unmount()
   })
-
-  for (const [what, manifest] of [
-    ['unreadable', '<html>'],
-    ['with a version that is not text', JSON.stringify({ version: 1 })],
-    ['that is JSON null', 'null'],
-  ] as const) {
-    test(`the version part with a manifest ${what}: the bar goes on without it`, async ($, on) => {
-      // Arrange
-      engine(on, 30, [], ENV)
-      answers(on)
-      portal(on, { barParts: ['cache', 'version'], barBottom: 'always', sharedConsciousness: true }, null, manifest)
-
-      // Act
-      const { bar } = await mounted($, on)
-
-      // Assert
-      expect(await shown(bar)).toBe('khala · cache 59m')
-      await bar.unmount()
-    })
-  }
 
   test('/ranking with an error: without a position read the part does not show; once read, a failure keeps the last one', async ($, on) => {
     // Arrange
     engine(on, 30, [], ENV)
     answers(on)
     let rank: number | null | 'fail' | 'throw' = 'fail'
-    portal(on, { barParts: ['cache', 'rank'], barBottom: 'always', sharedConsciousness: true }, () => rank)
+    portal(on, { barParts: ['project', 'rank'], barBottom: 'always', sharedConsciousness: true }, () => rank)
     const { bar, clock } = await mounted($, on, WIDE)
-    expect(await shown(bar)).toBe('khala · cache 59m')
+    expect(await shown(bar)).toBe('khala · khala ●')
 
     // Act
     rank = 3
@@ -997,10 +1060,10 @@ describe('bar parts, sharing, ranking and the bottom line from the portal', () =
     // Arrange
     engine(on, 30, [], ENV)
     answers(on)
-    const me: Record<string, unknown> = { barParts: ['sharing', 'cache', 'rank'], barBottom: 'always', sharedConsciousness: true }
+    const me: Record<string, unknown> = { barParts: ['sharing', 'saved', 'rank'], barBottom: 'always', sharedConsciousness: true }
     const calls = portal(on, me, 2)
     const { bar, clock } = await mounted($, on, WIDE)
-    expect(await shown(bar)).toBe('khala · ∞ team · cache 59m · 🏆 #2')
+    expect(await shown(bar)).toBe('khala · saved ~900 tok/wk · 🏆 #2')
 
     // Act
     me.sharedConsciousness = false
@@ -1008,7 +1071,8 @@ describe('bar parts, sharing, ranking and the bottom line from the portal', () =
     await clock.advance(61_000)
 
     // Assert
-    expect(await shown(bar)).toMatch(/^khala · ⊘ solo · cache \d+m$/)
+    // Isolated is not in the ranking: the week's savings go with the position.
+    expect(await shown(bar)).toBe('khala · ⊘ solo')
     expect(calls.filter(call => call.url.includes('/ranking')).length).toBe(before)
     await bar.unmount()
   })
@@ -1023,10 +1087,11 @@ describe('bar parts, sharing, ranking and the bottom line from the portal', () =
     const { bar } = await mounted($, on, WIDE)
 
     // Assert
-    expect(calls.some(call => call.url.includes('/ranking'))).toBe(false)
-    expect(await shown(bar)).toContain('khala ● · cache 59m · next msg ~$0.06 · saved ~18k tok')
+    // The usual parts carry the week's savings, read from /ranking.
+    expect(calls.some(call => call.url.includes('/ranking'))).toBe(true)
+    expect(await shown(bar)).toContain('khala ● · session $0.06 · saved ~900 tok/wk')
     expect(await shown(bar)).not.toMatch(/∞|⊘|🏆/)
-    expect(lastStatus()).toContain('cache 59m')
+    expect(lastStatus()).toContain('session $0.06')
     await bar.unmount()
   })
 
@@ -1074,14 +1139,14 @@ describe('bar parts, sharing, ranking and the bottom line from the portal', () =
     // Act
     await clock.advance(16_000)
 
-    // Assert
-    expect(lastStatus()).toContain('cache 59m')
+    // Assert: the cache itself does not show (only as an alert), the rest of the line does.
+    expect(lastStatus()).toContain('session $0.06')
     await bar.unmount()
   })
 
   test("the previous session's choices hold from the first bar, before /me answers (the stored style too)", async ($, on) => {
     // Arrange
-    engine(on, 30, [], ENV, { barStyle: 'win95', barLayout: { parts: ['cache'], bottom: 'never', sharing: true } })
+    engine(on, 30, [], ENV, { barStyle: 'win95', barLayout: { parts: ['cache', 'sharing'], bottom: 'never', sharing: false } })
     answers(on)
     on('session.id', () => ({ value: 'sess-1' }) as never)
     on('fs.read', () => {
@@ -1094,7 +1159,7 @@ describe('bar parts, sharing, ranking and the bottom line from the portal', () =
     const { bar, clock } = await mounted($, on, TERMINAL, 0)
 
     // Assert
-    expect(await shown(bar)).toBe('▣ khala.exe │ ◷ 59 min')
+    expect(await shown(bar)).toBe('▣ khala.exe │ ⊘ solo')
     await clock.advance(16_000)
     expect(lastStatus()).toBeUndefined()
     await bar.unmount()
@@ -1116,7 +1181,7 @@ describe('bar parts, sharing, ranking and the bottom line from the portal', () =
 
   test("the previous session's 'who' holds from the first bar, before /me answers", async ($, on) => {
     // Arrange
-    engine(on, 30, [], ENV, { barStyle: 'mirc', barLayout: { who: { user: 'Ana', org: 'Acme' }, parts: ['me', 'cache'], bottom: 'never', sharing: null } })
+    engine(on, 30, [], ENV, { barStyle: 'mirc', barLayout: { who: { user: 'Ana', org: 'Acme' }, parts: ['me'], bottom: 'never', sharing: null } })
     answers(on)
     on('session.id', () => ({ value: 'sess-1' }) as never)
     on('fs.read', () => {
@@ -1128,7 +1193,7 @@ describe('bar parts, sharing, ranking and the bottom line from the portal', () =
     const { bar } = await mounted($, on, TERMINAL, 0)
 
     // Assert
-    expect(await shown(bar)).toBe('-=[khala]=- <ana@acme> ::: cache 59m =-')
+    expect(await shown(bar)).toBe('-=[khala]=- <ana@acme> =-')
     await bar.unmount()
   })
 
@@ -1151,6 +1216,6 @@ describe('bar parts, sharing, ranking and the bottom line from the portal', () =
     await clock.advance(16_000)
 
     // Assert
-    expect(writes).toContainEqual({ key: 'barLayout', value: { who: null, parts: ['cache'], bottom: 'alerts', sharing: false, phrases: [], buttons: ['summarize', 'restart', 'fork'] } })
+    expect(writes).toContainEqual({ key: 'barLayout', value: { who: null, parts: ['cache'], bottom: 'alerts', sharing: false, phrases: [], buttons: ['summarize', 'restart'] } })
   })
 })

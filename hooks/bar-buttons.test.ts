@@ -8,15 +8,20 @@ import { answers, bandOf, drawn, engine, start, step } from './bar-test-kit'
 const HEALTH_MS = 60_000
 const WIDE = bandOf(320)
 const KEYS = ['khala-compact', 'khala-handoff', 'khala-fork']
+// Fork comes off for whoever never chose (the API's DEFAULT_BAR_BUTTONS).
+const DEFAULT_KEYS = ['khala-compact', 'khala-handoff']
 
-/** A barra de quem tem o GET /me `me` (null: o Khala está fora do ar), com o que a sessão anterior guardou. */
+/**
+ * A barra de quem tem o GET /me `me` (null: o Khala está fora do ar), com o que a sessão anterior guardou.
+ * O chat está pesado (70%): o recomeçar está aceso e aparece.
+ */
 function world(on: On, me: object | null, stored: Record<string, unknown> = {}) {
   on('http.fetch', (_$, e) => {
     if (!me) return { deny: 'timeout' } as never
     const text = e.url.endsWith('/me') ? JSON.stringify(me) : JSON.stringify({ status: 'UP' })
     return { value: { ok: true, status: 200, headers: {}, text } } as never
   })
-  engine(on, 30, null, { KHALA_API_KEY: 'p4f_live_test' }, stored)
+  engine(on, 70, null, { KHALA_API_KEY: 'p4f_live_test' }, stored)
   answers(on)
 }
 
@@ -31,7 +36,7 @@ async function open($: Engine, on: On) {
 const present = (tree: string) => KEYS.filter(key => tree.includes(`"${key}"`))
 
 describe('the summarize, restart and fork buttons', () => {
-  test('without barButtons (an API of before) the three show', async ($, on) => {
+  test('without barButtons (an API of before) summarize and restart show; fork stays off', async ($, on) => {
     // Arrange
     world(on, { barStyle: 'classic' })
     const bar = await open($, on)
@@ -40,7 +45,17 @@ describe('the summarize, restart and fork buttons', () => {
     const tree = await drawn(bar)
 
     // Assert
-    expect(present(tree)).toEqual(KEYS)
+    expect(present(tree)).toEqual(DEFAULT_KEYS)
+    await bar.unmount()
+  })
+
+  test('fork shows when the person turned it on', async ($, on) => {
+    // Arrange
+    world(on, { barButtons: ['summarize', 'restart', 'fork'] })
+    const bar = await open($, on)
+
+    // Act / Assert
+    expect(present(await drawn(bar))).toEqual(KEYS)
     await bar.unmount()
   })
 
@@ -74,8 +89,10 @@ describe('the summarize, restart and fork buttons', () => {
   test('a new session starts with the choice of the last one, even with Khala down', async ($, on) => {
     // Arrange
     world(on, null, { barLayout: { who: null, parts: null, bottom: 'always', sharing: null, phrases: [], buttons: ['restart'] } })
-    mock.clock(on)
+    const clock = mock.clock(on)
     await start($)
+    // The context is read on the tick: restart lights up with the heavy chat.
+    await clock.advance(16_000)
 
     // Act
     const bar = await $.ui.mount(WIDE)
@@ -85,33 +102,35 @@ describe('the summarize, restart and fork buttons', () => {
     await bar.unmount()
   })
 
-  test('a session saved by a plugin before 0.20.0, without buttons, starts with the three', async ($, on) => {
+  test('a session saved by a plugin before 0.20.0, without buttons, starts with the default', async ($, on) => {
     // Arrange
     world(on, null, { barLayout: { who: null, parts: null, bottom: 'always', sharing: null, phrases: [] } })
-    mock.clock(on)
+    const clock = mock.clock(on)
     await start($)
+    await clock.advance(16_000)
 
     // Act
     const bar = await $.ui.mount(WIDE)
 
     // Assert
-    expect(present(await drawn(bar))).toEqual(KEYS)
+    expect(present(await drawn(bar))).toEqual(DEFAULT_KEYS)
     await bar.unmount()
   })
 
-  test('a layout already in the state without buttons (a reload from 0.19) keeps the three', async ($, on) => {
+  test('a layout already in the state without buttons (a reload from 0.19) gets the default', async ($, on) => {
     // Arrange
     world(on, null)
     const old = { who: null, parts: null, bottom: 'always', sharing: null, phrases: [] }
     on('state.get', (_$, e, next) => (e.key === 'barLayout' ? ({ value: { value: old, version: 1 } } as never) : next(e)))
-    mock.clock(on)
+    const clock = mock.clock(on)
     await start($)
+    await clock.advance(16_000)
 
     // Act
     const bar = await $.ui.mount(WIDE)
 
     // Assert
-    expect(present(await drawn(bar))).toEqual(KEYS)
+    expect(present(await drawn(bar))).toEqual(DEFAULT_KEYS)
     await bar.unmount()
   })
 })

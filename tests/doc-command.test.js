@@ -482,9 +482,9 @@ describe("the READMEs and the CHANGELOG", () => {
         expect(docSection(name).replace(/\s+/g, " ")).toMatch(text);
     });
 
-    it("the CHANGELOG entry of the plugin's version says it too", () => {
-        const { version } = JSON.parse(read(".claude-plugin/plugin.json"));
-        const entry = read("CHANGELOG.md").split(/^## /m).find((part) => part.startsWith(`${version}\n`));
+    // A entrada fixa da 0.24.0, que trouxe a comparação: a da versão atual muda a cada release.
+    it("the CHANGELOG entry of 0.24.0 says it too", () => {
+        const entry = read("CHANGELOG.md").split(/^## /m).find((part) => part.startsWith("0.24.0\n"));
         expect(entry.replace(/\s+/g, " ")).toMatch(/compares .* with the new one before asking whether to replace/);
     });
 

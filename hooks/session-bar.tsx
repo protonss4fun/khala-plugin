@@ -5,13 +5,15 @@ import type { Login, Waiting } from './connect'
 import { credentialPair, envFileValue, hasKey, needsLogin, projectEnvAllowed, usable } from './bar-credentials'
 import type { CredentialSource } from './bar-credentials'
 import {
-  BAR_BUTTONS,
+  accountOf,
   bottomShown,
   branchOf,
   CACHE_TTL,
   cacheLabel,
   cacheMinutesLeft,
   contextNumbers,
+  DEFAULT_BAR_BUTTONS,
+  freshRanking,
   handoffLit,
   isBarStyle,
   isReady,
@@ -23,9 +25,10 @@ import {
   parseRank,
   parseSessionBar,
   sessionBarFile,
+  sessionCost,
   shortPath,
 } from './bar-format'
-import type { BarButton, BarLayout, BarPhrase, BarStyle, CacheTtl, SessionBar } from './bar-format'
+import type { BarButton, BarLayout, BarPhrase, BarStyle, CacheTtl, Ranking, SessionBar } from './bar-format'
 import { DEFAULT_LOCALE, resolveLocale } from './bar-i18n'
 import type { Locale } from './bar-i18n'
 import { barText } from './bar-messages'
@@ -38,12 +41,13 @@ import { claudeCandidates, failureText, installedVersion, isNewer, isReloaded, n
 /**
  * Khala's session bar. In the terminal it sits under the prompt (`$.ui.status`, next to the
  * status line), with the buttons above only when the handoff lights up; in the desktop app it
- * sits whole above the prompt. It shows the project and whether Khala answers, how long the
- * prompt cache is still good for, what the next message costs, who is signed in, how much the
- * read gate saved, and three buttons: summarize (/compact), restart (a clean chat with a summary,
- * the old Handoff) and fork (a new session with a summary); a fourth, update, shows only while there
- * is a newer plugin. The person's phrase buttons, chosen on the portal, come last. The context % does not show (Claude
- * Code's status line already does), but it still decides when restart lights up.
+ * sits whole above the prompt. It shows who is signed in, the project and whether Khala answers,
+ * what the session cost so far and what memory saved the person this week; the prompt cache only
+ * as an alert (under 5 minutes, or cold, with what the next message costs). Buttons: summarize
+ * (/compact); restart (a clean chat with a summary, the old Handoff) only while it is lit; fork (a
+ * new session with a summary) when turned on in the portal; update only while there is a newer
+ * plugin. The person's phrase buttons, chosen on the portal, come last. The context % does not show
+ * (Claude Code's status line already does), but it still decides when restart lights up.
  *
  * Idea and mechanics come from effortless (github.com/HeyCubit/effortless, MIT License,
  * Copyright (c) 2026 HeyCubit): the cache clock, reading the TTL off the response itself and
@@ -68,7 +72,7 @@ const HEALTH_TIMEOUT_MS = 5_000
 const SAVE_TIMEOUT_MS = 4_000
 const GIT_TIMEOUT_MS = 2_000
 // Before the first GET /me: the usual parts, and the bottom line all the time.
-const NO_LAYOUT: BarLayout = { who: null, parts: null, bottom: 'always', sharing: null, phrases: [], buttons: [...BAR_BUTTONS] }
+const NO_LAYOUT: BarLayout = { who: null, parts: null, bottom: 'always', sharing: null, phrases: [], buttons: [...DEFAULT_BAR_BUTTONS] }
 // Writing the fork summary (`node fork-summary.js`) and copying the command are quick.
 const FORK_SAVE_TIMEOUT_MS = 4_000
 const CLIPBOARD_TIMEOUT_MS = 2_000
@@ -99,10 +103,8 @@ const online = atom({ plugin: 'khala', key: 'online' } as const, null)
 const barStyle = atom({ plugin: 'khala', key: 'barStyle' } as const, null)
 const where = atom({ plugin: 'khala', key: 'where' } as const, null)
 const barLayout = atom({ plugin: 'khala', key: 'barLayout' } as const, null)
-const rankNow = atom({ plugin: 'khala', key: 'rank' } as const, null)
-// This plugin's version, read from its manifest at session start: after an update the bar shows the new one
-// once the plugin reloads (`/reload-plugins` or a new session), like the update toast says.
-const installedNow = atom({ plugin: 'khala', key: 'installedVersion' } as const, null)
+// The person in the weekly ranking: position and what memory saved them this week (GET /ranking `me`).
+const rankingNow = atom({ plugin: 'khala', key: 'ranking' } as const, null)
 
 let ttl: CacheTtl = '1h'
 // Until when each phrase is not sent again (Infinity while it is being sent); a different one may queue.
@@ -374,28 +376,38 @@ async function refreshBarStyle($: EngineInterface) {
     $.ui.invalidate('ui.render')
   }
   // Last: a slow /ranking does not delay the style or the parts.
-  if (layout) await refreshRank($, pair, layout)
+  if (layout) await refreshRank($, pair, layout, accountOf(text))
 }
 
-/** Swaps the stored position and redraws, only when it changed. */
-async function setRank($: EngineInterface, rank: number | null) {
-  if (rank === (await read($, rankNow))) return
-  await update($, rankNow, () => rank)
+/** Swaps the stored ranking and redraws, only when it changed. */
+async function setRank($: EngineInterface, ranking: Ranking | null) {
+  if (JSON.stringify(ranking) === JSON.stringify(await read($, rankingNow))) return
+  await update($, rankingNow, () => ranking)
   $.ui.invalidate('ui.render')
 }
 
 /**
- * The position in the weekly ranking, only for whoever put the part on the bar (one call less
- * for everyone else). Without savings, `me` comes back null and the part disappears. A failure
- * keeps the position there was. Isolated is not in the ranking: the position goes right away,
- * without asking (a failure never leaves `⊘ · 🏆` together).
+ * The weekly ranking (position and what memory saved the person), only for whoever put the
+ * ranking or the savings on the bar (one call less for everyone else). The answer is kept per
+ * account and server for `RANKING_TTL_MS` in the plugin's store: the health check asks every minute,
+ * and within that time the bar does not ask again. A failure keeps what there was. Isolated is not
+ * in the ranking: both go right away, without asking (a failure never leaves `⊘ · 🏆` together).
  */
-async function refreshRank($: EngineInterface, pair: { key: string; url: string }, layout: BarLayout) {
-  if (!(layout.parts ?? LEGACY_PARTS).includes('rank')) return
+async function refreshRank($: EngineInterface, pair: { key: string; url: string }, layout: BarLayout, account: string | null) {
+  const parts = layout.parts ?? LEGACY_PARTS
+  if (!parts.includes('rank') && !parts.includes('saved')) return
   if (layout.sharing === false) return setRank($, null)
-  const res = await capped($, `${pair.url.replace(/\/+$/, '')}/ranking?limit=1`, { 'x-api-key': pair.key, accept: 'application/json' })
+  const url = pair.url.replace(/\/+$/, '')
+  const now = await $.clock.now()
+  const kept = freshRanking(await $.store.get('rankingMemo').catch(() => null), account, url, now)
+  if (kept) return setRank($, kept)
+  const res = await capped($, `${url}/ranking?limit=1`, { 'x-api-key': pair.key, accept: 'application/json' })
   if (!res || !res.ok) return
-  await setRank($, parseRank(res.text))
+  const ranking = parseRank(res.text)
+  if (!ranking) return
+  // Kept only with the account known: another login on this machine never reads this one's.
+  if (account) await $.store.set('rankingMemo', { account, url, at: now, ranking }).catch(() => undefined)
+  await setRank($, ranking)
 }
 
 /** The previous session's style, so the bar starts in the right style (before the first GET /me). */
@@ -899,6 +911,12 @@ function startTimers($: EngineInterface) {
   void refreshUsage($).catch(() => undefined)
 }
 
+/** The week's savings and the position, from the ranking; both unknown (null) before it is read or when isolated. */
+const rankingFacts = (ranking: Ranking | null) => ({ savedTokens: ranking ? ranking.savedTokens : null, rank: ranking ? ranking.rank : null })
+
+/** The buttons drawn now: restart only while it is lit (a heavy chat or a cold cache). */
+const buttonsNow = (turnedOn: readonly BarButton[], lit: boolean): readonly BarButton[] => turnedOn.filter(button => button !== 'restart' || lit)
+
 /**
  * What the bar shows now, in the chosen style. It comes out even before any measurement: in a
  * child session (opened by another session) the context and the cache may have no number yet,
@@ -917,6 +935,7 @@ async function barNow($: EngineInterface, columns: number, locale: Locale, withF
   const here = withFolder ? ((await read($, where)) as { folder: string; branch: string | null } | null) : null
   const layout = ((await read($, barLayout)) as BarLayout | null) ?? NO_LAYOUT
   const up = await read($, online)
+  const ranking = (await read($, rankingNow)) as Ranking | null
   const facts = {
     folder: here?.folder ?? null,
     branch: here?.branch ?? null,
@@ -924,14 +943,13 @@ async function barNow($: EngineInterface, columns: number, locale: Locale, withF
     restricted: bar?.access === 'none',
     up,
     cacheMinutes: cacheMinutesLeft(expires, now),
-    costUsd: nextTurnCost(m?.tokens, m?.model, cold, ttl),
-    savedTokens: bar?.saved?.tokens ?? 0,
+    costUsd: sessionCost(bar?.usage),
+    nextCostUsd: nextTurnCost(m?.tokens, m?.model, cold, ttl),
     lit,
     parts: layout.parts,
     sharing: layout.sharing,
     who: layout.who,
-    rank: await read($, rankNow),
-    version: (await read($, installedNow)) as string | null,
+    ...rankingFacts(ranking),
   }
   const style = (await read($, barStyle)) as BarStyle | null
   // The buttons' labels change with the style, the language and the lit state: measure them on
@@ -939,15 +957,15 @@ async function barNow($: EngineInterface, columns: number, locale: Locale, withF
   // A session that came from a plugin before 0.19.0 still has the layout without `phrases` in its state.
   const all = layout.phrases ?? []
   const names = all.map(phrase => phrase.label.toLowerCase())
-  const turnedOn = buttonsTurnedOn(layout)
+  const turnedOn = buttonsNow(buttonsTurnedOn(layout), lit)
   const { styled, showFork, phraseCount } = buttons
     ? styledWithButtons(style, facts, columns, locale, buttons.busy, buttons.chrome, buttons.update, names, turnedOn)
     : { styled: styledBar(style, facts, columns, locale), showFork: false, phraseCount: 0 }
   return { styled, cold, lit, up, bottom: layout.bottom, showFork, turnedOn, phrases: all.slice(0, phraseCount), restricted: facts.restricted }
 }
 
-/** A session that came from a plugin before 0.20.0 still has the layout without `buttons`: the three. */
-const buttonsTurnedOn = (layout: BarLayout): readonly BarButton[] => layout.buttons ?? BAR_BUTTONS
+/** A session that came from a plugin before 0.20.0 still has the layout without `buttons`: the default. */
+const buttonsTurnedOn = (layout: BarLayout): readonly BarButton[] => layout.buttons ?? DEFAULT_BAR_BUTTONS
 
 /** What the bar says while a button works. */
 function busyLabel(state: unknown, t: ReturnType<typeof barText>): string {
@@ -987,12 +1005,6 @@ async function readVersion($: EngineInterface): Promise<string | null> {
   }
 }
 
-/** Keeps this plugin's version for the bar (session start only: the diagnostic just reads). */
-async function loadVersion($: EngineInterface) {
-  const version = await readVersion($)
-  if (version) await update($, installedNow, () => version)
-}
-
 /** The `/khala debug` answer. */
 async function debugAnswer($: EngineInterface, locale: Locale): Promise<string> {
   // An unreadable manifest: the version shows '?', the rest of the diagnostic still holds.
@@ -1000,7 +1012,8 @@ async function debugAnswer($: EngineInterface, locale: Locale): Promise<string> 
   const version = known ? `v${known}` : '?'
   const cache = cacheLabel(await read($, cacheExpires), await $.clock.now(), locale)
   const percent = await read($, contextPercent)
-  return debugLine({ version, credential: await credentialOf($), percent, cache, ttl, handoff: lastHandoff }, locale)
+  const prism = ((await read($, sessionBar)) as SessionBar | null)?.saved?.tokens ?? 0
+  return debugLine({ version, credential: await credentialOf($), percent, cache, ttl, handoff: lastHandoff, prism }, locale)
 }
 
 /** The bar without a credential (or mid-login): the way in, before anything else. */
@@ -1085,7 +1098,6 @@ export const register: Register = on => {
     startTimers($)
     await restoreCache($).catch(() => undefined)
     await restoreBarStyle($).catch(() => undefined)
-    await loadVersion($)
     const source = await credentialOf($).catch(() => null)
     await update($, credential, () => source)
     void checkHealth($).catch(() => undefined)

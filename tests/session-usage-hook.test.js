@@ -303,13 +303,37 @@ describe("session-usage — dispatch", () => {
         expect(d.spawn).not.toHaveBeenCalled();
     });
 
-    it("dispatches nothing for a Stop inside the interval", () => {
+    it("a Stop inside the interval starts the worker for the bar alone, without marking a report", () => {
         // Arrange
         const d = deps({ stat: () => ({ mtimeMs: Date.now() }) });
         const stop = JSON.stringify({ hook_event_name: "Stop", session_id: "s1", transcript_path: "/t/s1.jsonl" });
 
+        // Act
+        const file = usage.dispatch(stop, ENV, d);
+
+        // Assert
+        expect(file).not.toBeNull();
+        expect(d.markFile).not.toHaveBeenCalled();
+        expect(d.spawn.mock.calls[0][2].env).toMatchObject({ KHALA_USAGE_WORKER: "1", KHALA_USAGE_MODE: "bar" });
+    });
+
+    it("a due report runs in report mode, even with a stray KHALA_USAGE_MODE in the environment", () => {
+        // Arrange
+        const d = deps();
+
+        // Act
+        usage.dispatch(raw, { ...ENV, KHALA_USAGE_MODE: "bar" }, d);
+
+        // Assert
+        expect(d.spawn.mock.calls[0][2].env.KHALA_USAGE_MODE).toBe("report");
+    });
+
+    it("dispatches nothing for an event without a session or a transcript", () => {
+        // Arrange
+        const d = deps();
+
         // Act / Assert
-        expect(usage.dispatch(stop, ENV, d)).toBeNull();
+        expect(usage.dispatch(JSON.stringify({ hook_event_name: "Stop", session_id: "s1" }), ENV, d)).toBeNull();
         expect(d.spawn).not.toHaveBeenCalled();
     });
 
@@ -356,6 +380,89 @@ describe("session-usage — the event file", () => {
         expect(other).toBe("");
         expect(remove).toHaveBeenCalledTimes(1);
         expect(remove).toHaveBeenCalledWith("/tmp/state/khala-usage-1-2.json");
+    });
+});
+
+describe("session-usage — the bar's cost", () => {
+    const raw = JSON.stringify({ hook_event_name: "Stop", session_id: "s1", transcript_path: "/t/s1.jsonl", cwd: "/repo/khala" });
+    const row = (model, date, n) => ({ date, model, inputTokens: n, cacheWrite5mTokens: 2 * n, cacheWrite1hTokens: 3 * n, cacheReadTokens: 4 * n, outputTokens: 5 * n, requests: 1 });
+
+    it("adds the days up per model, in the bar state's shape", () => {
+        // Act
+        const out = usage.barUsageOf([row("claude-opus-5-5", "2026-12-01", 1), row("claude-opus-5-5", "2026-12-02", 10), row("claude-haiku-5-5", "2026-12-02", 7)]);
+
+        // Assert
+        expect(out).toEqual({
+            "claude-opus-5-5": { input: 11, write5m: 22, write1h: 33, read: 44, output: 55 },
+            "claude-haiku-5-5": { input: 7, write5m: 14, write1h: 21, read: 28, output: 35 },
+        });
+    });
+
+    it("in bar mode, leaves the tokens for the bar and sends nothing", async () => {
+        // Arrange
+        const deps = {
+            readUsage: jest.fn(async () => ({ buckets: [row("claude-opus-5-5", "2026-12-02", 1)], branches: null })),
+            recordUsage: jest.fn(),
+            postUsage: jest.fn(),
+            postFollowups: jest.fn(),
+            audit: jest.fn(),
+        };
+
+        // Act
+        await usage.report(raw, { ...ENV, KHALA_USAGE_MODE: "bar" }, deps);
+
+        // Assert
+        expect(deps.readUsage).toHaveBeenCalledWith("/t/s1.jsonl", "s1");
+        expect(deps.recordUsage).toHaveBeenCalledWith("s1", { "claude-opus-5-5": { input: 1, write5m: 2, write1h: 3, read: 4, output: 5 } });
+        expect(deps.postUsage).not.toHaveBeenCalled();
+        expect(deps.audit).not.toHaveBeenCalled();
+    });
+
+    it("a full report also leaves the tokens for the bar", async () => {
+        // Arrange
+        const deps = {
+            readUsage: jest.fn(async () => ({ buckets: [row("claude-opus-5-5", "2026-12-02", 1)], branches: null })),
+            recordUsage: jest.fn(),
+            postUsage: jest.fn(async () => ({ outcome: "recorded", status: 200, ms: 1 })),
+            audit: jest.fn(),
+        };
+
+        // Act
+        await usage.report(raw, ENV, deps);
+
+        // Assert
+        expect(deps.recordUsage).toHaveBeenCalledWith("s1", { "claude-opus-5-5": { input: 1, write5m: 2, write1h: 3, read: 4, output: 5 } });
+        expect(deps.postUsage).toHaveBeenCalled();
+    });
+
+    it("writes the real bar state, with numbers only", async () => {
+        // Arrange
+        const bar = require("../hooks/bar-state");
+        const deps = { readUsage: jest.fn(async () => ({ buckets: [row("claude-opus-5-5", "2026-12-02", 1)], branches: null })) };
+
+        // Act
+        await usage.report(JSON.stringify({ hook_event_name: "Stop", session_id: "s-bar-cost", transcript_path: "/t/x.jsonl" }), { ...ENV, KHALA_USAGE_MODE: "bar" }, deps);
+
+        // Assert
+        expect(bar.load("s-bar-cost").usage).toEqual({ "claude-opus-5-5": { input: 1, write5m: 2, write1h: 3, read: 4, output: 5 } });
+    });
+
+    it("never throws when the bar state cannot be written, and the report still goes", async () => {
+        // Arrange
+        const deps = {
+            readUsage: jest.fn(async () => ({ buckets: [row("claude-opus-5-5", "2026-12-02", 1)], branches: null })),
+            recordUsage: jest.fn(() => {
+                throw new Error("EACCES");
+            }),
+            postUsage: jest.fn(async () => ({ outcome: "recorded", status: 200, ms: 1 })),
+            audit: jest.fn(),
+        };
+
+        // Act
+        await usage.report(raw, ENV, deps);
+
+        // Assert
+        expect(deps.postUsage).toHaveBeenCalled();
     });
 });
 

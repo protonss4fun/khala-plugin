@@ -1,5 +1,6 @@
 import { credentialSourceLabel } from './bar-credentials'
 import type { CredentialSource } from './bar-credentials'
+import { formatTokens } from './bar-format'
 import type { CacheTtl } from './bar-format'
 import { barText } from './bar-messages'
 import type { Locale } from './bar-i18n'
@@ -69,6 +70,8 @@ export function debugLine(
     cache: string | null
     ttl: CacheTtl
     handoff: HandoffOutcome
+    /** What the read gate (Prism) saved this session, in tokens (an estimate). */
+    prism?: number
   },
   locale: Locale,
 ): string {
@@ -79,6 +82,7 @@ export function debugLine(
     p.percent === null ? t('debugContextUnread') : t('debugContext', { percent: p.percent }),
     t('debugCache', { cache: p.cache ?? t('debugCacheNoReply'), ttl: p.ttl }),
     t('debugHandoff', { handoff: t(HANDOFF_KEYS[p.handoff]) }),
+    t('debugPrism', { tokens: formatTokens(p.prism ?? 0) }),
   ].join(' | ')
 }
 
