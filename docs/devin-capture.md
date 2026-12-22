@@ -75,7 +75,8 @@ sistema, os lembretes que o Devin injeta como `user`, as chamadas e as saídas d
      próprio arquivo, e `immutable` leria uma escrita pela metade;
    - o `node:sqlite` só entende URI a partir do Node 22.15 e do 23.10. Do 22.13 ao 22.14 e do 23.4 ao
      23.9, ele toma `file:…?immutable=1` como nome de arquivo e falha; aí a leitura cai para o
-     `sqlite3` do sistema e, sem ele, o audit diz `sqlite without uri`;
+     `sqlite3` do sistema e, sem ele, o audit diz `sqlite without uri` (num Node mais novo, a falha
+     é do banco e, sem `sqlite3`, o audit diz `no sqlite`);
    - confere o esquema: versão de 14 a 21 e as colunas acima. Só 14 a 17 (em outras ferramentas) e 21
      (no banco real) foram vistos; 18 a 20 passam porque a checagem das colunas os protege;
    - lê só a cadeia principal, numa CTE recursiva que sobe do `main_chain_id` à raiz (os outros
@@ -223,7 +224,9 @@ OAuth nele como num servidor adicionado à mão.
     processo `sqlite3` não fica aberto; sem ele, o teste é pulado);
   - banco em `DELETE`, lido com travas, e o cabeçalho que diz se o banco está em WAL;
   - `node:sqlite` que não abre URI: cai para o `sqlite3` real ou, sem ele, `sqlite without uri`;
-  - `DEVIN_SESSIONS_DIR` relativo vira caminho absoluto;
+  - `DEVIN_SESSIONS_DIR` ou `XDG_DATA_HOME` relativo é ignorado (o hook não sabe a pasta em que o
+    Devin roda);
+  - projeto restrito: o texto pulado entra no registro dos nós e nunca vai, nem depois da poda;
   - a trava do CI: num Node com `node:sqlite` (22.13+, 23.4+, 24+), o leitor nativo não pode ser
     pulado, e no CI o `sqlite3` precisa existir. O job `test` roda no Node 22 (com `node:sqlite`) e
     no 20 (sem); o `test-node24` roda no 24;

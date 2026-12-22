@@ -13,7 +13,8 @@
 - The ids of the messages already sent stay 90 days in `~/.khala/tmp/devin-sent-<session>.json`
   (0600, no text). A session resumed after the weekly prune took its copy and its offset sends only
   what is new, never the whole conversation again.
-- `DEVIN_SESSIONS_DIR` and `XDG_DATA_HOME` given as relative paths are taken as absolute.
+- A relative `DEVIN_SESSIONS_DIR` or `XDG_DATA_HOME` is ignored: Devin resolves it against a folder
+  the hook does not know (and the XDG spec ignores a relative `XDG_DATA_HOME`).
 - CI runs the suite on Node 24 too, and a test fails if a Node that has `node:sqlite` skips that reader.
 
 ### `/khala:doc`: a comparison with counts only

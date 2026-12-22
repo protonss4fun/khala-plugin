@@ -87,8 +87,9 @@ function storePath(env = process.env, deps = {}) {
 /** The folders that may hold the store, in the order Devin itself looks. */
 function storeDirs(env, home) {
     const dirs = [env.DEVIN_SESSIONS_DIR, env.XDG_DATA_HOME && path.join(env.XDG_DATA_HOME, "devin", "cli"), path.join(home, ".local", "share", "devin", "cli"), env.APPDATA && path.join(env.APPDATA, "devin", "cli")];
-    // Absolute: a relative folder would be read against the hook's folder, not Devin's.
-    return dirs.filter((value) => typeof value === "string" && value).map((dir) => path.resolve(dir));
+    // A relative folder is Devin's to resolve, against a folder the hook does not know (and the XDG
+    // spec ignores a relative XDG_DATA_HOME): skipped, never read against the hook's own folder.
+    return dirs.filter((value) => typeof value === "string" && path.isAbsolute(value));
 }
 
 /** A regular file (not a link) owned by this user; false when it is not there. */
@@ -176,10 +177,17 @@ function storeTarget(file, { exists = fs.existsSync, isWal = isWalStore } = {}) 
     return !exists(`${file}-wal`) && isWal(file) ? `${pathToFileURL(file).href}?immutable=1` : file;
 }
 
+/** Does this Node's `node:sqlite` take a URI as a file name? Before 22.15, and 23.x before 23.10. */
+function lacksUri(version) {
+    const [major, minor] = String(version).split(".").map(Number);
+    return major < 22 || (major === 22 && minor < 15) || (major === 23 && minor < 10);
+}
+
 /**
  * Opens the store read-only: `node:sqlite` when this Node has it, else the system's `sqlite3`.
  * @param {string} file
- * @param {{ sqlite?: object|null, spawn?: Function }} [deps] - `sqlite: null` stands for a Node without it
+ * @param {{ sqlite?: object|null, spawn?: Function, nodeVersion?: string }} [deps] - `sqlite: null`
+ *   stands for a Node without it; `nodeVersion` (tests) for `process.versions.node`
  */
 function openStore(file, deps = {}) {
     let sqlite = deps.sqlite;
@@ -197,7 +205,7 @@ function openStore(file, deps = {}) {
     } catch {
         // node:sqlite before 22.15 and 23.10 takes a URI as a file name and cannot open it: the
         // system's sqlite3 can. A store opened by its path failed on its own: no second try.
-        if (target !== file) return openCli(target, deps.spawn, "sqlite without uri");
+        if (target !== file) return openCli(target, deps.spawn, lacksUri(deps.nodeVersion || process.versions.node) ? "sqlite without uri" : "no sqlite");
         throw new StoreSkip("store unreadable");
     }
 }

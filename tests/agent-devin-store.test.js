@@ -383,7 +383,8 @@ describe("devin-store — the readers this machine runs", () => {
     const nativeExpected = major >= 24 || (major === 23 && minor >= 4) || (major === 22 && minor >= 13);
 
     it("runs the node:sqlite reader on every Node that has it, and sqlite3 in CI", () => {
-        expect(Boolean(NATIVE)).toBe(nativeExpected);
+        // One way only: Node 22.5 to 22.12 also has it behind --experimental-sqlite.
+        if (nativeExpected) expect(NATIVE).toBeTruthy();
         if (process.env.CI) expect(HAS_CLI).toBe(true);
     });
 });
@@ -439,16 +440,22 @@ describe("devin-store — reaching the store", () => {
         execSql(file, "PRAGMA journal_mode = WAL;");
     };
 
-    it("on a node:sqlite that cannot open a URI, says so when the system has no sqlite3 either", () => {
-        // Arrange
+    it.each([
+        ["22.14.0", "sqlite without uri"],
+        ["23.9.0", "sqlite without uri"],
+        ["22.15.0", "no sqlite"],
+        ["23.10.0", "no sqlite"],
+        ["24.0.0", "no sqlite"],
+    ])("a node:sqlite %s that fails on the URI, with no sqlite3 in the system: %s", (nodeVersion, reason) => {
+        // Arrange — only a Node older than 22.15 / 23.10 fails because of the URI itself
         walStore();
         const spawn = () => ({ error: Object.assign(new Error("spawn sqlite3 ENOENT"), { code: "ENOENT" }) });
 
         // Act
-        const result = sync({ devinStore: file, sqlite: refusesUri(), spawn });
+        const result = sync({ devinStore: file, sqlite: refusesUri(), spawn, nodeVersion });
 
         // Assert
-        expect(result).toEqual({ reason: "sqlite without uri" });
+        expect(result).toEqual({ reason });
     });
 
     (HAS_CLI ? it : it.skip)("on a node:sqlite that cannot open a URI, reads the idle store with the system's sqlite3", () => {
@@ -638,7 +645,7 @@ describe("devin-store — storePath", () => {
         expect(seen).toEqual([path.join("/d", "sessions.db"), path.join("/x", "devin", "cli", "sessions.db"), path.join("/h", ".local", "share", "devin", "cli", "sessions.db")]);
     });
 
-    it("looks at an absolute path even when DEVIN_SESSIONS_DIR is relative", () => {
+    it("ignores a relative DEVIN_SESSIONS_DIR or XDG_DATA_HOME: the hook does not know the folder Devin runs in", () => {
         // Arrange
         const seen = [];
         const lstat = (target) => {
@@ -647,11 +654,10 @@ describe("devin-store — storePath", () => {
         };
 
         // Act
-        store.storePath({ DEVIN_SESSIONS_DIR: "rel" }, { home: "/h", lstat });
+        store.storePath({ DEVIN_SESSIONS_DIR: "rel", XDG_DATA_HOME: "data" }, { home: "/h", lstat });
 
         // Assert
-        expect(seen[0]).toBe(path.resolve("rel", "sessions.db"));
-        expect(seen.every((target) => path.isAbsolute(target))).toBe(true);
+        expect(seen).toEqual([path.join("/h", ".local", "share", "devin", "cli", "sessions.db")]);
     });
 
     it("takes the first regular file owned by this user", () => {
@@ -750,6 +756,31 @@ describe.each(READERS)("devin capture end to end, read with %s", (_name, reader)
         // Assert
         expect(sent).toHaveLength(2);
         expect(sent[1].transcript).toBe(`user: more ${long}\n\nassistant: done`);
+    });
+
+    it("text skipped while the project was restricted never goes, even after the prune took the copy and the offset", async () => {
+        // Arrange — the session runs while the account has no access to the project
+        buildStore(file, { sessions: [{ id: SID, tip: 2, nodes: [[1, null, user(`BLOCKEDTEXT ${long}`)], [2, 1, assistant("answer")]] }] });
+        const { sent, post } = posting();
+        const event = { hook_event_name: "SessionEnd", session_id: SID, cwd: dir };
+        let access = "none";
+        const store_ = { ownerOf: () => "o1", loadAlerts: () => null, loadAccess: () => access };
+        await agentCapture.run(event, devin, ENV, deps({ postInference: post, store: store_ }));
+        fs.rmSync(store.cachePath(SID, dir));
+        fs.rmSync(require("../hooks/session-seen").seenPath(SID, "distilled", dir));
+        access = "open";
+        addNodes(file, SID, 4, [
+            [3, 2, user(`more ${long}`)],
+            [4, 3, assistant("done")],
+        ]);
+
+        // Act
+        await agentCapture.run(event, devin, ENV, deps({ postInference: post, store: store_ }));
+
+        // Assert
+        expect(sent).toHaveLength(1);
+        expect(sent[0].transcript).toBe(`user: more ${long}\n\nassistant: done`);
+        expect(JSON.stringify(sent)).not.toContain("BLOCKEDTEXT");
     });
 
     it("records why it skipped, never a word of the conversation", async () => {
