@@ -129,6 +129,28 @@ capturas de outros agentes, da sua máquina:
 grep '"hook":"agent-capture"' ~/.khala/audit.log | tail -5
 ```
 
+## Plugins do Devin (teste de 2026-12-22, Devin CLI 3000.18.2)
+
+O Devin tem plugins próprios (`devin plugins install <owner/repo>`), com hooks, skills, rules e servidores
+MCP, valendo no CLI e no Desktop. Ele procura o manifest em `.devin-plugin/plugin.json` e, sem ele, usa
+o `.claude-plugin/plugin.json`. Para ver o que um plugin entrega na prática, dois plugins descartáveis,
+um em cada layout, foram instalados com `--local`. Os dois rodaram uma sessão do CLI (um prompt e `/exit`)
+e depois foram removidos.
+
+| Conferido | Resultado |
+| --- | --- |
+| Raiz do plugin no comando do hook | `${PLUGIN_ROOT}`, `${CLAUDE_PLUGIN_ROOT}` e `${DEVIN_PLUGIN_ROOT}` expandem nos dois layouts. Com `--local`, a raiz é um link em `~/.local/share/devin/cli/plugins_cache` para a pasta de origem |
+| Eventos | `SessionStart`, `UserPromptSubmit`, `Stop` e `SessionEnd` disparam nos dois layouts; no CLI, o `/exit` dispara o `SessionEnd` |
+| Payload no layout do Claude Code | O mesmo do Devin, sem tradução: nada de `transcript_path` nem `cwd`. O `Stop` traz `last_assistant_message`, campo que a doc não cita |
+| Ambiente do hook | `PLUGIN_ROOT`, `PLUGIN_DATA`, `DEVIN_PLUGIN_ROOT`, `DEVIN_PROJECT_DIR` e também `CLAUDE_PLUGIN_ROOT`, `CLAUDE_PROJECT_DIR` e `CLAUDE_AGENT_SDK_VERSION` |
+| Diretório do hook | A pasta do projeto |
+
+**O que isso quer dizer para o Khala.** Hoje este repo não tem `.devin-plugin/`. Por isso, quem rodar
+`devin plugins install protonss4fun/khala-plugin` recebe os hooks do Claude Code (`hooks/hooks.json`),
+que tratam o payload do Devin como se fosse do Claude Code e não passam pelo adaptador
+(`--agent devin`). Instalar pelo `config.json` (passo 1 do README) continua sendo o caminho certo até
+existir um `.devin-plugin/plugin.json` que aponte para `hooks/agents/devin.hooks.v1.json`.
+
 ## Quando o Devin mudar o esquema
 
 - Se a versão estiver fora de 14 a 21 ou faltar uma coluna, o banco não é lido e o audit diz
