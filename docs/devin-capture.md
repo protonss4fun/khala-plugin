@@ -81,13 +81,21 @@ sistema, os lembretes que o Devin injeta como `user`, as chamadas e as saídas d
 sair do app (Cmd+Q). Para quem deixa o app aberto, o fim da conversa sai por ociosidade
 (`hooks/agent-idle.js`):
 
-1. Cada `Stop` grava a hora do turno em `~/.khala/tmp/khala-agent-idle-<sessão>.json` (0600).
-2. O worker desse turno vira o vigia da sessão, se não houver um vivo (`khala-agent-idle-<sessão>.pid`).
-   Um turno novo só move a hora, e o vigia que já espera espera mais.
+1. Cada `Stop` grava a hora do turno em `~/.khala/tmp/khala-agent-idle-<sessão>.json` (0600). O
+   `UserPromptSubmit` grava um turno em andamento (`busy`), e uma hora mais velha nunca substitui
+   uma mais nova.
+2. O worker desse `Stop` vira o vigia da sessão, se não houver um vivo (`khala-agent-idle-<sessão>.pid`).
+   Um turno novo só move a hora, e o vigia que já espera espera mais. Um turno em andamento o segura
+   até o `Stop` desse turno, ou até uma hora depois do prompt, se o `Stop` nunca vier.
 3. Passados 10 minutos sem turno novo, o vigia roda a captura com o evento `Idle`: envia o que falta a
    partir de 2.000 caracteres, como o fim da sessão, sem esperar os 15 minutos nem a parte de 30.000. O
-   audit marca essa captura com `"step":"idle"`.
+   audit marca essa captura com `"step":"idle"`. Se o servidor recusar, se der erro ou se a trava estiver
+   ocupada, ele tenta de novo depois de mais 10 minutos parados, até 3 vezes.
 4. O `SessionEnd` apaga a hora; o vigia que acorda sem ela sai sem enviar.
+
+O pid file nasce inteiro (link de um arquivo temporário) e o vigia o toca a cada volta, no máximo a
+cada 10 minutos. Um pid file sem toque há mais de 20 minutos é de um vigia morto, mesmo que o pid
+tenha sido reaproveitado depois de um reboot, e outro worker o toma por rename.
 
 O vigia é um processo Node parado num `setTimeout` (sem trava: a captura pega a trava da sessão como
 qualquer outra). Por que 10 minutos: menos que isso parte em duas uma conversa com pausa para ler o
@@ -165,9 +173,17 @@ grep '"hook":"agent-capture"' ~/.khala/audit.log | tail -5
   - link simbólico recusado;
   - captura de ponta a ponta, sem texto no audit.
 - `tests/agent-devin.test.js` confere o template dos hooks.
-- `tests/agent-idle.test.js` cobre o envio por ociosidade: uma captura `Idle` depois de 10 minutos
-  parados, a espera maior depois de um turno novo, um vigia só por sessão, o pid de um vigia morto, o
-  `SessionEnd` que cancela, o turno que chega entre a última leitura e a saída do vigia, e o erro da
-  captura que não escapa.
+- `tests/agent-idle.test.js` cobre o envio por ociosidade:
+  - uma captura `Idle` depois de 10 minutos parados, e a espera maior depois de um turno novo;
+  - o turno em andamento, que segura o vigia até o `Stop` ou até uma hora;
+  - a hora que nunca volta para trás;
+  - um vigia só por sessão; o pid de um vigia morto e o pid reaproveitado, sem toque;
+  - o `SessionEnd` que cancela;
+  - o turno que chega entre a última leitura e a saída do vigia;
+  - até 3 novas tentativas de uma captura recusada, e nenhuma de uma que só não estava na hora;
+  - a espera nunca maior que 10 minutos, mesmo com o relógio voltando;
+  - o erro da captura, que não escapa.
+- `tests/agent-hook.test.js` confere que o worker segue a sessão mesmo quando a captura falha e que todo
+  evento passa pelo `startTurn`.
 - `tests/agent-capture.test.js` (bloco `Idle`) confere que o `Idle` envia a partir do mínimo, ignora o
   recuo de uma parte que falhou e marca o audit com `"step":"idle"`.

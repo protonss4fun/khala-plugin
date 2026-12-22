@@ -10,10 +10,14 @@
 // the turn and one watcher per session waits: when `idleMs` passes with no newer turn, it runs the
 // capture with the event `Idle`, which sends whatever is pending from MIN_PART_CHARS on, like
 // SessionEnd. A newer Stop only moves the stamp: the watcher already running waits longer.
-// SessionEnd removes the stamp, and a watcher that finds it gone ends without sending.
+// UserPromptSubmit stamps a turn in progress: the watcher waits for its Stop (up to BUSY_MAX_MS), so
+// a long turn is not sent half done. SessionEnd removes the stamp, and a watcher that finds it gone
+// ends without sending. An Idle capture the server or the lock refused is tried again, up to
+// IDLE_RETRIES times, after another `idleMs`.
 //
 // The watcher holds no lock while it waits: the capture takes the session's own lock as any other.
-// Its pid file says it is alive; one left by a dead process is taken over.
+// Its pid file, touched at least every `idleMs`, says it is alive; one whose process is gone, or
+// that was not touched in twice that time (a pid reused after a crash), is taken over.
 //
 // Native modules only (hooks/ has no node_modules).
 
@@ -25,6 +29,9 @@ const { ensurePrivateTmpDir } = require("./private-tmp");
 // `khala-`: the weekly prune at session start removes the files of sessions that never ended.
 const PREFIX = "khala-agent-idle-";
 const IDLE_EVENT = "Idle";
+// A turn that never reaches its Stop (the agent crashed) stops holding the watcher after this.
+const BUSY_MAX_MS = 60 * 60 * 1000;
+const IDLE_RETRIES = 3;
 
 function safeId(sessionId) {
     return String(sessionId).replace(/[^A-Za-z0-9_-]/g, "_");
@@ -38,46 +45,82 @@ function watcherFile(sessionId, dir) {
     return path.join(dir, `${PREFIX}${safeId(sessionId)}.pid`);
 }
 
-/** Records when the session's last turn ended (tmp file + rename: a reader never sees half of it). */
-function markTurn(sessionId, at, dir) {
-    const file = turnFile(sessionId, dir);
-    const tmp = `${file}.${process.pid}.tmp`;
-    fs.writeFileSync(tmp, JSON.stringify({ at }), { mode: 0o600 });
-    fs.renameSync(tmp, file);
-}
-
-/** When the session's last turn ended, or undefined when the session ended (or never had one). */
-function lastTurn(sessionId, dir) {
+/** The session's last turn, `{ at, busy }`, or undefined when the session ended (or never had one). */
+function readTurn(sessionId, dir) {
     try {
-        const at = JSON.parse(fs.readFileSync(turnFile(sessionId, dir), "utf8")).at;
-        return Number.isFinite(at) ? at : undefined;
+        const turn = JSON.parse(fs.readFileSync(turnFile(sessionId, dir), "utf8"));
+        return Number.isFinite(turn.at) ? { at: turn.at, busy: turn.busy === true } : undefined;
     } catch {
         return undefined;
     }
 }
 
+/**
+ * Records a turn: ended (Stop) or in progress (`busy`, UserPromptSubmit). An older stamp never
+ * replaces a newer one: a Stop worker that stamps late does not undo the next prompt. Tmp file +
+ * rename: a reader never sees half of it.
+ */
+function markTurn(sessionId, at, dir, busy = false) {
+    const current = readTurn(sessionId, dir);
+    if (current && current.at > at) return;
+    const file = turnFile(sessionId, dir);
+    const tmp = `${file}.${process.pid}.tmp`;
+    fs.writeFileSync(tmp, JSON.stringify(busy ? { at, busy } : { at }), { mode: 0o600 });
+    fs.renameSync(tmp, file);
+}
+
+/** The pid file's owner is alive only when its process runs as this user (EPERM: someone else's). */
 function defaultIsAlive(pid) {
     try {
         process.kill(pid, 0);
         return true;
-    } catch (error) {
-        return error.code === "EPERM";
+    } catch {
+        return false;
     }
 }
 
-/** Becomes the session's watcher; false when a live one already is. */
-function claimWatcher(sessionId, dir, isAlive) {
-    const file = watcherFile(sessionId, dir);
+/** A live watcher: its process runs and it touched the file within twice `idleMs`. */
+function watcherAlive(file, idleMs, { now, isAlive }) {
+    try {
+        const pid = Number(fs.readFileSync(file, "utf8"));
+        const fresh = now() - fs.statSync(file).mtimeMs <= 2 * idleMs;
+        return Number.isInteger(pid) && pid > 0 && fresh && isAlive(pid);
+    } catch {
+        return false;
+    }
+}
+
+/** Creates the pid file whole or not at all (a link fails when it exists): never read empty. */
+function createPidFile(file) {
+    const tmp = `${file}.${process.pid}.tmp`;
+    fs.writeFileSync(tmp, String(process.pid), { mode: 0o600 });
+    try {
+        fs.linkSync(tmp, file);
+    } finally {
+        fs.rmSync(tmp, { force: true });
+    }
+}
+
+/**
+ * Becomes the session's watcher; false when a live one already is. A dead one's file is first
+ * renamed to a name only this process knows: of two takers, only one moves it.
+ */
+function claimWatcher(sessionId, idleMs, opts) {
+    const file = watcherFile(sessionId, opts.dir);
     for (let attempt = 0; attempt < 2; attempt++) {
         try {
-            fs.writeFileSync(file, String(process.pid), { mode: 0o600, flag: "wx" });
+            createPidFile(file);
             return true;
         } catch (error) {
-            if (error.code !== "EEXIST") return false;
+            if (error.code !== "EEXIST" || watcherAlive(file, idleMs, opts)) return false;
         }
-        const pid = Number(fs.readFileSync(file, "utf8"));
-        if (Number.isInteger(pid) && pid > 0 && isAlive(pid)) return false;
-        fs.rmSync(file, { force: true });
+        const aside = `${file}.${process.pid}.stale`;
+        try {
+            fs.renameSync(file, aside);
+            fs.rmSync(aside, { force: true });
+        } catch {
+            // another process took it over first: the next attempt finds its file
+        }
     }
     return false;
 }
@@ -91,22 +134,33 @@ function releaseWatcher(sessionId, dir) {
     }
 }
 
+function touchWatcher(sessionId, opts) {
+    const at = new Date(opts.now());
+    try {
+        fs.utimesSync(watcherFile(sessionId, opts.dir), at, at);
+    } catch {
+        // gone: the release or a takeover; the loop ends at its next look
+    }
+}
+
 /**
- * As the session's watcher, waits until `idleMs` passed since its last turn. Returns the turn it
- * waited on, or undefined when it is not the watcher or the session ended meanwhile.
+ * As the session's watcher, waits until its last turn ended `idleMs` ago (a turn in progress: until
+ * BUSY_MAX_MS after it began). Returns the stamp it waited on, or undefined when it is not the
+ * watcher or the session ended meanwhile.
  */
-async function waitIdle(sessionId, idleMs, { dir, now, sleep, isAlive }) {
-    if (!claimWatcher(sessionId, dir, isAlive)) return undefined;
+async function waitIdle(sessionId, idleMs, opts) {
+    if (!claimWatcher(sessionId, idleMs, opts)) return undefined;
     try {
         for (;;) {
-            const last = lastTurn(sessionId, dir);
-            if (last === undefined) return undefined;
-            const wait = last + idleMs - now();
-            if (wait <= 0) return last;
-            await sleep(wait);
+            const turn = readTurn(sessionId, opts.dir);
+            if (!turn) return undefined;
+            const wait = turn.at + (turn.busy ? BUSY_MAX_MS : idleMs) - opts.now();
+            if (wait <= 0) return turn.at;
+            touchWatcher(sessionId, opts);
+            await opts.sleep(Math.min(wait, idleMs));
         }
     } finally {
-        releaseWatcher(sessionId, dir);
+        releaseWatcher(sessionId, opts.dir);
     }
 }
 
@@ -117,13 +171,13 @@ async function waitIdle(sessionId, idleMs, { dir, now, sleep, isAlive }) {
  * @param {object} event - the normalized event (agent-io.js)
  * @param {import("./agent-io").AgentAdapter} adapter
  * @param {object} [env=process.env]
- * @param {{ capture: Function, tmpDir?: string, now?: Function, sleep?: Function, isAlive?: Function }} deps -
- *   `capture(event, adapter, env)`: agent-capture.js `run`
+ * @param {{ capture: Function, at?: number, tmpDir?: string, now?: Function, sleep?: Function, isAlive?: Function }} deps -
+ *   `capture(event, adapter, env, deps)`: agent-capture.js `run`; `at`: when the turn's Stop came
  * @returns {Promise<boolean>} true only when an idle capture was accepted
  */
 async function follow(event, adapter, env = process.env, deps) {
     try {
-        const name = followed(event, adapter);
+        const name = followed(event, adapter, ["Stop", "SessionEnd"]);
         if (!name) return false;
         const dir = deps.tmpDir || ensurePrivateTmpDir();
         if (name === "SessionEnd") {
@@ -131,27 +185,60 @@ async function follow(event, adapter, env = process.env, deps) {
             return false;
         }
         const opts = { dir, now: deps.now || Date.now, sleep: deps.sleep || defaultSleep, isAlive: deps.isAlive || defaultIsAlive };
-        markTurn(event.session_id, opts.now(), dir);
-        if (!(await quiet(event.session_id, adapter.idleMs, opts))) return false;
-        return await deps.capture({ ...event, hook_event_name: IDLE_EVENT }, adapter, env);
+        markTurn(event.session_id, Number.isFinite(deps.at) ? deps.at : opts.now(), dir);
+        return await captureWhenIdle(event, adapter, env, deps.capture, opts);
     } catch {
         return false;
     }
 }
 
-/** The event's name when this module acts on it (Stop or SessionEnd of an adapter with `idleMs`), else "". */
-function followed(event, adapter) {
-    if (!adapter.idleMs || !event || !event.session_id) return "";
-    return ["Stop", "SessionEnd"].includes(event.hook_event_name) ? event.hook_event_name : "";
+/**
+ * UserPromptSubmit (in the hook itself, not a worker): stamps a turn in progress, so the watcher
+ * waits for its Stop. Cheap and silent; never throws.
+ * @param {object} event - the normalized event
+ * @param {import("./agent-io").AgentAdapter} adapter
+ * @param {{ tmpDir?: string, now?: Function }} [deps]
+ */
+function startTurn(event, adapter, deps = {}) {
+    try {
+        if (!followed(event, adapter, ["UserPromptSubmit"])) return;
+        markTurn(event.session_id, (deps.now || Date.now)(), deps.tmpDir || ensurePrivateTmpDir(), true);
+    } catch {
+        // without the stamp the watcher only measures from the last Stop
+    }
 }
 
-/** True once the session stayed quiet for `idleMs` under this watcher; false when it is not the watcher or the session ended. */
+/** The event's name when it is one of `names` for an adapter with `idleMs`, else "". */
+function followed(event, adapter, names) {
+    if (!adapter.idleMs || !event || !event.session_id) return "";
+    return names.includes(event.hook_event_name) ? event.hook_event_name : "";
+}
+
+/** Waits for the session to go quiet and captures it; tries again a capture that was refused. */
+async function captureWhenIdle(event, adapter, env, capture, opts) {
+    for (let attempt = 0; ; attempt++) {
+        if (!(await quiet(event.session_id, adapter.idleMs, opts))) return false;
+        let seen = {};
+        const sent = await capture({ ...event, hook_event_name: IDLE_EVENT }, adapter, env, { onOutcome: (entry) => (seen = entry) });
+        if (sent || attempt >= IDLE_RETRIES || !refused(seen)) return sent;
+        // As if a turn ended now: the next try comes after another quiet `idleMs`, or a real turn's.
+        markTurn(event.session_id, opts.now(), opts.dir);
+    }
+}
+
+/** Was the capture refused by the server, by an error or by the session's lock (worth a retry)? */
+function refused(entry) {
+    return entry.outcome === "rejected" || entry.outcome === "failed" || entry.reason === "busy";
+}
+
+/** True once the session stayed quiet under this watcher; false when it is not the watcher or the session ended. */
 async function quiet(sessionId, idleMs, opts) {
     for (;;) {
         const waited = await waitIdle(sessionId, idleMs, opts);
         if (waited === undefined) return false;
         // A turn that came between the last look and the release found the watcher still there.
-        if (lastTurn(sessionId, opts.dir) === waited) return true;
+        const turn = readTurn(sessionId, opts.dir);
+        if (turn && turn.at === waited) return true;
     }
 }
 
@@ -159,4 +246,4 @@ function defaultSleep(ms) {
     return new Promise((resolve) => setTimeout(resolve, ms));
 }
 
-module.exports = { follow, IDLE_EVENT, PREFIX };
+module.exports = { follow, startTurn, IDLE_EVENT, PREFIX, BUSY_MAX_MS, IDLE_RETRIES };

@@ -25,7 +25,7 @@ const pidFile = () => path.join(dir, `${agentIdle.PREFIX}s1.pid`);
 
 /** A clock that only the fake sleep moves, and a capture that records what it was given. */
 function harness({ onSleep } = {}) {
-    let clock = 1000000;
+    let clock = Date.now();
     const slept = [];
     const captured = [];
     return {
@@ -130,12 +130,15 @@ describe("agent-idle — follow", () => {
     it("watches again a turn that came after its last look, so that turn is not left unwatched", async () => {
         // Arrange: the newer turn lands right after the watcher decided the session was idle.
         const h = harness();
-        let calls = 0;
         const clock = h.deps.now;
+        const idleAt = clock() + IDLE_MS;
+        let written = false;
         h.deps.now = () => {
-            calls += 1;
             const at = clock();
-            if (calls === 3) fs.writeFileSync(turnFile(), JSON.stringify({ at }));
+            if (!written && at >= idleAt) {
+                written = true;
+                fs.writeFileSync(turnFile(), JSON.stringify({ at }));
+            }
             return at;
         };
 
@@ -177,6 +180,148 @@ describe("agent-idle — follow", () => {
         // Assert
         expect(result).toBe(false);
         expect(fs.existsSync(pidFile())).toBe(false);
+    });
+
+    it("waits for the Stop of a turn in progress, and sends it anyway an hour after its prompt", async () => {
+        // Arrange: the prompt of a long turn comes while the watcher waits; its Stop never does.
+        const h = harness({
+            onSleep: (n) => {
+                if (n === 1) agentIdle.startTurn({ hook_event_name: "UserPromptSubmit", session_id: "s1" }, ADAPTER, h.deps);
+            },
+        });
+
+        // Act
+        await agentIdle.follow(stop(), ADAPTER, {}, h.deps);
+
+        // Assert
+        expect(h.slept.reduce((a, b) => a + b, 0)).toBe(IDLE_MS + agentIdle.BUSY_MAX_MS);
+        expect(h.slept.every((ms) => ms <= IDLE_MS)).toBe(true);
+        expect(h.captured).toHaveLength(1);
+    });
+
+    it("measures from the Stop that ends the turn in progress", async () => {
+        // Arrange
+        const h = harness({
+            onSleep: (n) => {
+                if (n === 1) agentIdle.startTurn({ hook_event_name: "UserPromptSubmit", session_id: "s1" }, ADAPTER, h.deps);
+                if (n === 3) agentIdle.follow(stop(), ADAPTER, {}, h.deps);
+            },
+        });
+        h.deps.isAlive = (pid) => pid === process.pid;
+
+        // Act
+        await agentIdle.follow(stop(), ADAPTER, {}, h.deps);
+
+        // Assert
+        expect(h.slept).toEqual([IDLE_MS, IDLE_MS, IDLE_MS, IDLE_MS]);
+        expect(h.captured).toHaveLength(1);
+    });
+
+    it("never moves the stamp back: a Stop stamped late does not undo the next prompt", async () => {
+        // Arrange
+        const h = harness();
+        fs.writeFileSync(pidFile(), "4242");
+        h.deps.isAlive = () => true;
+        agentIdle.startTurn({ hook_event_name: "UserPromptSubmit", session_id: "s1" }, ADAPTER, h.deps);
+
+        // Act
+        await agentIdle.follow(stop(), ADAPTER, {}, { ...h.deps, at: h.deps.now() - 1000 });
+
+        // Assert
+        expect(JSON.parse(fs.readFileSync(turnFile(), "utf8"))).toEqual({ at: h.deps.now(), busy: true });
+    });
+
+    it("startTurn stamps only a prompt of an agent with idleMs", () => {
+        // Arrange
+        const h = harness();
+
+        // Act
+        agentIdle.startTurn({ hook_event_name: "UserPromptSubmit", session_id: "s1" }, { name: "fake" }, h.deps);
+        agentIdle.startTurn({ hook_event_name: "PreToolUse", session_id: "s1" }, ADAPTER, h.deps);
+
+        // Assert
+        expect(fs.readdirSync(dir)).toEqual([]);
+    });
+
+    it("tries again, after another quiet idleMs, a capture the server refused, up to IDLE_RETRIES times", async () => {
+        // Arrange
+        const h = harness();
+        const outcomes = [];
+        h.deps.capture = async (event, adapter, env, deps) => {
+            outcomes.push(event.hook_event_name);
+            deps.onOutcome({ outcome: "rejected", status: 503 });
+            return false;
+        };
+
+        // Act
+        const result = await agentIdle.follow(stop(), ADAPTER, {}, h.deps);
+
+        // Assert
+        expect(result).toBe(false);
+        expect(outcomes).toHaveLength(1 + agentIdle.IDLE_RETRIES);
+        expect(h.slept).toEqual(Array(1 + agentIdle.IDLE_RETRIES).fill(IDLE_MS));
+    });
+
+    it("stops trying once a retry is accepted, and never retries a capture that was only not due", async () => {
+        // Arrange
+        const h = harness();
+        const answers = [{ outcome: "skipped", reason: "busy" }, { outcome: "accepted" }];
+        let calls = 0;
+        h.deps.capture = async (event, adapter, env, deps) => {
+            const entry = answers[calls++];
+            deps.onOutcome(entry);
+            return entry.outcome === "accepted";
+        };
+        const h2 = harness();
+        let notDue = 0;
+        h2.deps.tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "khala-agent-idle-"));
+        h2.deps.capture = async (event, adapter, env, deps) => {
+            notDue += 1;
+            deps.onOutcome({ outcome: "skipped", reason: "not due" });
+            return false;
+        };
+
+        // Act
+        const accepted = await agentIdle.follow(stop(), ADAPTER, {}, h.deps);
+        await agentIdle.follow(stop(), ADAPTER, {}, h2.deps);
+
+        // Assert
+        expect(accepted).toBe(true);
+        expect(calls).toBe(2);
+        expect(notDue).toBe(1);
+        fs.rmSync(h2.deps.tmpDir, { recursive: true, force: true });
+    });
+
+    it("takes over a pid file not touched in twice idleMs, even when its pid runs again (reused after a crash)", async () => {
+        // Arrange
+        const h = harness();
+        fs.writeFileSync(pidFile(), "4242");
+        const old = new Date(h.deps.now() - 2 * IDLE_MS - 1000);
+        fs.utimesSync(pidFile(), old, old);
+        h.deps.isAlive = () => true;
+
+        // Act
+        await agentIdle.follow(stop(), ADAPTER, {}, h.deps);
+
+        // Assert
+        expect(h.captured).toHaveLength(1);
+    });
+
+    it("never sleeps longer than idleMs, even with a stamp from a clock that went back", async () => {
+        // Arrange
+        const h = harness({
+            onSleep: (n) => {
+                if (n === 3) fs.rmSync(turnFile());
+            },
+        });
+        fs.writeFileSync(turnFile(), JSON.stringify({ at: h.deps.now() + 30 * 24 * 60 * 60 * 1000 }));
+
+        // Act
+        await agentIdle.follow(stop(), ADAPTER, {}, { ...h.deps, at: h.deps.now() });
+
+        // Assert
+        expect(h.slept).toEqual([IDLE_MS, IDLE_MS, IDLE_MS]);
+        expect(h.captured).toEqual([]);
     });
 
     it("names its files so the weekly prune of khala- files removes those of sessions that never ended", () => {

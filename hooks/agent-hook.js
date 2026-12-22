@@ -114,6 +114,7 @@ async function run(argv, env = process.env, out = process.stdout, deps = {}) {
         const raw = typeof deps.input === "string" ? deps.input : await capture.readStdin(process.stdin);
         const event = eventOf(raw, args, adapter, env);
         if (subagentSilences(args.hook, event)) return null;
+        (deps.startTurn || agentIdle.startTurn)(event, adapter);
         const handOff = Object.prototype.hasOwnProperty.call(HAND_OFF, args.hook) ? HAND_OFF[args.hook] : null;
         if (handOff) {
             handOff(event, adapter, env, deps);
@@ -149,13 +150,16 @@ function runWorker(argv, env = process.env, deps = {}) {
     if (!adapter || !event) return Promise.resolve(false);
     if (args.hook === "usage") return (deps.report || agentUsage.report)(event, adapter, env);
     const captureRun = deps.capture || agentCapture.run;
-    const sent = captureRun(event, adapter, env);
+    const at = Date.now();
+    const sent = Promise.resolve().then(() => captureRun(event, adapter, env));
     if (!adapter.idleMs) return sent;
-    // An agent whose session's end may never come (agent-idle.js): this worker may stay to watch it.
-    return sent.then(async (result) => {
-        await (deps.idle || agentIdle.follow)(event, adapter, env, { capture: captureRun, tmpDir: deps.tmpDir });
-        return result;
-    });
+    // An agent whose session's end may never come (agent-idle.js): this worker may stay to watch it,
+    // even after a capture that failed.
+    const follow = () => (deps.idle || agentIdle.follow)(event, adapter, env, { capture: captureRun, tmpDir: deps.tmpDir, at });
+    return sent.then(
+        async (result) => (await follow(), result),
+        async () => (await follow(), false),
+    );
 }
 
 /**

@@ -200,11 +200,16 @@ function synced(event, adapter, env, deps) {
  * @param {import("./agent-io").AgentAdapter} adapter - must have `transcriptText`; with
  *   `syncTranscript`, the event needs no `transcript_path`: the adapter makes one
  * @param {object} [env=process.env]
- * @param {{ postInference?: Function, tmpDir?: string, seenOpts?: object, now?: Function, lockWaitMs?: number, audit?: Function }} [deps]
+ * @param {{ postInference?: Function, tmpDir?: string, seenOpts?: object, now?: Function, lockWaitMs?: number, audit?: Function, onOutcome?: Function }} [deps]
  * @returns {Promise<boolean>} true only when the server accepted a part
  */
 async function run(event, adapter, env = process.env, deps = {}) {
-    const trail = deps.audit || ((entry) => audit.record(entry, env));
+    const record = deps.audit || ((entry) => audit.record(entry, env));
+    // `onOutcome`: agent-idle.js tries again a capture that was refused.
+    const trail = (entry) => {
+        if (deps.onOutcome) deps.onOutcome(entry);
+        record(entry);
+    };
     const base = { hook: "agent-capture", step: stepOf(event), agent: adapter.name, session: event && event.session_id };
     const skip = (reason) => {
         trail({ ...base, outcome: "skipped", reason });
