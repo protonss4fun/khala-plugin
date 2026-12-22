@@ -112,6 +112,8 @@ grep '"hook":"agent-capture"' ~/.khala/audit.log | tail -5
   capturada.
 - **Esquema novo.** Uma atualização do Devin para um esquema acima de 21 desliga a captura em
   silêncio: só o audit registra `unknown schema`, a pessoa não recebe aviso.
+- **Cópia apagada pelo prune com a sessão viva.** Se a cópia some e o offset fica, o offset volta a 0
+  e a conversa mantida vai de novo uma vez, a partir da janela de 15 minutos seguinte.
 - **Compactação.** Não foi vista num banco real. Se o Devin recriar a cadeia com `node_id` novos, a
   conversa mantida vai de novo uma vez.
 - **Projeto restrito.** A cópia local é escrita antes da checagem de acesso do projeto: a conversa

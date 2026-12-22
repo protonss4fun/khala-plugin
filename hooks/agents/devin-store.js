@@ -173,26 +173,29 @@ function checkSchema(db) {
 
 // The conversation's rule, as Devin's own search applies it: an assistant message, or a user
 // message the person typed, whose content is text. The other nodes come with their links only.
-const CONVERSATIONAL = `json_valid(message)
-    AND json_type(message, '$.content') = 'text'
-    AND (json_extract(message, '$.role') = 'assistant'
-        OR (json_extract(message, '$.role') = 'user' AND json_extract(message, '$.metadata.is_user_input') = 1))`;
+const CONVERSATIONAL = `json_valid(n.chat_message)
+    AND json_type(n.chat_message, '$.content') = 'text'
+    AND (json_extract(n.chat_message, '$.role') = 'assistant'
+        OR (json_extract(n.chat_message, '$.role') = 'user' AND json_extract(n.chat_message, '$.metadata.is_user_input') = 1))`;
 // Longest chain followed: a link loop in a broken store ends here instead of running forever.
 const MAX_CHAIN = 50000;
 // Only the main chain is read, from its tip up to its root: the other branches, the subagents'
-// chains and the tools' output never leave the store.
-const CHAIN_SQL = `WITH RECURSIVE chain(node, parent, message, depth) AS (
-        SELECT node_id, parent_node_id, chat_message, 0 FROM message_nodes
+// chains and the tools' output never leave the store. The walk carries only the links; each node's
+// message is joined once at the end, so a loop costs small rows, never its text again and again.
+const CHAIN_SQL = `WITH RECURSIVE chain(node, parent, depth) AS (
+        SELECT node_id, parent_node_id, 0 FROM message_nodes
             WHERE session_id = ?1 AND node_id = (SELECT main_chain_id FROM sessions WHERE id = ?1)
         UNION ALL
-        SELECT m.node_id, m.parent_node_id, m.chat_message, chain.depth + 1
+        SELECT m.node_id, m.parent_node_id, chain.depth + 1
             FROM message_nodes m JOIN chain ON m.session_id = ?1 AND m.node_id = chain.parent
             WHERE chain.depth < ${MAX_CHAIN}
     )
-    SELECT node, parent,
-        CASE WHEN ${CONVERSATIONAL} THEN json_extract(message, '$.role') END AS role,
-        CASE WHEN ${CONVERSATIONAL} THEN json_extract(message, '$.content') END AS text
-    FROM chain ORDER BY depth`;
+    SELECT c.node AS node,
+        CASE WHEN ${CONVERSATIONAL} THEN json_extract(n.chat_message, '$.role') END AS role,
+        CASE WHEN ${CONVERSATIONAL} THEN json_extract(n.chat_message, '$.content') END AS text
+    FROM (SELECT node, MIN(depth) AS depth FROM chain GROUP BY node) c
+    JOIN message_nodes n ON n.session_id = ?1 AND n.node_id = c.node
+    ORDER BY c.depth`;
 
 /**
  * The session's main chain, root first: `{ node, role, text }` per node, `role`/`text` null for a
