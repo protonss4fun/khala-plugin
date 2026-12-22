@@ -113,6 +113,7 @@ código; mais, e a conversa demora a chegar ao time.
 | Cmd+Q | `accepted`, status 200, 3 observações no projeto da pasta aberta, com o `sessionId` da sessão |
 | Offset depois do envio | Igual ao tamanho da cópia (6.743 bytes): nada pendente, nada repetido |
 | Ids sem linha no banco | Agentes auxiliares do Desktop: `unknown session`, nada lido |
+| Ociosidade, app aberto | Turno às 14:26:20 (`not due`); o vigia, vivo desde um turno anterior, adiou a espera para esse turno e, às 14:36:29, enviou com `"step":"idle"`: `accepted`, status 200, 2 observações. Offset igual ao tamanho da cópia (21.548 bytes) e pid file removido |
 
 **Idempotência.** O offset da captura aponta para a parte já enviada da cópia, que nunca muda; cada
 mensagem é marcada pelo `node_id`. Depois de um retry, a resposta nova entra depois do último nó
