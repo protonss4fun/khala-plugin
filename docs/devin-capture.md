@@ -77,6 +77,20 @@ sistema, os lembretes que o Devin injeta como `user`, as chamadas e as saídas d
    `POST /observations/infer` quando chega a hora. Isso acontece a cada 30.000 caracteres ou 15
    minutos, e no fim.
 
+**Quando sai.** No Devin Desktop, fechar a aba não encerra a sessão: o `SessionEnd` só dispara ao
+sair do app (Cmd+Q). Até lá, o `Stop` de cada turno envia em partes (30.000 caracteres ou 15 minutos).
+
+## Prova ao vivo (2026-12-22, Devin Desktop 3.18.2, esquema 21)
+
+| Conferido | Resultado |
+| --- | --- |
+| `session_id` do hook = `sessions.id` | Sim; o id é um nome (`various-binder`), não um UUID |
+| Ruído fora da cópia | 63 nós na sessão; a cópia ficou com 1 mensagem da pessoa e 2 respostas da cadeia principal. O resto eram sistema, ferramenta e 3 tentativas do mesmo prompt em outros ramos |
+| Turnos curtos | `not due` no `Stop` enquanto a conversa tinha menos de 2.000 caracteres ou menos de 15 minutos |
+| Cmd+Q | `accepted`, status 200, 3 observações no projeto da pasta aberta, com o `sessionId` da sessão |
+| Offset depois do envio | Igual ao tamanho da cópia (6.743 bytes): nada pendente, nada repetido |
+| Ids sem linha no banco | Agentes auxiliares do Desktop: `unknown session`, nada lido |
+
 **Idempotência.** O offset da captura aponta para a parte já enviada da cópia, que nunca muda; cada
 mensagem é marcada pelo `node_id`. Depois de um retry, a resposta nova entra depois do último nó
 enviado; uma resposta que o retry descartou antes de ser enviada sai da cópia e nunca vai.
