@@ -443,9 +443,9 @@ describe("devin-store — reaching the store", () => {
     it.each([
         ["22.14.0", "sqlite without uri"],
         ["23.9.0", "sqlite without uri"],
-        ["22.15.0", "no sqlite"],
-        ["23.10.0", "no sqlite"],
-        ["24.0.0", "no sqlite"],
+        ["22.15.0", "store unreadable"],
+        ["23.10.0", "store unreadable"],
+        ["24.0.0", "store unreadable"],
     ])("a node:sqlite %s that fails on the URI, with no sqlite3 in the system: %s", (nodeVersion, reason) => {
         // Arrange — only a Node older than 22.15 / 23.10 fails because of the URI itself
         walStore();

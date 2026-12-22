@@ -205,7 +205,7 @@ function openStore(file, deps = {}) {
     } catch {
         // node:sqlite before 22.15 and 23.10 takes a URI as a file name and cannot open it: the
         // system's sqlite3 can. A store opened by its path failed on its own: no second try.
-        if (target !== file) return openCli(target, deps.spawn, lacksUri(deps.nodeVersion || process.versions.node) ? "sqlite without uri" : "no sqlite");
+        if (target !== file) return openCli(target, deps.spawn, lacksUri(deps.nodeVersion || process.versions.node) ? "sqlite without uri" : "store unreadable");
         throw new StoreSkip("store unreadable");
     }
 }
