@@ -183,6 +183,29 @@ describe("agent-capture — Idle (agent-idle.js)", () => {
     });
 });
 
+describe("agent-capture — onOutcome (agent-idle.js retries on it)", () => {
+    it("reports a refused send and a busy lock, the same entries the audit gets", async () => {
+        // Arrange
+        fs.writeFileSync(transcript, `${"x".repeat(MIN_PART_CHARS)}\n`);
+        const { post } = posting(false);
+        const seen = [];
+        const trail = [];
+        const lockDir = `${require("../hooks/session-seen").seenPath("s1", "agent-capture", dir)}.lock`;
+
+        // Act
+        await agentCapture.run(event("Idle"), ADAPTER, ENV, deps({ postInference: post, onOutcome: (e) => seen.push(e), audit: (e) => trail.push(e) }));
+        fs.mkdirSync(lockDir);
+        await agentCapture.run(event("Idle"), ADAPTER, ENV, deps({ postInference: post, onOutcome: (e) => seen.push(e), audit: (e) => trail.push(e) }));
+
+        // Assert
+        expect(seen).toEqual(trail);
+        expect(seen).toEqual([
+            expect.objectContaining({ outcome: "rejected", status: 400 }),
+            expect.objectContaining({ outcome: "skipped", reason: "busy" }),
+        ]);
+    });
+});
+
 describe("agent-capture — run", () => {
     it("sends the new conversation once and moves the session's offset", async () => {
         // Arrange

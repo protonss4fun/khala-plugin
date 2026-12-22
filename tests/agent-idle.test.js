@@ -307,21 +307,73 @@ describe("agent-idle — follow", () => {
         expect(h.captured).toHaveLength(1);
     });
 
-    it("never sleeps longer than idleMs, even with a stamp from a clock that went back", async () => {
+    it("lets a stamp from a clock that went back give way to the next Stop", async () => {
         // Arrange
-        const h = harness({
-            onSleep: (n) => {
-                if (n === 3) fs.rmSync(turnFile());
-            },
-        });
+        const h = harness();
         fs.writeFileSync(turnFile(), JSON.stringify({ at: h.deps.now() + 30 * 24 * 60 * 60 * 1000 }));
 
         // Act
-        await agentIdle.follow(stop(), ADAPTER, {}, { ...h.deps, at: h.deps.now() });
+        await agentIdle.follow(stop(), ADAPTER, {}, h.deps);
 
         // Assert
-        expect(h.slept).toEqual([IDLE_MS, IDLE_MS, IDLE_MS]);
+        expect(h.slept).toEqual([IDLE_MS]);
+        expect(h.captured).toHaveLength(1);
+    });
+
+    it("ends without sending once another watcher took its pid file over (the machine slept)", async () => {
+        // Arrange
+        const h = harness({
+            onSleep: (n) => {
+                if (n === 1) fs.writeFileSync(pidFile(), "4242");
+            },
+        });
+
+        // Act
+        const result = await agentIdle.follow(stop(), ADAPTER, {}, h.deps);
+
+        // Assert
+        expect(result).toBe(false);
         expect(h.captured).toEqual([]);
+        expect(fs.readFileSync(pidFile(), "utf8")).toBe("4242");
+    });
+
+    it("does not let a retry erase the prompt that came during the refused capture", async () => {
+        // Arrange
+        const h = harness();
+        let calls = 0;
+        h.deps.capture = async (event, adapter, env, deps) => {
+            calls += 1;
+            if (calls === 1) {
+                agentIdle.startTurn({ hook_event_name: "UserPromptSubmit", session_id: "s1" }, ADAPTER, h.deps);
+                deps.onOutcome({ outcome: "rejected", status: 503 });
+                return false;
+            }
+            return true;
+        };
+
+        // Act
+        await agentIdle.follow(stop(), ADAPTER, {}, h.deps);
+
+        // Assert: the second try waited for the turn in progress, not for one more idleMs.
+        expect(calls).toBe(2);
+        expect(h.slept.reduce((a, b) => a + b, 0)).toBe(IDLE_MS + agentIdle.BUSY_MAX_MS);
+    });
+
+    it("counts a pid the system refuses to signal (EPERM: another user's process) as a dead watcher", async () => {
+        // Arrange
+        const h = harness();
+        delete h.deps.isAlive;
+        fs.writeFileSync(pidFile(), "4242");
+        const kill = jest.spyOn(process, "kill").mockImplementation(() => {
+            throw Object.assign(new Error("operation not permitted"), { code: "EPERM" });
+        });
+
+        // Act
+        await agentIdle.follow(stop(), ADAPTER, {}, h.deps);
+
+        // Assert
+        kill.mockRestore();
+        expect(h.captured).toHaveLength(1);
     });
 
     it("names its files so the weekly prune of khala- files removes those of sessions that never ended", () => {

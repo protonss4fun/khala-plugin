@@ -95,7 +95,9 @@ sair do app (Cmd+Q). Para quem deixa o app aberto, o fim da conversa sai por oci
 
 O pid file nasce inteiro (link de um arquivo temporário) e o vigia o toca a cada volta, no máximo a
 cada 10 minutos. Um pid file sem toque há mais de 20 minutos é de um vigia morto, mesmo que o pid
-tenha sido reaproveitado depois de um reboot, e outro worker o toma por rename.
+tenha sido reaproveitado depois de um reboot, e outro worker o toma por rename. O vigia confere a cada
+volta que o arquivo ainda é dele: o que perdeu o arquivo (a máquina dormiu mais de 20 minutos) sai sem
+enviar. A nova tentativa só remarca a hora se nenhum turno chegou durante a captura recusada.
 
 O vigia é um processo Node parado num `setTimeout` (sem trava: a captura pega a trava da sessão como
 qualquer outra). Por que 10 minutos: menos que isso parte em duas uma conversa com pausa para ler o
@@ -181,9 +183,13 @@ grep '"hook":"agent-capture"' ~/.khala/audit.log | tail -5
   - o `SessionEnd` que cancela;
   - o turno que chega entre a última leitura e a saída do vigia;
   - até 3 novas tentativas de uma captura recusada, e nenhuma de uma que só não estava na hora;
-  - a espera nunca maior que 10 minutos, mesmo com o relógio voltando;
+  - a hora de um relógio que voltou, que cede ao próximo `Stop`;
+  - o vigia que perdeu o pid file para outro (a máquina dormiu) e sai sem enviar;
+  - o retry que não apaga um prompt chegado durante a captura recusada;
+  - o pid de outro usuário (EPERM), que conta como vigia morto;
   - o erro da captura, que não escapa.
 - `tests/agent-hook.test.js` confere que o worker segue a sessão mesmo quando a captura falha e que todo
   evento passa pelo `startTurn`.
-- `tests/agent-capture.test.js` (bloco `Idle`) confere que o `Idle` envia a partir do mínimo, ignora o
+- `tests/agent-capture.test.js` (blocos `Idle` e `onOutcome`) confere que a captura informa a recusa e a
+  trava ocupada com a mesma entrada do audit, e que o `Idle` envia a partir do mínimo, ignora o
   recuo de uma parte que falhou e marca o audit com `"step":"idle"`.

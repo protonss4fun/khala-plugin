@@ -60,9 +60,10 @@ function readTurn(sessionId, dir) {
  * replaces a newer one: a Stop worker that stamps late does not undo the next prompt. Tmp file +
  * rename: a reader never sees half of it.
  */
-function markTurn(sessionId, at, dir, busy = false) {
+function markTurn(sessionId, at, dir, busy = false, idleMs = 0) {
     const current = readTurn(sessionId, dir);
-    if (current && current.at > at) return;
+    // A stamp further ahead than one idle period came from a clock that went back: it gives way.
+    if (current && current.at > at && current.at <= at + idleMs) return;
     const file = turnFile(sessionId, dir);
     const tmp = `${file}.${process.pid}.tmp`;
     fs.writeFileSync(tmp, JSON.stringify(busy ? { at, busy } : { at }), { mode: 0o600 });
@@ -103,7 +104,8 @@ function createPidFile(file) {
 
 /**
  * Becomes the session's watcher; false when a live one already is. A dead one's file is first
- * renamed to a name only this process knows: of two takers, only one moves it.
+ * renamed aside; should two takers move one after the other, the loser of the next link finds the
+ * winner, and a watcher that lost its file ends at its next look (`stillWatcher`).
  */
 function claimWatcher(sessionId, idleMs, opts) {
     const file = watcherFile(sessionId, opts.dir);
@@ -134,12 +136,16 @@ function releaseWatcher(sessionId, dir) {
     }
 }
 
-function touchWatcher(sessionId, opts) {
-    const at = new Date(opts.now());
+/** Touches the pid file while this process still owns it; false once another watcher took it over. */
+function stillWatcher(sessionId, opts) {
+    const file = watcherFile(sessionId, opts.dir);
     try {
-        fs.utimesSync(watcherFile(sessionId, opts.dir), at, at);
+        if (fs.readFileSync(file, "utf8") !== String(process.pid)) return false;
+        const at = new Date(opts.now());
+        fs.utimesSync(file, at, at);
+        return true;
     } catch {
-        // gone: the release or a takeover; the loop ends at its next look
+        return false;
     }
 }
 
@@ -152,11 +158,12 @@ async function waitIdle(sessionId, idleMs, opts) {
     if (!claimWatcher(sessionId, idleMs, opts)) return undefined;
     try {
         for (;;) {
+            // Taken over (this process slept past twice idleMs, the machine with it): the new owner watches.
+            if (!stillWatcher(sessionId, opts)) return undefined;
             const turn = readTurn(sessionId, opts.dir);
             if (!turn) return undefined;
             const wait = turn.at + (turn.busy ? BUSY_MAX_MS : idleMs) - opts.now();
             if (wait <= 0) return turn.at;
-            touchWatcher(sessionId, opts);
             await opts.sleep(Math.min(wait, idleMs));
         }
     } finally {
@@ -185,7 +192,7 @@ async function follow(event, adapter, env = process.env, deps) {
             return false;
         }
         const opts = { dir, now: deps.now || Date.now, sleep: deps.sleep || defaultSleep, isAlive: deps.isAlive || defaultIsAlive };
-        markTurn(event.session_id, Number.isFinite(deps.at) ? deps.at : opts.now(), dir);
+        markTurn(event.session_id, Number.isFinite(deps.at) ? deps.at : opts.now(), dir, false, adapter.idleMs);
         return await captureWhenIdle(event, adapter, env, deps.capture, opts);
     } catch {
         return false;
@@ -217,12 +224,15 @@ function followed(event, adapter, names) {
 /** Waits for the session to go quiet and captures it; tries again a capture that was refused. */
 async function captureWhenIdle(event, adapter, env, capture, opts) {
     for (let attempt = 0; ; attempt++) {
-        if (!(await quiet(event.session_id, adapter.idleMs, opts))) return false;
+        const waited = await quiet(event.session_id, adapter.idleMs, opts);
+        if (waited === undefined) return false;
         let seen = {};
         const sent = await capture({ ...event, hook_event_name: IDLE_EVENT }, adapter, env, { onOutcome: (entry) => (seen = entry) });
         if (sent || attempt >= IDLE_RETRIES || !refused(seen)) return sent;
-        // As if a turn ended now: the next try comes after another quiet `idleMs`, or a real turn's.
-        markTurn(event.session_id, opts.now(), opts.dir);
+        // As if a turn ended now, unless a real one came during the capture (its stamp, busy or not, stays):
+        // the next try comes after another quiet `idleMs`.
+        const turn = readTurn(event.session_id, opts.dir);
+        if (turn && turn.at === waited) markTurn(event.session_id, opts.now(), opts.dir);
     }
 }
 
@@ -231,14 +241,17 @@ function refused(entry) {
     return entry.outcome === "rejected" || entry.outcome === "failed" || entry.reason === "busy";
 }
 
-/** True once the session stayed quiet under this watcher; false when it is not the watcher or the session ended. */
+/**
+ * The stamp the session stayed quiet after, under this watcher; undefined when it is not the
+ * watcher or the session ended.
+ */
 async function quiet(sessionId, idleMs, opts) {
     for (;;) {
         const waited = await waitIdle(sessionId, idleMs, opts);
-        if (waited === undefined) return false;
+        if (waited === undefined) return undefined;
         // A turn that came between the last look and the release found the watcher still there.
         const turn = readTurn(sessionId, opts.dir);
-        if (turn && turn.at === waited) return true;
+        if (turn && turn.at === waited) return waited;
     }
 }
 
