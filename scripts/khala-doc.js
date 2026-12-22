@@ -12,6 +12,9 @@
 //   node scripts/khala-doc.js send <file> <reading.json> [--project <id>] [--replace]
 //       checks the reading, sends it with the file and shows the link. Exit 2 = the project
 //       already has a document with this name (nothing was changed; --replace replaces it)
+//   node scripts/khala-doc.js compare <file> <reading.json> [--project <id>]
+//       sends the same as `send` to the comparison route and prints one JSON with what changes
+//       against the version in Khala (`null` when there is none); changes nothing
 //
 // The project is the one of the current directory, not of the file's folder. Everything that can be
 // checked here is checked before any request. Zero external dependencies; the credential resolves as
@@ -34,7 +37,7 @@ const messages = require("../hooks/messages/khala-doc");
 const { ensurePrivateTmpDir, privateTmpDir, pruneOld } = require("../hooks/private-tmp");
 const { isProjectBlocked, markRestricted, RESTRICTED_CODE } = require("../hooks/project-access");
 const { projectIdForPath, learnProjects } = require("../hooks/project-id");
-const { cleanLine } = require("../hooks/sanitize");
+const { cleanBlock, cleanLine, cleanList } = require("../hooks/sanitize");
 
 // The send's deadline: a base, plus the time to upload at the slowest rate we wait for.
 const SEND_BASE_TIMEOUT_MS = 70000;
@@ -97,7 +100,7 @@ function refuse(key, vars, exitCode = 1) {
 /**
  * @param {string[]} argv
  * @returns {{ command: string, files: string[], project: (string|undefined), flag: boolean }}
- *   `flag` is the command's own one: --refresh (context) or --replace (send)
+ *   `flag` is the command's own one: --refresh (context) or --replace (send); compare has none
  */
 function parseArgs(argv) {
     const [command, ...rest] = argv;
@@ -368,6 +371,33 @@ function checkSource(readingFile, session) {
     if (saved.sha256 !== now.sha256) throw refuse("sourceChanged");
 }
 
+/**
+ * Marks, in the reading's record, that a send found a document with this name. `compare` runs
+ * without a permission prompt, so it needs this mark: a send the person said yes to came first.
+ */
+function markExists(readingFile, env) {
+    const dir = ownReadingDir(readingFile, env);
+    if (!dir) return;
+    const file = path.join(dir, SOURCE_FILE);
+    try {
+        writeJson(file, { ...JSON.parse(fs.readFileSync(file, "utf8")), exists: true });
+    } catch {
+        // no mark: compare refuses, and the command asks without the comparison
+    }
+}
+
+/** Is it the `reading.json` that `context` made, not a link, and one a send found taken? */
+function comparableReading(file, env) {
+    const dir = ownReadingDir(file, env);
+    if (!dir || path.basename(file) !== READING_FILE) return false;
+    try {
+        if (fs.lstatSync(file).isSymbolicLink()) return false;
+        return JSON.parse(fs.readFileSync(path.join(dir, SOURCE_FILE), "utf8")).exists === true;
+    } catch {
+        return false;
+    }
+}
+
 /** Deletes the reading and its record only when `newReadingPath` named it; any other file stays. */
 function dropReading(file, env) {
     const dir = ownReadingDir(file, env);
@@ -443,14 +473,13 @@ async function context(session) {
 /** How long to wait for the send of this many bytes. */
 const sendTimeoutMs = (bytes) => SEND_BASE_TIMEOUT_MS + Math.ceil((bytes / SEND_FLOOR_BYTES_PER_SECOND) * 1000);
 
-/** POST of the original file and the reading. Rejects only on a network error or timeout. */
-function post({ projectId, document, auth, flag: replace, fetchImpl }, json) {
+/** POST of the original file and the reading to `route`. Rejects only on a network error or timeout. */
+function post({ projectId, document, auth, fetchImpl }, route, json) {
     const { file, mediaType, buffer } = document;
     const form = new FormData();
     form.append("file", new Blob([buffer], { type: mediaType }), path.basename(file));
     form.append("reading", json);
-    const route = `/projects/${encodeURIComponent(projectId)}/documents/reading${replace ? "?replace=true" : ""}`;
-    return fetchImpl(`${auth.url}${route}`, {
+    return fetchImpl(`${auth.url}/projects/${encodeURIComponent(projectId)}${route}`, {
         method: "POST",
         headers: { "x-api-key": auth.apiKey, accept: "application/json", ...clientHeader() },
         body: form,
@@ -479,10 +508,13 @@ function documentLink({ url }, projectId, id) {
     return `${url.replace(/\/api$/, "")}/projects/${encodeURIComponent(projectId)}?doc=${encodeURIComponent(id)}`;
 }
 
-/** The error of a refused send. */
-function sendError(failure, session) {
+/** The error of a refused send. A name taken is marked in the reading's record, for `compare`. */
+function sendError(failure, session, readingFile) {
     const { status, code, details } = failure;
-    if (code === "DOCUMENT_EXISTS") return existsError(details, session.document.file);
+    if (code === "DOCUMENT_EXISTS") {
+        markExists(readingFile, session.env);
+        return existsError(details, session.document.file);
+    }
     return GATEWAY_STATUSES.includes(status) ? refuse("gatewayError", { status }) : refusalError(failure, session);
 }
 
@@ -499,7 +531,7 @@ async function send(session) {
 
     let response;
     try {
-        response = await post(session, json);
+        response = await post(session, `/documents/reading${session.flag ? "?replace=true" : ""}`, json);
     } catch (error) {
         const reason = audit.errorLabel(error);
         record({ outcome: "failed", reason });
@@ -510,7 +542,7 @@ async function send(session) {
         const failure = await docCache.refusalOf(response);
         // Only a code goes to the trail, never free text from the server.
         record({ outcome: "rejected", status, reason: /^[A-Z_]{1,60}$/.test(failure.code || "") ? failure.code : undefined });
-        throw sendError(failure, session);
+        throw sendError(failure, session, readingFile);
     }
     const view = await documentIn(response);
     if (!view) {
@@ -531,9 +563,142 @@ async function send(session) {
 /** The observations Khala says it recorded, when it says it; else the ones sent. */
 const recordedObservations = (view, sent) => (Number.isSafeInteger(view.observations) && view.observations >= 0 ? view.observations : sent.length);
 
+// ---------------------------------------------------------------- compare
+
+// The 404s that are the API's own answer. Any other 404 comes from a server without the route: one
+// older than the comparison has no POST under `/documents/reading/`, so its router answers 404.
+const API_NOT_FOUND_CODES = Object.freeze([RESTRICTED_CODE, "DOCUMENT_UNKNOWN_PROJECT"]);
+const COMPARISON_SECTIONS = Object.freeze(["added", "removed", "changed"]);
+// What enters the session's context however much the server sends: the server cuts at 2,000 lines.
+const MAX_HUNKS_CHARS = 200000;
+
+const isCount = (value) => Number.isSafeInteger(value) && value >= 0;
+const isTextList = (value) => Array.isArray(value) && value.every((item) => typeof item === "string");
+const isTextOrNull = (value) => value === null || typeof value === "string";
+
+/** Is the body in the shape of the API's `Comparison`? */
+function isComparison(body) {
+    if (!isObject(body)) return false;
+    const { lines, sections, summaries, hunks, truncated } = body;
+    const checks = [
+        () => isObject(lines) && isCount(lines.added) && isCount(lines.removed),
+        () => isObject(sections) && COMPARISON_SECTIONS.every((key) => isTextList(sections[key])),
+        () => isObject(summaries) && isTextOrNull(summaries.from) && isTextOrNull(summaries.to),
+        () => typeof hunks === "string" && typeof truncated === "boolean",
+    ];
+    return checks.every((check) => check());
+}
+
+/**
+ * The comparison the API answered, with only the fields the command uses and its text cleaned, plus
+ * `base`: false when Khala had no version to compare with. Null when the body is not one. The text came from documents and other people: it is data.
+ */
+function comparisonOf(body) {
+    if (!isComparison(body)) return null;
+    const { lines, sections, summaries, truncated } = body;
+    const summary = (text) => (text === null ? null : cleanBlock(text, LIMITS.summary));
+    // Cut before cleaning, so the cleaning never runs over more than twice the cap.
+    const raw = body.hunks.slice(0, 2 * MAX_HUNKS_CHARS);
+    const hunks = cleanBlock(raw, Infinity);
+    const cut = raw.length < body.hunks.length || hunks.length > MAX_HUNKS_CHARS || COMPARISON_SECTIONS.some((key) => sections[key].length > LIMITS.sections);
+    // The API's comparison "without a base" (a legacy PDF without a stored reading, a Markdown object
+    // that is gone): no summary of the current version, zero counts, no hunks, and truncated. A
+    // Markdown without a stored reading also has no summary, but its hunks and counts are real.
+    const noBase = summaries.from === null && body.hunks === "" && lines.added === 0 && lines.removed === 0 && truncated;
+    return {
+        lines: { added: lines.added, removed: lines.removed },
+        sections: Object.fromEntries(COMPARISON_SECTIONS.map((key) => [key, cleanList(sections[key].slice(0, LIMITS.sections), LIMITS.title)])),
+        summaries: { from: summary(summaries.from), to: summary(summaries.to) },
+        hunks: cleanBlock(hunks, MAX_HUNKS_CHARS),
+        truncated: truncated || cut,
+        base: !noBase,
+    };
+}
+
+/** The error of a refused comparison; null for a server without the route. */
+function compareError(failure, session) {
+    const { status, code } = failure;
+    if (status === 404 && !API_NOT_FOUND_CODES.includes(code)) return null;
+    if (status >= 500) return refuse("compareUnavailable", { reason: `HTTP ${status}` });
+    return refusalError(failure, session);
+}
+
+/** The body of an accepted comparison: null for no body (204, or a 200 the server left empty). */
+function comparisonBody(text) {
+    if (!text.trim()) return null;
+    try {
+        return JSON.parse(text);
+    } catch {
+        throw refuse("compareUnexpected"); // the parser's message quotes the content
+    }
+}
+
+/**
+ * Compares the document and its reading with the version in Khala, without changing anything: the
+ * same checks and multipart as `send`. Prints the comparison, or `null` when the project has no
+ * document with this name. A server without the route gets a notice and exit 0, so the command
+ * goes on as before the comparison existed. It runs without a permission prompt, so it takes only the
+ * reading that `context` made, tied to this file and project, after a send (which asks) found the name
+ * taken, and leaves its line in the audit trail.
+ */
+async function compare(session) {
+    const { args, cwd, projectId, env, t } = session;
+    const readingFile = pathOf(args.files[1], cwd);
+    if (!comparableReading(readingFile, env)) throw refuse("compareNeedsContext");
+    checkSource(readingFile, session);
+    const { json } = readingOf(readingFile, t);
+
+    const startedAt = Date.now();
+    const record = (entry) => audit.record({ hook: "doc", step: "compare", project: projectId, ms: Date.now() - startedAt, ...entry }, env);
+    let response;
+    try {
+        response = await post(session, "/documents/reading/compare", json);
+    } catch (error) {
+        const reason = audit.errorLabel(error);
+        record({ outcome: "failed", reason });
+        throw refuse("compareUnavailable", { reason });
+    }
+    await (response.ok ? printComparison : refusedComparison)(response, session, record);
+}
+
+/** A refused comparison: its error, or the notice of a server without the route (exit 0). */
+async function refusedComparison(response, session, record) {
+    const failure = await docCache.refusalOf(response);
+    const error = compareError(failure, session);
+    record({ outcome: error ? "rejected" : "unavailable", status: response.status, reason: /^[A-Z_]{1,60}$/.test(failure.code || "") ? failure.code : undefined });
+    if (error) throw error;
+    session.errOut.write(`\n! ${session.t("compareOldApi")}\n`);
+}
+
+/** Prints the comparison of an accepted answer, or `null`; refuses a body that is not one. */
+async function printComparison(response, session, record) {
+    const { status } = response;
+    let text = "";
+    try {
+        if (status !== 204) text = await response.text();
+    } catch (error) {
+        // The connection fell or the deadline passed mid-body: a network failure, not a strange answer.
+        const reason = audit.errorLabel(error);
+        record({ outcome: "failed", status, reason });
+        throw refuse("compareUnavailable", { reason });
+    }
+    let body;
+    try {
+        body = comparisonBody(text);
+    } catch (error) {
+        record({ outcome: "unknown", status });
+        throw error;
+    }
+    const comparison = body === null ? null : comparisonOf(body);
+    record({ outcome: body === null ? "none" : comparison ? "compared" : "unknown", status });
+    if (body !== null && !comparison) throw refuse("compareUnexpected");
+    session.out.write(`${JSON.stringify(comparison)}\n`);
+}
+
 const COMMANDS = Object.freeze({
     context: Object.freeze({ files: 1, flag: "--refresh", handler: context }),
     send: Object.freeze({ files: 2, flag: "--replace", handler: send }),
+    compare: Object.freeze({ files: 2, flag: null, handler: compare }),
 });
 
 /**
@@ -543,7 +708,8 @@ const COMMANDS = Object.freeze({
  * @param {{ write: Function }} [out=process.stdout]
  * @param {{ write: Function }} [errOut=process.stderr]
  * @param {{ fetchImpl?: Function, cwd?: string, now?: () => number }} [deps={}]
- * @returns {Promise<number>} 0 = done; 1 = refused or failed; 2 = a document with this name exists
+ * @returns {Promise<number>} 0 = done (also a server that cannot compare yet); 1 = refused or failed;
+ *   2 = a document with this name exists
  */
 async function run(argv = process.argv.slice(2), env = process.env, out = process.stdout, errOut = process.stderr, deps = {}) {
     const { fetchImpl = fetch, cwd = process.cwd(), now = Date.now } = deps;
@@ -564,7 +730,7 @@ async function run(argv = process.argv.slice(2), env = process.env, out = proces
 
 module.exports = { run, readingProblems };
 
-// Direct execution (the slash command runs `node scripts/khala-doc.js context|send …`).
+// Direct execution (the slash command runs `node scripts/khala-doc.js context|send|compare …`).
 if (require.main === module) {
     envFallback.loadEnvFallback(process.env);
     // Not `process.exit`: on Windows it can cut the JSON that `context` writes to a pipe.

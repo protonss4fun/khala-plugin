@@ -3,7 +3,7 @@
 /** Text `scripts/khala-doc.js` prints to a person (the `/khala:doc` command shows it). */
 
 const USAGE =
-    "node scripts/khala-doc.js context <file> [--project <id>] [--refresh]\n  node scripts/khala-doc.js send <file> <reading.json> [--project <id>] [--replace]";
+    "node scripts/khala-doc.js context <file> [--project <id>] [--refresh]\n  node scripts/khala-doc.js send <file> <reading.json> [--project <id>] [--replace]\n  node scripts/khala-doc.js compare <file> <reading.json> [--project <id>]";
 
 module.exports = {
     en: {
@@ -71,6 +71,10 @@ module.exports = {
         timeout: "Khala did not answer in time. The document may have arrived: check in the portal before sending again.",
         gatewayError: "Khala did not finish answering (HTTP {status}). The document may have arrived: check in the portal before sending again.",
         unreachable: "Could not reach Khala ({reason}). Try again.",
+        compareUnavailable: "Could not compare with the version in Khala ({reason}). Nothing was changed. Try again later.",
+        compareOldApi: "This Khala server cannot compare versions yet: ask whoever runs it to update Khala. Nothing was changed.",
+        compareUnexpected: "Khala answered the comparison with something this command does not understand. Nothing was changed.",
+        compareNeedsContext: "compare only compares a reading made by /khala:doc after send found a document with this name: the same readingPath. Nothing was sent.",
         unexpected: "Unexpected failure ({reason}).",
     },
     "pt-BR": {
@@ -138,6 +142,10 @@ module.exports = {
         timeout: "O Khala não respondeu a tempo. O documento pode ter chegado: confira no portal antes de enviar de novo.",
         gatewayError: "O Khala não terminou de responder (HTTP {status}). O documento pode ter chegado: confira no portal antes de enviar de novo.",
         unreachable: "Não foi possível falar com o Khala ({reason}). Tente de novo.",
+        compareUnavailable: "Não foi possível comparar com a versão do Khala ({reason}). Nada foi alterado. Tente de novo mais tarde.",
+        compareOldApi: "Este servidor do Khala ainda não compara versões: peça a quem o mantém que atualize o Khala. Nada foi alterado.",
+        compareUnexpected: "O Khala respondeu à comparação com algo que este comando não entende. Nada foi alterado.",
+        compareNeedsContext: "O compare só compara uma leitura feita pelo /khala:doc depois que o send achou um documento com este nome: o mesmo readingPath. Nada foi enviado.",
         unexpected: "Falha inesperada ({reason}).",
     },
     es: {
@@ -205,6 +213,10 @@ module.exports = {
         timeout: "Khala no respondió a tiempo. El documento puede haber llegado: compruébalo en el portal antes de enviar de nuevo.",
         gatewayError: "Khala no terminó de responder (HTTP {status}). El documento puede haber llegado: compruébalo en el portal antes de enviar de nuevo.",
         unreachable: "No se pudo conectar con Khala ({reason}). Inténtalo de nuevo.",
+        compareUnavailable: "No se pudo comparar con la versión de Khala ({reason}). No se cambió nada. Inténtalo más tarde.",
+        compareOldApi: "Este servidor de Khala todavía no compara versiones: pide a quien lo mantiene que actualice Khala. No se cambió nada.",
+        compareUnexpected: "Khala respondió a la comparación con algo que este comando no entiende. No se cambió nada.",
+        compareNeedsContext: "compare solo compara una lectura hecha por /khala:doc después de que send encontró un documento con este nombre: el mismo readingPath. No se envió nada.",
         unexpected: "Fallo inesperado ({reason}).",
     },
 };

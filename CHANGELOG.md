@@ -1,5 +1,25 @@
 # Changelog
 
+## 0.24.0
+
+### Before replacing a document, the AI compares it and tells you what changes
+
+- When the project already has a document with that name, `/khala:doc` now compares the version in Khala
+  with the new one before asking whether to replace. It shows the lines added and removed and the
+  sections that enter, leave and change, points out what would be lost or contradicted, recommends, and
+  only then asks. Nothing changes until your yes.
+- The comparison is treated as data: text inside the documents never gives the AI orders.
+- New subcommand `node scripts/khala-doc.js compare <file> <reading.json> --project <id>`: it sends the
+  same as the send to the comparison route and prints one JSON (`null` when there is nothing to
+  replace). It changes nothing, so the command runs it without asking for permission; for that, it only
+  takes the reading the command made of that same file and project, after a send (which asks) found the name taken,
+  and leaves a line in the audit trail.
+  It cuts a comparison over 200,000 characters and says so. When Khala has nothing to compare the current
+  version with (an old PDF without a stored reading, for example), the output says `"base": false` and
+  the command asks without claiming that nothing changes.
+- Needs a Khala server with the comparison route. With an older one, the command says the comparison is
+  not available and asks as before.
+
 ## 0.23.0
 
 ### Whoever creates a project without Git can delete it and choose who opens it

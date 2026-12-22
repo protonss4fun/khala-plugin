@@ -193,9 +193,11 @@ There are two ways to start it:
   not the one in the question. The other files go on.
 - **Project:** the one of the directory you work in, not of the file's folder; `--project <id>`
   chooses another.
-- **Replace a version:** if the project already has a document with that name, nothing changes and
-  the command asks. After your yes it sends again with `--replace`, as a new version of the same
-  document.
+- **Replace a version:** if the project already has a document with that name, nothing changes. The
+  command first compares the version in Khala with the new one: it shows the lines and sections that
+  go in and out, points out what would be lost or contradicted, recommends, and only then asks. After
+  your yes it sends again with `--replace`, as a new version of the same document. (The comparison
+  needs a Khala server that has it; with an older one, the command asks as before.)
 - **Long documents:** a PDF over 100 pages (the count is an estimate) or a Markdown file over about
   6,000 lines asks before the session spends its tokens reading it.
 - **PDFs over 10 pages** need poppler on your machine (`brew install poppler` on macOS,
@@ -384,7 +386,7 @@ The plugin keeps its state under `~/.khala/` (directory `0700`, files `0600`):
 | `projects/<project>/alerts.json` | What the org asked your session to watch in the project, per account, fetched again after 24 hours and used for up to 7 days when the API is down; and what the last session exposed, until the next start shows it (at most 7 days). Masked, never the value. Deleted when the account loses access to the project. |
 | `projects/<project>/work.json` | Where the work of the last sessions stopped (up to 10, for 7 days), per Khala account: see [Pick up where you stopped](#pick-up-where-you-stopped). Credentials masked. Never sent to Khala. Deleted when the account loses access to the project. |
 | `bar/<session>.json` | Session bar state (project, memory hits, tokens saved). No secret and no text you wrote; removed after 7 days. |
-| `audit.log` | One line per step of the capture (local distillation, upload, server fallback), per Prism report and per document sent with `/khala:doc` and per session alert, with how it ended and why: no transcript, observation, file name, document content, key or URL. Written before you sign in too, so a missing login shows up. Rotates to `audit.log.1` at 256 KB. Read it with `/khala:audit`. |
+| `audit.log` | One line per step of the capture (local distillation, upload, server fallback), per Prism report and per document sent or compared with `/khala:doc` and per session alert, with how it ended and why: no transcript, observation, file name, document content, key or URL. Written before you sign in too, so a missing login shows up. Rotates to `audit.log.1` at 256 KB. Read it with `/khala:audit`. |
 | `repository-projects-<account>.json` | The project of each Git address the plugin asked about, fetched again after 24 hours and used for up to 30 days when the API is down. After a failure it waits 5 minutes to ask again. `<account>` is a fingerprint, never the key. |
 | `plugin-version.json` | The latest plugin version published on GitHub, when it was checked (every 40 minutes) and when the notice last showed. One per machine, nothing about you. |
 | `memory-settings.json` | Your org's memory settings (which hooks act in a session), fetched at session start and kept for the account that fetched them. No secret: a fingerprint of the account, never the key. |

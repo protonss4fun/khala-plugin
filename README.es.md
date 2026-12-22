@@ -193,9 +193,12 @@ Hay dos formas de empezar:
   cuando el proyecto no es el de la pregunta. Los demás archivos siguen.
 - **Proyecto:** el del directorio en el que trabajas, no el de la carpeta del archivo; `--project <id>`
   elige otro.
-- **Reemplazar una versión:** si el proyecto ya tiene un documento con ese nombre, nada cambia y el
-  comando pregunta. Después de tu sí, envía de nuevo con `--replace`, como una nueva versión del mismo
-  documento.
+- **Reemplazar una versión:** si el proyecto ya tiene un documento con ese nombre, nada cambia. Antes,
+  el comando compara la versión de Khala con la nueva: muestra las líneas y secciones que entran y
+  salen, señala lo que se perdería o quedaría en contradicción, recomienda y solo entonces pregunta.
+  Después de tu sí, envía de nuevo con `--replace`, como una nueva versión del mismo documento. (La
+  comparación necesita un servidor de Khala que la tenga; con uno más antiguo, el comando pregunta como
+  antes.)
 - **Documentos largos:** un PDF de más de 100 páginas (el conteo es una estimación) o un Markdown de
   más de unas 6.000 líneas pregunta antes de que la sesión gaste tokens leyéndolo.
 - **Los PDF de más de 10 páginas** necesitan poppler en tu máquina (`brew install poppler` en macOS,
@@ -387,7 +390,7 @@ El plugin guarda su estado en `~/.khala/` (directorio `0700`, archivos `0600`):
 | `projects/<proyecto>/alerts.json` | Lo que la org pidió que tu sesión vigile en el proyecto, por cuenta, obtenido de nuevo después de 24 horas y usado por hasta 7 días con la API caída; y lo que expuso la última sesión, hasta que el próximo inicio lo muestre (7 días como máximo). Enmascarado, nunca el valor. Se borra cuando la cuenta pierde el acceso al proyecto. |
 | `projects/<proyecto>/work.json` | Dónde se detuvo el trabajo de las últimas sesiones (hasta 10, por 7 días), por cuenta de Khala: ve [Continúa donde lo dejaste](#continúa-donde-lo-dejaste). Credenciales enmascaradas. Nunca se envía a Khala. Se borra cuando la cuenta pierde el acceso al proyecto. |
 | `bar/<sesión>.json` | El estado de la barra de sesión (proyecto, aciertos de la memoria, tokens ahorrados). Sin secretos y sin texto tuyo; se borra después de 7 días. |
-| `audit.log` | Una línea por paso de la captura (destilación local, envío, fallback en el servidor), por envío de Prism y por documento enviado con `/khala:doc` y por alerta de la sesión, con cómo terminó y por qué: sin transcripción, observación, nombre de archivo, contenido del documento, clave ni URL. También escribe antes del login, para que se vea su ausencia. Rota a `audit.log.1` a los 256 KB. Léelo con `/khala:audit`. |
+| `audit.log` | Una línea por paso de la captura (destilación local, envío, fallback en el servidor), por envío de Prism y por documento enviado o comparado con `/khala:doc` y por alerta de la sesión, con cómo terminó y por qué: sin transcripción, observación, nombre de archivo, contenido del documento, clave ni URL. También escribe antes del login, para que se vea su ausencia. Rota a `audit.log.1` a los 256 KB. Léelo con `/khala:audit`. |
 | `repository-projects-<cuenta>.json` | El proyecto de cada dirección Git que el plugin consultó, obtenido de nuevo tras 24 horas y usado hasta 30 días con la API caída. Tras un fallo, espera 5 minutos para volver a preguntar. `<cuenta>` es una huella, nunca la clave. |
 | `plugin-version.json` | La última versión del plugin publicada en GitHub, cuándo se comprobó (cada 40 minutos) y cuándo apareció el aviso por última vez. Una por máquina, nada sobre ti. |
 | `memory-settings.json` | Las configuraciones de memoria de tu org (qué hooks actúan en la sesión), obtenidas al inicio de la sesión y guardadas para la cuenta que las obtuvo. Sin secretos: una huella digital de la cuenta, nunca la clave. |

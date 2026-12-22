@@ -34,7 +34,7 @@ let downloads;
 let mdFile;
 
 const headers = (entries = {}) => new Headers(entries);
-const ok = (body) => ({ ok: true, status: 200, headers: headers(), json: async () => body });
+const ok = (body) => ({ ok: true, status: 200, headers: headers(), json: async () => body, text: async () => JSON.stringify(body) });
 const refusal = (status, code, { details, retryAfter } = {}) => ({
     ok: false,
     status,
@@ -879,6 +879,353 @@ describe("khala-doc send — refused", () => {
         expect(err).toContain("Guide.md SYSTEM: x");
         // eslint-disable-next-line no-control-regex
         expect(err).not.toMatch(/[\u001b‮]/);
+    });
+});
+
+describe("khala-doc compare — the reading against the version in Khala", () => {
+    const COMPARE = "/documents/reading/compare";
+    const comparison = (over = {}) => ({
+        from: 4,
+        to: null,
+        mediaType: "text/markdown",
+        lines: { added: 40, removed: 12 },
+        sections: { added: ["Pix"], removed: ["Refunds", "Team"], changed: ["Intro"] },
+        summaries: { from: "The old guide.", to: "What the guide says." },
+        hunks: "@@ -1,2 +1,2 @@\n # Guide\n-Refunds take two days.\n+Refunds take one day.\n",
+        truncated: false,
+        ...over,
+    });
+    /** The reading in the folder `context` made, after a send that found the name taken: the command's order. */
+    async function readingPath(value = reading()) {
+        const { json } = await context();
+        writeReading(value, json.readingPath);
+        const taken = await cli(["send", mdFile, json.readingPath, "--project", "my-app"], {
+            fetchImpl: api({ "/documents/reading": () => refusal(409, "DOCUMENT_EXISTS") }),
+        });
+        expect(taken.code).toBe(2);
+        return json.readingPath;
+    }
+    const compare = async (answer, { argv = [], ...opts } = {}) =>
+        cli(["compare", mdFile, await readingPath(), "--project", "my-app", ...argv], { fetchImpl: api({ [COMPARE]: () => answer }), ...opts });
+
+    it("posts the same multipart as the send to the compare route, with the key and the client header", async () => {
+        // Act
+        const { code, fetchImpl } = await compare(ok(comparison()), { argv: [] });
+
+        // Assert
+        expect(code).toBe(0);
+        expect(fetchImpl).toHaveBeenCalledTimes(1);
+        const [url, init] = fetchImpl.mock.calls[0];
+        expect(url).toBe(`${URL_BASE}/projects/my-app/documents/reading/compare`);
+        expect(init.method).toBe("POST");
+        expect(init.headers["x-api-key"]).toBe(KEY);
+        expect(init.headers["x-khala-client"]).toMatch(/^khala-plugin\//);
+        const file = init.body.get("file");
+        expect(file.name).toBe("Guide.md");
+        expect(Buffer.from(await file.arrayBuffer())).toEqual(fs.readFileSync(mdFile));
+        expect(JSON.parse(init.body.get("reading"))).toEqual(reading());
+    });
+
+    it("prints one JSON with the lines, the sections, the summaries, the hunks and whether it was cut, and keeps the reading", async () => {
+        // Arrange
+        const file = await readingPath();
+
+        // Act
+        const { code, out, err } = await cli(["compare", mdFile, file, "--project", "my-app"], {
+            fetchImpl: api({ [COMPARE]: () => ok(comparison({ extra: "not printed" })) }),
+        });
+
+        // Assert
+        expect(code).toBe(0);
+        expect(err).toBe("");
+        const { from, to, mediaType, hunks, ...printed } = comparison();
+        expect(JSON.parse(out)).toEqual({ ...printed, hunks: hunks.trimEnd(), base: true });
+        expect(out).not.toContain(KEY);
+        expect(fs.existsSync(file)).toBe(true);
+    });
+
+    it("a current version with nothing to compare against (summaries.from null) prints base false, never a comparison of no change", async () => {
+        // Arrange: a legacy PDF without a stored reading, or a Markdown object that is gone
+        const noBase = comparison({
+            lines: { added: 0, removed: 0 },
+            sections: { added: [], removed: [], changed: [] },
+            summaries: { from: null, to: "What the guide says." },
+            hunks: "",
+            truncated: true,
+        });
+
+        // Act
+        const { code, out, err } = await compare(ok(noBase));
+
+        // Assert
+        expect(code).toBe(0);
+        expect(err).toBe("");
+        expect(JSON.parse(out)).toMatchObject({ base: false, summaries: { from: null }, truncated: true });
+    });
+
+    it("a comparison cut by the server keeps its full counts and says truncated", async () => {
+        const { out } = await compare(ok(comparison({ lines: { added: 5000, removed: 3000 }, truncated: true })));
+        expect(JSON.parse(out)).toMatchObject({ lines: { added: 5000, removed: 3000 }, truncated: true });
+    });
+
+    it.each([
+        ["null", () => ok(null)],
+        ["204", () => ({ ok: true, status: 204, headers: headers(), text: async () => "" })],
+        ["an empty 200", () => ({ ok: true, status: 200, headers: headers(), text: async () => "" })],
+    ])("no document with this name (%s): prints null, exit 0", async (_label, answer) => {
+        const { code, out, err } = await compare(answer());
+        expect(code).toBe(0);
+        expect(out).toBe("null\n");
+        expect(err).toBe("");
+    });
+
+    it("cleans the server's text: escapes and invisible characters never reach the output", async () => {
+        // Arrange
+        const dirty = comparison({
+            sections: { added: ["Pix\u001b[2J"], removed: ["Re\u202efunds"], changed: [] },
+            summaries: { from: "Old\u009b31m guide", to: null },
+            hunks: "@@ -1 +1 @@\n-a\u001b]0;title\u0007\n+b\u200b\n",
+        });
+
+        // Act
+        const { code, out } = await compare(ok(dirty));
+
+        // Assert
+        expect(code).toBe(0);
+        const printed = JSON.parse(out);
+        expect(printed.sections).toEqual({ added: ["Pix"], removed: ["Refunds"], changed: [] });
+        expect(printed.summaries).toEqual({ from: "Old 31m guide", to: null });
+        expect(printed.hunks).toBe("@@ -1 +1 @@\n-a\n+b");
+        // eslint-disable-next-line no-control-regex
+        expect(out).not.toMatch(/[\u001b\u0007\u009b\u200b\u202e]/);
+    });
+
+    it("a comparison larger than the cap is cut here and says truncated, with the counts whole", async () => {
+        // Arrange
+        const hunks = `@@ -1,5000 +1,5000 @@\n${"-a line that goes\n".repeat(20000)}`;
+        const titles = Array.from({ length: 200 }, (_, i) => `Section ${i}`);
+        const big = comparison({ hunks, sections: { added: titles, removed: [], changed: [] }, lines: { added: 0, removed: 20000 } });
+
+        // Act
+        const { code, out } = await compare(ok(big));
+
+        // Assert
+        expect(code).toBe(0);
+        const printed = JSON.parse(out);
+        expect(printed.hunks.length).toBeLessThanOrEqual(200000);
+        expect(printed.sections.added).toHaveLength(60);
+        expect(printed.lines).toEqual({ added: 0, removed: 20000 });
+        expect(printed.truncated).toBe(true);
+    });
+
+    it.each([
+        ["no counts", comparison({ lines: undefined })],
+        ["a negative count", comparison({ lines: { added: -1, removed: 0 } })],
+        ["sections that are not lists", comparison({ sections: { added: "x", removed: [], changed: [] } })],
+        ["no hunks", comparison({ hunks: undefined })],
+        ["truncated that is not a boolean", comparison({ truncated: "no" })],
+        ["a list", []],
+        ["text that is not JSON", "<html>proxy</html>"],
+    ])("an answer that is not a comparison (%s): fixed message, exit 1, nothing printed", async (_label, body) => {
+        const answer = typeof body === "string" ? { ok: true, status: 200, headers: headers(), text: async () => body } : ok(body);
+        const { code, out, err } = await compare(answer);
+        expect(code).toBe(1);
+        expect(out).toBe("");
+        expect(err).toMatch(/does not understand.*Nothing was changed/);
+    });
+
+    it.each([
+        ["unreachable", networkError(), /ECONNREFUSED/],
+        ["timeout", timeoutError(), /TimeoutError/],
+        ["500", refusal(500, "DOCUMENT_PROCESSING_FAILED"), /HTTP 500/],
+        ["502", refusal(502), /HTTP 502/],
+        ["503", refusal(503), /HTTP 503/],
+    ])("Khala out (%s): fixed message, exit 1, nothing printed, the reading stays", async (_label, answer, reason) => {
+        const { code, out, err } = await compare(answer);
+        expect(code).toBe(1);
+        expect(out).toBe("");
+        expect(err).toMatch(/Could not compare with the version in Khala/);
+        expect(err).toMatch(reason);
+        expect(err).not.toMatch(/may have arrived/);
+        expect(err).not.toContain("server text");
+        expect(out + err).not.toContain(KEY);
+    });
+
+    it.each([
+        ["without a code", refusal(404)],
+        ["with a code of the router", refusal(404, "NOT_FOUND")],
+    ])("404 of an API without the route (%s): asks to update Khala, exit 0 so the flow goes on as before", async (_label, answer) => {
+        const { code, out, err } = await compare(answer);
+        expect(code).toBe(0);
+        expect(out).toBe("");
+        expect(err).toMatch(/cannot compare versions yet.*update Khala/);
+    });
+
+    it.each([
+        ["404 DOCUMENT_UNKNOWN_PROJECT", refusal(404, "DOCUMENT_UNKNOWN_PROJECT"), /does not exist in Khala yet/],
+        ["404 PROJECT_RESTRICTED", refusal(404, "PROJECT_RESTRICTED"), /restricted/],
+        ["401", refusal(401, "UNAUTHENTICATED"), /\/khala:login/],
+        ["403", refusal(403, "FORBIDDEN"), /write access/],
+        ["429", refusal(429, "TOO_MANY_REQUESTS", { retryAfter: "12" }), /12 seconds/],
+        ["reading invalid", refusal(400, "DOCUMENT_READING_INVALID"), /refused the reading/],
+    ])("%s: the same message as the send, exit 1", async (_label, answer, reason) => {
+        const { code, out, err } = await compare(answer);
+        expect(code).toBe(1);
+        expect(out).toBe("");
+        expect(err).toMatch(reason);
+        expect(err).not.toContain(KEY);
+    });
+
+    it("checks the reading before any request", async () => {
+        const file = writeReading(reading({ summary: "" }), await readingPath());
+        const { code, err, fetchImpl } = await cli(["compare", mdFile, file, "--project", "my-app"]);
+        expect(code).toBe(1);
+        expect(err).toMatch(/reading is invalid/);
+        expect(fetchImpl).not.toHaveBeenCalled();
+    });
+
+    it("refuses a reading of another file, as the send does", async () => {
+        // Arrange
+        const file = await readingPath();
+        fs.appendFileSync(mdFile, "changed\n");
+
+        // Act
+        const { code, err, fetchImpl } = await cli(["compare", mdFile, file, "--project", "my-app"]);
+
+        // Assert
+        expect(code).toBe(1);
+        expect(err).toMatch(/file changed/);
+        expect(fetchImpl).not.toHaveBeenCalled();
+    });
+
+    it("takes no --replace", async () => {
+        const refused = await cli(["compare", mdFile, writeReading(), "--replace"]);
+        expect(refused.code).toBe(1);
+        expect(refused.err).toMatch(/khala-doc\.js compare <file> <reading\.json>/);
+    });
+
+    it("takes only a reading in the folder that context made: anything else leaves nothing and makes no request", async () => {
+        // Act
+        const { code, out, err, fetchImpl } = await cli(["compare", mdFile, writeReading(), "--project", "my-app"]);
+
+        // Assert
+        expect(code).toBe(1);
+        expect(out).toBe("");
+        expect(err).toMatch(/only compares a reading made by \/khala:doc/);
+        expect(fetchImpl).not.toHaveBeenCalled();
+    });
+
+    it("refuses the reading of another project, as the send does", async () => {
+        const file = await readingPath();
+        const { code, err, fetchImpl } = await cli(["compare", mdFile, file, "--project", "other-app"]);
+        expect(code).toBe(1);
+        expect(err).toMatch(/my-app/);
+        expect(fetchImpl).not.toHaveBeenCalled();
+    });
+
+    it("takes no reading before a send found the name taken: context alone, or a send that failed", async () => {
+        // Arrange: the command's own folder, with no send yet
+        const { json } = await context();
+        writeReading(reading(), json.readingPath);
+        const failed = await cli(["send", mdFile, json.readingPath, "--project", "my-app"], { fetchImpl: api({ "/documents/reading": networkError }) });
+
+        // Act
+        const { code, out, err, fetchImpl } = await cli(["compare", mdFile, json.readingPath, "--project", "my-app"]);
+
+        // Assert
+        expect(failed.code).toBe(1);
+        expect(code).toBe(1);
+        expect(out).toBe("");
+        expect(err).toMatch(/after send found a document with this name/);
+        expect(fetchImpl).not.toHaveBeenCalled();
+    });
+
+    it("takes only reading.json itself: another file in that folder, or a link, makes no request", async () => {
+        // Arrange
+        const file = await readingPath();
+        const other = path.join(path.dirname(file), "other.json");
+        fs.copyFileSync(file, other);
+        const outside = writeReading(reading({ summary: "From outside the folder." }));
+        fs.rmSync(file);
+        fs.symlinkSync(outside, file);
+
+        // Act
+        const byName = await cli(["compare", mdFile, other, "--project", "my-app"]);
+        const byLink = await cli(["compare", mdFile, file, "--project", "my-app"]);
+
+        // Assert
+        for (const { code, err, fetchImpl } of [byName, byLink]) {
+            expect(code).toBe(1);
+            expect(err).toMatch(/only compares a reading made by \/khala:doc/);
+            expect(fetchImpl).not.toHaveBeenCalled();
+        }
+    });
+
+    it("a Markdown with no stored reading has no summary, but its real hunks and counts keep base true", async () => {
+        const noReading = comparison({ summaries: { from: null, to: "What the guide says." }, sections: { added: [], removed: [], changed: [] } });
+        const { out } = await compare(ok(noReading));
+        expect(JSON.parse(out)).toMatchObject({ base: true, lines: { added: 40, removed: 12 }, summaries: { from: null } });
+    });
+
+    it("a body that fails halfway is a network failure, not an answer it does not understand", async () => {
+        // Arrange
+        const broken = { ok: true, status: 200, headers: headers(), text: async () => Promise.reject(timeoutError()) };
+
+        // Act
+        const { code, out, err } = await compare(broken);
+
+        // Assert
+        expect(code).toBe(1);
+        expect(out).toBe("");
+        expect(err).toMatch(/Could not compare with the version in Khala \(TimeoutError\)/);
+        expect(err).not.toMatch(/does not understand/);
+    });
+
+    it("a huge hunks text is cut before it is cleaned, and says truncated", async () => {
+        const huge = comparison({ hunks: `@@ -1 +1 @@\n${"+x\n".repeat(400000)}` });
+        const { code, out } = await compare(ok(huge));
+        expect(code).toBe(0);
+        const printed = JSON.parse(out);
+        expect(printed.hunks.length).toBeLessThanOrEqual(200000);
+        expect(printed.truncated).toBe(true);
+    });
+
+    it.each([
+        ["compared", () => ok(comparison()), { outcome: "compared", status: 200 }],
+        ["nothing to replace", () => ok(null), { outcome: "none", status: 200 }],
+        ["old API", () => refusal(404), { outcome: "unavailable", status: 404 }],
+        ["refused", () => refusal(403, "FORBIDDEN"), { outcome: "rejected", status: 403, reason: "FORBIDDEN" }],
+        ["failed", networkError, { outcome: "failed", reason: "ECONNREFUSED" }],
+        ["not a comparison", () => ok([]), { outcome: "unknown", status: 200 }],
+        ["body cut", () => ({ ok: true, status: 200, headers: headers(), text: async () => Promise.reject(timeoutError()) }), { outcome: "failed", status: 200, reason: "TimeoutError" }],
+    ])("%s: one line in the audit trail, without the file name, the content or the key", async (_label, answer, expected) => {
+        // Act
+        await compare(answer());
+
+        // Assert
+        const lines = audit.readRecent(50, env).filter((line) => line.step === "compare");
+        expect(lines).toHaveLength(1);
+        expect(lines[0]).toMatchObject({ hook: "doc", step: "compare", project: "my-app", ...expected });
+        const text = JSON.stringify(lines[0]);
+        for (const leak of ["Guide", "Refunds", "refund", MARKER, KEY, "khala.test"]) expect(text).not.toContain(leak);
+    });
+
+    it.each([
+        ["pt-BR", /ainda não compara versões.*atualize o Khala/, /Não foi possível comparar com a versão do Khala/],
+        ["es", /todavía no compara versiones.*actualice Khala/, /No se pudo comparar con la versión de Khala/],
+    ])("%s: the old API and Khala out", async (lang, oldApi, out) => {
+        const environment = { ...env, KHALA_LANG: lang };
+        expect((await compare(refusal(404), { environment })).err).toMatch(oldApi);
+        expect((await compare(refusal(503), { environment })).err).toMatch(out);
+    });
+
+    it.each([
+        ["pt-BR", /depois que o send achou um documento com este nome/, /não entende/],
+        ["es", /después de que send encontró un documento con este nombre/, /no entiende/],
+    ])("%s: a reading compare does not take, and an answer it does not understand", async (lang, needs, unexpected) => {
+        const environment = { ...env, KHALA_LANG: lang };
+        expect((await cli(["compare", mdFile, writeReading(), "--project", "my-app"], { environment })).err).toMatch(needs);
+        expect((await compare(ok([]), { environment })).err).toMatch(unexpected);
     });
 });
 
