@@ -1,4 +1,4 @@
-import { formatTokens, LEGACY_PARTS, whoLabel } from './bar-format'
+import { cacheAlert, formatTokens, LEGACY_PARTS, whoLabel } from './bar-format'
 import type { BarPart, Who } from './bar-format'
 import type { BarKey } from './bar-messages'
 import type { Translate } from './bar-i18n'
@@ -17,11 +17,14 @@ export type BarFacts = {
   projectId: string | null
   /** Did Khala answer /health/ready? null before the first check. */
   up: boolean | null
-  /** `cacheMinutesLeft`: null before the first response, -1 cold. */
+  /** `cacheMinutesLeft`: null before the first response, -1 cold. The cache part shows only as an alert (`cacheAlert`). */
   cacheMinutes: number | null
+  /** What the session cost so far, at list price (`sessionCost`); null before a reading or with a model outside the table. */
   costUsd: number | null
-  /** What the read gate saved this session; 0 still shows ("saved ~0 tok"). */
-  savedTokens: number
+  /** What the next message costs to resend the context; shown only next to a cold cache. */
+  nextCostUsd?: number | null
+  /** What memory saved this person this week (`/ranking` `me.savedTokens`); null = not known (isolated, not read yet): the part leaves. */
+  savedTokens: number | null
   /** Restart is lit (the chat is heavy, or it went cold with context to reread). */
   lit: boolean
   /** The parts chosen on the portal; null/absent = `LEGACY_PARTS` (the usual bar). */
@@ -32,8 +35,6 @@ export type BarFacts = {
   rank?: number | null
   /** Who is signed in (GET /me); null/absent = the part disappears. */
   who?: Who | null
-  /** This plugin's version (`x.y.z`, from its manifest); null/absent = the part disappears. */
-  version?: string | null
   /** The project is restricted for this person: the line is the warning, in every style. */
   restricted?: boolean
 }
@@ -66,26 +67,39 @@ export type Part = { segment: Segment | null; drop?: number }
 export type T = Translate<BarKey>
 
 /**
- * The order parts leave in when the line is short: the plugin version first, then folder, then sharing (changes little),
+ * The order parts leave in when the line is short: folder first, then sharing (changes little),
  * ranking (the portal shows it whole), cost, project, who, and the savings last. The cache
- * never leaves.
+ * alert never leaves.
  */
-export const DROP = Object.freeze({ version: -2, folder: 0, sharing: 0.5, rank: 1, cost: 1.5, project: 2, me: 2.5, saved: 3 })
+export const DROP = Object.freeze({ folder: 0, sharing: 0.5, rank: 1, cost: 1.5, project: 2, me: 2.5, saved: 3 })
 
 /** Was the part chosen? Without a choice from the API, the usual bar applies. */
 const shows = (f: BarFacts, part: BarPart) => (f.parts ?? LEGACY_PARTS).includes(part)
 
-/** The part, if chosen; else null (it leaves the line). */
+/**
+ * Is there something to show for the part now? The cache only as an alert (under 5 minutes, or cold),
+ * the week's savings only once known; the rest whenever it has a value.
+ */
+function due(f: BarFacts, part: BarPart): boolean {
+  if (part === 'cache') return cacheAlert(f.cacheMinutes)
+  if (part === 'saved') return typeof f.savedTokens === 'number'
+  return true
+}
+
+/** The part, if chosen and due; else null (it leaves the line). */
 export function only<V>(f: BarFacts, part: BarPart, value: V | null): V | null {
-  return shows(f, part) ? value : null
+  return shows(f, part) && due(f, part) ? value : null
 }
 
 /** Sharing and ranking: each style's texts, the same as the portal preview's SPECS. */
 export type SocialText = { team: Segment; alone: Segment; rank: (n: number) => Segment }
 
-/** The sharing and ranking parts, already filtered by the choice and by what is known. */
+/**
+ * The sharing and ranking parts, already filtered by the choice and by what is known. Sharing with
+ * the team is the usual state and says nothing: only "isolated" shows.
+ */
 export function socialParts(f: BarFacts, t: SocialText): { sharing: Part; rank: Part } {
-  const sharing = typeof f.sharing === 'boolean' ? (f.sharing ? t.team : t.alone) : null
+  const sharing = f.sharing === false ? t.alone : null
   const rank = typeof f.rank === 'number' && f.rank > 0 ? t.rank(f.rank) : null
   return { sharing: { segment: only(f, 'sharing', sharing), drop: DROP.sharing }, rank: { segment: only(f, 'rank', rank), drop: DROP.rank } }
 }
@@ -103,15 +117,6 @@ export function plainSocial(t: T, color?: string): SocialText {
 export function mePart(f: BarFacts, render: (label: string, who: Who) => Segment): Part {
   const label = whoLabel(f.who)
   return { segment: only(f, 'me', label && f.who ? render(label, f.who) : null), drop: DROP.me }
-}
-
-// Plain x.y.z, as in the manifest: anything else leaves the part out.
-const VERSION = /^\d+\.\d+\.\d+$/
-
-/** The plugin version as the last part: "v1.2.3" in the colour the style gives it, or nothing. */
-export function versionPart(f: BarFacts, color?: string): Part {
-  const version = typeof f.version === 'string' && VERSION.test(f.version) ? f.version : null
-  return { segment: only(f, 'version', version ? { text: `v${version}`, color } : null), drop: DROP.version }
 }
 
 /**
@@ -183,12 +188,25 @@ export function retroProject(f: BarFacts, name: string, down: Segment, color?: s
   return color ? { text, color } : { text }
 }
 
-/** "18k": the session savings, always (0 included). */
-export const savedTokensText = (f: BarFacts) => formatTokens(f.savedTokens)
+/** "18k": the week's savings (0 included once known). */
+export const savedTokensText = (f: BarFacts) => formatTokens(f.savedTokens ?? 0)
 
-/** The short cost of the newer styles: "next $0.06" / "próx $0,06", "next <$0.01"; null before a reading. */
+/** Dollars with the locale's decimal separator: "1.23" / "1,23". */
+const usdText = (usd: number, t: T) => usd.toFixed(2).replace('.', t('decimalSeparator'))
+
+/** The session's cost in the newer styles: "session $1.23" / "sessão $1,23", "session <$0.01"; null before a reading. */
 export function shortCost(f: BarFacts, t: T): string | null {
   if (f.costUsd === null) return null
-  if (f.costUsd < 0.01) return t('nextShortUnderCent')
-  return t('nextShort', { usd: f.costUsd.toFixed(2).replace('.', t('decimalSeparator')) })
+  if (f.costUsd < 0.01) return t('sessionUnderCent')
+  return t('sessionCost', { usd: usdText(f.costUsd, t) })
+}
+
+/**
+ * Next to a cold cache, what the next message costs to resend the whole context: "next $0.90" /
+ * "próx $0,90". Only while cold, and only with the cache part chosen; it goes with the cost when short.
+ */
+export function coldNextPart(f: BarFacts, t: T, color?: string): Part {
+  const usd = isCold(f) ? f.nextCostUsd : null
+  const text = typeof usd === 'number' ? (usd < 0.01 ? t('nextShortUnderCent') : t('nextShort', { usd: usdText(usd, t) })) : null
+  return { segment: only(f, 'cache', text ? { text, color } : null), drop: DROP.cost }
 }

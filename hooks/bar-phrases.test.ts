@@ -37,7 +37,8 @@ function world(on: On, me: object | null = { barPhrases: PHRASES }, stored: Reco
     const text = e.url.endsWith('/me') ? JSON.stringify(me) : JSON.stringify({ status: 'UP' })
     return { value: { ok: true, status: 200, headers: {}, text } } as never
   })
-  engine(on, 30, null, { KHALA_API_KEY: 'p4f_live_test' }, stored)
+  // A heavy chat (70%): restart is lit and drawn, before the phrases.
+  engine(on, 70, null, { KHALA_API_KEY: 'p4f_live_test' }, stored)
   answers(on)
   return { sent, toasts, gate }
 }
@@ -60,7 +61,7 @@ describe('the phrase buttons', () => {
     const tree = await drawn(bar)
 
     // Assert
-    const at = ['khala-fork', 'khala-phrase-1', 'khala-phrase-2', 'khala-phrase-3'].map(key => tree.indexOf(key))
+    const at = ['khala-handoff', 'khala-phrase-1', 'khala-phrase-2', 'khala-phrase-3'].map(key => tree.indexOf(key))
     expect(at.every(index => index > 0)).toBe(true)
     expect([...at].sort((a, b) => a - b)).toEqual(at)
     for (const label of ['"status"', '"next step"', '"tests"']) expect(tree).toContain(label)
@@ -157,8 +158,9 @@ describe('the phrase buttons', () => {
     world(on, null)
     const old = { who: null, parts: null, bottom: 'always', sharing: null }
     on('state.get', (_$, e, next) => (e.key === 'barLayout' ? ({ value: { value: old, version: 1 } } as never) : next(e)))
-    mock.clock(on)
+    const clock = mock.clock(on)
     await start($)
+    await clock.advance(16_000)
 
     // Act
     const bar = await $.ui.mount(WIDE)

@@ -1,11 +1,13 @@
-import { cacheMinutesText, costLabel, projectLabel, savedLabel } from './bar-format'
+import { cacheMinutesText, costLabel, projectLabel, savedLabel, sessionCostLabel } from './bar-format'
 import { BAR_BUTTONS } from './bar-format'
 import type { BarButton, BarStyle } from './bar-format'
 import { barText } from './bar-messages'
 import type { Locale } from './bar-i18n'
 import {
+  coldNextPart,
   DROP,
   fitSegments,
+  isCold,
   leet,
   mePart,
   only,
@@ -14,7 +16,6 @@ import {
   savedTokensText,
   shortName,
   socialParts,
-  versionPart,
   wherePart,
 } from './bar-style-kit'
 import type { BarFacts, StyledBar, T } from './bar-style-kit'
@@ -42,10 +43,10 @@ function classicBar(f: BarFacts, columns: number, t: T, locale: Locale): StyledB
       { segment: only(f, 'project', seg(projectLabel(f.projectId ? shortName(f.projectId) : null, f.up, locale))), drop: DROP.project },
       social.sharing,
       { segment: only(f, 'cache', seg(cacheMinutesText(f.cacheMinutes, locale))) },
-      { segment: only(f, 'cost', seg(costLabel(f.costUsd, locale))), drop: DROP.cost },
-      { segment: only(f, 'saved', { text: savedLabel({ tokens: f.savedTokens, reads: 0 }, locale) }), drop: DROP.saved },
+      { segment: only(f, 'cache', seg(isCold(f) ? costLabel(f.nextCostUsd ?? null, locale) : null)), drop: DROP.cost },
+      { segment: only(f, 'cost', seg(sessionCostLabel(f.costUsd, locale))), drop: DROP.cost },
+      { segment: only(f, 'saved', { text: savedLabel(f.savedTokens ?? 0, locale) }), drop: DROP.saved },
       social.rank,
-      versionPart(f),
     ],
     { text: ' · ' },
     [],
@@ -77,10 +78,10 @@ function mainframeBar(f: BarFacts, columns: number, t: T): StyledBar {
       { segment: only(f, 'project', project), drop: DROP.project },
       social.sharing,
       { segment: only(f, 'cache', cache) },
+      coldNextPart(f, t, AMBER),
       { segment: only(f, 'cost', f.costUsd === null ? null : { text: `¢ ${mainframeCents(f.costUsd)}` }), drop: DROP.cost },
       { segment: only(f, 'saved', { text: `⇣ ${savedTokensText(f).toUpperCase()}` }), drop: DROP.saved },
       social.rank,
-      versionPart(f),
     ],
     // 3270 fields separated by a wide space: with a single one, "● ◷ 58M ¢ .05" turns into soup.
     { text: '  ' },
@@ -127,10 +128,10 @@ function hackerBar(f: BarFacts, columns: number, t: T): StyledBar {
       { segment: only(f, 'project', project), drop: DROP.project },
       social.sharing,
       { segment: only(f, 'cache', cache) },
+      coldNextPart(f, t, RED),
       { segment: only(f, 'cost', hackerCost(f.costUsd)), drop: DROP.cost },
       { segment: only(f, 'saved', { text: `⇣ ${savedTokensText(f)} pwn3d`, color: CYAN }), drop: DROP.saved },
       social.rank,
-      versionPart(f, HACKER_DIM),
     ],
     { text: ']─[', color: HACKER_DIM },
     [{ text: ']', color: HACKER_DIM }],
@@ -172,12 +173,12 @@ function win95Bar(f: BarFacts, columns: number, t: T): StyledBar {
       { segment: only(f, 'project', project), drop: DROP.project },
       social.sharing,
       { segment: only(f, 'cache', cache) },
+      coldNextPart(f, t, WIN_MAROON),
       { segment: only(f, 'cost', cost ? { text: cost } : null), drop: DROP.cost },
       { segment: only(f, 'saved', { text: `⇣ ${savedTokensText(f)}` }), drop: DROP.saved },
       social.rank,
       // The tip only when restart lights up, and it is the first to go when space runs short.
       { segment: f.lit ? { text: t('win95Tip'), color: WIN_NAVY } : null, drop: -1 },
-      versionPart(f),
     ],
     { text: ' │ ' },
     [],

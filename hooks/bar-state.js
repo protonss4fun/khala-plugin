@@ -8,13 +8,16 @@
 //
 // One JSON per session at `~/.khala/bar/<session>.json` (same root as `local-store.js`):
 //
-//   { projectId, memory: { kind, at }, saved: { tokens, reads }, access? }
+//   { projectId, memory: { kind, at }, saved: { tokens, reads }, access?, usage? }
 //
 //   memory.kind → "fact" (a verified fact came in), "hint" (only the possible-memory notice),
 //                 "none" (the search ran and nothing was relevant). Only the LAST request counts.
 //   access      → "none" only: the project is restricted for this person (the bar warns).
 //   saved       → session total: tokens the read gate avoided (file − summary) and how many reads
 //                 it swapped for a summary. It is an ESTIMATE (chars / 3.5).
+//   usage       → what the session spent so far, per model, read from its transcript by
+//                 `session-usage.js` on every turn: `{ [model]: { input, write5m, write1h, read, output } }`.
+//                 Token counts only; the bar turns them into the session's cost.
 //
 // Rules: never stores a secret nor user text; dir 0700, file 0600; atomic write (tmp + rename);
 // a missing or corrupt file counts as empty; never throws — a mistake here costs at most one
@@ -32,6 +35,11 @@ const DIR_MODE = 0o700;
 const FILE_MODE = 0o600;
 const WEEK_MS = 7 * 24 * 60 * 60 * 1000;
 const MEMORY_KINDS = new Set(["fact", "hint", "none"]);
+// A model id as the transcript writes it (`claude-opus-5-5`, `claude-opus-5-5[1m]`); the same rule as usage-transcript.js.
+const MODEL_PATTERN = /^[a-z0-9][a-z0-9._[\]-]{0,63}$/i;
+// A session uses one or two models; more than this is not a real session, and the file stays small.
+const MAX_MODELS = 20;
+const USAGE_METERS = ["input", "write5m", "write1h", "read", "output"];
 
 /** Default directory: `~/.khala/bar`; `KHALA_BAR_DIR` overrides it (the test suite points it at a temp dir). */
 function defaultDir() {
@@ -71,6 +79,17 @@ function count(value) {
     return Number.isFinite(n) && n > 0 ? Math.floor(n) : 0;
 }
 
+/** The session's tokens per model, only known meters and valid model ids; null when there is nothing. */
+function normalizeUsage(raw) {
+    if (!raw || typeof raw !== "object" || Array.isArray(raw)) return null;
+    const usage = {};
+    for (const [model, meters] of Object.entries(raw).slice(0, MAX_MODELS)) {
+        if (!MODEL_PATTERN.test(model) || !meters || typeof meters !== "object") continue;
+        usage[model] = Object.fromEntries(USAGE_METERS.map((m) => [m, count(meters[m])]));
+    }
+    return Object.keys(usage).length ? usage : null;
+}
+
 /** Normalizes what came from disk: only the known fields, with the right types. */
 function normalize(raw) {
     const state = empty();
@@ -80,6 +99,8 @@ function normalize(raw) {
     if (memory && MEMORY_KINDS.has(memory.kind)) state.memory = { kind: memory.kind, at: count(memory.at) };
     if (raw.access === RESTRICTED) state.access = RESTRICTED;
     if (raw.saved && typeof raw.saved === "object") state.saved = { tokens: count(raw.saved.tokens), reads: count(raw.saved.reads) };
+    const usage = normalizeUsage(raw.usage);
+    if (usage) state.usage = usage;
     return state;
 }
 
@@ -145,6 +166,31 @@ function recordSaved(sessionId, { projectId, tokens }, opts = {}) {
     );
 }
 
+/**
+ * What the session spent so far, per model (the transcript's totals: each call replaces the last).
+ * @param {string} sessionId
+ * @param {Record<string, { input: number, write5m: number, write1h: number, read: number, output: number }>} usage
+ */
+function recordUsage(sessionId, usage, opts = {}) {
+    const next = normalizeUsage(usage);
+    if (!next) return false;
+    return mutate(sessionId, (state) => ({ ...state, usage: normalizeUsage(highest(state.usage, next)) || next }), opts);
+}
+
+/**
+ * Each meter at its highest of the two readings. A session's totals only grow, so a worker that
+ * read the transcript earlier and finishes later never takes the cost back.
+ */
+function highest(kept, next) {
+    const merged = {};
+    for (const model of new Set([...Object.keys(kept || {}), ...Object.keys(next)])) {
+        const a = (kept || {})[model] || {};
+        const b = next[model] || {};
+        merged[model] = Object.fromEntries(USAGE_METERS.map((key) => [key, Math.max(a[key] || 0, b[key] || 0)]));
+    }
+    return merged;
+}
+
 /** Only the project (session start). */
 function recordProject(sessionId, projectId, opts = {}) {
     if (typeof projectId !== "string" || !projectId) return false;
@@ -199,4 +245,4 @@ function prune(opts = {}) {
     return removed;
 }
 
-module.exports = { statePath, load, recordMemory, recordSaved, recordProject, recordAccess, prune };
+module.exports = { statePath, load, recordMemory, recordSaved, recordUsage, recordProject, recordAccess, prune };

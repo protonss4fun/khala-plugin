@@ -6,7 +6,13 @@ import {
   cacheLabel,
   cacheTtlOf,
   contextNumbers,
+  accountOf,
+  cacheAlert,
   costLabel,
+  freshRanking,
+  RANKING_TTL_MS,
+  sessionCost,
+  sessionCostLabel,
   fitParts,
   formatTokens,
   LEGACY_PARTS,
@@ -108,6 +114,34 @@ describe('the parts, piece by piece', () => {
     expect(costLabel(null, 'en')).toBeNull()
   })
 
+  test('the session cost: every meter at its list price, per model', () => {
+    // Arrange: the kit has no toBeCloseTo, so compare in cents. Opus 5.5: input $4, read $0.2, output 5 × input.
+    const cents = (v: number | null) => (v === null ? null : Math.round(v * 100))
+    const opus = { input: 100_000, write5m: 100_000, write1h: 100_000, read: 1_000_000, output: 100_000 }
+
+    // Act / Assert: 0.4 + 0.5 + 0.8 + 0.2 + 2.0 = $3.90
+    expect(cents(sessionCost({ 'claude-opus-5-5': opus }))).toBe(390)
+    // Two models add up; Haiku 5.5 input $0.1 → 1M input = $0.10.
+    expect(cents(sessionCost({ 'claude-opus-5-5': opus, 'claude-haiku-5-5': { input: 1_000_000, write5m: 0, write1h: 0, read: 0, output: 0 } }))).toBe(400)
+    // A model outside the table: no number at all (a partial sum would read as the whole).
+    expect(sessionCost({ 'claude-opus-5-5': opus, 'claude-opus-5-1': opus })).toBeNull()
+    expect(sessionCost({})).toBeNull()
+    expect(sessionCost(undefined)).toBeNull()
+    expect(sessionCostLabel(3.9, 'en')).toBe('session $3.90')
+    expect(sessionCostLabel(0.004, 'en')).toBe('session <$0.01')
+    expect(sessionCostLabel(null, 'en')).toBeNull()
+  })
+
+  test('the cache shows only as an alert: under 5 minutes, or cold', () => {
+    // Act / Assert
+    expect(cacheAlert(null)).toBe(false)
+    expect(cacheAlert(42)).toBe(false)
+    expect(cacheAlert(5)).toBe(false)
+    expect(cacheAlert(4)).toBe(true)
+    expect(cacheAlert(0)).toBe(true)
+    expect(cacheAlert(-1)).toBe(true)
+  })
+
   test('the hook state is read defensively', () => {
     // Arrange / Act / Assert
     // An older hook state still carries "memory": it is ignored.
@@ -118,6 +152,13 @@ describe('the parts, piece by piece', () => {
     expect(parseSessionBar('{"memory":{"kind":"secret"},"saved":{"tokens":-3}}')).toEqual({ projectId: null, saved: { tokens: 0, reads: 0 } })
     expect(parseSessionBar('{"projectId":"khala","access":"none"}')).toEqual({ projectId: 'khala', saved: { tokens: 0, reads: 0 }, access: 'none' })
     expect(parseSessionBar('{"projectId":"khala","access":"open"}')).toEqual({ projectId: 'khala', saved: { tokens: 0, reads: 0 } })
+    // The session's usage: known meters, counts only.
+    expect(parseSessionBar('{"usage":{"claude-opus-5-5":{"input":3,"read":-1,"output":"x","prompt":"SECRET"},"junk":7}}')).toEqual({
+      projectId: null,
+      saved: { tokens: 0, reads: 0 },
+      usage: { 'claude-opus-5-5': { input: 3, write5m: 0, write1h: 0, read: 0, output: 0 } },
+    })
+    expect(parseSessionBar('{"usage":[1,2]}')).toEqual({ projectId: null, saved: { tokens: 0, reads: 0 } })
     expect(parseSessionBar('not json')).toBeNull()
     expect(parseSessionBar('null')).toBeNull()
     expect(sessionBarFile('/h/.khala/bar/', '../x y')).toBe('/h/.khala/bar/___x_y.json')
@@ -129,9 +170,9 @@ describe('the parts, piece by piece', () => {
     expect(formatTokens(18_400)).toBe('18k')
     expect(formatTokens(1_250_000)).toBe('1.3M')
     // The savings always show, zero included, so they never hide.
-    expect(savedLabel({ tokens: 0, reads: 0 }, 'en')).toBe('saved ~0 tok')
-    expect(savedLabel(undefined, 'en')).toBe('saved ~0 tok')
-    expect(savedLabel({ tokens: 18_400, reads: 2 }, 'en')).toBe('saved ~18k tok')
+    // The week's savings: zero included once known.
+    expect(savedLabel(0, 'en')).toBe('saved ~0 tok/wk')
+    expect(savedLabel(18_400, 'en')).toBe('saved ~18k tok/wk')
     expect(projectLabel('khala', true, 'en')).toBe('khala ●')
     expect(projectLabel('khala', false, 'en')).toBe('khala ○ offline')
     expect(projectLabel(null, false, 'en')).toBe('Khala ○ offline')
@@ -141,7 +182,8 @@ describe('the parts, piece by piece', () => {
 
   test('labels in pt-BR', () => {
     // Arrange / Act / Assert
-    expect(savedLabel({ tokens: 18_400, reads: 2 }, 'pt-BR')).toBe('poupou ~18k tok')
+    expect(savedLabel(18_400, 'pt-BR')).toBe('poupou ~18k tok/sem')
+    expect(sessionCostLabel(1.234, 'pt-BR')).toBe('sessão $1,23')
     expect(projectLabel('khala', false, 'pt-BR')).toBe('khala ○ fora')
     expect(projectLabel(null, false, 'pt-BR')).toBe('Khala ○ fora')
   })
@@ -202,7 +244,7 @@ describe('portal preferences: parts, ranking and the bottom line', () => {
     const body = { barStyle: 'classic', barParts: ['rank', 'cache', 'hologram', 'sharing'], barBottom: 'never', sharedConsciousness: false }
 
     // Act / Assert
-    expect(parseBarLayout(JSON.stringify(body))).toEqual({ who: null, parts: ['sharing', 'cache', 'rank'], bottom: 'never', sharing: false, phrases: [], buttons: ['summarize', 'restart', 'fork'] })
+    expect(parseBarLayout(JSON.stringify(body))).toEqual({ who: null, parts: ['sharing', 'cache', 'rank'], bottom: 'never', sharing: false, phrases: [], buttons: ['summarize', 'restart'] })
     // An empty list counts: the bar keeps only the brand and the buttons.
     expect(parseBarLayout(JSON.stringify({ barParts: [], barBottom: 'alerts', sharedConsciousness: true }))).toEqual({
       who: null,
@@ -210,30 +252,31 @@ describe('portal preferences: parts, ranking and the bottom line', () => {
       bottom: 'alerts',
       sharing: true,
       phrases: [],
-      buttons: ['summarize', 'restart', 'fork'],
+      buttons: ['summarize', 'restart'],
     })
     // An API older than barParts/barBottom: the usual bar, with the bottom line all the time.
-    expect(parseBarLayout(JSON.stringify({ barStyle: 'hacker' }))).toEqual({ who: null, parts: null, bottom: 'always', sharing: null, phrases: [], buttons: ['summarize', 'restart', 'fork'] })
+    expect(parseBarLayout(JSON.stringify({ barStyle: 'hacker' }))).toEqual({ who: null, parts: null, bottom: 'always', sharing: null, phrases: [], buttons: ['summarize', 'restart'] })
     expect(parseBarLayout(JSON.stringify({ barParts: 'cache', barBottom: 'sometimes', sharedConsciousness: 'yes' }))).toEqual({
       who: null,
       parts: null,
       bottom: 'always',
       sharing: null,
       phrases: [],
-      buttons: ['summarize', 'restart', 'fork'],
+      buttons: ['summarize', 'restart'],
     })
     for (const junk of ['<html>', 'null', '42', undefined]) expect(parseBarLayout(junk)).toBeNull()
   })
 
-  test('parseBarLayout: the buttons turned on, in bar order; without the field, the three', () => {
+  test('parseBarLayout: the buttons turned on, in bar order; without the field, summarize and restart', () => {
     // Arrange
     const buttons = (barButtons: unknown) => parseBarLayout(JSON.stringify({ barButtons }))?.buttons
 
     // Act / Assert
-    expect(buttons(undefined)).toEqual(['summarize', 'restart', 'fork'])
-    expect(buttons('fork')).toEqual(['summarize', 'restart', 'fork'])
-    // The API returns null for who never chose: the three.
-    expect(buttons(null)).toEqual(['summarize', 'restart', 'fork'])
+    expect(buttons(undefined)).toEqual(['summarize', 'restart'])
+    expect(buttons('fork')).toEqual(['summarize', 'restart'])
+    // The API returns the default for who never chose; a null from an older API: the same default (fork is opt-in).
+    expect(buttons(null)).toEqual(['summarize', 'restart'])
+    expect(buttons(['summarize', 'restart', 'fork'])).toEqual(['summarize', 'restart', 'fork'])
     expect(buttons(['fork', 'hologram', 'summarize'])).toEqual(['summarize', 'fork'])
     expect(buttons([])).toEqual([])
   })
@@ -300,14 +343,41 @@ describe('portal preferences: parts, ranking and the bottom line', () => {
     expect(whoLabel(null)).toBeNull()
   })
 
-  test("parseRank: only the developer's own whole, positive position", () => {
+  test("parseRank: the developer's own whole, positive position and what memory saved them this week", () => {
     // Arrange / Act / Assert
-    expect(parseRank(JSON.stringify({ data: [], me: { rank: 2, savedTokens: 900 } }))).toBe(2)
-    // Isolated, or no savings this week: `me` comes back null.
-    expect(parseRank(JSON.stringify({ data: [], me: null }))).toBeNull()
-    for (const rank of [0, -1, 1.5, '2', null]) expect(parseRank(JSON.stringify({ me: { rank } }))).toBeNull()
+    expect(parseRank(JSON.stringify({ data: [], me: { rank: 2, savedTokens: 900 } }))).toEqual({ rank: 2, savedTokens: 900 })
+    // No savings this week: `me` comes back null → no position, 0 saved.
+    expect(parseRank(JSON.stringify({ data: [], me: null }))).toEqual({ rank: null, savedTokens: 0 })
+    for (const rank of [0, -1, 1.5, '2', null]) expect(parseRank(JSON.stringify({ me: { rank, savedTokens: 5 } }))).toEqual({ rank: null, savedTokens: 5 })
+    for (const savedTokens of [-3, '9', null, Infinity]) expect(parseRank(JSON.stringify({ me: { rank: 1, savedTokens } }))).toEqual({ rank: 1, savedTokens: 0 })
+    // Unreadable, or a body without `me` (not a ranking): the bar keeps what it had.
+    expect(parseRank(JSON.stringify({ error: 'x' }))).toBeNull()
     expect(parseRank('<html>')).toBeNull()
     expect(parseRank(undefined)).toBeNull()
+  })
+
+  test('the kept ranking: only this account, this server, inside the 5 minutes', () => {
+    // Arrange
+    const ranking = { rank: 2, savedTokens: 900 }
+    const memo = { account: 'u1', url: 'https://k', at: 1_000, ranking }
+
+    // Act / Assert
+    expect(freshRanking(memo, 'u1', 'https://k', 1_000 + RANKING_TTL_MS - 1)).toEqual(ranking)
+    expect(freshRanking(memo, 'u1', 'https://k', 1_000 + RANKING_TTL_MS)).toBeNull()
+    expect(freshRanking(memo, 'u2', 'https://k', 1_001)).toBeNull()
+    expect(freshRanking(memo, 'u1', 'https://other', 1_001)).toBeNull()
+    expect(freshRanking(memo, null, 'https://k', 1_001)).toBeNull()
+    // A clock that went back does not trust the copy.
+    expect(freshRanking(memo, 'u1', 'https://k', 999)).toBeNull()
+    for (const junk of [null, 'x', { ...memo, ranking: { rank: '2', savedTokens: 1 } }, { ...memo, at: 'now' }]) expect(freshRanking(junk, 'u1', 'https://k', 1_001)).toBeNull()
+    expect(accountOf(JSON.stringify({ userId: 'u1', tenantId: 't1' }))).toBe('u1@t1')
+    // The same person in another org is another account: the ranking is the org's.
+    expect(accountOf(JSON.stringify({ userId: 'u1', tenantId: 't2' }))).toBe('u1@t2')
+    expect(accountOf(JSON.stringify({ userId: 'u1' }))).toBe('u1@')
+    expect(accountOf(JSON.stringify({ userId: 7, tenantId: 3 }))).toBe('7@3')
+    expect(accountOf(JSON.stringify({ userId: 1.5 }))).toBeNull()
+    expect(accountOf(JSON.stringify({ tenantId: 't1' }))).toBeNull()
+    expect(accountOf('<html>')).toBeNull()
   })
 
   test('bottomShown: never, always, and only on alerts (cold cache, heavy chat, Khala down)', () => {

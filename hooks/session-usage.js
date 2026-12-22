@@ -25,6 +25,10 @@
 // again is harmless. The hook therefore reports at the end of a turn (`Stop`), at most once every
 // KHALA_SESSION_USAGE_INTERVAL_MS (10 minutes) per session, and always on compaction and at the end.
 //
+// THE SESSION BAR'S COST. Every turn, the same worker also leaves the session's tokens per model in
+// the bar state (bar-state.js `usage`), on this machine only: the bar turns them into what the
+// session cost so far. A Stop inside the interval starts the worker for that alone (no request).
+//
 // THE HOOK ONLY DISPATCHES (as session-distill.js does): reading a long transcript and one HTTP call
 // do not fit SessionEnd's 1.5 s, so a detached process does the work and the hook returns at once.
 //
@@ -54,6 +58,7 @@ const { projectOfFile, recentRoots } = require("./session-repos");
 const { memoryArmOf, keepMemoryDecision, INJECTED_KIND, MAX_INJECTED_IDS } = require("./memory-arm");
 const audit = require("./audit-log");
 const { isProjectBlocked, isRestrictedResponse, markRestricted } = require("./project-access");
+const barState = require("./bar-state");
 
 const EVENT_PREFIX = "khala-usage-";
 const MARK_PREFIX = "khala-usage-last-";
@@ -61,6 +66,8 @@ const DEFAULT_INTERVAL_MS = 10 * 60 * 1000;
 const REPORT_TIMEOUT_MS = 10000;
 // Events that always report; `Stop` reports only when the interval has passed.
 const ALWAYS = new Set(["SessionEnd", "PreCompact"]);
+// The worker's mode when the report is not due: only the bar's numbers, no request.
+const BAR_ONLY = "bar";
 
 const isEnabled = (env) => env.KHALA_SESSION_USAGE !== "0";
 const intervalMs = () => positiveIntEnv("KHALA_SESSION_USAGE_INTERVAL_MS", DEFAULT_INTERVAL_MS);
@@ -92,12 +99,77 @@ function markReported(sessionId, { dir, writeFile } = {}) {
     }
 }
 
+// The bar's worker: one per session at a time. A lock older than this is from a worker that died.
+const BAR_LOCK_PREFIX = "khala-bar-usage-";
+const BAR_LOCK_STALE_MS = 2 * 60 * 1000;
+
+/**
+ * Takes the bar's turn for the session: the lock file, or null while another bar worker of the
+ * session runs (its lock under 2 minutes). The worker deletes it when done.
+ */
+function takeBarTurn(sessionId, { dir, now = Date.now(), stat = fs.statSync, writeFile } = {}) {
+    const file = path.join(dir, `${BAR_LOCK_PREFIX}${safe(sessionId)}`);
+    try {
+        if (now - stat(file).mtimeMs < BAR_LOCK_STALE_MS) return null;
+        fs.rmSync(file, { force: true }); // a dead worker's lock
+    } catch {
+        // no lock: the turn is free
+    }
+    try {
+        // `wx`: of two hooks at the same moment, only one takes the turn.
+        (writeFile || ((p) => fs.writeFileSync(p, "", { mode: 0o600, flag: "wx" })))(file);
+        return file;
+    } catch {
+        return null;
+    }
+}
+
+/** Frees the bar's turn: only a lock of ours, by its name, in the private temp folder. */
+function freeBarTurn(file, dir = privateTmpDir()) {
+    if (typeof file !== "string" || path.dirname(file) !== dir || !path.basename(file).startsWith(BAR_LOCK_PREFIX)) return;
+    try {
+        fs.rmSync(file, { force: true });
+    } catch {
+        // the lock goes stale in 2 minutes
+    }
+}
+
+/** Does the event name a session and its transcript? */
+const hasTranscript = (event) =>
+    Boolean(event) && typeof event.session_id === "string" && typeof event.transcript_path === "string" && Boolean(event.session_id && event.transcript_path);
+
 /** Should this event start a report? */
 function shouldReport(event, opts = {}) {
-    if (!event || typeof event.session_id !== "string" || typeof event.transcript_path !== "string") return false;
-    if (!event.session_id || !event.transcript_path) return false;
+    if (!hasTranscript(event)) return false;
     if (ALWAYS.has(event.hook_event_name)) return true;
     return !reportedRecently(event.session_id, opts);
+}
+
+/**
+ * The session's tokens per model, from the report's (day, model) totals, in the bar state's shape.
+ * @param {Array<{ model: string, inputTokens: number, cacheWrite5mTokens: number, cacheWrite1hTokens: number, cacheReadTokens: number, outputTokens: number }>} buckets
+ * @returns {Record<string, { input: number, write5m: number, write1h: number, read: number, output: number }>}
+ */
+function barUsageOf(buckets) {
+    const usage = {};
+    for (const b of buckets) {
+        const m = usage[b.model] || (usage[b.model] = { input: 0, write5m: 0, write1h: 0, read: 0, output: 0 });
+        m.input += b.inputTokens;
+        m.write5m += b.cacheWrite5mTokens;
+        m.write1h += b.cacheWrite1hTokens;
+        m.read += b.cacheReadTokens;
+        m.output += b.outputTokens;
+    }
+    return usage;
+}
+
+/** Leaves the session's tokens for the bar. Never throws: the bar just keeps the last numbers. */
+function recordBarUsage(sessionId, buckets, deps) {
+    try {
+        if (buckets.length) (deps.recordUsage || barState.recordUsage)(sessionId, barUsageOf(buckets));
+    } catch {
+        // the bar keeps the last cost it had
+    }
 }
 
 /** How a usage post ended; a 404 PROJECT_RESTRICTED makes the account forget the project. */
@@ -283,6 +355,7 @@ async function sendDroppingRefused(send, parts) {
 async function reportUsage(target, env, record, deps) {
     const { auth, projectId, sessionId } = target;
     const { buckets, branches } = await (deps.readUsage || readUsage)(target.transcriptPath, sessionId, { byBranch: wantsBranches(env, auth, deps) });
+    recordBarUsage(sessionId, buckets, deps);
     if (buckets.length === 0) {
         // Said in the trail: a session that never reports would otherwise leave no clue.
         record({ hook: "usage", step: "report", session: sessionId, project: projectId, outcome: "empty", count: 0 });
@@ -361,17 +434,33 @@ async function reportFollowups(target, event, env, record, deps) {
 async function report(raw, env = process.env, deps = {}) {
     try {
         const event = JSON.parse(raw);
+        // Only the bar's numbers, read on this machine: nothing goes out.
+        const barOnly = async () => {
+            const { buckets } = await (deps.readUsage || readUsage)(event.transcript_path, event.session_id);
+            recordBarUsage(event.session_id, buckets, deps);
+        };
+        if (env.KHALA_USAGE_MODE === BAR_ONLY) {
+            // Not due yet.
+            try {
+                await barOnly();
+            } finally {
+                freeBarTurn(env.KHALA_BAR_LOCK, deps.tmpDir);
+            }
+            return;
+        }
         const record = deps.audit || ((entry) => audit.record(entry, env));
         const target = await targetOf(event, env);
         if (!target) {
             // In practice: no project (the hook already checked the credential and the session). Said
             // in the trail, since the session is already marked as reported for the next 10 minutes.
             record({ hook: "usage", step: "report", session: event && event.session_id, outcome: "skipped", reason: "no project" });
+            await barOnly();
             return;
         }
-        // No access to a restricted project: no request and nothing written.
+        // No access to a restricted project: no request, and only the bar's numbers on this machine.
         if (isProjectBlocked(target.projectId, { ...target.auth, store: deps.store })) {
             record({ hook: "usage", step: "report", session: event.session_id, project: target.projectId, outcome: "skipped", reason: "restricted" });
+            await barOnly();
             return;
         }
         for (const step of [() => reportUsage(target, env, record, deps), () => reportFollowups(target, event, env, record, deps)]) {
@@ -448,14 +537,25 @@ function writeEvent(raw, dir, deps) {
     return file;
 }
 
-/** Starts the detached process that reads the transcript and sends the report. */
-function startWorker(file, env, deps) {
+/** Starts the detached process that reads the transcript and sends the report (or, with the bar's lock, only updates the bar). */
+function startWorker(file, env, deps, barLock = null) {
+    const mode = barLock ? { KHALA_USAGE_MODE: BAR_ONLY, KHALA_BAR_LOCK: barLock } : { KHALA_USAGE_MODE: "report", KHALA_BAR_LOCK: "" };
     const child = (deps.spawn || spawn)(process.execPath, [__filename], {
         detached: true,
         stdio: "ignore",
-        env: { ...env, KHALA_USAGE_WORKER: "1", KHALA_USAGE_EVENT_FILE: file },
+        env: { ...env, KHALA_USAGE_WORKER: "1", KHALA_USAGE_EVENT_FILE: file, ...mode },
     });
     if (child && typeof child.unref === "function") child.unref();
+}
+
+/**
+ * Which worker this event starts: the report when due; else, for the bar's cost alone, one per
+ * session at a time (its lock); null when that one is still running.
+ */
+function workerTurn(event, dir, deps) {
+    if (shouldReport(event, { dir, now: deps.now, stat: deps.stat })) return { due: true, barLock: null };
+    const barLock = takeBarTurn(event.session_id, { dir, now: deps.now, stat: deps.stat, writeFile: deps.markFile });
+    return barLock ? { due: false, barLock } : null;
 }
 
 /**
@@ -469,11 +569,13 @@ function dispatch(raw, env = process.env, deps = {}) {
     try {
         if (!raw || !isEnabled(env) || capture.isInsideDistill(env) || !capture.resolveAuth(env)) return null;
         const event = JSON.parse(raw);
+        if (!hasTranscript(event)) return null;
         const dir = deps.tmpDir || ensurePrivateTmpDir();
-        if (!shouldReport(event, { dir, now: deps.now, stat: deps.stat })) return null;
+        const turn = workerTurn(event, dir, deps);
+        if (!turn) return null;
         const file = writeEvent(raw, dir, deps);
-        markReported(event.session_id, { dir, writeFile: deps.markFile });
-        startWorker(file, env, deps);
+        if (turn.due) markReported(event.session_id, { dir, writeFile: deps.markFile });
+        startWorker(file, env, deps, turn.barLock);
         return file;
     } catch {
         return null; // Silence: the turn goes on.
@@ -488,7 +590,7 @@ function dispatch(raw, env = process.env, deps = {}) {
  */
 function main(env = process.env, deps = {}) {
     if (env.KHALA_USAGE_WORKER === "1") {
-        // It inherits the credential the hook already resolved.
+        // It inherits the credential the hook already resolved (and the mode, in KHALA_USAGE_MODE).
         let input = "";
         try {
             input = (deps.readEvent || readEventFile)(env.KHALA_USAGE_EVENT_FILE);
@@ -503,7 +605,7 @@ function main(env = process.env, deps = {}) {
         .catch(() => undefined);
 }
 
-module.exports = { main, dispatch, report, readUsage, postUsage, memoryOf, postFollowups, deniedSizes, shouldReport, reportedRecently, markPath, isEventFile, readEventFile, isEnabled, DEFAULT_INTERVAL_MS };
+module.exports = { main, dispatch, report, readUsage, barUsageOf, takeBarTurn, postUsage, memoryOf, postFollowups, deniedSizes, shouldReport, reportedRecently, markPath, isEventFile, readEventFile, isEnabled, DEFAULT_INTERVAL_MS };
 
 // Direct execution (Claude Code runs `node hooks/session-usage.js`).
 if (require.main === module) main();

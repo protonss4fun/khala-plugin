@@ -98,5 +98,19 @@ export const shown = async (ui: { drawn: () => Promise<unknown> }): Promise<stri
   return walk(await ui.drawn())
 }
 
-/** The hook state file the command hooks leave for session `sess-1`. */
-export const STATE = JSON.stringify({ projectId: 'khala', memory: { kind: 'fact', at: 1 }, saved: { tokens: 18_400, reads: 2 } })
+/**
+ * The hook state file the command hooks leave for session `sess-1`: the session read 300k tokens
+ * from the cache on Opus 5.5 ($0.20 per million), so it cost $0.06 so far.
+ */
+export const STATE = JSON.stringify({
+  projectId: 'khala',
+  memory: { kind: 'fact', at: 1 },
+  saved: { tokens: 18_400, reads: 2 },
+  usage: { 'claude-opus-5-5': { input: 0, write5m: 0, write1h: 0, read: 300_000, output: 0 } },
+})
+
+/** A layout kept by an earlier session with fork turned on (it comes off by default). */
+export const WITH_FORK = { barLayout: { buttons: ['summarize', 'restart', 'fork'] } }
+
+/** What the API answers the bar: /ranking with 18k saved this week (position 2); anything else, `{}`. */
+export const apiText = (url: string) => (url.includes('/ranking') ? JSON.stringify({ me: { rank: 2, savedTokens: 18_400 } }) : '{}')

@@ -173,3 +173,68 @@ describe("bar-state — project access", () => {
         expect(bar.load("s1", { dir }).access).toBeUndefined();
     });
 });
+
+describe("bar-state — the session's usage, for the cost", () => {
+    it("keeps the tokens per model and replaces them on the next call (the transcript's totals)", () => {
+        // Act
+        bar.recordUsage("s1", { "claude-opus-5-5": { input: 1, write5m: 2, write1h: 3, read: 4, output: 5 } }, { dir });
+        bar.recordUsage("s1", { "claude-opus-5-5": { input: 10, write5m: 20, write1h: 30, read: 40, output: 50 } }, { dir });
+
+        // Assert
+        expect(bar.load("s1", { dir }).usage).toEqual({ "claude-opus-5-5": { input: 10, write5m: 20, write1h: 30, read: 40, output: 50 } });
+    });
+
+    it("never goes back: a worker that read earlier and finishes later keeps the higher totals", () => {
+        // Act
+        bar.recordUsage("s1", { "claude-opus-5-5": { input: 10, write5m: 20, write1h: 30, read: 40, output: 50 } }, { dir });
+        bar.recordUsage("s1", { "claude-opus-5-5": { input: 1, write5m: 2, write1h: 3, read: 4, output: 5 }, "claude-haiku-5-5": { input: 7 } }, { dir });
+
+        // Assert
+        expect(bar.load("s1", { dir }).usage).toEqual({
+            "claude-opus-5-5": { input: 10, write5m: 20, write1h: 30, read: 40, output: 50 },
+            "claude-haiku-5-5": { input: 7, write5m: 0, write1h: 0, read: 0, output: 0 },
+        });
+    });
+
+    it("keeps a model that only the reading kept has, when an older one finishes later", () => {
+        // Act
+        bar.recordUsage("s1", { "claude-opus-5-5": { input: 10 }, "claude-haiku-5-5": { input: 7 } }, { dir });
+        bar.recordUsage("s1", { "claude-opus-5-5": { input: 5 } }, { dir });
+
+        // Assert
+        expect(bar.load("s1", { dir }).usage).toEqual({
+            "claude-opus-5-5": { input: 10, write5m: 0, write1h: 0, read: 0, output: 0 },
+            "claude-haiku-5-5": { input: 7, write5m: 0, write1h: 0, read: 0, output: 0 },
+        });
+    });
+
+    it("drops what is not a token count or a model id, and keeps the rest of the state", () => {
+        // Arrange
+        bar.recordSaved("s1", { projectId: "khala", tokens: 900 }, { dir });
+
+        // Act
+        bar.recordUsage("s1", { "claude-opus-5-5": { input: -3, read: "9", output: 2.7, prompt: "SECRET" }, "bad model!": { input: 1 } }, { dir });
+
+        // Assert
+        const state = bar.load("s1", { dir });
+        expect(state.usage).toEqual({ "claude-opus-5-5": { input: 0, write5m: 0, write1h: 0, read: 9, output: 2 } });
+        expect(state.saved).toEqual({ tokens: 900, reads: 1 });
+        expect(JSON.stringify(state)).not.toContain("SECRET");
+    });
+
+    it("writes nothing for an empty or odd usage", () => {
+        // Act / Assert
+        expect(bar.recordUsage("s1", {}, { dir })).toBe(false);
+        expect(bar.recordUsage("s1", null, { dir })).toBe(false);
+        expect(bar.load("s1", { dir }).usage).toBeUndefined();
+    });
+
+    it("a usage on disk with too many models keeps only the first 20", () => {
+        // Arrange
+        const many = Object.fromEntries(Array.from({ length: 30 }, (_, i) => [`claude-m-${i}`, { input: 1 }]));
+        fs.writeFileSync(bar.statePath("s1", dir), JSON.stringify({ usage: many }));
+
+        // Act / Assert
+        expect(Object.keys(bar.load("s1", { dir }).usage)).toHaveLength(20);
+    });
+});

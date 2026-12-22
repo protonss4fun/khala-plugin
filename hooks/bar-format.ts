@@ -66,6 +66,14 @@ export function cacheMinutesText(minutes: number | null, locale: Locale): string
   return minutes === 0 ? t('cacheUnderMinute') : t('cacheMinutes', { minutes })
 }
 
+/** Under this many minutes left, the cache shows on the bar: it is about to go cold. */
+export const CACHE_ALERT_MINUTES = 5
+
+/** Does the cache show? Only as an alert: under `CACHE_ALERT_MINUTES` left, or cold. Never before the first response. */
+export function cacheAlert(minutes: number | null): boolean {
+  return minutes !== null && minutes < CACHE_ALERT_MINUTES
+}
+
 /** What the bar writes about the cache at `now`. */
 export function cacheLabel(expires: number, now: number, locale: Locale): string | null {
   return cacheMinutesText(cacheMinutesLeft(expires, now), locale)
@@ -111,6 +119,8 @@ export const MODEL_PRICES: Record<string, { input: number; cacheRead: number }> 
   'haiku-4-5': { input: 1, cacheRead: 0.1 },
 }
 const CACHE_WRITE_FACTOR: Record<CacheTtl, number> = { '5m': 1.25, '1h': 2 }
+// Output is 5 × the base input price in every model of the table (Anthropic's list prices).
+const OUTPUT_FACTOR = 5
 
 /** The model's price, from its name as `/model` shows it ("Opus 5.5", "claude-opus-5-5[1m]"). */
 export function priceOf(model: string | null | undefined): { input: number; cacheRead: number } | null {
@@ -134,6 +144,40 @@ export function nextTurnCost(tokens: number | null | undefined, model: string | 
   return (tokens / 1_000_000) * perMillion
 }
 
+/** A session's tokens for one model, as the hooks leave them (`bar-state.js` `usage`). */
+export type UsageMeters = { input: number; write5m: number; write1h: number; read: number; output: number }
+
+/**
+ * What the session cost so far, in US$ at list price, from its tokens per model: input, cache
+ * writes (5m and 1h), cache reads and output. For a subscription it is what the same use costs on
+ * the API, like the portal's "real cost". A model outside the table → null (the part disappears:
+ * a partial sum would read as the whole).
+ */
+export function sessionCost(usage: Record<string, UsageMeters> | null | undefined): number | null {
+  const models = Object.entries(usage ?? {})
+  if (models.length === 0) return null
+  let usd = 0
+  for (const [model, m] of models) {
+    const price = priceOf(model)
+    if (!price) return null
+    const perMillion =
+      m.input * price.input +
+      m.write5m * price.input * CACHE_WRITE_FACTOR['5m'] +
+      m.write1h * price.input * CACHE_WRITE_FACTOR['1h'] +
+      m.read * price.cacheRead +
+      m.output * price.input * OUTPUT_FACTOR
+    usd += perMillion / 1_000_000
+  }
+  return usd
+}
+
+/** "session $1.23" / "sessão $1,23"; under a cent, "session <$0.01"; null before a reading. */
+export function sessionCostLabel(usd: number | null, locale: Locale): string | null {
+  if (usd === null) return null
+  const t = barText(locale)
+  return usd < 0.01 ? t('sessionUnderCent') : t('sessionCost', { usd: usd.toFixed(2).replace('.', t('decimalSeparator')) })
+}
+
 /** "next msg ~$0.03"; under a cent, "next msg <$0.01". */
 export function costLabel(usd: number | null, locale: Locale): string | null {
   if (usd === null) return null
@@ -145,7 +189,10 @@ export function costLabel(usd: number | null, locale: Locale): string | null {
 
 export type SessionBar = {
   projectId: string | null
+  /** What the read gate (Prism) saved this session: shown by `/khala debug`, not on the line. */
   saved: { tokens: number; reads: number }
+  /** The session's tokens per model so far; absent before the first turn ends. */
+  usage?: Record<string, UsageMeters>
   /** "none": the project is restricted for this person (the bar warns). Absent otherwise. */
   access?: 'none'
 }
@@ -159,13 +206,27 @@ export function parseSessionBar(text: unknown): SessionBar | null {
     return null
   }
   if (!raw || typeof raw !== 'object') return null
-  const r = raw as { projectId?: unknown; saved?: { tokens?: unknown; reads?: unknown }; access?: unknown }
+  const r = raw as { projectId?: unknown; saved?: { tokens?: unknown; reads?: unknown }; access?: unknown; usage?: unknown }
   const n = (v: unknown) => (typeof v === 'number' && Number.isFinite(v) && v > 0 ? Math.floor(v) : 0)
+  const usage = usageOf(r.usage, n)
   return {
     projectId: typeof r.projectId === 'string' && r.projectId ? r.projectId : null,
     saved: { tokens: n(r.saved?.tokens), reads: n(r.saved?.reads) },
     ...(r.access === 'none' ? { access: 'none' as const } : {}),
+    ...(usage ? { usage } : {}),
   }
+}
+
+/** The usage of the state file: known meters only, as counts; nothing usable → null. */
+function usageOf(raw: unknown, n: (v: unknown) => number): Record<string, UsageMeters> | null {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null
+  const out: Record<string, UsageMeters> = {}
+  for (const [model, value] of Object.entries(raw as Record<string, unknown>)) {
+    if (!value || typeof value !== 'object') continue
+    const m = value as Record<string, unknown>
+    out[model] = { input: n(m.input), write5m: n(m.write5m), write1h: n(m.write1h), read: n(m.read), output: n(m.output) }
+  }
+  return Object.keys(out).length ? out : null
 }
 
 /** The session state file name (the same cleanup as `bar-state.js`). */
@@ -180,9 +241,9 @@ export function formatTokens(n: number): string {
   return String(Math.round(n))
 }
 
-/** "saved ~18k tok": always shown, "saved ~0 tok" included, so the savings never hide. */
-export function savedLabel(saved: SessionBar['saved'] | undefined, locale: Locale): string {
-  return barText(locale)('saved', { tokens: formatTokens(saved?.tokens ?? 0) })
+/** "saved ~18k tok/wk": what memory saved this person in the week, "~0" included once known. */
+export function savedLabel(tokens: number, locale: Locale): string {
+  return barText(locale)('saved', { tokens: formatTokens(tokens) })
 }
 
 /** "khala ●" (answered), "khala ○ offline" (did not answer), "khala" (not checked yet). */
@@ -265,9 +326,12 @@ function plainLine(value: unknown, max: number): string | null {
 export const BAR_BUTTONS = ['summarize', 'restart', 'fork'] as const
 export type BarButton = (typeof BAR_BUTTONS)[number]
 
-/** The buttons turned on; without a list (an API before `barButtons`), the three. */
+/** The buttons for whoever never chose: fork is turned on in the portal. Mirrors the API's `DEFAULT_BAR_BUTTONS`. */
+export const DEFAULT_BAR_BUTTONS: readonly BarButton[] = ['summarize', 'restart']
+
+/** The buttons turned on; without a list (an API before `barButtons`), the default. */
 function buttonsOf(value: unknown): BarButton[] {
-  return Array.isArray(value) ? BAR_BUTTONS.filter(button => value.includes(button)) : [...BAR_BUTTONS]
+  return Array.isArray(value) ? BAR_BUTTONS.filter(button => value.includes(button)) : [...DEFAULT_BAR_BUTTONS]
 }
 
 /** The usable phrase buttons of a GET /me body, in order; an older API, without the field, has none. */
@@ -291,7 +355,7 @@ export type BarLayout = {
   sharing: boolean | null
   /** The person's phrase buttons, in the order of the bar; empty without any. */
   phrases: BarPhrase[]
-  /** summarize, restart and fork, the ones turned on; without the field in the API, the three. */
+  /** summarize, restart and fork, the ones turned on; without the field in the API, `DEFAULT_BAR_BUTTONS`. */
   buttons: BarButton[]
 }
 
@@ -346,14 +410,69 @@ export function whoLabel(who: Who | null | undefined): string | null {
   return who.org ? `${who.user}@${who.org}` : who.user
 }
 
-/** The developer's position in the weekly ranking (`me.rank` of GET /ranking); null outside it or unreadable. */
-export function parseRank(text: unknown): number | null {
+/** The person in the weekly ranking: the position (null outside it) and what memory saved them this week. */
+export type Ranking = { rank: number | null; savedTokens: number }
+
+/**
+ * The person's line of GET /ranking (`me`): position and `savedTokens`. `me: null` (nothing saved
+ * in the week) → no position and 0 saved; an unreadable body → null (the bar keeps what it had).
+ */
+export function parseRank(text: unknown): Ranking | null {
+  let body: { me?: { rank?: unknown; savedTokens?: unknown } | null } | null
   try {
-    const rank = (JSON.parse(String(text)) as { me?: { rank?: unknown } | null } | null)?.me?.rank
-    return typeof rank === 'number' && Number.isInteger(rank) && rank > 0 ? rank : null
+    body = JSON.parse(String(text))
   } catch {
     return null
   }
+  if (!body || typeof body !== 'object' || !('me' in body)) return null
+  return { rank: positionOf(body.me?.rank), savedTokens: tokensOf(body.me?.savedTokens) }
+}
+
+/** A whole, positive position; else null. */
+const positionOf = (rank: unknown): number | null => (typeof rank === 'number' && Number.isInteger(rank) && rank > 0 ? rank : null)
+
+/** A token count: positive and finite, rounded down; else 0. */
+const tokensOf = (value: unknown): number => (typeof value === 'number' && Number.isFinite(value) && value > 0 ? Math.floor(value) : 0)
+
+/** How long the bar keeps the ranking it read: the server keeps its sums 5 minutes too. */
+export const RANKING_TTL_MS = 5 * 60_000
+
+/** The ranking the bar keeps between reads, per account and server. */
+export type RankingMemo = { account: string; url: string; at: number; ranking: Ranking }
+
+/**
+ * The account from a GET /me body, to keep the ranking per account: the person (`userId`) and the
+ * organization (`tenantId`), for the same person may sign in to two orgs. Null without the person.
+ */
+export function accountOf(text: unknown): string | null {
+  try {
+    const me = JSON.parse(String(text)) as { userId?: unknown; tenantId?: unknown } | null
+    const user = idText(me?.userId)
+    return user ? `${user}@${idText(me?.tenantId) ?? ''}` : null
+  } catch {
+    return null
+  }
+}
+
+/** An id as text: a non-empty string, or a whole number (older APIs); else null. */
+const idText = (id: unknown): string | null =>
+  (typeof id === 'string' && id) || (typeof id === 'number' && Number.isSafeInteger(id)) ? String(id) : null
+
+/** The kept ranking, when it is this account's, from this server and still within `RANKING_TTL_MS`; else null. */
+export function freshRanking(memo: unknown, account: string | null, url: string, now: number): Ranking | null {
+  const m = memo as Partial<RankingMemo> | null
+  if (!account || !m || typeof m !== 'object' || m.account !== account || m.url !== url) return null
+  return withinTtl(m.at, now) ? keptRanking(m.ranking) : null
+}
+
+/** Was it kept less than `RANKING_TTL_MS` ago (and not in the future: a clock that went back does not trust it)? */
+const withinTtl = (at: unknown, now: number): boolean => typeof at === 'number' && now >= at && now - at < RANKING_TTL_MS
+
+/** The kept ranking in its shape; anything else → null. */
+function keptRanking(value: unknown): Ranking | null {
+  const r = value as Partial<Ranking> | null | undefined
+  if (!r || typeof r.savedTokens !== 'number' || !(r.rank === null || typeof r.rank === 'number')) return null
+  return { rank: r.rank, savedTokens: r.savedTokens }
 }
 
 /**
