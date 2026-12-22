@@ -607,12 +607,25 @@ hooks do Khala pelo `hooks/agent-hook.js --agent devin`, que traduz os eventos e
 ferramenta do Devin (`read`, `exec`) para os que os hooks já entendem. Você precisa do Node.js 20 ou
 mais novo na máquina. A configuração abaixo foi testada com o Devin CLI 3000.16.16, no `devin -p` e
 pelo `devin acp`, o protocolo que o agente local do Devin Desktop usa; a captura, com o Devin Desktop
-3.18.2.
+3.18.2; o plugin, com o Devin CLI 3000.18.2.
 
-**1. Instale os hooks.** Clone o plugin e ponha os hooks do `hooks/agents/devin.hooks.v1.json` na
-chave `hooks` da sua config de usuário, `~/.config/devin/config.json`: eles rodam em todo projeto, e
-nenhum arquivo com o caminho da sua máquina vai para um commit. O comando mantém o resto do arquivo e
-substitui a chave `hooks`: se você já tem hooks seus ali, junte à mão.
+**1. Instale o plugin.**
+
+```bash
+devin plugins install protonss4fun/khala-plugin
+```
+
+O plugin traz só os hooks do `hooks/agents/devin.hooks.v1.json` (o manifest dele,
+`.devin-plugin/plugin.json`, carrega só esses, nunca o `hooks/hooks.json` do Claude Code), o servidor
+MCP `khala` e a skill `/khala:documentation`, no CLI e no Devin Desktop. O Devin o registra nos seus
+plugins pessoais; com `--local`, ele fica só nesta máquina. `devin plugins update khala` traz uma
+versão nova, e `devin plugins info khala` lista o que ele roda.
+
+**Sem o plugin** (no Windows, ou para rodar os hooks de um clone seu), ponha os hooks do
+`hooks/agents/devin.hooks.v1.json` na chave `hooks` da sua config de usuário,
+`~/.config/devin/config.json`: eles rodam em todo projeto, e nenhum arquivo com o caminho da sua
+máquina vai para um commit. O comando mantém o resto do arquivo e substitui a chave `hooks`: se você
+já tem hooks seus ali, junte à mão.
 
 ```bash
 git clone https://github.com/protonss4fun/khala-plugin.git ~/khala-plugin
@@ -626,28 +639,29 @@ fs.mkdirSync(path.dirname(file), { recursive: true });
 fs.writeFileSync(file, JSON.stringify({ ...config, hooks }, null, 2) + "\n");'
 ```
 
-No Windows, edite o arquivo à mão e troque `${PLUGIN_ROOT}` pela pasta do clone. Não ponha o modelo
-também no `.devin/hooks.v1.json` de um projeto: os hooks rodariam duas vezes. O Devin também carrega,
-por padrão, hooks dos arquivos de configuração do Claude Code (`~/.claude/settings.json`,
-`.claude/settings.json`); se você copiou hooks do Khala para um deles, ponha
-`"read_config_from": { "claude": false }` na mesma config para que não rodem também no Devin.
+No Windows, edite o arquivo à mão e troque `${PLUGIN_ROOT}` pela pasta do clone. Use um caminho só: o
+plugin, a config de usuário ou o `.devin/hooks.v1.json` de um projeto. Com dois deles, cada hook roda
+duas vezes. O Devin também carrega, por padrão, hooks dos arquivos de configuração do Claude Code
+(`~/.claude/settings.json`, `.claude/settings.json`); se você copiou hooks do Khala para um deles,
+ponha `"read_config_from": { "claude": false }` na mesma config para que não rodem também no Devin.
 
-Não instale este repositório com `devin plugins install`. O Devin carregaria dele o `hooks/hooks.json`
-do Claude Code, e esses hooks não servem ao Devin: testado, o hook de início de sessão (cujo matcher o
-Devin nunca casa) e o Prism (`Read|Bash`, enquanto as ferramentas do Devin são `read` e `exec`) não
-rodam, e a captura iniciaria o `claude -p` sobre uma sessão que o Devin não grava como transcript.
-
-**2. Entre.** O Devin não tem comandos de plugin, então rode o device flow num terminal. A chave vai
-para o mesmo `~/.khala/credentials`: se você já entrou pelo Claude Code, pelo Codex ou pelo Copilot,
-pule este passo.
+**2. Entre.** O plugin não tem comando de login no Devin, então rode o device flow de um clone deste
+repositório (a primeira linha do comando acima cria um). A chave vai para o mesmo
+`~/.khala/credentials`: se você já entrou pelo Claude Code, pelo Codex ou pelo Copilot, pule este passo.
 
 ```bash
 node ~/khala-plugin/scripts/device-login.js
 ```
 
-**3. Adicione o servidor MCP.** O servidor MCP do Khala aceita OAuth, que o Devin suporta: adicione o
-servidor sem chave e entre uma vez. O Devin abre o Khala no navegador, se registra e guarda o token,
-então nenhuma chave vai para arquivo algum.
+**3. Entre no servidor MCP.** O servidor MCP do Khala aceita OAuth, que o Devin suporta. O plugin já
+traz o servidor `khala`: entre uma vez. O Devin abre o Khala no navegador, se registra e guarda o
+token, então nenhuma chave vai para arquivo algum.
+
+```bash
+devin mcp login khala
+```
+
+Sem o plugin, adicione o servidor antes, sem chave:
 
 ```bash
 devin mcp add --transport http --scope user khala https://console.khala.p4f.app/api/mcp

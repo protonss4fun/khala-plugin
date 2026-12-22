@@ -28,6 +28,8 @@ const PLUGIN_PATHS = Object.freeze([
     // The Codex and Grok Build (Agents Window, Terminal UI) plugins installed from this same repository.
     ".codex-plugin/",
     ".cursor-plugin/",
+    // The Devin plugin (`devin plugins install`): its manifest points at hooks/agents/devin.hooks.v1.json.
+    ".devin-plugin/",
     ".grok-plugin/",
     // OpenClaw's native plugin manifest (its code is in hooks/agents/).
     "openclaw.plugin.json",

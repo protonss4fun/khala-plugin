@@ -540,6 +540,31 @@ describe("devin adapter — silence", () => {
     });
 });
 
+describe("devin plugin manifest (.devin-plugin/plugin.json)", () => {
+    const read = (file) => JSON.parse(fs.readFileSync(path.join(ROOT, file), "utf8"));
+
+    it("loads only the Devin hooks template, never Claude Code's hooks/hooks.json, at the Claude Code plugin's version", () => {
+        // Act
+        const manifest = read(".devin-plugin/plugin.json");
+
+        // Assert: without `exclusive`, Devin also loads hooks.json and hooks/hooks.json from the plugin root.
+        expect(manifest.name).toBe("khala");
+        expect(manifest.version).toBe(read(".claude-plugin/plugin.json").version);
+        expect(manifest.hooks).toEqual({ paths: ["hooks/agents/devin.hooks.v1.json"], exclusive: true });
+        expect(fs.existsSync(path.join(ROOT, manifest.hooks.paths[0]))).toBe(true);
+        expect(fs.existsSync(path.join(ROOT, "hooks.json"))).toBe(false);
+    });
+
+    it("names its MCP server khala, so the freshness hook matches its tools, with no credential in the file", () => {
+        // Act
+        const manifest = read(".devin-plugin/plugin.json");
+
+        // Assert
+        expect(manifest.mcpServers).toEqual({ khala: { type: "http", url: "https://console.khala.p4f.app/api/mcp" } });
+        expect(JSON.stringify(manifest)).not.toMatch(/p4f_live_|Bearer|Authorization/);
+    });
+});
+
 describe("devin hooks template (hooks/agents/devin.hooks.v1.json)", () => {
     // The events Devin documents (lifecycle-hooks): a hook under any other name never fires.
     const DEVIN_EVENTS = ["PreToolUse", "PostToolUse", "PermissionRequest", "UserPromptSubmit", "Stop", "PreCompact", "PostCompaction", "SessionStart", "SessionTitle", "SessionEnd"];
@@ -605,9 +630,8 @@ describe("devin hooks template (hooks/agents/devin.hooks.v1.json)", () => {
     });
 
     it("leaves no hooks.json or plugin.json at the repository root (Devin's and Copilot's plugin roots)", () => {
-        // Act / Assert
+        // Act / Assert: the Devin plugin's manifest lives in .devin-plugin/ and loads only its own hooks.
         expect(fs.existsSync(path.join(ROOT, "hooks.json"))).toBe(false);
         expect(fs.existsSync(path.join(ROOT, "plugin.json"))).toBe(false);
-        expect(fs.existsSync(path.join(ROOT, ".devin-plugin"))).toBe(false);
     });
 });

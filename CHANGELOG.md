@@ -24,8 +24,13 @@
   capture worker per session stays to watch it, a newer turn makes it wait longer, and a turn still
   running (from its prompt to its `Stop`, up to an hour) holds it. A capture the server refused is tried
   again, up to 3 times. The audit trail marks that capture with `"step":"idle"`.
-- To get it, install the hooks again from `hooks/agents/devin.hooks.v1.json` (step 1 of "Use it in
-  Devin"): the template gained `Stop`, `PreCompact` and `SessionEnd`. `KHALA_AGENT_CAPTURE=0` turns it off.
+- **Install Khala in Devin in one command:** `devin plugins install protonss4fun/khala-plugin`. The new
+  manifest, `.devin-plugin/plugin.json`, loads only the Devin hooks (`hooks/agents/devin.hooks.v1.json`,
+  never Claude Code's `hooks/hooks.json`) and brings the `khala` MCP server, which takes
+  `devin mcp login khala`, and the `/khala:documentation` skill. `devin plugins update khala` updates it.
+  The hooks in the user config still work: if you keep them, install them again from the template,
+  which gained `Stop`, `PreCompact` and `SessionEnd`. Use one way only, or every hook runs twice.
+  `KHALA_AGENT_CAPTURE=0` turns the capture off.
 
 ## 0.25.1
 

@@ -145,11 +145,29 @@ e depois foram removidos.
 | Ambiente do hook | `PLUGIN_ROOT`, `PLUGIN_DATA`, `DEVIN_PLUGIN_ROOT`, `DEVIN_PROJECT_DIR` e também `CLAUDE_PLUGIN_ROOT`, `CLAUDE_PROJECT_DIR` e `CLAUDE_AGENT_SDK_VERSION` |
 | Diretório do hook | A pasta do projeto |
 
-**O que isso quer dizer para o Khala.** Hoje este repo não tem `.devin-plugin/`. Por isso, quem rodar
-`devin plugins install protonss4fun/khala-plugin` recebe os hooks do Claude Code (`hooks/hooks.json`),
+**O que isso quer dizer para o Khala.** Sem `.devin-plugin/`, quem rodasse
+`devin plugins install protonss4fun/khala-plugin` receberia os hooks do Claude Code (`hooks/hooks.json`),
 que tratam o payload do Devin como se fosse do Claude Code e não passam pelo adaptador
-(`--agent devin`). Instalar pelo `config.json` (passo 1 do README) continua sendo o caminho certo até
-existir um `.devin-plugin/plugin.json` que aponte para `hooks/agents/devin.hooks.v1.json`.
+(`--agent devin`). Por isso o repo ganhou `.devin-plugin/plugin.json`, com
+`"hooks": { "paths": ["hooks/agents/devin.hooks.v1.json"], "exclusive": true }`.
+
+> [!warning]
+> Sem o `exclusive`, o Devin soma o arquivo do campo `hooks` aos padrões (`hooks.json` e
+> `hooks/hooks.json` da raiz) e roda os hooks do Claude Code também. Com ele, o `devin plugins info khala`
+> lista só os 10 hooks do Devin, mais o servidor MCP `khala` e a skill `/khala:documentation`.
+
+O servidor MCP vem do manifest (`mcpServers`, só a URL, sem chave), e o `devin mcp login khala` faz o
+OAuth nele como num servidor adicionado à mão.
+
+**Prova ao vivo do plugin (2026-12-22, Devin CLI 3000.18.2, instalado com `--local` deste repo).**
+
+| Conferido | Resultado |
+|---|---|
+| Hooks carregados | Só os 10 do `devin.hooks.v1.json`; nenhum com `${CLAUDE_PLUGIN_ROOT}` |
+| `devin mcp login khala` | OAuth concluído; o console do Khala lista o app "Devin CLI" |
+| `search_memory` pelo MCP do plugin | Respondeu com dados, já com o `freshnessNotice` do hook de respostas frescas |
+| `Stop` no meio da sessão | `not due`, como esperado |
+| `/exit` | `SessionEnd`, captura `accepted`, 5 observações |
 
 ## Quando o Devin mudar o esquema
 
