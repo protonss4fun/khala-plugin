@@ -9,7 +9,9 @@
   Before, the alert had only the title, the file and the AI's reason, and the admin could not see what
   was found.
 - The secret rule sends the line as it is in the file, without the line numbers of `cat -n` and the
-  `path:12:` of grep. The distillation asks the model for the same line.
+  `path:12:` of grep, color codes and invisible characters, and with your home folder as `~`. The
+  distillation asks the model for the same line. The line goes whole, up to 300 characters: what the
+  secret rules do not recognize on it (a password of letters only, for example) goes as it is.
 - Of your own life, still only the category.
 - Needs a Khala server that accepts the line. With an older one, the alerts are refused: update the
   server first.

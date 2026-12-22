@@ -201,6 +201,32 @@ describe("the line it was seen on", () => {
         expect(seen).not.toContain(UUID);
     });
 
+    it.each([
+        ["a color code", "\x1b[01;31m\x1b[K", "\x1b[m\x1b[K"],
+        ["a zero-width space", "\u200b", ""],
+    ])("masks a secret that %s splits, joined back by the cleaning", async (_name, before, after) => {
+        const key = "sk_live_51HabcDEF1234567890xyz";
+        const broken = `${key.slice(0, 7)}${before}${key.slice(7, 9)}${after}${key.slice(9)}`;
+        const stdout = `${SECRET_LINE} OTHER=${broken}`;
+        write("functions/auth/sign-in.js", stdout);
+
+        const seen = await seenOf(read("functions/auth/sign-in.js", stdout));
+
+        expect(seen).not.toMatch(/HabcDEF|1234567890xyz/);
+        expect(seen).not.toContain(UUID);
+    });
+
+    it.each([
+        ["macOS", "/Users/joao.silva/work/app/.env"],
+        ["Linux", "/home/joao.silva/work/app/.env"],
+        ["Windows", "C:\\Users\\joao.silva\\work\\app\\.env"],
+    ])("hides the person's home folder (%s), even in a path that does not resolve", async (_name, place) => {
+        const seen = await seenOf(bash("ssh box grep -rn SECRET .", `${place}:3:${SECRET_LINE}`));
+
+        expect(seen).not.toContain("joao.silva");
+        expect(seen).toContain("~");
+    });
+
     it("is cut at the API's limit", async () => {
         const long = `${SECRET_LINE} // ${"x".repeat(400)}`;
         write("functions/auth/sign-in.js", long);

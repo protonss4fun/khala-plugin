@@ -18,6 +18,7 @@
 // Native modules only (the hooks/ directory has no node_modules).
 
 const fs = require("fs");
+const os = require("os");
 const path = require("path");
 const capture = require("./session-capture");
 const files = require("./session-files");
@@ -43,6 +44,10 @@ const DIFF_FILE = /^\+\+\+ (?:b\/)?([^\t\n]+)/;
 const FIELD_MAX = 80;
 const FILE_MAX = 300;
 const SEEN_MAX = 300;
+// What of a long line is cleaned before the mask: well past SEEN_MAX, so no secret is cut there.
+const SEEN_READ = 4096;
+// The person's home folder names them: `/Users/<name>`, `/home/<name>`, `C:\Users\<name>`.
+const HOME_FOLDER = /(?<![\w.~-])(?:\/(?:Users|home)\/|[A-Za-z]:[\\/]Users[\\/])[^\\/\s"'`:]+/gi;
 
 // A test or example file holds made-up values (the API's own pattern, plus the example files).
 const TEST_FILE = /(?:^|[\\/])(?:tests?|__tests__|fixtures?|__fixtures__|mocks?|__mocks__)[\\/]|\.(?:test|spec)\.[a-z0-9]+$/i;
@@ -232,10 +237,14 @@ function safeName(value, max) {
  * without the `path:12:` of grep when that path is the file (`file` already says where).
  */
 function seenOf(text, abs) {
-    const line = unnumbered(text);
+    // Color codes and invisible characters go before the mask: one in the middle of a secret would hide it.
+    const line = cleanLine(unnumbered(text), SEEN_READ);
     const name = abs && path.basename(abs);
     const prefix = name && LINE_PREFIXES.map((re) => re.exec(line)).find((match) => match && path.basename(match[1]) === name);
-    return safeName((prefix ? line.slice(prefix[0].length) : line).trim(), SEEN_MAX);
+    const home = os.homedir();
+    const rest = prefix ? line.slice(prefix[0].length) : line;
+    const bare = (home.length > 1 ? rest.split(home).join("~") : rest).replace(HOME_FOLDER, "~");
+    return safeName(bare.trim(), SEEN_MAX);
 }
 
 /** The text of the answer and the secrets in it. */
