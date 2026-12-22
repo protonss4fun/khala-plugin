@@ -46,6 +46,8 @@ const messages = require("./messages/agent-io");
  * @property {(event: object, env: object, deps?: object) => ({ event: object }|{ reason: string })} [syncTranscript] -
  *   for an agent that keeps its conversation in a store of its own (Devin's SQLite): brings a local
  *   copy up to date and returns the event pointing at it, or why it could not (agent-capture.js)
+ * @property {number} [idleMs] - for an agent whose session's end may never reach the hooks: after
+ *   this long with no new turn, the capture sends what is pending (agent-idle.js)
  * @property {(jsonl: string) => Array<{ key: string, date: string, model: string, meters: object }>} [transcriptUsage] -
  *   every model request's usage written in the transcript (agent-usage.js), for agents whose hooks
  *   get no `token_usage`

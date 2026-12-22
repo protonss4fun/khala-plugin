@@ -9,6 +9,7 @@
 //
 // When a capture is due (the same yardstick as the capture in parts, capture-parts.js):
 //   - SessionEnd and PreCompact: whatever came since the last capture, from MIN_PART_CHARS on;
+//   - Idle (agent-idle.js, for an adapter with `idleMs`): the same, once the session went quiet;
 //   - Stop (every turn): a part's worth of text (KHALA_CAPTURE_PART_CHARS), or MIN_PART_CHARS
 //     once the interval passed (KHALA_CAPTURE_PART_MINUTES). Some agents have no transcript at
 //     SessionEnd, so Stop is their only door; it is not gated on the org's "capture in parts".
@@ -39,6 +40,8 @@ const { tryLock, unlock } = require("./file-lock");
 const MAX_SENT_CHARS = 40000;
 // Events after which nothing more of the session may come: what is left goes, whatever its size.
 const FINAL_EVENTS = new Set(["SessionEnd", "PreCompact"]);
+// The session went quiet (agent-idle.js): sent like a final event, but more of it may come.
+const IDLE_EVENT = "Idle";
 // `khala-`: the weekly prune at session start removes the files a dead worker never read.
 const EVENT_PREFIX = "khala-agent-capture-";
 // A worker holds the session for the read and the request (8 s, or 45 s when the server looks for
@@ -66,7 +69,7 @@ function isEnabled(env = process.env) {
  * part's worth of text came since: Stop does not resend it every turn (same rule as capture-parts.js).
  */
 function backingOff(event, { offset, newChars, now, settings, deps }) {
-    if (FINAL_EVENTS.has(event.hook_event_name)) return false;
+    if (FINAL_EVENTS.has(event.hook_event_name) || event.hook_event_name === IDLE_EVENT) return false;
     const attempt = sessionSeen.loadCounts(event.session_id, ATTEMPT_KIND, deps.seenOpts || {}).last;
     if (!attempt || attempt.offset !== offset || !Number.isFinite(attempt.at)) return false;
     return now - attempt.at < settings.intervalMs && newChars < (Number(attempt.chars) || 0) + settings.chars;
@@ -86,7 +89,7 @@ function completeLines(text, size) {
  * @returns {boolean}
  */
 function isDue(event, newChars, { env = process.env, deps = {}, now = Date.now() } = {}) {
-    if (FINAL_EVENTS.has(event.hook_event_name)) return newChars >= MIN_PART_CHARS;
+    if (FINAL_EVENTS.has(event.hook_event_name) || event.hook_event_name === IDLE_EVENT) return newChars >= MIN_PART_CHARS;
     const last = distilledAt(event.session_id, deps);
     const sinceMs = last === undefined ? 0 : now - last;
     return dueReason({ newChars, sinceMs, settings: settingsOf(env) }) !== null;
@@ -171,6 +174,11 @@ function skipReason(event, fresh, { offset, now, env, deps }) {
     return backingOff(event, { offset, newChars: fresh.conversation.length, now, settings, deps }) ? "backing off" : "";
 }
 
+/** The audit step: `idle` for a capture agent-idle.js started, none otherwise. */
+function stepOf(event) {
+    return event && event.hook_event_name === IDLE_EVENT ? "idle" : undefined;
+}
+
 /** Does the event point at a transcript this adapter can read, or can the adapter make one (`syncTranscript`)? */
 function hasTranscript(event, adapter) {
     const source = event && (event.transcript_path || typeof adapter.syncTranscript === "function");
@@ -197,7 +205,7 @@ function synced(event, adapter, env, deps) {
  */
 async function run(event, adapter, env = process.env, deps = {}) {
     const trail = deps.audit || ((entry) => audit.record(entry, env));
-    const base = { hook: "agent-capture", agent: adapter.name, session: event && event.session_id };
+    const base = { hook: "agent-capture", step: stepOf(event), agent: adapter.name, session: event && event.session_id };
     const skip = (reason) => {
         trail({ ...base, outcome: "skipped", reason });
         return false;

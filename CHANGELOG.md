@@ -19,6 +19,10 @@
 - Devin does not document the store's format. A store whose schema is outside 14 to 21, or lacks a
   column the hook reads, is not read; the audit trail says why (`unknown schema`, `no store`,
   `no sqlite`, `hidden`, `unknown session`), never a word of the conversation.
+- Devin Desktop fires `SessionEnd` only when the app quits, never when a session's tab closes. So a
+  session quiet for 10 minutes sends what is pending (from 2,000 characters on), as its end would: the
+  capture worker of the last turn stays to watch it, one per session, and a newer turn makes it wait
+  longer. The audit trail marks that capture with `"step":"idle"`.
 - To get it, install the hooks again from `hooks/agents/devin.hooks.v1.json` (step 1 of "Use it in
   Devin"): the template gained `Stop`, `PreCompact` and `SessionEnd`. `KHALA_AGENT_CAPTURE=0` turns it off.
 

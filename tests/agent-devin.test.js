@@ -68,6 +68,7 @@ describe("devin adapter — registry and shapes", () => {
         expect(devin.output).toEqual({ context: "nested", deny: "decision", mcpOutput: "toolOutput", systemMessage: false, events: { PostToolUseFailure: "PostToolUse" } });
         expect(typeof devin.transcriptText).toBe("function");
         expect(typeof devin.syncTranscript).toBe("function");
+        expect(devin.idleMs).toBe(10 * 60 * 1000);
         expect(devin).not.toHaveProperty("tokenUsage");
     });
 
