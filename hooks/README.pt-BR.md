@@ -28,7 +28,7 @@ O `hooks.json` registra estes hooks e um módulo:
 
 | Evento | Matcher | Script | Timeout | O que faz |
 | --- | --- | --- | --- | --- |
-| `SessionStart` | `startup`, `resume`, `clear`, `compact` | `session-start.js` | 10 s | Mostra o resumo da memória; entrega ao modelo os fatos recentes e o lembrete de oferecer um documento; avisa quando há versão nova do plugin. |
+| `SessionStart` | `startup`, `resume`, `clear`, `compact` | `session-start.js` | 10 s | Mostra o resumo da memória; entrega ao modelo os fatos recentes, o lembrete de gravar uma ligação inferida e o de oferecer um documento; avisa quando há versão nova do plugin. |
 | `SubagentStart` | qualquer subagente | `subagent-start.js` | 5 s | Entrega a cada subagente os fatos que a sessão recebeu. Ligado por padrão. |
 | `UserPromptSubmit` | todo pedido | `prompt-context.js` | 8 s | Injeta trechos relacionados. Desligado por padrão. |
 | `UserPromptSubmit` | todo pedido | `memory-answer.js` | 5 s | Injeta um fato verificado que responde ao pedido. Ligado por padrão. |
@@ -36,7 +36,8 @@ O `hooks.json` registra estes hooks e um módulo:
 | `PostToolUseFailure` | toda ferramenta | `error-recall.js` | 5 s | Lembra como o time corrigiu este erro antes. Desligado por padrão. Também anota os commits de uma chamada Bash marcada que falhou. |
 | `PostToolUse` | `Bash` | `error-recall.js` | 5 s | O mesmo recall, para um teste ou build com pipe que saiu com 0 mas imprimiu uma falha. Desligado por padrão. Também anota os commits e o pull request de uma chamada Bash marcada. |
 | `PostToolUse`, `PostToolUseFailure` | `Bash`, `Read`, `Grep`, toda ferramenta MCP | `secret-alert.js` | 5 s | Avisa sobre uma credencial com valor real no que a ferramenta respondeu. Desligado por padrão. |
-| `SessionEnd` | todo | `session-distill.js` | 60 s | Entrega a sessão a um processo destacado que a destila. |
+| `PostToolUse`, `PostToolUseFailure` | `Bash`, e `record_synapse` do servidor MCP `khala` depois da chamada | `synapse-proof.js` | 5 s | Guarda o teste que uma ligação inferida cita e manda o resultado ao Khala quando um comando o roda. Ligado. |
+| `SessionEnd` | todo | `session-distill.js` | 60 s | Entrega a sessão a um processo destacado que a destila e manda as observations com os commits do trecho. |
 | `PreCompact` | `manual`, `auto` | `session-distill.js` | 60 s | O mesmo, antes da compactação. |
 | `Stop` | todo | `capture-parts.js` | 5 s | O mesmo, para uma parte da sessão ainda em curso, quando uma está pronta. Desligado por padrão. |
 | `Stop`, `SessionEnd`, `StopFailure` | todo; no `StopFailure`, os erros de uma conta que bateu no limite ou perdeu o acesso | `work-capture.js` | 5 s | Entrega o evento a um processo destacado que guarda nesta máquina onde o trabalho parou. Ligado por padrão. |
@@ -198,6 +199,41 @@ Entre o `KHALA_MEMORY_ANSWER_SPLIT` e a nota sharp, o modelo recebe só um aviso
 corresponde, o hook não injeta nada. A barra mostra o que a última consulta entregou.
 Ligado por padrão; a org pode desligar no console (`memoryAnswer`), e `KHALA_MEMORY_ANSWER` na
 máquina vence (`1` liga, `0` desliga).
+
+## Ligações inferidas — `synapse-hint.js`, `synapse-proof.js` e os commits
+
+O grafo da Mente Suprema liga arquivos pelo que as sessões mudaram juntas. Uma ligação que o modelo
+conclui lendo o código (um serviço chama a rota que outro atende) só fica quando o modelo a grava:
+
+- **O início da sessão** dá ao modelo uma linha (`synapse-hint.js`), subagentes inclusive: grave essa
+  ligação com a tool MCP `record_synapse` do Khala, citando o arquivo indexado que a mostra e, quando houver,
+  o teste que a prova. A ligação nasce hipótese.
+- **`PostToolUse` em `record_synapse`** (`synapse-proof.js`) guarda o `uuid` da ligação, o teste e os
+  projetos das duas pontas em `~/.khala/synapse-tests.json` (0600, por conta, gravação atômica; no máximo
+  50 por conta, por 30 dias). Nada é enviado.
+- **`PostToolUse` e `PostToolUseFailure` em `Bash`**: um comando cujo último passo (depois de um `&&`)
+  começa por um executor de testes (depois de `VAR=valor`, `npx`, `python -m`…) e cita um teste guardado,
+  pelo caminho ou pelo nome do arquivo, numa sessão de um dos projetos da ligação, manda `passed` (o comando
+  saiu com 0) ou `failed` para `POST /knowledge/synapses/:uuid/evidence`. O que passa confirma a ligação; o
+  que falha a devolve a hipótese. Na dúvida nada é enviado, e a ligação fica como estava:
+  - comando com `|`, `||`, `;`, `&`, quebra de linha, `$(…)` ou crase (o status de saída pode esconder o do teste);
+  - passo que lista, pula ou exclui testes (`--listTests`, `--collect-only`, `-DskipTests`, `-x test`,
+    `--testPathIgnorePatterns`, `!Nome`…), ou que cita outro arquivo de mesmo nome (`web/x.test.ts` com
+    `api/x.test.js` guardado);
+  - chamada interrompida ou mandada para segundo plano;
+  - falha cuja saída não cita o teste (um `cd` ou `npm ci` antes dele falhou, o executor não está
+    instalado). Vários testes numa execução que falha podem devolver a ligação a hipótese; o próximo que
+    passa a confirma de novo.
+
+  O teste precisa ser um nome de arquivo de pelo menos 4 caracteres com extensão. O mesmo resultado duas
+  vezes não manda nada; 404 ou 422 esquece a ligação; o resto a guarda para a próxima vez. No Devin, chamada
+  com `success: false` ou código de saída diferente de 0 conta como falha, e uma que saiu com código
+  diferente de 0 sem imprimir nada não prova nada. A linha vai também ao grupo de controle da memória: não é memória.
+- **Os commits** (`session-commits.js`): cada envio da destilação leva os commits feitos no repositório dele
+  durante o trecho destilado, lidos do log de HEAD que o git mantém (`git-head-log.js`, sem processo git),
+  no máximo 20. O Khala liga cada um às observations do envio. A branch só vai com o custo por branch ligado.
+  A janela tem início e não tem fim: na captura em partes, um commit feito enquanto uma parte é destilada vai
+  também com a parte seguinte. Um commit que outra pessoa fez na mesma pasta nessa janela vai junto.
 
 ## Contexto por pedido — `prompt-context.js` (desligado por padrão)
 

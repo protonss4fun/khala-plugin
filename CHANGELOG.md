@@ -1,5 +1,32 @@
 # Changelog
 
+## 0.27.0
+
+### Overmind: the links the AI concludes, and the test that proves them
+
+- Session start gives the model one line, subagents included: when it concludes that two files depend on
+  each other (in one project or across projects), record the link with the Khala MCP tool
+  `record_synapse`, citing the indexed file that shows it and the test that proves it. The link starts as
+  a hypothesis.
+- After `record_synapse`, the plugin keeps the link's id, the test and the projects of its ends in
+  `~/.khala/synapse-tests.json` (0600, per account, atomic write; at most 50 per account, for 30 days). The
+  test must be a file name of at least 4 characters with an extension.
+- When a Bash command runs that test (its last step starts with a test runner and names the test, in a
+  session of one of the link's projects), the plugin sends `passed` or `failed` to
+  `POST /knowledge/synapses/:uuid/evidence`: a pass confirms the link, a failure takes it back to a
+  hypothesis. In doubt nothing is sent: a command with `|`, `||`, `;`, `&`, a new line or a command
+  substitution; a step that lists, skips or excludes tests, or names another file of the same name; an
+  interrupted or background call; a failure whose output does not name the test. The same result twice
+  sends nothing; a link Khala no longer knows (404) or a test that is not the recorded one (422) is
+  forgotten. In Devin, a call that failed or exited with a code other than 0 counts as a failure, and one
+  that exited non-zero without printing anything proves nothing.
+
+### The commits go with the observations
+
+- Each send of the distillation carries the commits made in its repository during the stretch it
+  distilled, read from the HEAD log git keeps (no git process), at most 20, and Khala links each one to
+  the observations of the send. The branch goes only when the org turns the cost by branch on.
+
 ## 0.26.1
 
 ### Devin capture: fixes from the review

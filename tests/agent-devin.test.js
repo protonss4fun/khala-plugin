@@ -97,8 +97,9 @@ describe("devin adapter — registry and shapes", () => {
         const long = "Output from command in shell 22b35f. The full terminal output is being written live to /tmp/x/content.txt; read or grep it for anything omitted below. Preview:\nline 1\n\nExit code: 0\n";
 
         // Act / Assert
-        expect(devin.toolResponse("Bash", { success: true, output: shellOutput("ok"), error: null })).toEqual({ stdout: "ok", stderr: "" });
-        expect(devin.toolResponse("Bash", { success: true, output: long, error: null })).toEqual({ stdout: "line 1", stderr: "" });
+        expect(devin.toolResponse("Bash", { success: true, output: shellOutput("ok"), error: null })).toEqual({ stdout: "ok", stderr: "", exitCode: 0 });
+        expect(devin.toolResponse("Bash", { success: true, output: long, error: null })).toEqual({ stdout: "line 1", stderr: "", exitCode: 0 });
+        expect(devin.toolResponse("Bash", { success: true, output: "Output from command in shell d7a262:\nExit code: 1", error: null })).toEqual({ stdout: "", stderr: "", exitCode: 1 });
         expect(devin.toolResponse("Bash", { success: true, output: "no header\n", error: null })).toEqual({ stdout: "no header\n", stderr: "" });
         expect(devin.toolResponse("Bash", { success: false, output: 3, error: "exit 1" })).toEqual({ stdout: "", stderr: "exit 1" });
         expect(devin.toolResponse("Bash", "raw")).toBe("raw");
@@ -210,7 +211,7 @@ describe("devin adapter — normalizeEvent", () => {
         expect(event.hook_event_name).toBe("PostToolUseFailure");
         expect(event.error).toContain("Error: Cannot find module './missing'");
         expect(event.error).not.toMatch(/Output from command|Exit code/);
-        expect(event.tool_response).toEqual({ stdout: expect.stringContaining("Cannot find module './missing'"), stderr: "" });
+        expect(event.tool_response).toEqual({ stdout: expect.stringContaining("Cannot find module './missing'"), stderr: "", exitCode: 1 });
         expect(event.tool_response.stdout).not.toMatch(/Exit code/);
     });
 
@@ -585,7 +586,7 @@ describe("devin hooks template (hooks/agents/devin.hooks.v1.json)", () => {
         const all = handlers();
 
         // Assert
-        expect(all.length).toBe(10);
+        expect(all.length).toBe(11);
         for (const { hook } of all) {
             const match = /^node "\$\{PLUGIN_ROOT\}\/hooks\/agent-hook\.js" ([a-z-]+) --agent devin( --event (?:PostToolUse|PreCompact|SessionEnd))?$/.exec(hook.command);
             expect(match).not.toBeNull();

@@ -42,6 +42,7 @@ const privateTmp = require("./private-tmp");
 const sessionContext = require("./session-context");
 const projectMap = require("./project-map");
 const { docOffer } = require("./doc-offer");
+const { synapseHint } = require("./synapse-hint");
 const { workOffer } = require("./work-resume");
 const { localFailureNotice } = require("./distill-notice");
 const { refreshLatestVersion, updateNotice } = require("./update-notice");
@@ -252,8 +253,9 @@ function modelContext(observations, mode) {
  * them, the stale ones marked and the three counts on the "Loaded" line.
  * @param {{ observations: Array }} digest
  * @param {string} [projectId]
- * @param {{ color?: boolean, now?: Date, mode?: string, root?: string, stat?: Function, terminal?: boolean, env?: object, projectMap?: string, docOffer?: string }} [options]
+ * @param {{ color?: boolean, now?: Date, mode?: string, root?: string, stat?: Function, terminal?: boolean, env?: object, projectMap?: string, synapseHint?: string, docOffer?: string }} [options]
  *   `projectMap`: the project map (`hooks/project-map.js`, off by default), appended after the memory;
+ *   `synapseHint`: the reminder to record an inferred link (`hooks/synapse-hint.js`), subagents included;
  *   `docOffer`: the reminder to offer a document (`hooks/doc-offer.js`), the last thing the model gets
  *   `terminal: false` swaps the person's summary for the two-line version (`formatAppSummary`);
  *   `env` is where the person's locale comes from (the model's text is always English)
@@ -274,7 +276,7 @@ function startOf(digest, projectId, options) {
     const fresh = observations.filter((obs) => freshness.statuses.get(obs) === FRESH);
     const mode = resolveContextMode(options.mode);
     // The project map (off by default) follows the memory; `none` keeps both out of the prompt.
-    const parts = [modelContext(fresh, mode), mode === "none" ? "" : options.projectMap];
+    const parts = [modelContext(fresh, mode), mode === "none" ? "" : options.projectMap, mode === "none" ? "" : options.synapseHint];
     const forSubagents = parts.filter(Boolean).join("\n\n");
     const additionalContext = [forSubagents, options.docOffer].filter(Boolean).join("\n\n");
     // `terminal: false` (app, phone): two plain lines; in the terminal, the full summary.
@@ -480,6 +482,7 @@ function outputOptions(env, deps, { root, sessionRoot, projectId, offline, auth 
         offline,
         env,
         projectMap: wantsContext ? buildMap(sessionRoot, { env, auth }) : "",
+        synapseHint: wantsContext ? synapseHint(projectId) : "",
         docOffer: wantsContext ? docOffer(env, projectId) : "",
     };
 }
@@ -560,8 +563,9 @@ function startWithoutMemory(env, out, deps, { sessionId, projectId, root, sessio
         return;
     }
     const options = outputOptions(env, deps, { root, sessionRoot, projectId, offline: null, auth });
-    contextStore.saveSessionContext(sessionId, options.projectMap || "");
-    const given = [options.projectMap, access ? options.docOffer : ""].filter(Boolean).join("\n\n");
+    const forSubagents = [options.projectMap, access ? options.synapseHint : ""].filter(Boolean).join("\n\n");
+    contextStore.saveSessionContext(sessionId, forSubagents);
+    const given = [forSubagents, access ? options.docOffer : ""].filter(Boolean).join("\n\n");
     const output = withLastSession(given ? { hookSpecificOutput: { hookEventName: "SessionStart", additionalContext: given } } : {}, lastSession);
     print(out, output, [updateNotice(env)]);
 }

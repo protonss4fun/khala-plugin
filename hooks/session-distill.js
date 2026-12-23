@@ -41,6 +41,8 @@ const audit = require("./audit-log");
 const sessionSeen = require("./session-seen");
 const { tryLock, unlock, touch } = require("./file-lock");
 const captureParts = require("./capture-parts");
+const sessionCommits = require("./session-commits");
+const memorySettings = require("./memory-settings");
 const { isProjectBlocked, isRestrictedResponse, markRestricted } = require("./project-access");
 
 const { distillLocally, distillTimeoutMs } = distillLocal;
@@ -94,7 +96,7 @@ function outcomeOf(result) {
  * Sends the finished observations to `POST /observations/ingest`. Never throws.
  * @returns {Promise<string>} one of the INGEST values
  */
-async function postIngest({ url, apiKey, projectId, observations, sessionId, git, onResult = () => undefined }) {
+async function postIngest({ url, apiKey, projectId, observations, sessionId, git, commits, onResult = () => undefined }) {
     try {
         const response = await fetch(`${url.replace(/\/+$/, "")}/observations/ingest`, {
             method: "POST",
@@ -102,7 +104,7 @@ async function postIngest({ url, apiKey, projectId, observations, sessionId, git
                 "Content-Type": "application/json",
                 ...capture.buildAuthHeaders({ apiKey }),
             },
-            body: JSON.stringify({ projectId, observations, sessionId, git }),
+            body: JSON.stringify({ projectId, observations, sessionId, git, ...(Array.isArray(commits) && commits.length ? { commits } : {}) }),
             signal: AbortSignal.timeout(15000),
         });
         onResult({ status: response.status });
@@ -611,7 +613,8 @@ async function distillSession({ env, deps, event, jsonl, transcript, auth, readF
     if (!sessionWorthDistilling(mainGroups, { jsonl, cwd, env, deps, blocked }) && !errorAloneWorthDistilling(errors)) {
         return skipUnworthy({ part, trail, projectId, lostChars: stretchChars(jsonl), blocked });
     }
-    return distillAndIngest({ env, deps, event, transcript, auth, groups, errors, send, store, handOff, trail, keepAlive });
+    const since = sessionCommits.stretchStart(jsonl);
+    return distillAndIngest({ env, deps, event, transcript, auth, groups, errors, send, store, handOff, trail, keepAlive, since });
 }
 
 /**
@@ -633,7 +636,7 @@ function skipUnworthy({ part, trail, projectId, lostChars, blocked }) {
 }
 
 /** The single `claude -p` of the session, then one ingest per project. */
-async function distillAndIngest({ env, deps, event, transcript, auth, groups, errors, send, store, handOff, trail, keepAlive = () => undefined }) {
+async function distillAndIngest({ env, deps, event, transcript, auth, groups, errors, send, store, handOff, trail, keepAlive = () => undefined, since = NaN }) {
     // ONE distillation for the whole session, not one per repository: each `claude -p` costs.
     const filesBlock = files.filesPromptBlock(promptTouched(groups));
     const closingBlock = reposPromptBlock(groups);
@@ -655,7 +658,8 @@ async function distillAndIngest({ env, deps, event, transcript, auth, groups, er
     if (distilled.length === 0) return undefined;
     const assigned = assignToRepos(keepKnownConcepts(distilled, errors), groups);
     // A blocked repo's batch is dropped here: never sent, never queued.
-    const batches = assigned.filter((batch) => !batch.blocked);
+    const wantsBranch = () => (deps.isOn || memorySettings.isOn)("costByBranch", env, auth);
+    const batches = withCommits(assigned.filter((batch) => !batch.blocked), groups, { cwd: files.projectRoot(event, env), since, wantsBranch });
     if (batches.length === 0) {
         if (assigned.length > 0) return skipRestricted(groups, trail);
         trail("assign", { outcome: "handoff", reason: "no observation kept" });
@@ -668,6 +672,39 @@ async function distillAndIngest({ env, deps, event, transcript, auth, groups, er
     // Not when the session touched a blocked repo: the raw transcript carries it.
     if (kept === 0) return blocked ? skipRestricted(groups, trail) : toServer();
     return undefined;
+}
+
+/**
+ * Each batch with the commits made in its repository during the stretch (session-commits.js), when
+ * there is any: the API links them to its observations. Two working folders of the same project
+ * (worktrees) each have their own HEAD log, so their commits are joined, without repeats. A folder
+ * session's home is no repository and gives none.
+ * @param {Array<object>} batches - from `assignToRepos`, none blocked
+ * @param {Array<object>} groups - from `repoGroups`
+ * @param {{ cwd: string, since: number, wantsBranch: () => boolean }} window - `wantsBranch`: the org
+ *   asked for the cost by branch (asked only when there is a stretch to read)
+ * @returns {Array<object>}
+ */
+function withCommits(batches, groups, { cwd, since, wantsBranch }) {
+    if (!Number.isFinite(since) || batches.length === 0) return batches;
+    const byProject = commitsByProject(groups, { cwd, since, withBranch: wantsBranch() });
+    return batches.map((batch) => {
+        const commits = [...(byProject.get(batch.projectId) || new Map()).values()].slice(-sessionCommits.MAX_COMMITS);
+        return commits.length ? { ...batch, commits } : batch;
+    });
+}
+
+/** The commits of each project's working folders, by sha (two worktrees of a project are joined). */
+function commitsByProject(groups, { cwd, since, withBranch }) {
+    const byProject = new Map();
+    for (const group of groups) {
+        const root = group.prefix || (group.isFolder ? "" : cwd);
+        if (!root || group.blocked) continue;
+        const known = byProject.get(group.projectId) || new Map();
+        for (const commit of sessionCommits.commitsOf(root, since, { withBranch })) if (!known.has(commit.sha)) known.set(commit.sha, commit);
+        byProject.set(group.projectId, known);
+    }
+    return byProject;
 }
 
 /** Everything distilled was about blocked repos: nothing goes out, not even the server fallback. */

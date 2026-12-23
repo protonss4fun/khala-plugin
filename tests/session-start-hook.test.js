@@ -23,6 +23,7 @@ const localStore = require("../hooks/local-store");
 const memorySettings = require("../hooks/memory-settings");
 const hook = require("../hooks/session-start");
 const { docOffer } = require("../hooks/doc-offer");
+const { synapseHint } = require("../hooks/synapse-hint");
 const { DEFAULT_URL } = require("../hooks/default-url");
 
 // No local copy by default in every test: a test that sets one up does not leak into another.
@@ -46,6 +47,7 @@ const FRESH_STAT = () => ({ mtimeMs: 0 });
 
 // What ends the model's context in the project of these tests; the subagents do not get it.
 const OFFER = docOffer({}, "khala");
+const HINT = synapseHint("khala");
 
 // The client header names the agent from the environment: a shell that exported one must not change it.
 beforeEach(() => {
@@ -591,7 +593,7 @@ describe("session-start hook — the project map (off by default)", () => {
         // Assert
         const given = output.hookSpecificOutput.additionalContext;
         expect(given.indexOf("Fact with a map")).toBeLessThan(given.indexOf(MAP));
-        expect(given.endsWith(`${MAP}\n\n${OFFER}`)).toBe(true);
+        expect(given.endsWith(`${MAP}\n\n${HINT}\n\n${OFFER}`)).toBe(true);
         // With the session's account, so the map follows the org's setting saved for it.
         expect(buildProjectMap).toHaveBeenCalledWith("/repos/khala", { env: process.env, auth: { url: expect.any(String), apiKey: "p4f_live_abc" } });
         expect(contextStore.saveSessionContext).toHaveBeenCalledWith("s11", given.slice(0, -OFFER.length).trimEnd());
@@ -602,7 +604,7 @@ describe("session-start hook — the project map (off by default)", () => {
         const { output } = await runWithMap([]);
 
         // Assert
-        expect(output.hookSpecificOutput.additionalContext).toBe(`${MAP}\n\n${OFFER}`);
+        expect(output.hookSpecificOutput.additionalContext).toBe(`${MAP}\n\n${HINT}\n\n${OFFER}`);
     });
 
     it("builds the map only after the org's settings were refreshed, so a switch turned on counts in this session", async () => {

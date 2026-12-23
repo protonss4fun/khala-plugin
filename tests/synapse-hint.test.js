@@ -1,0 +1,26 @@
+"use strict";
+
+// The reminder to record an inferred link (hooks/synapse-hint.js; rule 05, AAA): its text and when it
+// is left out. Where it goes in the session start is in doc-offer.test.js and session-start-hook.test.js.
+
+const { synapseHint } = require("../hooks/synapse-hint");
+
+describe("synapse-hint", () => {
+    it("names the tool, the keys, the proof and the test, in one stable paragraph", () => {
+        // Act
+        const text = synapseHint("shop");
+
+        // Assert
+        expect(text).toContain("record_synapse");
+        expect(text).toContain("file:<projectId>:<path>");
+        expect(text).toMatch(/code naming the indexed file/);
+        expect(text).toMatch(/test naming the test file/);
+        expect(text).toMatch(/starts as a hypothesis/);
+        expect(text.split("\n")).toHaveLength(1);
+        expect(synapseHint("other")).toBe(text);
+    });
+
+    it.each([null, undefined, ""])("is left out without a project (%p)", (projectId) => {
+        expect(synapseHint(projectId)).toBe("");
+    });
+});

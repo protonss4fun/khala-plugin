@@ -105,9 +105,19 @@ function wholeOutput(output) {
     }
 }
 
+/** The shell's answer as Bash `{ stdout, stderr }`, with `exitCode` when the exit line says it. */
+function shellResponse(output, error) {
+    const text = shellText(output);
+    const exit = text === null ? null : EXIT_LINE.exec(output);
+    const stderr = typeof error === "string" ? error : "";
+    return { stdout: text === null ? output : text, stderr, ...(exit ? { exitCode: Number(exit[1]) } : {}) };
+}
+
 /**
  * The tool's answer in Claude Code's shape: the shell's as Bash `{ stdout, stderr }`, without
- * Devin's header and exit lines; a Khala MCP tool's as its whole text (mcp-freshness.js reads a
+ * Devin's header and exit lines, plus `exitCode` when the exit line says it (a command that failed
+ * without printing anything stays a PostToolUse, and synapse-proof.js must not read it as a pass);
+ * a Khala MCP tool's as its whole text (mcp-freshness.js reads a
  * string); any other as it came.
  * @param {string} tool - the Claude Code tool name
  * @param {unknown} response - `{ success, output, error }`
@@ -116,10 +126,7 @@ function wholeOutput(output) {
 function toolResponse(tool, response) {
     if (!response || typeof response !== "object") return response;
     const output = typeof response.output === "string" ? response.output : "";
-    if (tool === "Bash") {
-        const text = shellText(output);
-        return { stdout: text === null ? output : text, stderr: typeof response.error === "string" ? response.error : "" };
-    }
+    if (tool === "Bash") return shellResponse(output, response.error);
     return KHALA_MCP.test(tool) && typeof response.output === "string" ? wholeOutput(response.output) : response;
 }
 

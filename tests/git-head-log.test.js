@@ -379,4 +379,66 @@ describe("git-head-log", () => {
             expect(headLog.remotePathsOf(path.join(dir, "nowhere")).size).toBe(0);
         });
     });
+
+    describe("where the log reaches a moment", () => {
+        const sha = (n) => String(n).padStart(40, "0").replace(/^0/, "a");
+        const line = (n, seconds) => `${sha(n)} ${sha(n + 1)} Ada <ada@example.test> ${seconds} -0300\tcommit: c${n}\n`;
+        const writeLog = (text) => {
+            const fake = path.join(dir, "fake-git");
+            fs.mkdirSync(path.join(fake, "logs"), { recursive: true });
+            fs.writeFileSync(path.join(fake, "logs", "HEAD"), text);
+            return fake;
+        };
+
+        it("is the offset of the first line written at or after the moment", () => {
+            // Arrange
+            const first = line(1, 1000);
+            const fake = writeLog(first + line(2, 2000) + line(3, 3000));
+
+            // Act / Assert
+            expect(headLog.offsetSince(fake, 2000 * 1000)).toBe(Buffer.byteLength(first));
+            expect(headLog.offsetSince(fake, 1500 * 1000)).toBe(Buffer.byteLength(first));
+            expect(headLog.offsetSince(fake, 0)).toBe(0);
+        });
+
+        it("is the size of the log when nothing moved since, and -1 when it cannot be read", () => {
+            // Arrange
+            const text = line(1, 1000);
+            const fake = writeLog(text);
+
+            // Act / Assert
+            expect(headLog.offsetSince(fake, 5000 * 1000)).toBe(Buffer.byteLength(text));
+            expect(headLog.offsetSince(path.join(dir, "nowhere"), 0)).toBe(-1);
+            expect(headLog.offsetSince(fake, NaN)).toBe(-1);
+        });
+
+        it("reads only the end of a long log, from its first whole line", () => {
+            // Arrange — a log longer than what is read, every line after the moment
+            const one = line(1, 9000);
+            const count = Math.ceil(headLog.MAX_LOG_BYTES / one.length) + 2;
+            const fake = writeLog(one.repeat(count));
+            const size = one.length * count;
+
+            // Act
+            const offset = headLog.offsetSince(fake, 0);
+
+            // Assert — at the start of a line, within the part that is read
+            expect(offset % one.length).toBe(0);
+            expect(size - offset).toBeLessThanOrEqual(headLog.MAX_LOG_BYTES);
+            expect(offset).toBeGreaterThan(0);
+        });
+
+        it("hands commitsSince the commits made after the moment in a real repository", () => {
+            // Arrange
+            const before = Date.now() - 60 * 60 * 1000;
+            const made = commit(repo, "after");
+
+            // Act
+            const seen = headLog.commitsSince(gitDir, headLog.offsetSince(gitDir, before)).map(({ sha: id }) => id);
+
+            // Assert
+            expect(seen).toContain(made);
+            expect(headLog.commitsSince(gitDir, headLog.offsetSince(gitDir, Date.now() + 60 * 60 * 1000))).toEqual([]);
+        });
+    });
 });
