@@ -151,6 +151,58 @@ function appendedSince(gitDir, offset) {
     }
 }
 
+// The time git wrote on a line, in seconds: `<who> <seconds> <zone>` right before the tab.
+const WHEN = / (\d+) [+-]\d{4}\t/;
+
+/**
+ * Where the HEAD log reaches the moves made since a moment: the offset of its first line written at
+ * or after `sinceMs`, to hand to `commitsSince`. Only the last MAX_LOG_BYTES are read; when the moment
+ * is older than that, the offset of the first whole line read (the moves before it are left out).
+ * The size of the log when nothing moved since; -1 when the log cannot be read.
+ * @param {string} gitDir - from `gitDirOf`
+ * @param {number} sinceMs - a moment, in milliseconds since the epoch
+ * @returns {number}
+ */
+function offsetSince(gitDir, sinceMs) {
+    if (!Number.isFinite(sinceMs)) return -1;
+    const tail = logTail(gitDir);
+    if (!tail) return -1;
+    const first = firstLineSince(tail.read, tail.from > 0 ? tail.read.indexOf(NEWLINE) + 1 : 0, Math.floor(sinceMs / 1000));
+    if (first < 0) return tail.size;
+    return tail.from + first;
+}
+
+/** The last MAX_LOG_BYTES of the HEAD log and where they start, or null when it cannot be read. */
+function logTail(gitDir) {
+    let file;
+    try {
+        file = fs.openSync(path.join(gitDir, "logs", "HEAD"), fs.constants.O_RDONLY | fs.constants.O_NONBLOCK);
+        const stat = fs.fstatSync(file);
+        if (!stat.isFile()) return null;
+        const from = Math.max(stat.size - MAX_LOG_BYTES, 0);
+        const read = Buffer.alloc(stat.size - from);
+        fs.readSync(file, read, 0, read.length, from);
+        // A read that starts inside the log starts inside a line, and one with no line end cannot be told.
+        return from > 0 && read.indexOf(NEWLINE) < 0 ? null : { from, read, size: stat.size };
+    } catch {
+        return null;
+    } finally {
+        if (file !== undefined) fs.closeSync(file);
+    }
+}
+
+/** The position in `read`, from `at`, of the first line written at or after `since` (seconds); -1 when none. */
+function firstLineSince(read, at, since) {
+    for (let start = at; start < read.length; ) {
+        const end = read.indexOf(NEWLINE, start);
+        const when = WHEN.exec(read.toString("utf8", start, end < 0 ? read.length : end));
+        if (when && Number(when[1]) >= since) return start;
+        if (end < 0) return -1;
+        start = end + 1;
+    }
+    return -1;
+}
+
 /**
  * Does the branch exist, with a commit of its own? One just created with `git checkout --orphan`
  * does not, and git writes no line in the log for that move.
@@ -256,4 +308,4 @@ function remotePathsOf(commonDir) {
     return paths;
 }
 
-module.exports = { gitDirOf, commonDirOf, branchAt, logSizeOf, commitsSince, remotePathOf, remotePathsOf, MAX_LOG_BYTES };
+module.exports = { gitDirOf, commonDirOf, branchAt, logSizeOf, offsetSince, commitsSince, remotePathOf, remotePathsOf, MAX_LOG_BYTES };

@@ -28,7 +28,7 @@ the [main README](../README.md).
 
 | Event | Matcher | Script | Timeout | What it does |
 | --- | --- | --- | --- | --- |
-| `SessionStart` | `startup`, `resume`, `clear`, `compact` | `session-start.js` | 10 s | Shows the memory summary; gives the model recent facts and the reminder to offer a document; tells you when there is a newer plugin. |
+| `SessionStart` | `startup`, `resume`, `clear`, `compact` | `session-start.js` | 10 s | Shows the memory summary; gives the model recent facts, the reminder to record an inferred link and the reminder to offer a document; tells you when there is a newer plugin. |
 | `SubagentStart` | any subagent | `subagent-start.js` | 5 s | Gives each subagent the facts the session got. On by default. |
 | `UserPromptSubmit` | any prompt | `prompt-context.js` | 8 s | Injects matching snippets. Off by default. |
 | `UserPromptSubmit` | any prompt | `memory-answer.js` | 5 s | Injects one verified fact that answers the prompt. On by default. |
@@ -37,7 +37,8 @@ the [main README](../README.md).
 | `PostToolUse` | `Bash` | `error-recall.js` | 5 s | The same recall, for a piped test or build run that exited 0 but printed a failure. Off by default. Also notes the commits and the pull request of a marked Bash call. |
 | `PostToolUse`, `PostToolUseFailure` | `Bash`, `Read`, `Grep`, any MCP tool | `secret-alert.js` | 5 s | Warns about a credential with a real value in what the tool answered. Off by default. |
 | `PostToolUse` | `search_memory`, `get_context` of the `khala` MCP server | `mcp-freshness.js` | 5 s | Takes out of the MCP answer the facts of this project whose files changed after they were written. On by default. |
-| `SessionEnd` | any | `session-distill.js` | 60 s | Hands the session to a detached distillation worker. |
+| `PostToolUse`, `PostToolUseFailure` | `Bash`, and `record_synapse` of the `khala` MCP server after a call | `synapse-proof.js` | 5 s | Keeps the test an inferred link cites and sends its result to Khala when a command runs it. On. |
+| `SessionEnd` | any | `session-distill.js` | 60 s | Hands the session to a detached distillation worker, which sends the observations with the commits of the stretch. |
 | `PreCompact` | `manual`, `auto` | `session-distill.js` | 60 s | The same, before compaction. |
 | `Stop` | any | `capture-parts.js` | 5 s | The same, for a part of the session still running, when one is due. Off by default. |
 | `Stop`, `SessionEnd`, `StopFailure` | any; for `StopFailure`, the errors of an account that reached its limit or lost access | `work-capture.js` | 5 s | Hands the event to a detached process that keeps on this machine where the work stopped. On by default. |
@@ -235,6 +236,29 @@ here, after the tool answered, with the same yardstick as session start (`freshn
    of a session opened below the repository root, where the facts' paths may not resolve. `get_context`
    needs an API that sends the files and `createdAt` of each source; with an older API nothing is
    judged there.
+
+## Inferred links — `synapse-hint.js`, `synapse-proof.js` and the commits
+
+The Overmind graph links files by what sessions changed together. A link the model concludes by reading
+the code (one service calls the route another serves) is kept only when the model records it:
+
+- **Session start** gives the model one line (`synapse-hint.js`), subagents included: record such a link
+  with the Khala MCP tool `record_synapse`, citing the indexed file that shows it and, when there is one,
+  the test that proves it. The link starts as a hypothesis.
+- **`PostToolUse` on `record_synapse`** (`synapse-proof.js`) keeps the link's `uuid`, the test and the
+  projects of its two ends in `~/.khala/synapse-tests.json` (0600, per account, atomic write; at most 50,
+  for 30 days). Nothing is sent.
+- **`PostToolUse` and `PostToolUseFailure` on `Bash`**: a command whose last step (after any `&&`) calls a
+  test runner and names a kept test, by its path or its file name, in a session of one of the link's
+  projects, sends `passed` (the command exited 0) or `failed` to `POST /knowledge/synapses/:uuid/evidence`.
+  A pass confirms the link; a failure takes it back to a hypothesis. A command with `|`, `||`, `;`, `&` or a
+  new line proves nothing (its exit status may hide the test's), nor does an interrupted call. The same
+  result twice sends nothing; a 404 or 422 forgets the link; anything else keeps it for the next run.
+  In Devin, a call with `success: false` or an exit code other than 0 counts as a failure.
+- **The commits** (`session-commits.js`): each send of the distillation carries the commits made in its
+  repository during the stretch it distilled, read from the HEAD log git keeps (`git-head-log.js`, no git
+  process), at most 20. Khala links each one to the observations of the send. The branch goes only with the
+  cost by branch on.
 
 ## Per-prompt context — `prompt-context.js` (off by default)
 

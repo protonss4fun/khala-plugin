@@ -44,6 +44,8 @@ const HOOKS = {
     "error-recall": { module: "./error-recall", event: "PostToolUseFailure" },
     "secret-alert": { module: "./secret-alert", event: "PostToolUse" },
     "mcp-freshness": { module: "./mcp-freshness", event: "PostToolUse" },
+    // Keeps the test of an inferred link and sends its result when it runs (synapse-proof.js).
+    "synapse-proof": { module: "./synapse-proof", event: "PostToolUse" },
     capture: { event: "Stop", mainOnly: true },
     usage: { event: "Stop", mainOnly: true },
 };
