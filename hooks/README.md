@@ -246,8 +246,8 @@ the code (one service calls the route another serves) is kept only when the mode
   with the Khala MCP tool `record_synapse`, citing the indexed file that shows it and, when there is one,
   the test that proves it. The link starts as a hypothesis.
 - **`PostToolUse` on `record_synapse`** (`synapse-proof.js`) keeps the link's `uuid`, the test and the
-  projects of its two ends in `~/.khala/synapse-tests.json` (0600, per account, atomic write; at most 50,
-  for 30 days). Nothing is sent.
+  projects of its two ends in `~/.khala/synapse-tests.json` (0600, per account, atomic write; at most 50
+  per account, for 30 days). Nothing is sent.
 - **`PostToolUse` and `PostToolUseFailure` on `Bash`**: a command whose last step (after any `&&`) starts
   with a test runner (after `VAR=value`, `npx`, `python -m`…) and names a kept test, by its path or its file
   name, in a session of one of the link's projects, sends `passed` (the command exited 0) or `failed` to

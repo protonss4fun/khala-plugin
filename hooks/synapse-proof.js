@@ -72,7 +72,7 @@ const RUNNER =
     /^(?:\S*\/)?(?:jest|vitest|mocha|ava|tap|pytest|py\.test|tox|nox|rspec|phpunit|pest|mvn|mvnw|gradle|gradlew|sbt|ctest|go\s+test|cargo\s+(?:test|nextest)|dotnet\s+test|node\s+--test|bun\s+test|deno\s+test|swift\s+test|mix\s+test|playwright\s+test|cypress\s+run|(?:npm|yarn|pnpm)\s+(?:run\s+)?test[\w:-]*|(?:yarn|pnpm)\s+(?:jest|vitest|mocha|playwright)|make\s+test[\w-]*)(?=\s|$)/;
 // A step that lists, skips or excludes tests instead of running them.
 const NOT_A_RUN =
-    /(?:^|\s)(?:--listTests|--list-tests|--list|--collect-only|--co|--dry-run|--no-run|--help|-h|--version|-DskipTests\S*|-Dmaven\.test\.skip\S*|-x\s+test|--exclude-task\s+test|--deselect\S*|--ignore\S*|--testPathIgnorePatterns\S*|--skip\S*)(?=[\s=]|$)|!/;
+    /(?:^|\s)(?:--listTests|--list-tests|--list|--collect-only|--co|--dry-run|--no-run|--help|-h|--version|-DskipTests\S*|-Dmaven\.test\.skip\S*|-x\s+test|--exclude-task\s+test|--deselect\S*|--ignore\S*|--exclude\S*|--testPathIgnorePatterns\S*|--skip\S*|--passWithNoTests|-DfailIfNoTests\S*|-Dsurefire\.failIfNoSpecifiedTests\S*)(?=[\s=]|$)|(?:^|\s)-[km]\s*['"]?[^'"\s]*\bnot\b|!/;
 // A test's file name: a stem of MIN_STEM_CHARS and an extension.
 const TEST_FILE = new RegExp(`[^/]{${MIN_STEM_CHARS},}\\.[A-Za-z0-9]+$`);
 
@@ -182,7 +182,7 @@ const stemSource = (test) => test.replace(/^\.\//, "");
 /** The file name of the test without its extension, as a whole word. */
 function stemPattern(test) {
     const stem = path.basename(stemSource(test)).replace(/\.[^.]+$/, "");
-    return new RegExp(`(?:^|[^\\w.-])${escapeRegExp(stem)}(?:$|[^\\w-])`);
+    return new RegExp(`(?:^|[^\\w-])${escapeRegExp(stem)}(?:$|[^\\w-])`);
 }
 
 /** A word of the step as a path: quotes, `-Dtest=`/`--tests=`, `#method` and `::case` taken off. */
@@ -196,8 +196,9 @@ function pathOf(word) {
 
 /**
  * Does this step run this test? It starts with a runner, does not list or skip tests, names the test,
- * and every word that names a file of that name is the test's own path (or a part of it): with
- * `api/billing.test.js` kept, `npx jest web/billing.test.ts` names another file.
+ * and every word that names a file of that name is the test's own path (or a part of it; a Java class
+ * `br.com.acme.PaymentTest` as the path `br/com/acme/PaymentTest`): with `api/billing.test.js` kept,
+ * `npx jest web/billing.test.ts` names another file.
  */
 function runsTest(step, test) {
     const command = step ? step.replace(PREFIX, "") : "";
@@ -205,7 +206,7 @@ function runsTest(step, test) {
     const own = stemSource(test);
     const stem = stemPattern(test);
     const named = step.split(/\s+/).filter((word) => stem.test(word)).map(pathOf);
-    return named.length > 0 && named.every((name) => own.includes(name) || name.endsWith(own));
+    return named.length > 0 && named.every((name) => own.includes(name) || name.endsWith(own) || own.includes(name.replace(/\./g, "/")));
 }
 
 /** What the call printed: the error of a failure, and the shell's output. */

@@ -126,6 +126,8 @@ describe("synapse-proof", () => {
             [`python -m pytest ${TEST}::test_pay`],
             ["CI=1 npx jest PaymentControllerTest"],
             ["mvn test -Dtest=PaymentControllerTest#shouldPay"],
+            ["mvn test -Dtest=br.com.acme.payment.PaymentControllerTest"],
+            ["./gradlew test --tests br.com.acme.payment.PaymentControllerTest"],
         ])("runs it: %s", (command) => {
             expect(proof.runsTest(proof.lastStep(command), TEST)).toBe(true);
         });
@@ -148,6 +150,11 @@ describe("synapse-proof", () => {
             ["skipped tests", "mvn package -DskipTests -Dtest=PaymentControllerTest"],
             ["an excluded test", "mvn test -Dtest=!PaymentControllerTest"],
             ["an ignored path", `npx jest --testPathIgnorePatterns ${TEST}`],
+            ["an excluded file", "npx vitest --exclude PaymentControllerTest.java"],
+            ["a run that passes with no test", `npx jest --passWithNoTests ${TEST}`],
+            ["a run that does not fail without the test", "mvn test -Dtest=PaymentControllerTest -DfailIfNoTests=false"],
+            ["a pytest selection that leaves it out", `pytest -k "not PaymentControllerTest" ${TEST}`],
+            ["a class of another package", "mvn test -Dtest=com.other.PaymentControllerTest"],
         ])("does not count %s", (_name, command) => {
             expect(proof.runsTest(proof.lastStep(command), TEST)).toBe(false);
         });

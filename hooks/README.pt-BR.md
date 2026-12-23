@@ -210,7 +210,7 @@ conclui lendo o código (um serviço chama a rota que outro atende) só fica qua
   o teste que a prova. A ligação nasce hipótese.
 - **`PostToolUse` em `record_synapse`** (`synapse-proof.js`) guarda o `uuid` da ligação, o teste e os
   projetos das duas pontas em `~/.khala/synapse-tests.json` (0600, por conta, gravação atômica; no máximo
-  50, por 30 dias). Nada é enviado.
+  50 por conta, por 30 dias). Nada é enviado.
 - **`PostToolUse` e `PostToolUseFailure` em `Bash`**: um comando cujo último passo (depois de um `&&`)
   começa por um executor de testes (depois de `VAR=valor`, `npx`, `python -m`…) e cita um teste guardado,
   pelo caminho ou pelo nome do arquivo, numa sessão de um dos projetos da ligação, manda `passed` (o comando
