@@ -202,7 +202,7 @@ máquina vence (`1` liga, `0` desliga).
 
 ## Ligações inferidas — `synapse-hint.js`, `synapse-proof.js` e os commits
 
-O grafo da Mente Suprema liga arquivos pelo que as sessões mudaram juntas. Uma ligação que o modelo
+O grafo do Overmind liga arquivos pelo que as sessões mudaram juntas. Uma ligação que o modelo
 conclui lendo o código (um serviço chama a rota que outro atende) só fica quando o modelo a grava:
 
 - **O início da sessão** dá ao modelo uma linha (`synapse-hint.js`), subagentes inclusive: grave essa
