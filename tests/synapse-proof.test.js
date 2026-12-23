@@ -37,7 +37,9 @@ describe("synapse-proof", () => {
         tool_input: { from: "file:core:api/InternalPaymentAPI.java", to: "file:payment:src/PaymentController.java", reason: "r", code: "file:core:api/InternalPaymentAPI.java", test: TEST, ...input },
         tool_response: answer(data),
     });
-    const bashEvent = (command, hookEventName = "PostToolUse", response = { stdout: "", stderr: "" }) => ({ hook_event_name: hookEventName, tool_name: "Bash", tool_input: { command }, tool_response: response, session_id: "s1", cwd: dir });
+    const bashEvent = (command, hookEventName = "PostToolUse", response = { stdout: "", stderr: "" }, more = {}) => ({ hook_event_name: hookEventName, tool_name: "Bash", tool_input: { command }, tool_response: response, session_id: "s1", cwd: dir, ...more });
+    // What Claude Code hands a failed run: the output in `error`, naming the test.
+    const failedRun = (command, error = "Exit code 1\nTests run: 1, Failures: 1\nFAILED PaymentControllerTest") => bashEvent(command, "PostToolUseFailure", undefined, { error });
     const runHook = (event, deps = {}, runEnv = env) => proof.run(runEnv, { write: () => undefined }, { input: JSON.stringify(event), now: 1_000_000, projectOf: () => "payment", ...deps });
     const okFetch = (status = 200) => jest.fn(async () => ({ status }));
 
@@ -67,9 +69,11 @@ describe("synapse-proof", () => {
             const error = await runHook({ ...recordEvent(), tool_response: { content: [{ type: "text", text: "SYNAPSE_RATE_LIMITED: too many" }] } });
             const noUuid = await runHook(recordEvent({}, { state: "hypothesis" }));
             const notKeys = await runHook(recordEvent({ from: "core:a", to: "payment:b" }));
+            const notAFile = await runHook(recordEvent({ test: "tests" }));
+            const tooShort = await runHook(recordEvent({ test: "tests/a.js" }));
 
             // Assert
-            expect([noTest, error, noUuid, notKeys]).toEqual([false, false, false, false]);
+            expect([noTest, error, noUuid, notKeys, notAFile, tooShort]).toEqual([false, false, false, false, false, false]);
             expect(fs.existsSync(env.KHALA_SYNAPSE_TESTS_FILE)).toBe(false);
         });
 
@@ -79,6 +83,22 @@ describe("synapse-proof", () => {
 
             // Assert
             expect(saved()).toHaveLength(1);
+        });
+
+        it("keeps at most MAX_ENTRIES per account: another account's links stay", async () => {
+            // Arrange
+            const someone = { owner: "someone-else", uuid: OTHER_UUID, test: TEST, projects: ["payment"], savedAt: 1_000_000 };
+            const old = Array.from({ length: proof.MAX_ENTRIES }, (_, i) => ({ owner: ownerOf(AUTH), uuid: `00000000-0000-4000-8000-${String(i).padStart(12, "0")}`, test: TEST, projects: ["payment"], savedAt: 1_000_000 }));
+            fs.writeFileSync(env.KHALA_SYNAPSE_TESTS_FILE, JSON.stringify({ entries: [someone, ...old] }));
+
+            // Act
+            await runHook(recordEvent());
+
+            // Assert
+            const entries = saved();
+            expect(entries).toHaveLength(proof.MAX_ENTRIES + 1);
+            expect(entries[0]).toEqual(someone);
+            expect(entries[entries.length - 1].uuid).toBe(UUID);
         });
 
         it("keeps at most MAX_ENTRIES, the latest", async () => {
@@ -103,6 +123,9 @@ describe("synapse-proof", () => {
             ["cd payment && ./gradlew test --tests PaymentControllerTest"],
             ["npm test -- PaymentControllerTest 2>&1"],
             [`pytest ./${TEST}`],
+            [`python -m pytest ${TEST}::test_pay`],
+            ["CI=1 npx jest PaymentControllerTest"],
+            ["mvn test -Dtest=PaymentControllerTest#shouldPay"],
         ])("runs it: %s", (command) => {
             expect(proof.runsTest(proof.lastStep(command), TEST)).toBe(true);
         });
@@ -115,12 +138,18 @@ describe("synapse-proof", () => {
             ["a background job", "npm test -- PaymentControllerTest &"],
             ["the test in an earlier step", "npx jest PaymentControllerTest && npm run build"],
             ["another test with a longer name", "npx jest PaymentControllerTestHelper"],
+            ["a file of the same name elsewhere", "npx jest web/PaymentControllerTest.ts"],
+            ["a runner that is not the first word", `grep -n pytest ${TEST}`],
+            ["a command substitution", "echo $(npx jest PaymentControllerTest)"],
+            ["a backquote", "echo `npx jest PaymentControllerTest`"],
+            ["a substitution inside the run", "npx jest $(git diff --name-only) PaymentControllerTest"],
+            ["a list of the tests", "npx jest --listTests PaymentControllerTest"],
+            ["a collection only", `pytest --collect-only ${TEST}`],
+            ["skipped tests", "mvn package -DskipTests -Dtest=PaymentControllerTest"],
+            ["an excluded test", "mvn test -Dtest=!PaymentControllerTest"],
+            ["an ignored path", `npx jest --testPathIgnorePatterns ${TEST}`],
         ])("does not count %s", (_name, command) => {
             expect(proof.runsTest(proof.lastStep(command), TEST)).toBe(false);
-        });
-
-        it("does not match a file name too short to tell", () => {
-            expect(proof.runsTest(proof.lastStep("npx jest a"), "tests/a.js")).toBe(false);
         });
     });
 
@@ -154,7 +183,7 @@ describe("synapse-proof", () => {
             await runHook(bashEvent("mvn test -Dtest=PaymentControllerTest"), { fetchImpl });
 
             // Act
-            const sent = await runHook(bashEvent("mvn test -Dtest=PaymentControllerTest", "PostToolUseFailure"), { fetchImpl });
+            const sent = await runHook(failedRun("mvn test -Dtest=PaymentControllerTest"), { fetchImpl });
 
             // Assert
             expect(sent).toBe(1);
@@ -202,6 +231,47 @@ describe("synapse-proof", () => {
 
             // Assert
             expect([otherProject, interrupted, piped]).toEqual([0, 0, 0]);
+            expect(fetchImpl).not.toHaveBeenCalled();
+        });
+
+        it("a failure counts only when what was printed names the test", async () => {
+            // Arrange
+            const fetchImpl = okFetch();
+
+            // Act — a step before the test failed; the runner is not installed; the test failed
+            const earlier = await runHook(failedRun("cd /nope && mvn test -Dtest=PaymentControllerTest", "Exit code 1\ncd: no such file or directory: /nope"), { fetchImpl });
+            const missing = await runHook(failedRun("mvn test -Dtest=PaymentControllerTest", "Exit code 127\nmvn: command not found"), { fetchImpl });
+            const failed = await runHook(failedRun("mvn test -Dtest=PaymentControllerTest"), { fetchImpl });
+
+            // Assert
+            expect([earlier, missing, failed]).toEqual([0, 0, 1]);
+            expect(JSON.parse(fetchImpl.mock.calls[0][1].body).status).toBe("failed");
+        });
+
+        it("sends nothing for an interrupted failure or a run sent to the background", async () => {
+            // Arrange
+            const fetchImpl = okFetch();
+            const command = "mvn test -Dtest=PaymentControllerTest";
+
+            // Act
+            const interrupted = await runHook({ ...failedRun(command), is_interrupt: true }, { fetchImpl });
+            const background = await runHook(bashEvent(command, "PostToolUse", { stdout: "", backgroundTaskId: "b1" }), { fetchImpl });
+            const asked = await runHook({ ...bashEvent(command), tool_input: { command, run_in_background: true } }, { fetchImpl });
+
+            // Assert
+            expect([interrupted, background, asked]).toEqual([0, 0, 0]);
+            expect(fetchImpl).not.toHaveBeenCalled();
+        });
+
+        it("a shell that exited non-zero without printing anything sends nothing (Devin)", async () => {
+            // Arrange
+            const fetchImpl = okFetch();
+
+            // Act
+            const sent = await runHook(bashEvent("mvn test -Dtest=PaymentControllerTest", "PostToolUse", { stdout: "", stderr: "", exitCode: 1 }), { fetchImpl });
+
+            // Assert
+            expect(sent).toBe(0);
             expect(fetchImpl).not.toHaveBeenCalled();
         });
 
@@ -286,7 +356,7 @@ describe("synapse-proof", () => {
                 session_id: "d1",
                 tool_name: "exec",
                 tool_input: { command: "mvn test -Dtest=PaymentControllerTest" },
-                tool_response: { success: true, output: "Output from command in shell d7a262:\nTests run: 1, Failures: 1\nExit code: 1", error: "" },
+                tool_response: { success: true, output: "Output from command in shell d7a262:\nTests run: 1, Failures: 1\nFAILED PaymentControllerTest\nExit code: 1", error: "" },
             };
 
             try {

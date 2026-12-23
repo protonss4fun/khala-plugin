@@ -172,6 +172,53 @@ describe("session-commits", () => {
         });
     });
 
+    describe("across the queue and the worktrees", () => {
+        const env = { KHALA_API_KEY: "p4f_live_x", KHALA_URL: "http://localhost:5001", KHALA_PROJECT: "repo" };
+        const timedEdit = (timestamp, file) =>
+            [
+                JSON.stringify({ type: "user", timestamp, message: { content: "adjust the hook" } }),
+                JSON.stringify({ type: "assistant", timestamp, message: { content: [{ type: "tool_use", name: "Edit", input: { file_path: file } }] } }),
+            ].join("\n");
+        const eventIn = (cwd, sessionId) => JSON.stringify({ transcript_path: path.join(dir, `${sessionId}.jsonl`), cwd, session_id: sessionId });
+
+        it("the commits stay with a batch kept in the queue and go when it is resent", async () => {
+            // Arrange — the API is down for the first session
+            const started = new Date(Date.now() - HOUR_MS).toISOString();
+            const made = commit(repo, "queued");
+            const distill = () => [{ type: "change", title: "Hook", files: ["a.js"] }];
+            await hook.run(env, { input: eventIn(repo, "s-down"), readFile: () => timedEdit(started, path.join(repo, "a.js")), distill, postIngest: jest.fn(async () => "retry"), fallback: jest.fn(), isOn: () => false });
+            const postIngest = jest.fn(async () => true);
+
+            // Act — the next session drains the queue first
+            await hook.run(env, { input: eventIn(repo, "s-up"), readFile: () => timedEdit(new Date(Date.now() + HOUR_MS).toISOString(), path.join(repo, "a.js")), distill, postIngest, fallback: jest.fn(), isOn: () => false });
+
+            // Assert
+            const resent = postIngest.mock.calls.map(([body]) => body).find((body) => body.sessionId === "s-down");
+            expect(resent.commits[resent.commits.length - 1]).toEqual({ sha: made });
+        });
+
+        it("joins, without repeats, the commits of two working folders of the same project", async () => {
+            // Arrange — a worktree of the repository, and a commit in each folder
+            const started = new Date(Date.now() - HOUR_MS).toISOString();
+            const tree = path.join(dir, "tree");
+            git(repo, "worktree", "add", "-q", "-b", "feat/tree", tree);
+            const inTree = commit(tree, "in the worktree");
+            const inMain = commit(repo, "in the main folder");
+            const jsonl = [timedEdit(started, path.join(tree, "a.js")), timedEdit(started, path.join(repo, "b.js"))].join("\n");
+            const distill = () => [{ type: "change", title: "Both", files: ["a.js", path.join(repo, "b.js")] }];
+            const postIngest = jest.fn(async () => true);
+
+            // Act
+            await hook.run(env, { input: eventIn(tree, "s-trees"), readFile: () => jsonl, distill, postIngest, fallback: jest.fn(), isOn: () => false, projectIdOf: () => "repo" });
+
+            // Assert — one send for the project, with both commits once
+            expect(postIngest).toHaveBeenCalledTimes(1);
+            const shas = postIngest.mock.calls[0][0].commits.map((entry) => entry.sha);
+            expect(shas).toEqual(expect.arrayContaining([inTree, inMain]));
+            expect(new Set(shas).size).toBe(shas.length);
+        });
+    });
+
     describe("in the body sent to the API", () => {
         afterEach(() => {
             delete global.fetch;

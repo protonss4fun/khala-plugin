@@ -248,17 +248,30 @@ the code (one service calls the route another serves) is kept only when the mode
 - **`PostToolUse` on `record_synapse`** (`synapse-proof.js`) keeps the link's `uuid`, the test and the
   projects of its two ends in `~/.khala/synapse-tests.json` (0600, per account, atomic write; at most 50,
   for 30 days). Nothing is sent.
-- **`PostToolUse` and `PostToolUseFailure` on `Bash`**: a command whose last step (after any `&&`) calls a
-  test runner and names a kept test, by its path or its file name, in a session of one of the link's
-  projects, sends `passed` (the command exited 0) or `failed` to `POST /knowledge/synapses/:uuid/evidence`.
-  A pass confirms the link; a failure takes it back to a hypothesis. A command with `|`, `||`, `;`, `&` or a
-  new line proves nothing (its exit status may hide the test's), nor does an interrupted call. The same
-  result twice sends nothing; a 404 or 422 forgets the link; anything else keeps it for the next run.
-  In Devin, a call with `success: false` or an exit code other than 0 counts as a failure.
+- **`PostToolUse` and `PostToolUseFailure` on `Bash`**: a command whose last step (after any `&&`) starts
+  with a test runner (after `VAR=value`, `npx`, `python -m`…) and names a kept test, by its path or its file
+  name, in a session of one of the link's projects, sends `passed` (the command exited 0) or `failed` to
+  `POST /knowledge/synapses/:uuid/evidence`. A pass confirms the link; a failure takes it back to a
+  hypothesis. In doubt nothing is sent, and the link stays as it was:
+  - a command with `|`, `||`, `;`, `&`, a new line, `$(…)` or a backquote (its exit status may hide the test's);
+  - a step that lists, skips or excludes tests (`--listTests`, `--collect-only`, `-DskipTests`, `-x test`,
+    `--testPathIgnorePatterns`, `!Name`…), or that names another file of the same name (`web/x.test.ts`
+    with `api/x.test.js` kept);
+  - an interrupted call, or one sent to the background;
+  - a failure whose output does not name the test (a `cd` or `npm ci` before it failed, the runner is not
+    installed). Several tests in one run that fails may take the link back to a hypothesis; the next pass
+    confirms it again.
+
+  The test must be a file name of at least 4 characters with an extension. The same result twice sends
+  nothing; a 404 or 422 forgets the link; anything else keeps it for the next run. In Devin, a call with
+  `success: false` or an exit code other than 0 counts as a failure, and one that exited non-zero without
+  printing anything proves nothing. The line goes to the memory control group too: it is no memory.
 - **The commits** (`session-commits.js`): each send of the distillation carries the commits made in its
   repository during the stretch it distilled, read from the HEAD log git keeps (`git-head-log.js`, no git
   process), at most 20. Khala links each one to the observations of the send. The branch goes only with the
-  cost by branch on.
+  cost by branch on. The window has a start and no end: with the capture in parts, a commit made while a part
+  is being distilled also goes with the next part. A commit someone else made in the same folder in that
+  window goes too.
 
 ## Per-prompt context — `prompt-context.js` (off by default)
 

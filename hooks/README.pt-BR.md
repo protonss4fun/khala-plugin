@@ -212,16 +212,28 @@ conclui lendo o código (um serviço chama a rota que outro atende) só fica qua
   projetos das duas pontas em `~/.khala/synapse-tests.json` (0600, por conta, gravação atômica; no máximo
   50, por 30 dias). Nada é enviado.
 - **`PostToolUse` e `PostToolUseFailure` em `Bash`**: um comando cujo último passo (depois de um `&&`)
-  chama um executor de testes e cita um teste guardado, pelo caminho ou pelo nome do arquivo, numa sessão de
-  um dos projetos da ligação, manda `passed` (o comando saiu com 0) ou `failed` para
-  `POST /knowledge/synapses/:uuid/evidence`. O que passa confirma a ligação; o que falha a devolve a hipótese.
-  Comando com `|`, `||`, `;`, `&` ou quebra de linha não prova nada (o status de saída pode esconder o do
-  teste), nem chamada interrompida. O mesmo resultado duas vezes não manda nada; 404 ou 422 esquece a
-  ligação; o resto a guarda para a próxima vez. No Devin, chamada com `success: false` ou código de saída
-  diferente de 0 conta como falha.
+  começa por um executor de testes (depois de `VAR=valor`, `npx`, `python -m`…) e cita um teste guardado,
+  pelo caminho ou pelo nome do arquivo, numa sessão de um dos projetos da ligação, manda `passed` (o comando
+  saiu com 0) ou `failed` para `POST /knowledge/synapses/:uuid/evidence`. O que passa confirma a ligação; o
+  que falha a devolve a hipótese. Na dúvida nada é enviado, e a ligação fica como estava:
+  - comando com `|`, `||`, `;`, `&`, quebra de linha, `$(…)` ou crase (o status de saída pode esconder o do teste);
+  - passo que lista, pula ou exclui testes (`--listTests`, `--collect-only`, `-DskipTests`, `-x test`,
+    `--testPathIgnorePatterns`, `!Nome`…), ou que cita outro arquivo de mesmo nome (`web/x.test.ts` com
+    `api/x.test.js` guardado);
+  - chamada interrompida ou mandada para segundo plano;
+  - falha cuja saída não cita o teste (um `cd` ou `npm ci` antes dele falhou, o executor não está
+    instalado). Vários testes numa execução que falha podem devolver a ligação a hipótese; o próximo que
+    passa a confirma de novo.
+
+  O teste precisa ser um nome de arquivo de pelo menos 4 caracteres com extensão. O mesmo resultado duas
+  vezes não manda nada; 404 ou 422 esquece a ligação; o resto a guarda para a próxima vez. No Devin, chamada
+  com `success: false` ou código de saída diferente de 0 conta como falha, e uma que saiu com código
+  diferente de 0 sem imprimir nada não prova nada. A linha vai também ao grupo de controle da memória: não é memória.
 - **Os commits** (`session-commits.js`): cada envio da destilação leva os commits feitos no repositório dele
   durante o trecho destilado, lidos do log de HEAD que o git mantém (`git-head-log.js`, sem processo git),
   no máximo 20. O Khala liga cada um às observations do envio. A branch só vai com o custo por branch ligado.
+  A janela tem início e não tem fim: na captura em partes, um commit feito enquanto uma parte é destilada vai
+  também com a parte seguinte. Um commit que outra pessoa fez na mesma pasta nessa janela vai junto.
 
 ## Contexto por pedido — `prompt-context.js` (desligado por padrão)
 

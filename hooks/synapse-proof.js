@@ -16,14 +16,20 @@
 //      a call with `success: false` or an exit code other than 0 reaches here as PostToolUseFailure
 //      (agents/devin.js, agent-io.js).
 //
-// What counts as running the test: the last step of the command (after any `&&`) calls a test
-// runner and names the test, by its path or by its file name without the extension, and the session
-// is in one of the link's two projects. A command whose exit status may hide the test's (`|`, `||`,
-// `;`, `&`, a new line) proves nothing, nor does a call that was interrupted.
+// What counts as running the test: the last step of the command (after any `&&`) starts with a test
+// runner (after `VAR=value`, `npx`, `python -m`…) and names the test, by its path or by its file name
+// without the extension, and every path in that step that names a file of that name is the test's own;
+// and the session is in one of the link's two projects. Proves nothing: a command whose exit status may
+// hide the test's (`|`, `||`, `;`, `&`, a new line, `$(…)`, a backquote), a step that lists, skips or
+// excludes tests (`--listTests`, `--collect-only`, `-DskipTests`, `-x test`, `!Name`…), a call that was
+// interrupted or sent to the background. A failure counts only when what the command printed names the
+// test: a step before it that failed (`cd`, `npm ci`), a runner that is not installed or an exit with no
+// output says nothing of the test. When in doubt, nothing is sent: a link stays as it was.
 //
 // The same result twice sends nothing. A link the API no longer knows, or a test that is not the one
 // recorded (404, 422), is forgotten. Network down, 5xx, 401/403 or 429: kept, tried at the next run.
-// Entries older than MAX_AGE_MS go; at most MAX_ENTRIES are kept.
+// Entries older than MAX_AGE_MS go; at most MAX_ENTRIES are kept per account. Two runs of the same
+// test at the same time may both send the result: the API answers the second with `changed: false`.
 //
 // Native modules only. Silent without a credential; never throws, never changes what the tool said.
 
@@ -57,11 +63,18 @@ const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 // The project of an end: `file:<projectId>:<path>`.
 const FILE_KEY = /^file:([^:]+):./;
 // What hides the exit status of the step that ran the test: a pipe, `||`, `;`, a background `&`
-// (not `&&`, `2>&1` or `&>`), a new line.
-const AMBIGUOUS = /\|\||(?<!\|)\|(?!\|)|;|(?<![&>])&(?![&>])|\n/;
-// A test runner, as the first word of a step or after `npx`, `yarn`, `pnpm`, `bun`, `npm run`…
+// (not `&&`, `2>&1` or `&>`), a new line, a command substitution.
+const AMBIGUOUS = /\|\||(?<!\|)\|(?!\|)|;|(?<![&>])&(?![&>])|\n|\$\(|`/;
+// Before the runner: `VAR=value` assignments and a launcher (`npx`, `yarn exec`, `uv run`, `python -m`…).
+const PREFIX = /^(?:[A-Za-z_][A-Za-z0-9_]*=\S*\s+)*(?:(?:npx|bunx|pnpx)\s+(?:-\S+\s+)*|(?:yarn|pnpm)\s+(?:exec|dlx)\s+|bun\s+x\s+|(?:uv|poetry|pipenv)\s+run\s+|python3?\s+-m\s+)?/;
+// The test runner, first word of the step after PREFIX (a path to it counts: `./gradlew`).
 const RUNNER =
-    /(?:^|[\s/])(?:jest|vitest|mocha|ava|tap|pytest|py\.test|tox|nox|rspec|phpunit|pest|go\s+test|cargo\s+test|cargo\s+nextest|dotnet\s+test|mvn|mvnw|gradle|gradlew|sbt|node\s+--test|bun\s+test|deno\s+test|(?:npm|yarn|pnpm)\s+(?:run\s+)?test[\w:-]*|make\s+test[\w-]*|ctest|swift\s+test|mix\s+test|playwright\s+test|cypress\s+run)(?=\s|$)/;
+    /^(?:\S*\/)?(?:jest|vitest|mocha|ava|tap|pytest|py\.test|tox|nox|rspec|phpunit|pest|mvn|mvnw|gradle|gradlew|sbt|ctest|go\s+test|cargo\s+(?:test|nextest)|dotnet\s+test|node\s+--test|bun\s+test|deno\s+test|swift\s+test|mix\s+test|playwright\s+test|cypress\s+run|(?:npm|yarn|pnpm)\s+(?:run\s+)?test[\w:-]*|(?:yarn|pnpm)\s+(?:jest|vitest|mocha|playwright)|make\s+test[\w-]*)(?=\s|$)/;
+// A step that lists, skips or excludes tests instead of running them.
+const NOT_A_RUN =
+    /(?:^|\s)(?:--listTests|--list-tests|--list|--collect-only|--co|--dry-run|--no-run|--help|-h|--version|-DskipTests\S*|-Dmaven\.test\.skip\S*|-x\s+test|--exclude-task\s+test|--deselect\S*|--ignore\S*|--testPathIgnorePatterns\S*|--skip\S*)(?=[\s=]|$)|!/;
+// A test's file name: a stem of MIN_STEM_CHARS and an extension.
+const TEST_FILE = new RegExp(`[^/]{${MIN_STEM_CHARS},}\\.[A-Za-z0-9]+$`);
 
 /** Where the links of every account are kept: next to the machine credential. */
 function storePath(env) {
@@ -95,9 +108,13 @@ function isEntry(entry) {
 function writeEntries(file, entries) {
     fs.mkdirSync(path.dirname(file), { recursive: true, mode: DIR_MODE });
     const tmp = `${file}.${process.pid}.${Date.now()}.tmp`;
-    fs.writeFileSync(tmp, JSON.stringify({ entries: entries.slice(-MAX_ENTRIES) }), { encoding: "utf8", mode: FILE_MODE });
-    fs.chmodSync(tmp, FILE_MODE);
-    fs.renameSync(tmp, file);
+    try {
+        fs.writeFileSync(tmp, JSON.stringify({ entries }), { encoding: "utf8", mode: FILE_MODE });
+        fs.chmodSync(tmp, FILE_MODE);
+        fs.renameSync(tmp, file);
+    } finally {
+        fs.rmSync(tmp, { force: true });
+    }
 }
 
 /** Reads, changes and writes the entries under a lock; what `change` returns is written. */
@@ -137,10 +154,14 @@ function remember(event, auth, { env, now }) {
     const test = typeof input.test === "string" ? input.test.trim() : "";
     const data = answerData(event.tool_response);
     const projects = [...new Set([projectOfKey(input.from), projectOfKey(input.to)].filter(Boolean))];
-    if (!test || test.length > MAX_TEST_CHARS || !data || typeof data.uuid !== "string" || !UUID.test(data.uuid) || projects.length === 0) return false;
+    if (!test || test.length > MAX_TEST_CHARS || !TEST_FILE.test(stemSource(test)) || !data || typeof data.uuid !== "string" || !UUID.test(data.uuid) || projects.length === 0) return false;
     const owner = ownerOf(auth);
     const entry = { owner, uuid: data.uuid, test, projects, savedAt: now };
-    updateEntries(storePath(env), now, (entries) => [...entries.filter((kept) => !(kept.owner === owner && kept.uuid === entry.uuid)), entry]);
+    updateEntries(storePath(env), now, (entries) => {
+        const others = entries.filter((kept) => kept.owner !== owner);
+        const own = [...entries.filter((kept) => kept.owner === owner && kept.uuid !== entry.uuid), entry];
+        return [...others, ...own.slice(-MAX_ENTRIES)];
+    });
     return true;
 }
 
@@ -155,21 +176,63 @@ function escapeRegExp(text) {
     return text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 }
 
-/** Does this step run this test? It calls a runner and names the test by its path or file name. */
+/** The test's path without a leading `./`. */
+const stemSource = (test) => test.replace(/^\.\//, "");
+
+/** The file name of the test without its extension, as a whole word. */
+function stemPattern(test) {
+    const stem = path.basename(stemSource(test)).replace(/\.[^.]+$/, "");
+    return new RegExp(`(?:^|[^\\w.-])${escapeRegExp(stem)}(?:$|[^\\w-])`);
+}
+
+/** A word of the step as a path: quotes, `-Dtest=`/`--tests=`, `#method` and `::case` taken off. */
+function pathOf(word) {
+    return word
+        .replace(/^['"]|['"]$/g, "")
+        .replace(/^[^=]*=/, "")
+        .replace(/(?:#|::).*$/, "")
+        .replace(/^\.\//, "");
+}
+
+/**
+ * Does this step run this test? It starts with a runner, does not list or skip tests, names the test,
+ * and every word that names a file of that name is the test's own path (or a part of it): with
+ * `api/billing.test.js` kept, `npx jest web/billing.test.ts` names another file.
+ */
 function runsTest(step, test) {
-    if (!step || !RUNNER.test(step)) return false;
-    if (step.includes(test.replace(/^\.\//, ""))) return true;
-    const stem = path.basename(test).replace(/\.[^.]+$/, "");
-    if (stem.length < MIN_STEM_CHARS) return false;
-    return new RegExp(`(?:^|[^\\w.-])${escapeRegExp(stem)}(?:$|[^\\w-])`).test(step);
+    const command = step ? step.replace(PREFIX, "") : "";
+    if (!RUNNER.test(command) || NOT_A_RUN.test(step)) return false;
+    const own = stemSource(test);
+    const stem = stemPattern(test);
+    const named = step.split(/\s+/).filter((word) => stem.test(word)).map(pathOf);
+    return named.length > 0 && named.every((name) => own.includes(name) || name.endsWith(own));
+}
+
+/** What the call printed: the error of a failure, and the shell's output. */
+function printed(event) {
+    const response = event.tool_response && typeof event.tool_response === "object" ? event.tool_response : {};
+    return [event.error, response.stdout, response.stderr].filter((text) => typeof text === "string").join("\n");
+}
+
+/** Was the call cut short or sent to the background? Then it says nothing of the test. */
+function unfinished(event, response) {
+    const input = event.tool_input || {};
+    return event.is_interrupt === true || response.interrupted === true || input.run_in_background === true || Boolean(response.backgroundTaskId);
 }
 
 /** `passed`, `failed`, or "" when this call proves nothing. */
 function outcomeOf(event) {
-    const response = event.tool_response;
-    if (response && typeof response === "object" && response.interrupted === true) return "";
-    if (event.hook_event_name === AFTER_SUCCESS) return "passed";
+    const response = event.tool_response && typeof event.tool_response === "object" ? event.tool_response : {};
+    if (unfinished(event, response)) return "";
+    // Devin hands a shell that exited non-zero without printing anything as a PostToolUse.
+    const failedSilently = Number.isInteger(response.exitCode) && response.exitCode !== 0;
+    if (event.hook_event_name === AFTER_SUCCESS) return failedSilently ? "failed" : "passed";
     return event.hook_event_name === AFTER_FAILURE ? "failed" : "";
+}
+
+/** Does this result tell of this test? A failure only when what was printed names it. */
+function tellsOf(event, status, test) {
+    return status === "passed" || stemPattern(test).test(printed(event));
 }
 
 /** Sends one result. Never throws: `kept`, `sent` or `forget`. */
@@ -199,7 +262,7 @@ async function confirm(event, auth, { env, now, fetchImpl, projectOf }) {
     if (!step) return 0;
     const file = storePath(env);
     const owner = ownerOf(auth);
-    const cited = readEntries(file, now).filter((entry) => entry.owner === owner && entry.lastStatus !== status && runsTest(step, entry.test));
+    const cited = readEntries(file, now).filter((entry) => entry.owner === owner && entry.lastStatus !== status && runsTest(step, entry.test) && tellsOf(event, status, entry.test));
     if (cited.length === 0) return 0;
     // Only now: naming the project may ask git.
     const project = projectOf(event);
