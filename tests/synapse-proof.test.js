@@ -154,6 +154,7 @@ describe("synapse-proof", () => {
             ["a run that passes with no test", `npx jest --passWithNoTests ${TEST}`],
             ["a run that does not fail without the test", "mvn test -Dtest=PaymentControllerTest -DfailIfNoTests=false"],
             ["a pytest selection that leaves it out", `pytest -k "not PaymentControllerTest" ${TEST}`],
+            ["a pytest selection that leaves it out later", `pytest -k "smoke and not PaymentControllerTest" ${TEST}`],
             ["a class of another package", "mvn test -Dtest=com.other.PaymentControllerTest"],
         ])("does not count %s", (_name, command) => {
             expect(proof.runsTest(proof.lastStep(command), TEST)).toBe(false);

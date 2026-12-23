@@ -72,7 +72,7 @@ const RUNNER =
     /^(?:\S*\/)?(?:jest|vitest|mocha|ava|tap|pytest|py\.test|tox|nox|rspec|phpunit|pest|mvn|mvnw|gradle|gradlew|sbt|ctest|go\s+test|cargo\s+(?:test|nextest)|dotnet\s+test|node\s+--test|bun\s+test|deno\s+test|swift\s+test|mix\s+test|playwright\s+test|cypress\s+run|(?:npm|yarn|pnpm)\s+(?:run\s+)?test[\w:-]*|(?:yarn|pnpm)\s+(?:jest|vitest|mocha|playwright)|make\s+test[\w-]*)(?=\s|$)/;
 // A step that lists, skips or excludes tests instead of running them.
 const NOT_A_RUN =
-    /(?:^|\s)(?:--listTests|--list-tests|--list|--collect-only|--co|--dry-run|--no-run|--help|-h|--version|-DskipTests\S*|-Dmaven\.test\.skip\S*|-x\s+test|--exclude-task\s+test|--deselect\S*|--ignore\S*|--exclude\S*|--testPathIgnorePatterns\S*|--skip\S*|--passWithNoTests|-DfailIfNoTests\S*|-Dsurefire\.failIfNoSpecifiedTests\S*)(?=[\s=]|$)|(?:^|\s)-[km]\s*['"]?[^'"\s]*\bnot\b|!/;
+    /(?:^|\s)(?:--listTests|--list-tests|--list|--collect-only|--co|--dry-run|--no-run|--help|-h|--version|-DskipTests\S*|-Dmaven\.test\.skip\S*|-x\s+test|--exclude-task\s+test|--deselect\S*|--ignore\S*|--exclude\S*|--testPathIgnorePatterns\S*|--skip\S*|--passWithNoTests|-DfailIfNoTests\S*|-Dsurefire\.failIfNoSpecifiedTests\S*)(?=[\s=]|$)|(?:^|\s)-[km]\s*(?:['"][^'"]*|\S*)\bnot\b|!/;
 // A test's file name: a stem of MIN_STEM_CHARS and an extension.
 const TEST_FILE = new RegExp(`[^/]{${MIN_STEM_CHARS},}\\.[A-Za-z0-9]+$`);
 
