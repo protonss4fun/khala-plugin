@@ -197,9 +197,9 @@ There are two ways to start it:
   command first compares the version in Khala with the new one: it shows the lines and sections that
   go in and out, points out what would be lost or contradicted, recommends, and only then asks. After
   your yes it sends again with `--replace`, as a new version of the same document. (The comparison
-  needs a Khala server that has it; with an older one, the command asks as before. When a connection
-  can see only the line counts, the command shows them, says why, and asks without judging what would
-  be lost.)
+  needs a Khala server that has it; with an older one, the command asks as before. A connection of
+  Khala's team, at P4F, in an organization that is not its own gets only the line counts: the command
+  shows them, says why, and asks without judging what would be lost.)
 - **Long documents:** a PDF over 100 pages (the count is an estimate) or a Markdown file over about
   6,000 lines asks before the session spends its tokens reading it.
 - **PDFs over 10 pages** need poppler on your machine (`brew install poppler` on macOS,
@@ -265,9 +265,9 @@ each connect it runs `hooks/mcp-headers.js`, which sends the `/khala:login` key 
 `Authorization: Bearer`, and only when that login is for production.
 
 The server enforces the organization, per-project access, the key owner's role and the plan on
-every call. Members see only the two query tools. The management tools need the
-admin role and a plan that includes them (Pro or higher); otherwise they answer with the reason. The
-query tools work on every plan.
+every call. Members see only the two query tools. The management tools are for
+an organization admin or Khala's team, at P4F, and need a plan that includes them (Pro or higher);
+otherwise they answer with the reason. The query tools work on every plan.
 
 > [!NOTE]
 > The MCP address is fixed to production, and `KHALA_API_KEY` in the environment never reaches the

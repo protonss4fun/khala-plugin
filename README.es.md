@@ -198,8 +198,8 @@ Hay dos formas de empezar:
   salen, señala lo que se perdería o quedaría en contradicción, recomienda y solo entonces pregunta.
   Después de tu sí, envía de nuevo con `--replace`, como una nueva versión del mismo documento. (La
   comparación necesita un servidor de Khala que la tenga; con uno más antiguo, el comando pregunta como
-  antes. Cuando la conexión solo puede ver los conteos de líneas, el comando los muestra, dice por qué y
-  pregunta sin juzgar lo que se perdería.)
+  antes. Una conexión del equipo de Khala, de P4F, en una organización que no es la suya recibe solo los
+  conteos de líneas: el comando los muestra, dice por qué y pregunta sin juzgar lo que se perdería.)
 - **Documentos largos:** un PDF de más de 100 páginas (el conteo es una estimación) o un Markdown de
   más de unas 6.000 líneas pregunta antes de que la sesión gaste tokens leyéndolo.
 - **Los PDF de más de 10 páginas** necesitan poppler en tu máquina (`brew install poppler` en macOS,
@@ -265,9 +265,9 @@ cada conexión ejecuta `hooks/mcp-headers.js`, que envía la clave del `/khala:l
 `Authorization: Bearer`, y solo cuando ese login es de producción.
 
 El servidor aplica la organización, el acceso por proyecto, el rol del dueño de la clave y el plan en
-cada llamada. Los miembros ven solo las dos herramientas de consulta. Las de gestión exigen el
-rol de admin y un plan que las incluya (Pro o superior); de lo contrario responden con el motivo. Las
-de consulta funcionan en cualquier plan.
+cada llamada. Los miembros ven solo las dos herramientas de consulta. Las de gestión son para un
+admin de la organización o para el equipo de Khala, de P4F, y exigen un plan que las incluya (Pro o
+superior); de lo contrario responden con el motivo. Las de consulta funcionan en cualquier plan.
 
 > [!NOTE]
 > La dirección del MCP es fija en producción, y el `KHALA_API_KEY` del entorno nunca llega a las
