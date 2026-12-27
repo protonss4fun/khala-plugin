@@ -81,7 +81,7 @@ flowchart LR
         cred -->|read on connect| helper["MCP headers helper"]
     end
     subgraph api["Khala API (console.khala.p4f.app/api)"]
-        mem[("Team memory<br/>kNN search")]
+        mem[("Team memory<br/>search by meaning")]
         mcp["/mcp"]
     end
     hooks -->|x-api-key| mem
@@ -197,9 +197,9 @@ There are two ways to start it:
   command first compares the version in Khala with the new one: it shows the lines and sections that
   go in and out, points out what would be lost or contradicted, recommends, and only then asks. After
   your yes it sends again with `--replace`, as a new version of the same document. (The comparison
-  needs a Khala server that has it; with an older one, the command asks as before. A connection of the
-  platform's team in an organization that is not its own gets only the line counts: the command shows
-  them, says why, and asks without judging what would be lost.)
+  needs a Khala server that has it; with an older one, the command asks as before. When a connection
+  can see only the line counts, the command shows them, says why, and asks without judging what would
+  be lost.)
 - **Long documents:** a PDF over 100 pages (the count is an estimate) or a Markdown file over about
   6,000 lines asks before the session spends its tokens reading it.
 - **PDFs over 10 pages** need poppler on your machine (`brew install poppler` on macOS,
@@ -225,8 +225,8 @@ console under **Chaves de API** (API keys, `/api-keys`).
 | Who | What they can revoke |
 | --- | --- |
 | Member | Their own keys. |
-| Organization admin (`TENANT_ADMIN`) | Any key of the organization, for example the key of someone who left or of a lost laptop. |
-| Platform admin (`PLATFORM_ADMIN`) | Any key of any organization. |
+| Organization admin | Any key of the organization, for example the key of someone who left or of a lost laptop. |
+| Khala's team, at P4F | Any key of any organization. |
 
 A revoked key is refused on its next request. On the machine that held it:
 
@@ -253,7 +253,7 @@ not end those connections. Removing a person from the organization ends all of t
 
 | Tool | Who can use it | What it returns |
 | --- | --- | --- |
-| `search_memory` | any member with a key | Semantic (kNN) search over the team's code, docs, ADRs and session observations. |
+| `search_memory` | any member with a key | Search by meaning over the team's code, docs, ADRs and session observations. |
 | `get_context` | any member with a key | The relevant context, already trimmed for a prompt. |
 | `list_observations` | admins | Recent observations of the organization or a project. |
 | `memory_cost` | admins | The measured cost of memory: injected context tokens, events and latency, per developer. |
@@ -265,9 +265,9 @@ each connect it runs `hooks/mcp-headers.js`, which sends the `/khala:login` key 
 `Authorization: Bearer`, and only when that login is for production.
 
 The server enforces the organization, per-project access, the key owner's role and the plan on
-every call. Members see only the two query tools. The management tools need `TENANT_ADMIN` or
-`PLATFORM_ADMIN` and a plan that includes them (Pro or higher); otherwise they answer with the
-reason. The query tools work on every plan.
+every call. Members see only the two query tools. The management tools need the
+admin role and a plan that includes them (Pro or higher); otherwise they answer with the reason. The
+query tools work on every plan.
 
 > [!NOTE]
 > The MCP address is fixed to production, and `KHALA_API_KEY` in the environment never reaches the
