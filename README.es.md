@@ -80,7 +80,7 @@ flowchart LR
         cred -->|leído al conectar| helper["Helper de headers del MCP"]
     end
     subgraph api["API de Khala (console.khala.p4f.app/api)"]
-        mem[("Memoria del equipo<br/>búsqueda kNN")]
+        mem[("Memoria del equipo<br/>búsqueda por significado")]
         mcp["/mcp"]
     end
     hooks -->|x-api-key| mem
@@ -198,7 +198,7 @@ Hay dos formas de empezar:
   salen, señala lo que se perdería o quedaría en contradicción, recomienda y solo entonces pregunta.
   Después de tu sí, envía de nuevo con `--replace`, como una nueva versión del mismo documento. (La
   comparación necesita un servidor de Khala que la tenga; con uno más antiguo, el comando pregunta como
-  antes. Una conexión del equipo de la plataforma en una organización que no es la suya recibe solo los
+  antes. Una conexión del equipo de Khala, de P4F, en una organización que no es la suya recibe solo los
   conteos de líneas: el comando los muestra, dice por qué y pregunta sin juzgar lo que se perdería.)
 - **Documentos largos:** un PDF de más de 100 páginas (el conteo es una estimación) o un Markdown de
   más de unas 6.000 líneas pregunta antes de que la sesión gaste tokens leyéndolo.
@@ -226,8 +226,8 @@ la consola, en **Chaves de API** (claves de API, `/api-keys`).
 | Quién | Qué puede revocar |
 | --- | --- |
 | Miembro | Sus propias claves. |
-| Admin de la organización (`TENANT_ADMIN`) | Cualquier clave de la organización, por ejemplo la de quien se fue o la de una laptop perdida. |
-| Admin de la plataforma (`PLATFORM_ADMIN`) | Cualquier clave de cualquier organización. |
+| Admin de la organización | Cualquier clave de la organización, por ejemplo la de quien se fue o la de una laptop perdida. |
+| Equipo de Khala, de P4F | Cualquier clave de cualquier organización. |
 
 Una clave revocada se rechaza desde la siguiente solicitud. En la máquina que la usaba:
 
@@ -253,7 +253,7 @@ termina esas conexiones. Quitar a la persona de la organización termina todas l
 
 | Herramienta | Quién puede usarla | Qué devuelve |
 | --- | --- | --- |
-| `search_memory` | cualquier miembro con clave | Búsqueda semántica (kNN) en el código, docs, ADRs y observaciones de sesiones del equipo. |
+| `search_memory` | cualquier miembro con clave | Búsqueda por significado en el código, docs, ADRs y observaciones de sesiones del equipo. |
 | `get_context` | cualquier miembro con clave | El contexto relevante, ya recortado para un prompt. |
 | `list_observations` | admins | Las observaciones recientes de la organización o de un proyecto. |
 | `memory_cost` | admins | El costo medido de la memoria: tokens de contexto inyectado, eventos y latencia, por desarrollador. |
@@ -265,9 +265,9 @@ cada conexión ejecuta `hooks/mcp-headers.js`, que envía la clave del `/khala:l
 `Authorization: Bearer`, y solo cuando ese login es de producción.
 
 El servidor aplica la organización, el acceso por proyecto, el rol del dueño de la clave y el plan en
-cada llamada. Los miembros ven solo las dos herramientas de consulta. Las de gestión exigen
-`TENANT_ADMIN` o `PLATFORM_ADMIN` y un plan que las incluya (Pro o superior); de lo contrario
-responden con el motivo. Las de consulta funcionan en cualquier plan.
+cada llamada. Los miembros ven solo las dos herramientas de consulta. Las de gestión son para un
+admin de la organización o para el equipo de Khala, de P4F, y exigen un plan que las incluya (Pro o
+superior); de lo contrario responden con el motivo. Las de consulta funcionan en cualquier plan.
 
 > [!NOTE]
 > La dirección del MCP es fija en producción, y el `KHALA_API_KEY` del entorno nunca llega a las
