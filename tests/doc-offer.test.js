@@ -1,6 +1,6 @@
 "use strict";
 
-// The reminder to offer a document (hooks/doc-offer.js; rule 05, AAA): its text, who gets it, and,
+// The reminder to ask about a document (hooks/doc-offer.js; rule 05, AAA): its text, who gets it, and,
 // from the real session start, where it shows and where it does not.
 
 const fs = require("fs");
@@ -23,7 +23,7 @@ describe("the text", () => {
         const text = docOffer({}, "shop");
 
         expect(text).not.toContain("\n");
-        expect(text.length).toBeLessThanOrEqual(420); // about 120 tokens, in every session
+        expect(text.length).toBeLessThanOrEqual(420); // about 115 tokens, in every session
         expect(text).toContain("(project: shop)");
         expect(text).toContain("khala:doc");
         expect(text).toMatch(/asks the person Yes or No: never send without their yes/);
@@ -33,7 +33,7 @@ describe("the text", () => {
         const text = docOffer({}, "shop");
 
         // "Offer to send it" made sessions end with a `/khala:doc <file>` line for the person to type.
-        expect(text).toMatch(/start the khala:doc skill yourself, once, with all of them/);
+        expect(text).toMatch(/start the khala:doc skill yourself, once, with all those of this repository/);
         expect(text).toMatch(/Never write the command for them to type/);
         expect(text).not.toMatch(/offer to send|\/khala:doc/);
     });

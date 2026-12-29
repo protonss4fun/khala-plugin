@@ -28,7 +28,7 @@ O `hooks.json` registra estes hooks e um módulo:
 
 | Evento | Matcher | Script | Timeout | O que faz |
 | --- | --- | --- | --- | --- |
-| `SessionStart` | `startup`, `resume`, `clear`, `compact` | `session-start.js` | 10 s | Mostra o resumo da memória; entrega ao modelo os fatos recentes, o lembrete de gravar uma ligação inferida e o de oferecer um documento; avisa quando há versão nova do plugin. |
+| `SessionStart` | `startup`, `resume`, `clear`, `compact` | `session-start.js` | 10 s | Mostra o resumo da memória; entrega ao modelo os fatos recentes, o lembrete de gravar uma ligação inferida e o de perguntar sobre um documento; avisa quando há versão nova do plugin. |
 | `SubagentStart` | qualquer subagente | `subagent-start.js` | 5 s | Entrega a cada subagente os fatos que a sessão recebeu. Ligado por padrão. |
 | `UserPromptSubmit` | todo pedido | `prompt-context.js` | 8 s | Injeta trechos relacionados. Desligado por padrão. |
 | `UserPromptSubmit` | todo pedido | `memory-answer.js` | 5 s | Injeta um fato verificado que responde ao pedido. Ligado por padrão. |
@@ -86,7 +86,7 @@ trabalhou (`session-repos.js`):
 | Parte | Quem vê | O que traz |
 | --- | --- | --- |
 | `systemMessage` | você | O resumo: projeto, quantas observações foram carregadas, quantos tokens elas custam no contexto, como buscar mais, e a timeline agrupada por dia, projeto, pedido e arquivo. |
-| `additionalContext` | o modelo | Os fatos recentes, conforme `KHALA_SESSION_CONTEXT`, e depois o lembrete de oferecer um documento. |
+| `additionalContext` | o modelo | Os fatos recentes, conforme `KHALA_SESSION_CONTEXT`, e depois o lembrete de perguntar sobre um documento. |
 
 O `KHALA_SESSION_CONTEXT` decide o que o modelo recebe:
 
@@ -154,7 +154,7 @@ no GitHub, em paralelo com os outros pedidos e por no máximo 2 segundos, e põe
   não mostra mais nada: o aviso é sobre esta máquina, não sobre o projeto.
 
 **Lembrete de perguntar sobre um documento (só no Claude Code).** O `doc-offer.js` fecha o contexto do modelo com
-uma linha, cerca de 110 tokens: quando um documento que a sessão criou, mudou ou integrou está na branch
+uma linha, cerca de 115 tokens: quando um documento que a sessão criou, mudou ou integrou está na branch
 padrão, a própria sessão inicia o `khala:doc`, que pergunta Sim ou Não à pessoa, e nunca escreve o comando
 para ela digitar. Antes do merge, só diz quais documentos esperam; quando outra sessão faz o merge, é ela que
 pergunta. A linha diz o projeto, a não ser que o
@@ -175,7 +175,7 @@ O `additionalContext` do início da sessão chega só à conversa principal, nun
 este hook, um agente Explore ou general-purpose começa sem a memória e relê arquivos para descobrir o
 que o time já registrou.
 
-O início da sessão grava o texto que entregou ao modelo, sem o lembrete de oferecer um documento (um
+O início da sessão grava o texto que entregou ao modelo, sem o lembrete de perguntar sobre um documento (um
 subagente não tem uma pessoa a quem perguntar), por sessão, em
 `~/.khala/tmp/khala-context-<sessão>.txt` (0600, apagado depois de 7 dias). Quando um subagente
 começa, este hook entrega a ele esse mesmo texto. Não faz pedido à API, então iniciar um subagente

@@ -28,7 +28,7 @@ the [main README](../README.md).
 
 | Event | Matcher | Script | Timeout | What it does |
 | --- | --- | --- | --- | --- |
-| `SessionStart` | `startup`, `resume`, `clear`, `compact` | `session-start.js` | 10 s | Shows the memory summary; gives the model recent facts, the reminder to record an inferred link and the reminder to offer a document; tells you when there is a newer plugin. |
+| `SessionStart` | `startup`, `resume`, `clear`, `compact` | `session-start.js` | 10 s | Shows the memory summary; gives the model recent facts, the reminder to record an inferred link and the reminder to ask about a document; tells you when there is a newer plugin. |
 | `SubagentStart` | any subagent | `subagent-start.js` | 5 s | Gives each subagent the facts the session got. On by default. |
 | `UserPromptSubmit` | any prompt | `prompt-context.js` | 8 s | Injects matching snippets. Off by default. |
 | `UserPromptSubmit` | any prompt | `memory-answer.js` | 5 s | Injects one verified fact that answers the prompt. On by default. |
@@ -107,7 +107,7 @@ that was opened in a folder of repositories also gets the memory of the last two
 | Part | Who sees it | What it holds |
 | --- | --- | --- |
 | `systemMessage` | you | The summary: project, how many observations were loaded, how many tokens they cost in context, how to search for more, and the timeline grouped by day, project, request and file. |
-| `additionalContext` | the model | The recent facts, per `KHALA_SESSION_CONTEXT`, then the reminder to offer a document. |
+| `additionalContext` | the model | The recent facts, per `KHALA_SESSION_CONTEXT`, then the reminder to ask about a document. |
 
 `KHALA_SESSION_CONTEXT` decides what the model receives:
 
@@ -172,7 +172,7 @@ the end of `systemMessage` when the installed one is older. The model never gets
   where the hook shows nothing else: the notice is about this machine, not the project.
 
 **Reminder to ask about a document (Claude Code only).** `doc-offer.js` ends the model's context with one line,
-about 110 tokens: once a document the session created, changed or merged is on the default branch, the
+about 115 tokens: once a document the session created, changed or merged is on the default branch, the
 session starts `khala:doc` itself, which asks the person Yes or No, and never writes the command for them to
 type. Before the merge it only says which documents wait; when another session merges, that one asks. The line names the project, unless its name is not a
 plain id, and never changes between sessions, so the prompt cache stays warm.
@@ -192,7 +192,7 @@ The session start's `additionalContext` reaches only the main conversation, neve
 this hook an Explore or general-purpose agent starts blind and rereads files to learn what the team
 already recorded.
 
-Session start records the text it gave the model, without the reminder to offer a document (a subagent has
+Session start records the text it gave the model, without the reminder to ask about a document (a subagent has
 no person to ask), per session, in
 `~/.khala/tmp/khala-context-<session>.txt` (0600, pruned after 7 days). When a subagent starts, this
 hook gives it that same text. It makes no request to the API, so starting a subagent never waits on

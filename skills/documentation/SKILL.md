@@ -25,8 +25,8 @@ block a delivery or to change anyone's `CLAUDE.md`. Write in the language of the
 The document lives in the project's repository, and that file is the source. Khala keeps a copy, so the
 team finds it by asking. When the file changes, send it again: the copy does not follow it.
 
-Once the document is merged, offer to send it with `/khala:doc`, when that command is available. It asks
-the person Yes or No, and nothing goes up without their yes.
+Once the document is merged, start the `khala:doc` skill yourself, when it is available. It asks the
+person Yes or No, and nothing goes up without their yes. Never write the command for them to type.
 
 ## Before you finish
 

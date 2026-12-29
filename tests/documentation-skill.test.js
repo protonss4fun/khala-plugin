@@ -43,6 +43,7 @@ describe("skills/documentation", () => {
         ["the repository is the source, Khala has a copy", /that file is the source\. Khala keeps a copy/],
         ["a changed file is sent again", /When the file changes, send it again/],
         ["the send waits for the person's yes", /nothing goes up without their yes/],
+        ["the session starts the send itself, with no command to type", /start the `khala:doc` skill yourself.*Never write the command for them to type/],
     ])("covers %s", (_name, text) => {
         expect(flat).toMatch(text);
     });

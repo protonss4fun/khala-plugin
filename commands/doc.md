@@ -18,10 +18,16 @@ Arguments: `$ARGUMENTS`.
 
 **When you start it for a delivery's documents**, not because the user asked:
 
-- **Only what is merged.** Each file on disk must be the version on the default branch. While its pull
-  request is open, or the file differs from that version, ask nothing and send nothing: say which
-  documents wait for which pull request. When you learn of the merge, start this command then.
-- **Another session does the merge:** give it the paths of the documents in your report. It asks, not you.
+- **Only what is merged.** Check it with git before step 0: after a `git fetch`, the file on disk must be the
+  version on the default branch. While its pull request is open, ask nothing and send nothing: say
+  which documents wait for which pull request. When you learn of the merge, whoever did it, start this
+  command then. Merged, but the file on disk differs: use a checkout of the default branch that is up to
+  date, and if there is none, say why the document waits.
+- **Another session does the merge:** give it, in your report, the repository and the path of each document
+  inside it, not the path in your own worktree. It asks, not you.
+- **A document of another repository** than the one of the current directory stays out of that question: the
+  script would send it to this directory's project. Ask the user which project it goes to, with no
+  guess of yours, and use only the project they name, with `--project`.
 - **One question for the whole delivery**, with every document in it. A file the user said no to, or
   whose question they left unanswered, is not asked about again unless they bring it up.
 - **Never write a `/khala:doc` line for the user to type** in place of the question.
@@ -53,7 +59,7 @@ With more than one file, run steps 1 to 6 for each, one file at a time. A file t
 for a question never stops the others. "Stop" in steps 1 to 6 means: leave that file and go on with
 the next one, if there is one.
 
-0. Only when you started the command. Before you run or read anything, ask ONE question with the
+0. Only when you started the command. Before you run or read anything, other than the git check above, ask ONE question with the
    options Yes and No: with the AskUserQuestion tool when you have it, else in the text, and wait. Say:
    - every file, by its path;
    - the project: the one the user typed or named, else the one named at session start, else the
