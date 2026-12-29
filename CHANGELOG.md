@@ -1,5 +1,18 @@
 # Changelog
 
+## 0.27.1
+
+### A document of the delivery: a question with buttons, no command to type
+
+- Once a document the session created, changed or merged is on the default branch, the session starts
+  `/khala:doc` itself, which asks Yes or No. The line of the session start said "offer to send it", and
+  sessions ended with the command written for the person to type.
+- Before the merge nothing is asked: the session says which documents wait for which pull request. When
+  another session does the merge, that one asks, with all the documents in one question.
+- A no, or a question left unanswered, is not asked again. A general permission given before, or kept in
+  the AI's memory, is not a yes.
+- The READMEs point to the memory settings by the console's new path.
+
 ## 0.27.0
 
 ### Overmind: the links the AI concludes, and the test that proves them

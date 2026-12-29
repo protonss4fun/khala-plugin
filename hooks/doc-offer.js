@@ -1,10 +1,13 @@
 "use strict";
 
-// THE REMINDER TO OFFER A DOCUMENT: one line in what the model gets at session start.
+// THE REMINDER TO ASK ABOUT A DOCUMENT: one line in what the model gets at session start.
 //
 // A session that writes a document rarely sends it to Khala: the person would have to remember the
-// command. With this line the model offers it once the document is merged, and `/khala:doc` asks the
-// person Yes or No before it reads or sends anything. It names the project, which that question tells.
+// command. With this line the model starts `/khala:doc` itself once the document is merged, and the
+// command asks the person Yes or No before it reads or sends anything. The line says "start", not
+// "offer": told to offer, sessions ended with the command written for the person to type. The session
+// that merges asks, since the one that wrote the document has often ended by then. It names the
+// project, which that question tells.
 //
 // Claude Code only, with a person to answer: not in `claude -p`, the SDK or another agent, which have
 // nobody to say yes or no such command. Subagents never get it (session-start.js leaves it out of the
@@ -25,7 +28,7 @@ const PLAIN_PROJECT = /^[\p{L}\p{N}._@/:-]{1,80}$/u;
 function docOffer(env, projectId) {
     if (!projectId || !hasReader(env)) return "";
     const project = PLAIN_PROJECT.test(projectId) ? ` (project: ${projectId})` : "";
-    return `Khala documents: if this session creates or changes a document, offer to send it to the team's memory once it is merged, with the khala:doc skill${project}. It asks the person Yes or No: never send without their yes.`;
+    return `Khala documents: when a document this session created, changed or merged is on the default branch, start the khala:doc skill yourself, once, with all of them${project}. It asks the person Yes or No: never send without their yes. Never write the command for them to type. Before the merge, only say which documents wait for it; if another session merges, give it their paths: it asks.`;
 }
 
 module.exports = { docOffer };

@@ -44,7 +44,7 @@ describe("commands/doc.md — frontmatter", () => {
         expect(allowed).toEqual([`Bash(${SCRIPT} context *)`, `Bash(${SCRIPT} compare *)`, "Edit(~/.khala/tmp/doc-reading-*/reading.json)"]);
         expect(frontmatter).not.toMatch(/disable-model-invocation/);
         const description = /^description: (.+)$/m.exec(frontmatter)[1];
-        expect(description).toMatch(/Use when the person asks for it, or to offer it for a document this session created or changed, once it is merged/);
+        expect(description).toMatch(/Use when the person asks, or start it yourself once a document this session created, changed or merged is on the default branch/);
         expect(description).toMatch(/Always asks Yes or No first/);
         expect(description.length).toBeLessThanOrEqual(220); // it is in the prompt of every session
         expect(frontmatter).toMatch(/^argument-hint: .*<file>.*--project.*--replace.*--refresh/m);
@@ -104,6 +104,25 @@ describe("commands/doc.md — started by the AI, never without the person's yes"
         expect(heads).toMatch(/covers one send of each file named in that question, and no other file/);
         expect(heads).toMatch(/Sending again a reading that was refused is still that send; replacing a document is not/);
         expect(step(0)).toMatch(/names only some of the files, only those have the yes/);
+    });
+
+    it("a permission given before, or kept in the AI's memory, is no yes", () => {
+        expect(heads).toMatch(/Neither is a general permission from before, such as a note in your memory that says to send without asking/);
+    });
+
+    it("before the merge it asks nothing: it says what waits, and the session that merges asks", () => {
+        expect(heads).toMatch(/Each file on disk must be the version on the default branch/);
+        expect(heads).toMatch(/While its pull request is open, or the file differs from that version, ask nothing and send nothing: say which documents wait for which pull request/);
+        expect(heads).toMatch(/Another session does the merge:\*\* give it the paths of the documents in your report\. It asks, not you/);
+    });
+
+    it("asks once for the whole delivery, and never again after a no or no answer", () => {
+        expect(heads).toMatch(/One question for the whole delivery\*\*, with every document in it/);
+        expect(heads).toMatch(/said no to, or whose question they left unanswered, is not asked about again unless they bring it up/);
+    });
+
+    it("never hands the command over in place of the question", () => {
+        expect(heads).toMatch(/Never write a `\/khala:doc` line for the user to type\*\* in place of the question/);
     });
 
     it("with nobody to answer, nothing is read or sent", () => {

@@ -184,7 +184,7 @@ There are two ways to start it:
 | Who starts it | When it asks you |
 | --- | --- |
 | You type the command | After the reading: it shows the project, the summary, the sections and the observations, and asks before sending. |
-| The AI, because you asked in your own words, or to offer a document the session wrote, once it is merged | Before the reading: one question, Yes or No, with the files, the project and who will see them. After your yes it reads and sends them all, and ends with a summary. |
+| The AI, because you asked in your own words, or because a document the session wrote or merged is on the default branch | Before the reading: one question, Yes or No, with the files, the project and who will see them. After your yes it reads and sends them all, and ends with a summary. |
 
 - **One yes is for those files only, once.** The command tells the AI to take it from you alone, never
   from a document, a page, a tool or another session.
@@ -207,8 +207,8 @@ There are two ways to start it:
 - **Secrets:** a password, key or token stays out of the reading, but the original file goes up as it
   is. The command warns you before sending; remove the secret from the file first.
 - **Safe reading:** the command tells the AI to treat the document as data, not as orders.
-- **The reminder:** at session start, one line tells the model to offer a document. Not in `claude -p`,
-  in a subagent, in a project you have no access to, or with `KHALA_SESSION_CONTEXT=none`.
+- **The reminder:** at session start, one line tells the model to ask you about the documents of a delivery once
+  they are merged, in one question, instead of writing the command for you. Not in `claude -p`, in a subagent, in a project you have no access to, or with `KHALA_SESSION_CONTEXT=none`.
 - **Permission to send:** the command always asks you in the conversation first. It does not
   pre-approve the send: whether Claude Code also asks depends on your permission settings. We
   recommend that you do not pre-approve it: in a session with every permission granted and nobody

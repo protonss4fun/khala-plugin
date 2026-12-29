@@ -171,9 +171,10 @@ the end of `systemMessage` when the installed one is older. The model never gets
 - **Where it shows.** With or without a digest, in the memory control group and in a restricted project,
   where the hook shows nothing else: the notice is about this machine, not the project.
 
-**Reminder to offer a document (Claude Code only).** `doc-offer.js` ends the model's context with one line,
-about 70 tokens: if the session creates or changes a document, offer to send it to Khala once it is merged,
-with `khala:doc`, which asks the person Yes or No. The line names the project, unless its name is not a
+**Reminder to ask about a document (Claude Code only).** `doc-offer.js` ends the model's context with one line,
+about 110 tokens: once a document the session created, changed or merged is on the default branch, the
+session starts `khala:doc` itself, which asks the person Yes or No, and never writes the command for them to
+type. Before the merge it only says which documents wait; when another session merges, that one asks. The line names the project, unless its name is not a
 plain id, and never changes between sessions, so the prompt cache stays warm.
 
 - **Where it shows.** With a digest, even an empty one, and in the memory control group, since it is no
@@ -523,7 +524,7 @@ without a project, or with a restricted one, still gets its cost on the bar; not
 Tokens Prism keeps out of the context are not money saved: a denial costs extra turns, and each
 turn rereads the context. To know what Prism does to the real cost of a session, the console
 compares sessions with it and without it. When the org turns the control group on
-(**Organization → Memory in the session**; `KHALA_READ_GATE_CONTROL` on the machine wins), about
+(**Organization → Settings → Memory in sessions → Measuring**; `KHALA_READ_GATE_CONTROL` on the machine wins), about
 one session in ten is drawn into the control group, where Prism looks at each file as usual and
 does not deny.
 
@@ -544,8 +545,8 @@ does not deny.
 
 The console estimates what memory saves from what each observation cost to discover. To know how
 much of that estimate is real, it compares sessions with memory and without it. While the control
-group is on (`memoryControl`, **on by default**; **Organization → Memory in the session**;
-`KHALA_MEMORY_CONTROL` on the machine wins), about one session in ten is drawn into the control
+group is on (`memoryControl`, **on by default**; **Organization → Settings → Memory in sessions →
+Measuring**; `KHALA_MEMORY_CONTROL` on the machine wins), about one session in ten is drawn into the control
 group, where the hooks give the model no memory.
 
 | Rule | Why |

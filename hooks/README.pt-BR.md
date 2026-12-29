@@ -153,9 +153,11 @@ no GitHub, em paralelo com os outros pedidos e por no máximo 2 segundos, e põe
 - **Onde aparece.** Com ou sem resumo, no grupo de controle de memória e em projeto restrito, onde o hook
   não mostra mais nada: o aviso é sobre esta máquina, não sobre o projeto.
 
-**Lembrete de oferecer um documento (só no Claude Code).** O `doc-offer.js` fecha o contexto do modelo com
-uma linha, cerca de 70 tokens: se a sessão criar ou mudar um documento, ofereça enviá-lo ao Khala depois
-de integrado, com o `khala:doc`, que pergunta Sim ou Não à pessoa. A linha diz o projeto, a não ser que o
+**Lembrete de perguntar sobre um documento (só no Claude Code).** O `doc-offer.js` fecha o contexto do modelo com
+uma linha, cerca de 110 tokens: quando um documento que a sessão criou, mudou ou integrou está na branch
+padrão, a própria sessão inicia o `khala:doc`, que pergunta Sim ou Não à pessoa, e nunca escreve o comando
+para ela digitar. Antes do merge, só diz quais documentos esperam; quando outra sessão faz o merge, é ela que
+pergunta. A linha diz o projeto, a não ser que o
 nome dele não seja um id simples, e não muda entre sessões, então o cache do prompt continua valendo.
 
 - **Onde aparece.** Com um resumo, mesmo vazio, e no grupo de controle de memória, porque ele não é
@@ -478,7 +480,7 @@ silenciosa.
 Token que o Prisma deixa fora do contexto não é dinheiro poupado: uma negação custa turnos a mais,
 e cada turno relê o contexto. Para saber o que o Prisma faz com o custo real de uma sessão, o
 console compara sessões com e sem ele. Quando a org liga o grupo de controle
-(**Organização → Memória na sessão**; `KHALA_READ_GATE_CONTROL` na máquina vence), cerca de uma
+(**Organização → Configurações → Memória nas sessões → Medição**; `KHALA_READ_GATE_CONTROL` na máquina vence), cerca de uma
 sessão a cada dez é sorteada para o grupo de controle, em que o Prisma olha cada arquivo como
 sempre e não nega.
 
@@ -499,8 +501,8 @@ sempre e não nega.
 
 O console estima o que a memória economiza a partir do que cada observação custou para ser
 descoberta. Para saber quanto dessa estimativa é real, ele compara sessões com memória e sem ela.
-Com o grupo de controle ligado (`memoryControl`, **ligado por padrão**; **Organização → Memória na
-sessão**; `KHALA_MEMORY_CONTROL` na máquina vence), cerca de uma sessão a cada dez é sorteada para o
+Com o grupo de controle ligado (`memoryControl`, **ligado por padrão**; **Organização → Configurações → Memória
+nas sessões → Medição**; `KHALA_MEMORY_CONTROL` na máquina vence), cerca de uma sessão a cada dez é sorteada para o
 grupo de controle, em que os hooks não dão memória ao modelo.
 
 | Regra | Por quê |

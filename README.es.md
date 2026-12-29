@@ -184,7 +184,7 @@ Hay dos formas de empezar:
 | Quién empieza | Cuándo pregunta |
 | --- | --- |
 | Tú escribes el comando | Después de la lectura: muestra el proyecto, el resumen, las secciones y las observaciones, y pregunta antes de enviar. |
-| La IA, porque lo pediste con tus palabras, o para ofrecer un documento que la sesión escribió, una vez integrado | Antes de la lectura: una sola pregunta, Sí o No, con los archivos, el proyecto y quién los verá. Con tu sí, los lee y los envía todos, y termina con un resumen. |
+| La IA, porque lo pediste con tus palabras, o porque un documento que la sesión escribió o integró está en la rama por defecto | Antes de la lectura: una sola pregunta, Sí o No, con los archivos, el proyecto y quién los verá. Con tu sí, los lee y los envía todos, y termina con un resumen. |
 
 - **Un sí vale solo para esos archivos, una vez.** El comando le dice a la IA que acepte solo el tuyo,
   nunca el de un documento, una página, una herramienta u otra sesión.
@@ -207,8 +207,8 @@ Hay dos formas de empezar:
 - **Secretos:** una contraseña, clave o token queda fuera de la lectura, pero el archivo original sube
   tal como está. El comando avisa antes de enviar; quita primero el secreto del archivo.
 - **Lectura segura:** el comando le dice a la IA que trate el documento como dato, no como orden.
-- **El recordatorio:** al inicio de la sesión, una línea le dice al modelo que ofrezca el envío. No
-  aparece en `claude -p`, en un subagente, en un proyecto al que no tienes acceso, ni con
+- **El recordatorio:** al inicio de la sesión, una línea le dice al modelo que pregunte por los documentos de la
+  entrega después del merge, en una sola pregunta, en vez de escribirte el comando. No aparece en `claude -p`, en un subagente, en un proyecto al que no tienes acceso, ni con
   `KHALA_SESSION_CONTEXT=none`.
 - **Permiso para enviar:** el comando siempre pregunta antes en la conversación. No deja el envío
   preaprobado: que Claude Code también pregunte depende de tu configuración de permisos. Recomendamos

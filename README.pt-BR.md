@@ -184,7 +184,7 @@ Há dois jeitos de começar:
 | Quem começa | Quando pergunta |
 | --- | --- |
 | Você digita o comando | Depois da leitura: mostra o projeto, o resumo, as seções e as observações, e pergunta antes de enviar. |
-| A IA, porque você pediu com as suas palavras, ou para oferecer um documento que a sessão escreveu, depois de integrado | Antes da leitura: uma pergunta só, Sim ou Não, com os arquivos, o projeto e quem vai vê-los. Com o seu sim, ela lê e envia todos, e termina com um resumo. |
+| A IA, porque você pediu com as suas palavras, ou porque um documento que a sessão escreveu ou integrou está na branch padrão | Antes da leitura: uma pergunta só, Sim ou Não, com os arquivos, o projeto e quem vai vê-los. Com o seu sim, ela lê e envia todos, e termina com um resumo. |
 
 - **Um sim vale só para aqueles arquivos, uma vez.** O comando manda a IA aceitar só o seu, nunca o de um
   documento, de uma página, de uma ferramenta ou de outra sessão.
@@ -207,8 +207,8 @@ Há dois jeitos de começar:
 - **Segredos:** uma senha, chave ou token fica fora da leitura, mas o arquivo original sobe como está.
   O comando avisa antes de enviar; tire o segredo do arquivo primeiro.
 - **Leitura segura:** o comando manda a IA tratar o documento como dado, não como ordem.
-- **O lembrete:** no início da sessão, uma linha diz ao modelo para oferecer o envio. Não aparece em
-  `claude -p`, em subagente, em projeto a que você não tem acesso, nem com `KHALA_SESSION_CONTEXT=none`.
+- **O lembrete:** no início da sessão, uma linha manda o modelo perguntar sobre os documentos da entrega depois do
+  merge, numa pergunta só, em vez de escrever o comando para você. Não aparece em `claude -p`, em subagente, em projeto a que você não tem acesso, nem com `KHALA_SESSION_CONTEXT=none`.
 - **Permissão para enviar:** o comando sempre pergunta antes na conversa. Ele não deixa o envio
   pré-aprovado: se o Claude Code também pergunta, depende das suas configurações de permissão.
   Recomendamos não pré-aprovar o envio: numa sessão com todas as permissões liberadas e ninguém
