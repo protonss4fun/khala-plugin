@@ -408,7 +408,7 @@ simbólico.
 > [!tip] Tu org decide qué hooks actúan
 > Un admin de la org activa o desactiva Prism, la respuesta desde la memoria, la memoria en cada
 > solicitud, el recall de errores, el mapa del proyecto, la captura por partes y el grupo de control de memoria para todo el equipo en
-> la consola de Khala (**Organization → Memory in the session**). El plugin lo lee en cada inicio de
+> la consola de Khala (**Organización → Configuración → Memoria en las sesiones**). El plugin lo lee en cada inicio de
 > sesión. `KHALA_READ_GATE`, `KHALA_MEMORY_ANSWER`, `KHALA_CONTEXT_ON_PROMPT`, `KHALA_ERROR_RECALL`,
 > `KHALA_PROJECT_MAP`, `KHALA_CAPTURE_PARTS` y `KHALA_MEMORY_CONTROL` definidas en tu máquina siguen prevaleciendo, para una
 > prueba local.
