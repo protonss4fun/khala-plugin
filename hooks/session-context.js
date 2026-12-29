@@ -3,7 +3,7 @@
 // WHAT THE MODEL GOT AT SESSION START — kept per session for the subagents.
 //
 // SessionStart's `additionalContext` reaches only the main conversation. `subagent-start.js`
-// hands each subagent the same text, without the reminder to offer a document (doc-offer.js), so
+// hands each subagent the same text, without the reminder to ask about a document (doc-offer.js), so
 // session start writes it here and the subagent hook reads it back: no second request, no second
 // freshness check, no chance of a different project or of a copy the session itself did not get (a
 // 4xx at session start leaves nothing to hand over).

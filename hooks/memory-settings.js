@@ -2,7 +2,7 @@
 
 // THE ORGANIZATION'S MEMORY SETTINGS: which hooks act in a session.
 //
-// The org admin turns hooks on or off in the Khala console (Organization → Memory in the session).
+// The org admin turns hooks on or off in the Khala console (Organization → Settings → Memory in sessions).
 // `session-start.js` fetches them once per session (`GET /organization/memory-settings`) and keeps
 // them in `~/.khala/memory-settings-<account>.json` (next to the machine credential; file 0600), so
 // that the other hooks, each its own short process, read them without a request of their own. One

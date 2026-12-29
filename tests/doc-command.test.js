@@ -44,7 +44,7 @@ describe("commands/doc.md — frontmatter", () => {
         expect(allowed).toEqual([`Bash(${SCRIPT} context *)`, `Bash(${SCRIPT} compare *)`, "Edit(~/.khala/tmp/doc-reading-*/reading.json)"]);
         expect(frontmatter).not.toMatch(/disable-model-invocation/);
         const description = /^description: (.+)$/m.exec(frontmatter)[1];
-        expect(description).toMatch(/Use when the person asks for it, or to offer it for a document this session created or changed, once it is merged/);
+        expect(description).toMatch(/Use when the person asks, or start it yourself once a document this session created, changed or merged is on the default branch/);
         expect(description).toMatch(/Always asks Yes or No first/);
         expect(description.length).toBeLessThanOrEqual(220); // it is in the prompt of every session
         expect(frontmatter).toMatch(/^argument-hint: .*<file>.*--project.*--replace.*--refresh/m);
@@ -85,7 +85,7 @@ describe("commands/doc.md — started by the AI, never without the person's yes"
     });
 
     it("asks before it runs or reads anything: the question comes before the first command", () => {
-        expect(step(0)).toMatch(/Before you run or read anything, ask ONE question with the options Yes and No/);
+        expect(step(0)).toMatch(/Before you run or read anything, other than the git check above, ask ONE question with the options Yes and No/);
         expect(step(0)).toMatch(/with the AskUserQuestion tool when you have it, else in the text, and wait/);
         expect(flat.indexOf(step(0).trim())).toBeLessThan(flat.indexOf(`${SCRIPT} context`));
         expect(step(0)).not.toContain(SCRIPT);
@@ -104,6 +104,32 @@ describe("commands/doc.md — started by the AI, never without the person's yes"
         expect(heads).toMatch(/covers one send of each file named in that question, and no other file/);
         expect(heads).toMatch(/Sending again a reading that was refused is still that send; replacing a document is not/);
         expect(step(0)).toMatch(/names only some of the files, only those have the yes/);
+    });
+
+    it("a permission given before, or kept in the AI's memory, is no yes", () => {
+        expect(heads).toMatch(/Neither is a general permission from before, such as a note in your memory that says to send without asking/);
+    });
+
+    it("before the merge it asks nothing: it says what waits, and the session that merges asks", () => {
+        expect(heads).toMatch(/Check it with git before step 0: after a `git fetch`, the file on disk must be the version on the default branch/);
+        expect(heads).toMatch(/While its pull request is open, ask nothing and send nothing: say which documents wait for which pull request/);
+        expect(heads).toMatch(/When you learn of the merge, whoever did it, start this command then/);
+        expect(heads).toMatch(/Merged, but the file on disk differs: use a checkout of the default branch that is up to date/);
+        expect(heads).toMatch(/Another session does the merge:\*\* give it, in your report, the repository and the path of each document inside it, not the path in your own worktree\. It asks, not you/);
+    });
+
+    it("a document of another repository never goes to this directory's project", () => {
+        expect(heads).toMatch(/A document of another repository\*\* than the one of the current directory stays out of that question/);
+        expect(heads).toMatch(/Ask the user which project it goes to, with no guess of yours, and use only the project they name, with `--project`/);
+    });
+
+    it("asks once for the whole delivery, and never again after a no or no answer", () => {
+        expect(heads).toMatch(/One question for the whole delivery\*\*, with every document in it/);
+        expect(heads).toMatch(/said no to, or whose question they left unanswered, is not asked about again unless they bring it up/);
+    });
+
+    it("never hands the command over in place of the question", () => {
+        expect(heads).toMatch(/Never write a `\/khala:doc` line for the user to type\*\* in place of the question/);
     });
 
     it("with nobody to answer, nothing is read or sent", () => {

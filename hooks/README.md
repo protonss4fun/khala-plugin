@@ -28,7 +28,7 @@ the [main README](../README.md).
 
 | Event | Matcher | Script | Timeout | What it does |
 | --- | --- | --- | --- | --- |
-| `SessionStart` | `startup`, `resume`, `clear`, `compact` | `session-start.js` | 10 s | Shows the memory summary; gives the model recent facts, the reminder to record an inferred link and the reminder to offer a document; tells you when there is a newer plugin. |
+| `SessionStart` | `startup`, `resume`, `clear`, `compact` | `session-start.js` | 10 s | Shows the memory summary; gives the model recent facts, the reminder to record an inferred link and the reminder to ask about a document; tells you when there is a newer plugin. |
 | `SubagentStart` | any subagent | `subagent-start.js` | 5 s | Gives each subagent the facts the session got. On by default. |
 | `UserPromptSubmit` | any prompt | `prompt-context.js` | 8 s | Injects matching snippets. Off by default. |
 | `UserPromptSubmit` | any prompt | `memory-answer.js` | 5 s | Injects one verified fact that answers the prompt. On by default. |
@@ -107,7 +107,7 @@ that was opened in a folder of repositories also gets the memory of the last two
 | Part | Who sees it | What it holds |
 | --- | --- | --- |
 | `systemMessage` | you | The summary: project, how many observations were loaded, how many tokens they cost in context, how to search for more, and the timeline grouped by day, project, request and file. |
-| `additionalContext` | the model | The recent facts, per `KHALA_SESSION_CONTEXT`, then the reminder to offer a document. |
+| `additionalContext` | the model | The recent facts, per `KHALA_SESSION_CONTEXT`, then the reminder to ask about a document. |
 
 `KHALA_SESSION_CONTEXT` decides what the model receives:
 
@@ -171,9 +171,10 @@ the end of `systemMessage` when the installed one is older. The model never gets
 - **Where it shows.** With or without a digest, in the memory control group and in a restricted project,
   where the hook shows nothing else: the notice is about this machine, not the project.
 
-**Reminder to offer a document (Claude Code only).** `doc-offer.js` ends the model's context with one line,
-about 70 tokens: if the session creates or changes a document, offer to send it to Khala once it is merged,
-with `khala:doc`, which asks the person Yes or No. The line names the project, unless its name is not a
+**Reminder to ask about a document (Claude Code only).** `doc-offer.js` ends the model's context with one line,
+about 135 tokens: once a document the session created, changed or merged is on the default branch, the
+session starts `khala:doc` itself, which asks the person Yes or No, and never writes the command for them to
+type. Before the merge it only says which documents wait; when another session merges, that one asks. The line names the project, unless its name is not a
 plain id, and never changes between sessions, so the prompt cache stays warm.
 
 - **Where it shows.** With a digest, even an empty one, and in the memory control group, since it is no
@@ -191,7 +192,7 @@ The session start's `additionalContext` reaches only the main conversation, neve
 this hook an Explore or general-purpose agent starts blind and rereads files to learn what the team
 already recorded.
 
-Session start records the text it gave the model, without the reminder to offer a document (a subagent has
+Session start records the text it gave the model, without the reminder to ask about a document (a subagent has
 no person to ask), per session, in
 `~/.khala/tmp/khala-context-<session>.txt` (0600, pruned after 7 days). When a subagent starts, this
 hook gives it that same text. It makes no request to the API, so starting a subagent never waits on
@@ -523,7 +524,7 @@ without a project, or with a restricted one, still gets its cost on the bar; not
 Tokens Prism keeps out of the context are not money saved: a denial costs extra turns, and each
 turn rereads the context. To know what Prism does to the real cost of a session, the console
 compares sessions with it and without it. When the org turns the control group on
-(**Organization → Memory in the session**; `KHALA_READ_GATE_CONTROL` on the machine wins), about
+(**Organization → Settings → Memory in sessions → Measuring**; `KHALA_READ_GATE_CONTROL` on the machine wins), about
 one session in ten is drawn into the control group, where Prism looks at each file as usual and
 does not deny.
 
@@ -544,8 +545,8 @@ does not deny.
 
 The console estimates what memory saves from what each observation cost to discover. To know how
 much of that estimate is real, it compares sessions with memory and without it. While the control
-group is on (`memoryControl`, **on by default**; **Organization → Memory in the session**;
-`KHALA_MEMORY_CONTROL` on the machine wins), about one session in ten is drawn into the control
+group is on (`memoryControl`, **on by default**; **Organization → Settings → Memory in sessions →
+Measuring**; `KHALA_MEMORY_CONTROL` on the machine wins), about one session in ten is drawn into the control
 group, where the hooks give the model no memory.
 
 | Rule | Why |

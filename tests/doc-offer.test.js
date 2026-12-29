@@ -1,6 +1,6 @@
 "use strict";
 
-// The reminder to offer a document (hooks/doc-offer.js; rule 05, AAA): its text, who gets it, and,
+// The reminder to ask about a document (hooks/doc-offer.js; rule 05, AAA): its text, who gets it, and,
 // from the real session start, where it shows and where it does not.
 
 const fs = require("fs");
@@ -19,15 +19,31 @@ const agentHook = require("../hooks/agent-hook");
 const TITLE = "Khala documents:";
 
 describe("the text", () => {
-    it("fits in two lines, names the project and the command, and asks for the person's yes", () => {
+    it("fits in one line, names the project and the skill, and asks for the person's yes", () => {
         const text = docOffer({}, "shop");
 
-        expect(text.split("\n").length).toBeLessThanOrEqual(2);
-        expect(text.length).toBeLessThanOrEqual(260);
+        expect(text).not.toContain("\n");
+        expect(text.length).toBeLessThanOrEqual(500); // about 135 tokens, in every session
         expect(text).toContain("(project: shop)");
         expect(text).toContain("khala:doc");
-        expect(text).toMatch(/once it is merged/);
-        expect(text).toMatch(/Yes or No: never send without their yes/);
+        expect(text).toMatch(/asks the person Yes or No: never send without their yes/);
+    });
+
+    it("tells the model to open the question itself, never to hand the command over", () => {
+        const text = docOffer({}, "shop");
+
+        // "Offer to send it" made sessions end with a `/khala:doc <file>` line for the person to type.
+        expect(text).toMatch(/start the khala:doc skill yourself, once, with all those of this repository/);
+        expect(text).toMatch(/Never write the command for them to type/);
+        expect(text).not.toMatch(/offer to send|\/khala:doc/);
+    });
+
+    it("waits for the merge, and leaves the question to the session that merges", () => {
+        const text = docOffer({}, "shop");
+
+        expect(text).toMatch(/created, changed or merged is on the default branch/);
+        expect(text).toMatch(/Before the merge, only say which documents wait for it/);
+        expect(text).toMatch(/if another session merges, give it the repository and relative paths: it asks\. For another repository, ask which project/);
     });
 
     it("is the same on every start, so the prompt cache stays warm", () => {

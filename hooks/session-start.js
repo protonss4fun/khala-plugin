@@ -256,7 +256,7 @@ function modelContext(observations, mode) {
  * @param {{ color?: boolean, now?: Date, mode?: string, root?: string, stat?: Function, terminal?: boolean, env?: object, projectMap?: string, synapseHint?: string, docOffer?: string }} [options]
  *   `projectMap`: the project map (`hooks/project-map.js`, off by default), appended after the memory;
  *   `synapseHint`: the reminder to record an inferred link (`hooks/synapse-hint.js`), subagents included;
- *   `docOffer`: the reminder to offer a document (`hooks/doc-offer.js`), the last thing the model gets
+ *   `docOffer`: the reminder to ask about a document (`hooks/doc-offer.js`), the last thing the model gets
  *   `terminal: false` swaps the person's summary for the two-line version (`formatAppSummary`);
  *   `env` is where the person's locale comes from (the model's text is always English)
  * @returns {object}
@@ -462,7 +462,7 @@ function recordForBar(sessionId, projectId, deps) {
 /**
  * The options of `hookOutput` for this run: surface, colors, mode, freshness root, the project
  * map (`hooks/project-map.js`, off unless the org or `KHALA_PROJECT_MAP` turns it on) and the
- * reminder to offer a document.
+ * reminder to ask about a document.
  * @param {object} env
  * @param {{ stat?: Function, buildProjectMap?: Function }} deps
  * @param {{ root: string, sessionRoot: string, projectId: (string|null), offline: (object|null), auth: { url: string, apiKey: string } }} session
@@ -544,7 +544,7 @@ async function loadWithSettings({ url, apiKey, projectId, event, root }, env, de
 /**
  * Session start of a memory control session: no observations for the model and no summary for the
  * person, as when Khala has nothing to give. The project map is not memory and still goes, and so does
- * the reminder to offer a document when the machine knows the project is open to the account (no digest
+ * the reminder to ask about a document when the machine knows the project is open to the account (no digest
  * is asked for, so nothing else says it). A project the machine already knows is restricted gets
  * nothing, as in the normal start. What the
  * model got is recorded for the subagents, so they get no memory either.

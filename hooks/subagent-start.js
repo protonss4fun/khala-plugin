@@ -6,7 +6,7 @@
 // SessionStart's `additionalContext` reaches only the main conversation, never a subagent: an
 // Explore or general-purpose agent would start blind and reread files to learn what the team
 // already recorded. Session start records the text it gave the model (`session-context.js`), without
-// the reminder to offer a document (a subagent has no person to ask); this hook gives the subagent
+// the reminder to ask about a document (a subagent has no person to ask); this hook gives the subagent
 // that text. No request to the API, so spawning a subagent never waits on the network, and the
 // subagent never gets more than the session got.
 //

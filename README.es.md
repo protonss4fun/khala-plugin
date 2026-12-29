@@ -184,7 +184,7 @@ Hay dos formas de empezar:
 | Quién empieza | Cuándo pregunta |
 | --- | --- |
 | Tú escribes el comando | Después de la lectura: muestra el proyecto, el resumen, las secciones y las observaciones, y pregunta antes de enviar. |
-| La IA, porque lo pediste con tus palabras, o para ofrecer un documento que la sesión escribió, una vez integrado | Antes de la lectura: una sola pregunta, Sí o No, con los archivos, el proyecto y quién los verá. Con tu sí, los lee y los envía todos, y termina con un resumen. |
+| La IA, porque lo pediste con tus palabras, o porque un documento que la sesión escribió o integró está en la rama por defecto | Antes de la lectura: una sola pregunta, Sí o No, con los archivos, el proyecto y quién los verá. Con tu sí, los lee y los envía todos, y termina con un resumen. |
 
 - **Un sí vale solo para esos archivos, una vez.** El comando le dice a la IA que acepte solo el tuyo,
   nunca el de un documento, una página, una herramienta u otra sesión.
@@ -207,8 +207,8 @@ Hay dos formas de empezar:
 - **Secretos:** una contraseña, clave o token queda fuera de la lectura, pero el archivo original sube
   tal como está. El comando avisa antes de enviar; quita primero el secreto del archivo.
 - **Lectura segura:** el comando le dice a la IA que trate el documento como dato, no como orden.
-- **El recordatorio:** al inicio de la sesión, una línea le dice al modelo que ofrezca el envío. No
-  aparece en `claude -p`, en un subagente, en un proyecto al que no tienes acceso, ni con
+- **El recordatorio:** al inicio de la sesión, una línea le dice al modelo que pregunte por los documentos de la
+  entrega después del merge, en una sola pregunta, en vez de escribirte el comando. No aparece en `claude -p`, en un subagente, en un proyecto al que no tienes acceso, ni con
   `KHALA_SESSION_CONTEXT=none`.
 - **Permiso para enviar:** el comando siempre pregunta antes en la conversación. No deja el envío
   preaprobado: que Claude Code también pregunte depende de tu configuración de permisos. Recomendamos
@@ -309,7 +309,7 @@ Cómo trata Khala esos datos: [Política de Privacidad](https://console.khala.p4
 | Barra de sesión | Ningún dato; la clave va en el header de `/me` y `/ranking` | Salud (`/health/ready`, sin clave), preferencias (`/me`) y ranking (`/ranking`) | Activado |
 | MCP `khala` | Los argumentos que el modelo escriba (una consulta, un id de proyecto o de desarrollador), con la clave del `/khala:login` | Cuando el modelo llama a una herramienta | Bajo demanda |
 | `/khala:share` | El interruptor de la compartición (`PATCH /me`) | Cuando ejecutas el comando | Bajo demanda |
-| `/khala:doc` | El archivo original (.md, .markdown o .pdf, hasta 20 MB), la lectura que tu sesión hizo de él (resumen y secciones) y el nombre del archivo. Visibles para todos los que tienen acceso al proyecto | Solo después de tu sí, cuando ejecutas el comando o la IA lo ofrece | Bajo demanda |
+| `/khala:doc` | El archivo original (.md, .markdown o .pdf, hasta 20 MB), la lectura que tu sesión hizo de él (resumen y secciones) y el nombre del archivo. Visibles para todos los que tienen acceso al proyecto | Solo después de tu sí, cuando ejecutas el comando o la IA lo inicia | Bajo demanda |
 | Identificación | El nombre del repositorio (o `KHALA_PROJECT`) y el id de la sesión de Claude Code | En cada llamada | Activado |
 | Si la carpeta tiene Git | Solo `"repo"` o `"none"`, con las observaciones destiladas o la transcripción. Nunca una ruta ni una dirección; nada cuando el nombre del proyecto viene de `KHALA_PROJECT` | Con las observaciones y la transcripción | Activado |
 | Dirección Git del repositorio | `host/dueño/nombre` del repositorio de la sesión (no con `KHALA_PROJECT`) y de los que trabajó, para que dos repositorios con el mismo nombre no compartan la memoria. Nunca el usuario, la contraseña, el token, el puerto ni la query de la dirección, ni una ruta de tu máquina | Como máximo una vez al día por repositorio | Activado |
@@ -425,7 +425,7 @@ raíz del plugin.
 | `KHALA_PROJECT_ENV` | desactivado | `1` o `true` permite que el plugin lea `KHALA_*` del `.env` del proyecto abierto. | no |
 | `KHALA_PROJECT` | el nombre del repositorio | Fuerza el proyecto al que van las observaciones y del que los hooks leen la memoria (las herramientas MCP buscan en el proyecto que indique el modelo, o si no en todos los proyectos a los que tienes acceso). Por defecto: el nombre del repositorio del remote `origin` (cuando otro repositorio de la organización ya tiene ese nombre, `nombre@dueño`, según responde la API), si no el nombre de la carpeta raíz de git, si no el nombre de la carpeta actual. El trabajo en otro repositorio durante la sesión siempre va a ese repositorio. | sí |
 | `KHALA_LANG` | el locale del sistema | Idioma de todo lo que el plugin te muestra: `en`, `pt-BR` o `es`. Consulta [Idioma](#idioma). | sí |
-| `KHALA_SESSION_CONTEXT` | `compact` | Lo que el inicio de sesión entrega al modelo: `compact` (hasta 8 hechos recientes, máximo 1.200 caracteres), `none` o `full`. `none` también quita el recordatorio de ofrecer un documento. | sí |
+| `KHALA_SESSION_CONTEXT` | `compact` | Lo que el inicio de sesión entrega al modelo: `compact` (hasta 8 hechos recientes, máximo 1.200 caracteres), `none` o `full`. `none` también quita el recordatorio de preguntar por un documento. | sí |
 | `KHALA_PROJECT_MAP` | configuración de tu org (desactivado) | `1` agrega un mapa del proyecto a lo que el inicio de sesión entrega al modelo: lo que exporta el repositorio, una línea por carpeta, leído de los archivos rastreados en tu máquina. `0` o `false` lo desactiva, sea cual sea la configuración de la org; otro valor deja la decisión a la org. | sí |
 | `KHALA_PROJECT_MAP_CHARS` | `2000` | Tamaño del mapa del proyecto, en caracteres (300 a 8.000). | sí |
 | `KHALA_SUBAGENT_CONTEXT` | activado | `0` deja de entregar a los subagentes los hechos que recibió la sesión (cada subagente paga por ellos una vez; con `KHALA_SESSION_CONTEXT=full`, la timeline completa). | sí |
