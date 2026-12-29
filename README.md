@@ -405,7 +405,7 @@ symlink.
 > [!tip] Your org decides which hooks act
 > An org admin turns Prism, the answer from memory, the per-prompt memory, the error recall, the
 > project map, the capture in parts and the memory control group on or off for everyone in the Khala console (**Organization →
-> Memory in the session**). The plugin reads that at each session start. `KHALA_READ_GATE`,
+> Settings → Memory in sessions**). The plugin reads that at each session start. `KHALA_READ_GATE`,
 > `KHALA_MEMORY_ANSWER`, `KHALA_CONTEXT_ON_PROMPT`, `KHALA_ERROR_RECALL`, `KHALA_PROJECT_MAP`,
 > `KHALA_CAPTURE_PARTS` and `KHALA_MEMORY_CONTROL` set on your machine still win, for a local test.
 
