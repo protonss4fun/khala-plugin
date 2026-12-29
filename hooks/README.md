@@ -172,7 +172,7 @@ the end of `systemMessage` when the installed one is older. The model never gets
   where the hook shows nothing else: the notice is about this machine, not the project.
 
 **Reminder to ask about a document (Claude Code only).** `doc-offer.js` ends the model's context with one line,
-about 115 tokens: once a document the session created, changed or merged is on the default branch, the
+about 135 tokens: once a document the session created, changed or merged is on the default branch, the
 session starts `khala:doc` itself, which asks the person Yes or No, and never writes the command for them to
 type. Before the merge it only says which documents wait; when another session merges, that one asks. The line names the project, unless its name is not a
 plain id, and never changes between sessions, so the prompt cache stays warm.

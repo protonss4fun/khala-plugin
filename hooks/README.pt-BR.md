@@ -154,7 +154,7 @@ no GitHub, em paralelo com os outros pedidos e por no máximo 2 segundos, e põe
   não mostra mais nada: o aviso é sobre esta máquina, não sobre o projeto.
 
 **Lembrete de perguntar sobre um documento (só no Claude Code).** O `doc-offer.js` fecha o contexto do modelo com
-uma linha, cerca de 115 tokens: quando um documento que a sessão criou, mudou ou integrou está na branch
+uma linha, cerca de 135 tokens: quando um documento que a sessão criou, mudou ou integrou está na branch
 padrão, a própria sessão inicia o `khala:doc`, que pergunta Sim ou Não à pessoa, e nunca escreve o comando
 para ela digitar. Antes do merge, só diz quais documentos esperam; quando outra sessão faz o merge, é ela que
 pergunta. A linha diz o projeto, a não ser que o

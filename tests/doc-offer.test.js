@@ -23,7 +23,7 @@ describe("the text", () => {
         const text = docOffer({}, "shop");
 
         expect(text).not.toContain("\n");
-        expect(text.length).toBeLessThanOrEqual(420); // about 115 tokens, in every session
+        expect(text.length).toBeLessThanOrEqual(500); // about 135 tokens, in every session
         expect(text).toContain("(project: shop)");
         expect(text).toContain("khala:doc");
         expect(text).toMatch(/asks the person Yes or No: never send without their yes/);
@@ -43,7 +43,7 @@ describe("the text", () => {
 
         expect(text).toMatch(/created, changed or merged is on the default branch/);
         expect(text).toMatch(/Before the merge, only say which documents wait for it/);
-        expect(text).toMatch(/if another session merges, give it their paths: it asks/);
+        expect(text).toMatch(/if another session merges, give it the repository and relative paths: it asks\. For another repository, ask which project/);
     });
 
     it("is the same on every start, so the prompt cache stays warm", () => {

@@ -28,7 +28,7 @@ const PLAIN_PROJECT = /^[\p{L}\p{N}._@/:-]{1,80}$/u;
 function docOffer(env, projectId) {
     if (!projectId || !hasReader(env)) return "";
     const project = PLAIN_PROJECT.test(projectId) ? ` (project: ${projectId})` : "";
-    return `Khala documents: when a document this session created, changed or merged is on the default branch, start the khala:doc skill yourself, once, with all those of this repository${project}. It asks the person Yes or No: never send without their yes. Never write the command for them to type. Before the merge, only say which documents wait for it; if another session merges, give it their paths: it asks.`;
+    return `Khala documents: when a document this session created, changed or merged is on the default branch, start the khala:doc skill yourself, once, with all those of this repository${project}. It asks the person Yes or No: never send without their yes. Never write the command for them to type. Before the merge, only say which documents wait for it; if another session merges, give it the repository and relative paths: it asks. For another repository, ask which project.`;
 }
 
 module.exports = { docOffer };

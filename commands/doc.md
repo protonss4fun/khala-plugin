@@ -22,7 +22,7 @@ Arguments: `$ARGUMENTS`.
   version on the default branch. While its pull request is open, ask nothing and send nothing: say
   which documents wait for which pull request. When you learn of the merge, whoever did it, start this
   command then. Merged, but the file on disk differs: use a checkout of the default branch that is up to
-  date, and if there is none, say why the document waits.
+  date, and if there is none, or the file is in no repository, say why you did not ask.
 - **Another session does the merge:** give it, in your report, the repository and the path of each document
   inside it, not the path in your own worktree. It asks, not you.
 - **A document of another repository** than the one of the current directory stays out of that question: the
