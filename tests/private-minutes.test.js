@@ -85,6 +85,40 @@ it("a subagent that read them: nothing of the new part goes out", async () => {
     expect(deps.fallback).not.toHaveBeenCalled();
 });
 
+it("a subagent read them and the main conversation called a tool later: what was repeated does not go out", async () => {
+    fs.writeFileSync(transcript, `${work(BEFORE)}${says(MINUTES)}${uses("mcp__x__list_my_minutes")}\n`);
+    fs.mkdirSync(path.join(dir, "s1", "subagents"), { recursive: true });
+    fs.writeFileSync(path.join(dir, "s1", "subagents", "agent-1.jsonl"), `${uses("mcp__x__list_my_minutes")}\n${"x".repeat(9 * 1024 * 1024)}`);
+
+    await hook.run(env, deps);
+
+    expect(deps.distill).not.toHaveBeenCalled();
+    expect(deps.fallback).not.toHaveBeenCalled();
+});
+
+it("a delivery that failed is tried again with what came before, and never with the minutes", async () => {
+    fs.writeFileSync(transcript, `${work(BEFORE)}${uses("mcp__x__get_minutes_request")}\n${says(MINUTES)}`);
+    deps.distill = jest.fn(() => null);
+    deps.fallback = jest.fn(async () => false);
+    await hook.run(env, deps);
+    deps.fallback = jest.fn(async () => true);
+
+    await hook.run(env, deps);
+
+    const sent = deps.fallback.mock.calls[0][1].readFile(transcript);
+    expect(sent).toContain(BEFORE);
+    expect(sent).not.toContain(MINUTES);
+    expect(hook.distilledOffset("s1", deps)).toBe(fs.statSync(transcript).size);
+});
+
+it("asking for the minutes through the plugin's own connection keeps the session in memory", async () => {
+    fs.writeFileSync(transcript, `${work(BEFORE)}${uses("mcp__plugin_khala_khala__manage_my_minutes")}\n${work("renamed the helper")}`);
+
+    await hook.run(env, deps);
+
+    expect(distilled()).toContain("renamed the helper");
+});
+
 it("talking about the tools, or a tool with a similar name, changes nothing", async () => {
     fs.writeFileSync(transcript, `${work("why does get_minutes_request fail?")}${uses("mcp__x__list_minutes")}\n${says("because of save_minutes")}`);
 

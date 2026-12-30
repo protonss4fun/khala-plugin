@@ -14,6 +14,8 @@
 const sessionSeen = require("./session-seen");
 const { subagentTranscripts } = require("./distill-transcript");
 
+// The plugin's own connection is left out: the API gives it neither what was said nor the minutes.
+const OWN_SERVER = "mcp__plugin_khala_khala__";
 const TOOL_NAME = /(^|__)(list_my_minutes|get_minutes_request|save_minutes|manage_my_minutes)$/;
 // Session state kind that remembers a call an earlier part of the transcript already had.
 const PRIVATE_KIND = "private-minutes";
@@ -23,28 +25,33 @@ function callsMinutes(line) {
     if (!line.includes("_minutes")) return false;
     try {
         const { content } = JSON.parse(line).message;
-        return content.some((block) => block.type === "tool_use" && TOOL_NAME.test(block.name));
+        return content.some((block) => block.type === "tool_use" && TOOL_NAME.test(block.name) && !block.name.startsWith(OWN_SERVER));
     } catch {
         return false; // broken line, or a message with no blocks
     }
 }
 
 /**
- * The part of a transcript that may be distilled: up to the first minutes call of the session.
+ * The part of a transcript that may be distilled: up to the first minutes call of the session. When a
+ * subagent called one, nothing: where its answer entered the main conversation is not known.
  * @param {string} jsonl - the stretch not distilled yet
  * @param {{ sessionId: string, transcriptPath: string }} session
  * @param {{ seenOpts?: object, readdir?: Function }} [deps]
  * @returns {{ text: string, isCut: boolean }} `isCut`: something was left out
  */
 function withoutMinutes(jsonl, { sessionId, transcriptPath }, deps = {}) {
-    const seenOpts = deps.seenOpts || {};
-    if (sessionSeen.loadCounts(sessionId, PRIVATE_KIND, seenOpts).called) return { text: "", isCut: true };
+    if (sessionSeen.loadCounts(sessionId, PRIVATE_KIND, deps.seenOpts || {}).called) return { text: "", isCut: true };
+    // Every size is read here: a subagent too long for the list of files may have called one too.
+    const subagents = subagentTranscripts(transcriptPath, { stat: () => ({ size: 0 }), ...(deps.readdir ? { readdir: deps.readdir } : {}) });
+    if (subagents.some((text) => text.split("\n").some(callsMinutes))) return { text: "", isCut: true };
     const lines = jsonl.split("\n");
     const first = lines.findIndex(callsMinutes);
-    const isSubagents = first === -1 && subagentTranscripts(transcriptPath, deps.readdir ? { readdir: deps.readdir } : {}).some((text) => text.split("\n").some(callsMinutes));
-    if (first === -1 && !isSubagents) return { text: jsonl, isCut: false };
-    sessionSeen.bumpCount(sessionId, PRIVATE_KIND, "called", { at: Date.now() }, seenOpts);
-    return { text: isSubagents ? "" : lines.slice(0, first).join("\n"), isCut: true };
+    return first === -1 ? { text: jsonl, isCut: false } : { text: lines.slice(0, first).join("\n"), isCut: true };
 }
 
-module.exports = { withoutMinutes };
+/** The part up to the call is done: what comes next in this session is never read. Before that, a retry needs it. */
+function closeSession(sessionId, deps = {}) {
+    sessionSeen.bumpCount(sessionId, PRIVATE_KIND, "called", { at: Date.now() }, deps.seenOpts || {});
+}
+
+module.exports = { withoutMinutes, closeSession };

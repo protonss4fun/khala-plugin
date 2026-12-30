@@ -36,7 +36,7 @@ const { watchSession } = require("./distill-alerts");
 const { privateTmpDir, ensurePrivateTmpDir } = require("./private-tmp");
 const distillLocal = require("./distill-local");
 const distillTranscript = require("./distill-transcript");
-const { withoutMinutes } = require("./private-minutes");
+const { closeSession, withoutMinutes } = require("./private-minutes");
 const distillErrors = require("./distill-errors");
 const audit = require("./audit-log");
 const sessionSeen = require("./session-seen");
@@ -808,6 +808,7 @@ async function distillEvent(env, deps, progress) {
 
     const { text: jsonl, size, isCut } = readNewPart(event, deps, readFile);
     const transcript = capture.extractTranscript(jsonl);
+    progress.isCut = isCut;
     if (!transcript) {
         passOver(progress, { isCut, size });
         return undefined;
@@ -854,6 +855,7 @@ async function run(env = process.env, deps = {}) {
         progress.trail("error", { outcome: "failed", reason: audit.errorLabel(error) });
         progress.processed = undefined;
     } finally {
+        if (progress.processed !== undefined && progress.isCut) closeSession(progress.sessionId, deps);
         if (progress.processed !== undefined) recordDistilled(progress.sessionId, progress.processed, deps);
         // After the offset is recorded: the next worker must start from it.
         if (progress.lock) progress.lock.release();
