@@ -173,7 +173,8 @@ the console.
 - **What was said is not kept here.** It goes from Khala to `claude`, and only the minutes go back. The call
   saves no session, has no tool and loads no other plugin or MCP server.
 - **Only yours.** Khala hands over a meeting you took part in, and only you see its minutes. They never
-  become team memory.
+  become team memory. If you read them in Claude Code through the claude.ai connector, the plugin stops
+  keeping that session from then on.
 - **When it fails twice**, or when `claude` is missing or logged out, the plugin tells you once and stops.
   Fix it and ask for the minutes again in the console.
 

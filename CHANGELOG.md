@@ -10,6 +10,8 @@
 - What was said in the meeting reaches neither the conversation, the disk nor the audit trail: the call has
   no tool, loads no other plugin or MCP server (`--safe-mode`) and saves no session
   (`--no-session-persistence`). A Claude Code too old for these flags writes nothing.
+- The claude.ai connector of Khala also loads in Claude Code. From the first call of one of its minutes tools
+  on, the session is no longer distilled nor sent, so the minutes never become team memory.
 - After two failures, or with `claude` missing or logged out, the person is told once and it stops.
 - An org without meetings, or an older API, is asked again only after 6 hours or in a new session.
   `KHALA_MEETING_MINUTES=0` turns it off.

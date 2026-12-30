@@ -641,6 +641,8 @@ separado, que pergunta em `GET /meetings/minutes-request/task`, roda o `claude` 
 | `--safe-mode` e `--no-session-persistence`, sem tentativa sem eles | o hook de outro plugin, ou o arquivo da sessão, guardaria as falas |
 | Um processo por vez e por conta, que lê o pedido já com a trava | duas sessões escreveriam, e pagariam, a mesma ata |
 | Duas falhas e para, com um aviso | um pedido que não dá para escrever gastaria tokens a cada minuto |
+| O pedido abandonado vai junto (`?skip=`) | a API não manda as falas de novo a cada minuto |
+| A sessão que chamou uma ferramenta de ata do conector do claude.ai deixa de ser destilada (`private-minutes.js`) | o servidor não distingue esse conector do próprio claude.ai, e a ata não pode virar memória do time |
 | API fora do ar no envio: três tentativas, nada gravado em disco | a ata é pessoal, então nunca vai para a fila de reenvio |
 
 ## Barra da sessão — `session-bar.tsx`

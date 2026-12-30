@@ -173,7 +173,8 @@ console.
 - **As falas não ficam aqui.** Elas vão do Khala para o `claude`, e só a ata volta. A chamada não salva
   sessão, não tem ferramenta e não carrega outro plugin nem servidor MCP.
 - **Só sua.** O Khala entrega uma reunião de que você participou, e só você vê a ata. Ela nunca vira
-  memória do time.
+  memória do time. Se você a ler no Claude Code pelo conector do claude.ai, o plugin deixa de guardar
+  aquela sessão dali em diante.
 - **Se falhar duas vezes**, ou se o `claude` não existir ou estiver sem login, o plugin avisa você uma vez
   e para. Corrija e peça a ata de novo no console.
 

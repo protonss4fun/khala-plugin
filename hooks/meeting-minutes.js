@@ -21,7 +21,8 @@
 // Kept in `~/.khala/meeting-minutes.json` (0600, per account, atomic write): when to ask again, the
 // failures of the current request and the notice to show. The API answering that meetings are off
 // holds for OFF_MS; a new session asks again anyway. A request that failed MAX_TRIES times is left
-// alone, and the person is told once.
+// alone, and the person is told once; its id goes along (`?skip=`), so the API does not send again
+// what was said.
 //
 // `KHALA_MEETING_MINUTES=0` turns it off. Native modules only. Silent without a credential; never throws.
 
@@ -53,7 +54,9 @@ const MAX_OUTPUT_BYTES = 1024 * 1024;
 const MAX_TRIES = 2;
 const SEND_ATTEMPTS = 3;
 const SEND_WAIT_MS = 2000;
-const NOTHING_WAITING = "MEETINGS_REQUEST_NOT_FOUND";
+const REQUEST_CLOSED = "MEETINGS_REQUEST_NOT_FOUND";
+// A refusal of this one request: meetings are on, so the next one is still asked for.
+const REQUEST_REFUSALS = new Set([REQUEST_CLOSED, "MEETINGS_MEETING_NOT_FOUND"]);
 const REFUSED_STATUS = new Set([401, 403, 404]);
 // An alias, not a dated id: see DEFAULT_DISTILL_MODEL.
 const WRITE_ARGS = ["-p", "--model", "sonnet", "--tools", "", "--strict-mcp-config", "--safe-mode", "--no-session-persistence"];
@@ -136,7 +139,7 @@ function dispatch(raw, env = process.env, out = process.stdout, deps = {}) {
             due = isDue(state, now, isNewSession);
             return due || state.notice ? { ...state, notice: undefined, askedAt: due ? now : state.askedAt } : state;
         });
-        if (notice) out.write(`${JSON.stringify({ systemMessage: translator(messages, env)("failed", { reason: notice }) })}\n`);
+        if (notice) out.write(`${JSON.stringify({ systemMessage: translator(messages, env)(isPersons(notice) ? "failedLogin" : "failed", { reason: notice }) })}\n`);
         if (due) startWorker(env, deps);
         return due;
     } catch {
@@ -164,10 +167,10 @@ function call(auth, route, { body, fetchImpl = fetch } = {}) {
     });
 }
 
-/** The request waiting for this person, or null; `off` when the API has no meetings for this account. */
-async function fetchTask(auth, deps) {
-    const response = await call(auth, "task", deps);
-    if (!response.ok) return { task: null, off: REFUSED_STATUS.has(response.status) && (await errorCodeOf(response)) !== NOTHING_WAITING };
+/** The request waiting for this person (other than the one given up), or null; `off` when the API has no meetings for this account. */
+async function fetchTask(auth, givenUp, deps) {
+    const response = await call(auth, givenUp ? `task?skip=${encodeURIComponent(givenUp)}` : "task", deps);
+    if (!response.ok) return { task: null, off: REFUSED_STATUS.has(response.status) && !REQUEST_REFUSALS.has(await errorCodeOf(response)) };
     const task = await response.json();
     const isTask = Boolean(task) && ["requestId", "rules", "text"].every((field) => typeof task[field] === "string" && task[field]);
     return { task: isTask ? task : null, off: false };
@@ -205,7 +208,7 @@ async function send(auth, body, deps) {
     for (let attempt = 1; attempt <= SEND_ATTEMPTS; attempt += 1) {
         try {
             const response = await call(auth, "minutes", { ...deps, body });
-            if (response.ok || response.status === 404) return "";
+            if (response.ok || (response.status === 404 && (await errorCodeOf(response)) === REQUEST_CLOSED)) return "";
             reason = `HTTP ${response.status}`;
             if (response.status < 500 && response.status !== 429) return reason;
         } catch (error) {
@@ -216,12 +219,14 @@ async function send(auth, body, deps) {
     return reason;
 }
 
+/** Can only the person fix it, by installing Claude Code or logging in? */
+const isPersons = (reason) => reason === BINARY_NOT_FOUND || reason.endsWith(NOT_LOGGED_IN);
+
 /** Counts the failure; the last one, or one only the person can fix, leaves the notice. */
 function keepFailure(env, owner, requestId, reason) {
-    const isPersons = reason === BINARY_NOT_FOUND || reason.endsWith(NOT_LOGGED_IN);
     updateState(env, owner, (state) => {
         const before = state.failed && state.failed.requestId === requestId ? state.failed.tries : 0;
-        const tries = isPersons ? MAX_TRIES : before + 1;
+        const tries = isPersons(reason) ? MAX_TRIES : before + 1;
         return { ...state, failed: { requestId, tries }, notice: tries >= MAX_TRIES ? reason : state.notice };
     });
 }
@@ -230,9 +235,11 @@ function keepFailure(env, owner, requestId, reason) {
 async function serve(auth, env, deps) {
     const owner = ownerOf(auth);
     const now = deps.now || Date.now;
-    const { task, off } = await fetchTask(auth, deps);
-    const { failed } = updateState(env, owner, (state) => (off || state.offUntil ? { ...state, offUntil: off ? now() + OFF_MS : undefined } : state));
-    if (!task || (failed && failed.requestId === task.requestId && failed.tries >= MAX_TRIES)) return;
+    const { failed } = readOwners(statePath(env))[owner] || {};
+    const givenUp = failed && failed.tries >= MAX_TRIES ? failed.requestId : "";
+    const { task, off } = await fetchTask(auth, givenUp, deps);
+    updateState(env, owner, (state) => (off || state.offUntil ? { ...state, offUntil: off ? now() + OFF_MS : undefined } : state));
+    if (!task || task.requestId === givenUp) return;
     const started = now();
     const written = write(task, env, deps);
     const reason = written.reason || (await send(auth, { requestId: task.requestId, body: written.body }, deps));

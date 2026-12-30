@@ -682,6 +682,8 @@ worker, which asks `GET /meetings/minutes-request/task`, runs `claude` and sends
 | `--safe-mode` and `--no-session-persistence`, with no attempt without them | another plugin's hook, or the session file, would keep what was said |
 | One worker at a time per account, and the request is read with the lock held | two sessions would write, and pay for, the same minutes |
 | Two failures and it stops, with one notice | a request that cannot be written would spend tokens every minute |
+| The request given up goes along (`?skip=`) | the API does not send what was said again every minute |
+| A session that called a minutes tool of the claude.ai connector is no longer distilled (`private-minutes.js`) | the server cannot tell that connector from claude.ai itself, and the minutes must not become team memory |
 | The API down while sending: three attempts, nothing saved on the disk | the minutes are personal, so they never go to the retry queue |
 
 ## Session bar — `session-bar.tsx`

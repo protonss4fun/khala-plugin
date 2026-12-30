@@ -238,8 +238,8 @@ describe("the worker", () => {
 
     it.each([
         ["en", "claude auth login"],
-        ["pt-BR", "não conseguiu escrever a ata"],
-        ["es", "no pudo escribir el acta"],
+        ["pt-BR", "o app tem um login separado"],
+        ["es", "la app tiene su propio inicio de sesión"],
     ])("a login only the person can do is told at the first failure (%s)", async (lang, text) => {
         await work({ exec: exitWith("Not logged in · Please run /login") });
         hook(event(), { KHALA_LANG: lang });
@@ -252,6 +252,33 @@ describe("the worker", () => {
         hook();
 
         expect(notices()[0]).toContain("claude binary not found");
+    });
+
+    it("after giving up, tells the API which request to skip, and only then", async () => {
+        const exec = exitWith("weekly limit reached");
+        await work({ exec });
+        const second = await work({ exec });
+        const third = await work({ exec, task: ok({ requestId: null }) });
+
+        expect(second.fetchImpl.mock.calls[0][0]).toMatch(/\/task$/);
+        expect(third.fetchImpl.mock.calls[0][0]).toMatch(/\/task\?skip=mr-1$/);
+        expect(exec).toHaveBeenCalledTimes(2);
+    });
+
+    it("a meeting the person is no longer in: nothing is written, and the hook keeps asking", async () => {
+        await work({ task: refused(404, "MEETINGS_MEETING_NOT_FOUND") });
+
+        expect(hook()).toBe(true);
+    });
+
+    it("minutes refused with meetings just turned off are a failure, not a closed request", async () => {
+        const posts = [refused(404, "MEETINGS_DISABLED")];
+        await work({ posts });
+        await work({ posts });
+        hook();
+
+        expect(notices()[0]).toContain("HTTP 404");
+        expect(notices()[0]).not.toContain("auth login");
     });
 
     it("a new request starts from zero after one that was given up", async () => {

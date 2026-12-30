@@ -173,7 +173,8 @@ consola.
 - **Lo que se dijo no queda aquí.** Va de Khala a `claude`, y solo vuelve el acta. La llamada no guarda
   sesión, no tiene herramientas y no carga otro plugin ni servidor MCP.
 - **Solo tuya.** Khala entrega una reunión en la que participaste, y solo tú ves el acta. Nunca se vuelve
-  memoria del equipo.
+  memoria del equipo. Si la lees en Claude Code por el conector de claude.ai, el plugin deja de guardar
+  esa sesión desde ese momento.
 - **Si falla dos veces**, o si `claude` no existe o está sin sesión iniciada, el plugin te avisa una vez y
   se detiene. Corrígelo y pide el acta de nuevo en la consola.
 
