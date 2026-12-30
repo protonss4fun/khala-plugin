@@ -7,7 +7,8 @@
 // may see, into a conversation the plugin would distill. So from the first call of one of these
 // tools on, nothing of the session is distilled or sent. What came before still is.
 //
-// A subagent's call counts too: its answer comes back to the main conversation.
+// A subagent's call counts too: its answer comes back to the main conversation, and since where is
+// not known, the whole stretch is left out.
 //
 // Native modules only (hooks/ has no node_modules).
 
