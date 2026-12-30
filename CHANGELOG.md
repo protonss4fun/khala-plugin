@@ -1,5 +1,19 @@
 # Changelog
 
+## 0.29.0
+
+### Meeting minutes written by your own Claude Code
+
+- In the Khala console, a person picks a meeting and "My Claude Code". The plugin finds the request at the
+  session start or at the next prompt (at most once a minute) and writes the minutes in a separate process,
+  with the person's `claude`. They show up in the console, and only that person sees them.
+- What was said in the meeting reaches neither the conversation, the disk nor the audit trail: the call has
+  no tool, loads no other plugin or MCP server (`--safe-mode`) and saves no session
+  (`--no-session-persistence`). A Claude Code too old for these flags writes nothing.
+- After two failures, or with `claude` missing or logged out, the person is told once and it stops.
+- An org without meetings, or an older API, is asked again only after 6 hours or in a new session.
+  `KHALA_MEETING_MINUTES=0` turns it off.
+
 ## 0.28.0
 
 ### A new project that differs from a restricted one only in letter case

@@ -32,6 +32,7 @@ the [main README](../README.md).
 | `SubagentStart` | any subagent | `subagent-start.js` | 5 s | Gives each subagent the facts the session got. On by default. |
 | `UserPromptSubmit` | any prompt | `prompt-context.js` | 8 s | Injects matching snippets. Off by default. |
 | `UserPromptSubmit` | any prompt | `memory-answer.js` | 5 s | Injects one verified fact that answers the prompt. On by default. |
+| `SessionStart`, `UserPromptSubmit` | same as above | `meeting-minutes.js` | 5 s | Writes, in a separate process, the meeting minutes the person asked for in the console. On. |
 | `PreToolUse` | `Read`, `Bash` | `read-gate.js` | 5 s | Replaces a whole-file read with memory's summary when memory is fresh. On by default. With the cost by branch on, also marks a Bash call that may commit or open a pull request. |
 | `PostToolUseFailure` | any tool | `error-recall.js` | 5 s | Recalls how the team fixed this error before. Off by default. Also notes the commits of a marked Bash call that failed. |
 | `PostToolUse` | `Bash` | `error-recall.js` | 5 s | The same recall, for a piped test or build run that exited 0 but printed a failure. Off by default. Also notes the commits and the pull request of a marked Bash call. |
@@ -666,6 +667,22 @@ account. What the person sees and what is kept are in the [main README](../READM
 | The model gets it as data, with the order to check git and ask again for every permission | a permission is valid only in the session it was given in |
 
 Nothing is shown with `KHALA_SESSION_CONTEXT=none`. `KHALA_WORK_RESUME=0` turns all of it off.
+
+## Meeting minutes — `meeting-minutes.js` (`SessionStart` and `UserPromptSubmit`)
+
+The person asks for the minutes in the console and picks their own Claude Code. What they see is in the
+[main README](../README.md#meeting-minutes-with-your-own-claude-code). The hook only starts a detached
+worker, which asks `GET /meetings/minutes-request/task`, runs `claude` and sends the text to
+`POST /meetings/minutes-request/minutes`.
+
+| Decision | Why |
+| --- | --- |
+| The hook makes no request | the prompt never waits on Khala |
+| At most one question a minute per account; meetings off holds for 6 hours, except in a new session | most orgs have no request waiting, and a prompt must not cost a request |
+| `--safe-mode` and `--no-session-persistence`, with no attempt without them | another plugin's hook, or the session file, would keep what was said |
+| One worker at a time per account, and the request is read with the lock held | two sessions would write, and pay for, the same minutes |
+| Two failures and it stops, with one notice | a request that cannot be written would spend tokens every minute |
+| The API down while sending: three attempts, nothing saved on the disk | the minutes are personal, so they never go to the retry queue |
 
 ## Session bar — `session-bar.tsx`
 

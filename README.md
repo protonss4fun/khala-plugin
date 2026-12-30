@@ -98,6 +98,7 @@ done in one session reaches the others: the hooks on their next event, the sessi
 | `SessionStart` | start, resume, `/clear` and compaction | Shows you a summary of the project's memory and gives the model up to 8 recent facts. With the project map on (your org's setting, off by default), also gives the model what the repository already exports, one line per folder, read on your machine. In Claude Code, tells you once a day when there is a newer plugin, and reminds the model to offer sending a document the session wrote. |
 | `SubagentStart` | a subagent starts | Gives the subagent the same facts the model got at session start (no request). |
 | `UserPromptSubmit` | every prompt | Answers from memory when one fact covers the prompt with high confidence. The per-prompt snippet search (`KHALA_CONTEXT_ON_PROMPT=1`) is off by default. |
+| `SessionStart` and `UserPromptSubmit` | session start and every prompt, at most once a minute | Writes, outside the conversation, the minutes of a meeting you asked for in the console. See [Meeting minutes](#meeting-minutes-with-your-own-claude-code). |
 | `PreToolUse` (`Read`, `Bash`) | before a file is read | **Prism**: before a large file is read whole, hands over its outline and, when memory covers the file as it is, what memory knows about it. |
 | `SessionEnd` and `PreCompact` | end of session and compaction | Distills the session into observations and uploads them. Any stretch with 2,000 characters of conversation or more goes to the model, which keeps only what is worth it. A shorter one is skipped when it touched no file, did fewer than 10 commands in repositories (yours with `!` count) and MCP calls, repeated no tool error and recorded nothing; `~/.khala/audit.log` says how many characters were left out. |
 | `Stop` | end of a turn | With the capture in parts on (your org's setting, off by default), distills the session while it runs, every 30,000 characters of conversation or 15 minutes, so a long session does not lose its beginning. |
@@ -160,6 +161,24 @@ Write "continue" to pick it up, or go on with something else.
 
 It is the same for every Claude account on the machine, because it follows your Khala login. Not in
 `claude -p`, in the SDK or in other agents. `KHALA_WORK_RESUME=0` turns it off.
+
+## Meeting minutes with your own Claude Code
+
+In the Khala console, under Meetings, you pick a meeting and who writes its minutes. With **My Claude
+Code**, the plugin does it: open Claude Code, or send any prompt in a session, and the minutes show up in
+the console.
+
+- **Outside the conversation.** A separate process runs your `claude` (your plan, the `sonnet` model). Your
+  session goes on, and nothing about the meeting enters it.
+- **What was said is not kept here.** It goes from Khala to `claude`, and only the minutes go back. The call
+  saves no session, has no tool and loads no other plugin or MCP server.
+- **Only yours.** Khala hands over a meeting you took part in, and only you see its minutes. They never
+  become team memory.
+- **When it fails twice**, or when `claude` is missing or logged out, the plugin tells you once and stops.
+  Fix it and ask for the minutes again in the console.
+
+It needs the `claude` command, up to date and logged in (`claude auth login`). It does not run in
+`claude -p`, in the SDK or in other agents. `KHALA_MEETING_MINUTES=0` turns it off.
 
 ## Share a document: `/khala:doc`
 
@@ -308,6 +327,7 @@ How Khala handles this data: [Privacy Policy](https://console.khala.p4f.app/priv
 | Context snippet query | The prompt text | Every prompt | Off (your org's setting; `KHALA_CONTEXT_ON_PROMPT=1` turns it on) |
 | Session bar | No data; the key goes in the header of `/me` and `/ranking` | Health (`/health/ready`, no key), preferences (`/me`) and ranking (`/ranking`) | On |
 | MCP `khala` | The tool arguments the model writes (a query, a project or developer id), with the key from `/khala:login` | When the model calls a tool | On demand |
+| Meeting minutes | The minutes your `claude` wrote of a meeting you asked for in the console, and the request's id | After you ask for them in the console | On demand (`KHALA_MEETING_MINUTES=0` turns it off; asking whether there is a request, at most once a minute, sends only your key) |
 | `/khala:share` | The sharing switch (`PATCH /me`) | When you run the command | On demand |
 | `/khala:doc` | The original file (.md, .markdown or .pdf, up to 20 MB) and the reading your session wrote of it (summary and sections), and the file's name. Visible to everyone with access to the project | Only after you say yes, when you run the command or the AI starts it | On demand |
 | Identification | The repository name (or `KHALA_PROJECT`) and the Claude Code session id | Every call | On |
@@ -397,6 +417,7 @@ The plugin keeps its state under `~/.khala/` (directory `0700`, files `0600`):
 | `repository-projects-<account>.json` | The project of each Git address the plugin asked about, fetched again after 24 hours and used for up to 30 days when the API is down. After a failure it waits 5 minutes to ask again. `<account>` is a fingerprint, never the key. |
 | `plugin-version.json` | The latest plugin version published on GitHub, when it was checked (every 40 minutes) and when the notice last showed. One per machine, nothing about you. |
 | `memory-settings.json` | Your org's memory settings (which hooks act in a session), fetched at session start and kept for the account that fetched them. No secret: a fingerprint of the account, never the key. |
+| `meeting-minutes.json` | When the plugin last asked for a meeting request, whether your org has meetings off (asked again after 6 hours or in a new session) and the failures of the current request, per account. Nothing of the meeting. |
 | `reading-prompt-<account>.json` | The instructions `/khala:doc` reads documents with. `<account>` is a fingerprint, never the key. Same deadlines: 24 hours, up to 7 days when the API is down. |
 | `tmp/doc-reading-*/` | The reading `/khala:doc` wrote, with the project and a hash of the file it came from. Deleted after a successful send; if the send fails or you say no, it stays for up to 7 days. |
 | `tmp/` | Private scratch space for per-session state. Files older than a week are removed when a session starts. |
@@ -449,6 +470,7 @@ at the plugin root.
 | `KHALA_ERROR_RECALL` | your org's setting (off) | `1` turns on the recall of fixes for repeated errors, `0` turns it off, whatever the org set. | yes |
 | `KHALA_SESSION_ALERTS` | your org's setting (off) | `1` turns on the [session alerts](#session-alerts) on this machine, `0` turns them off, whatever the org set. With the org's off, `1` warns only you. | yes |
 | `KHALA_WORK_RESUME` | `1` | `0` stops keeping where the work stopped, and offering to [pick it up](#pick-up-where-you-stopped). | yes |
+| `KHALA_MEETING_MINUTES` | `1` | `0` stops writing the [meeting minutes](#meeting-minutes-with-your-own-claude-code) you ask for in the console. | yes |
 | `KHALA_ERROR_RECALL_SHARP` | `0.78` | Score from which the fix is injected. `KHALA_ERROR_RECALL_MIN_SCORE` is the old name. | yes |
 | `KHALA_ERROR_RECALL_SPLIT` | `0.71` | Score from which, below sharp, only a hint to consult the MCP is injected. | yes |
 | `KHALA_ERROR_RECALL_TIMEOUT_MS` | `3000` | Time limit of the error-fix lookup. | yes |
