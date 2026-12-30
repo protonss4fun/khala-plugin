@@ -32,6 +32,7 @@ O `hooks.json` registra estes hooks e um módulo:
 | `SubagentStart` | qualquer subagente | `subagent-start.js` | 5 s | Entrega a cada subagente os fatos que a sessão recebeu. Ligado por padrão. |
 | `UserPromptSubmit` | todo pedido | `prompt-context.js` | 8 s | Injeta trechos relacionados. Desligado por padrão. |
 | `UserPromptSubmit` | todo pedido | `memory-answer.js` | 5 s | Injeta um fato verificado que responde ao pedido. Ligado por padrão. |
+| `SessionStart`, `UserPromptSubmit` | os mesmos de cima | `meeting-minutes.js` | 5 s | Escreve, num processo separado, a ata de reunião que a pessoa pediu no console. Ligado. |
 | `PreToolUse` | `Read`, `Bash` | `read-gate.js` | 5 s | Troca a leitura do arquivo inteiro pelo resumo da memória quando ela está fresca. Ligado por padrão. Com o custo por branch ligado, também marca a chamada Bash que pode fazer commit ou abrir pull request. |
 | `PostToolUseFailure` | toda ferramenta | `error-recall.js` | 5 s | Lembra como o time corrigiu este erro antes. Desligado por padrão. Também anota os commits de uma chamada Bash marcada que falhou. |
 | `PostToolUse` | `Bash` | `error-recall.js` | 5 s | O mesmo recall, para um teste ou build com pipe que saiu com 0 mas imprimiu uma falha. Desligado por padrão. Também anota os commits e o pull request de uma chamada Bash marcada. |
@@ -625,6 +626,24 @@ do Claude. O que a pessoa vê e o que é guardado estão no
 | O modelo recebe como dado, com a ordem de conferir o git e pedir de novo toda permissão | uma permissão só vale na sessão em que foi dada |
 
 Nada aparece com `KHALA_SESSION_CONTEXT=none`. `KHALA_WORK_RESUME=0` desliga tudo.
+
+## Ata de reunião — `meeting-minutes.js` (`SessionStart` e `UserPromptSubmit`)
+
+A pessoa pede a ata no console e escolhe o próprio Claude Code. O que ela vê está no
+[README principal](../README.pt-BR.md#ata-de-reunião-com-o-seu-claude-code). O hook só inicia um processo
+separado, que pergunta em `GET /meetings/minutes-request/task`, roda o `claude` e manda o texto para
+`POST /meetings/minutes-request/minutes`.
+
+| Decisão | Por quê |
+| --- | --- |
+| O hook não faz requisição | o pedido da pessoa nunca espera pelo Khala |
+| No máximo uma pergunta por minuto e por conta; reuniões desligadas vale por 6 horas, exceto numa sessão nova | quase nunca há pedido esperando, e mandar um pedido não pode custar uma requisição |
+| `--safe-mode` e `--no-session-persistence`, sem tentativa sem eles | o hook de outro plugin, ou o arquivo da sessão, guardaria as falas |
+| Um processo por vez e por conta, que lê o pedido já com a trava | duas sessões escreveriam, e pagariam, a mesma ata |
+| Duas falhas e para, com um aviso | um pedido que não dá para escrever gastaria tokens a cada minuto |
+| O pedido abandonado vai junto (`?skip=`) | a API não manda as falas de novo a cada minuto |
+| A sessão que chamou uma ferramenta de ata do conector do claude.ai deixa de ser destilada (`private-minutes.js`) | o servidor não distingue esse conector do próprio claude.ai, e a ata não pode virar memória do time |
+| API fora do ar no envio: três tentativas, nada gravado em disco | a ata é pessoal, então nunca vai para a fila de reenvio |
 
 ## Barra da sessão — `session-bar.tsx`
 

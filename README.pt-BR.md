@@ -98,6 +98,7 @@ um login feito numa sessão chega às outras: aos hooks no próximo evento, à b
 | `SessionStart` | início, retomada, `/clear` e compactação | Mostra a você um resumo da memória do projeto e entrega ao modelo até 8 fatos recentes. Com o mapa do projeto ligado (configuração da sua org, desligado por padrão), entrega também o que o repositório já exporta, uma linha por pasta, lido na sua máquina. No Claude Code, avisa você uma vez por dia quando há versão nova do plugin e lembra o modelo de oferecer o envio de um documento que a sessão escreveu. |
 | `SubagentStart` | um subagente começa | Entrega ao subagente os mesmos fatos que o modelo recebeu no início da sessão (sem pedido à API). |
 | `UserPromptSubmit` | a cada pedido | Responde pela memória quando um fato cobre o pedido com alta confiança. A busca de trechos por pedido (`KHALA_CONTEXT_ON_PROMPT=1`) vem desligada. |
+| `SessionStart` e `UserPromptSubmit` | início da sessão e a cada pedido, no máximo uma vez por minuto | Escreve, fora da conversa, a ata de uma reunião que você pediu no console. Veja [Ata de reunião](#ata-de-reunião-com-o-seu-claude-code). |
 | `PreToolUse` (`Read`, `Bash`) | antes de ler um arquivo | **Prisma**: antes de um arquivo grande ser lido inteiro, entrega o esboço dele e, quando a memória cobre o arquivo como ele está, o que ela sabe dele. |
 | `SessionEnd` e `PreCompact` | fim da sessão e compactação | Destila a sessão em observações e as envia. Todo trecho com 2.000 caracteres de conversa ou mais vai ao modelo, que guarda só o que vale. Um trecho menor é pulado quando não tocou arquivo, fez menos de 10 comandos em repositórios (os seus com `!` contam) e chamadas MCP, não repetiu erro de ferramenta e não registrou nada; o `~/.khala/audit.log` diz quantos caracteres ficaram de fora. |
 | `Stop` | fim de um turno | Com a captura em partes ligada (configuração da sua org, desligada por padrão), destila a sessão enquanto ela roda, a cada 30.000 caracteres de conversa ou 15 minutos, para uma sessão longa não perder o começo. |
@@ -160,6 +161,25 @@ Escreva "continue" para retomar, ou siga com outro assunto.
 
 Vale igual para todas as contas do Claude na máquina, porque segue o seu login no Khala. Não vale em
 `claude -p`, no SDK nem em outros agentes. `KHALA_WORK_RESUME=0` desliga.
+
+## Ata de reunião com o seu Claude Code
+
+No console do Khala, em Reuniões, você escolhe a reunião e quem escreve a ata. Com **O meu Claude Code**,
+quem escreve é o plugin: abra o Claude Code, ou mande qualquer pedido numa sessão, e a ata aparece no
+console.
+
+- **Fora da conversa.** Um processo separado roda o seu `claude` (o seu plano, modelo `sonnet`). A sua
+  sessão continua, e nada da reunião entra nela.
+- **As falas não ficam aqui.** Elas vão do Khala para o `claude`, e só a ata volta. A chamada não salva
+  sessão, não tem ferramenta e não carrega outro plugin nem servidor MCP.
+- **Só sua.** O Khala entrega uma reunião de que você participou, e só você vê a ata. Ela nunca vira
+  memória do time. Se você a ler no Claude Code pelo conector do claude.ai, o plugin deixa de guardar
+  aquela sessão dali em diante.
+- **Se falhar duas vezes**, ou se o `claude` não existir ou estiver sem login, o plugin avisa você uma vez
+  e para. Corrija e peça a ata de novo no console.
+
+Precisa do comando `claude`, atualizado e com login (`claude auth login`). Não roda em `claude -p`, no SDK
+nem em outros agentes. `KHALA_MEETING_MINUTES=0` desliga.
 
 ## Compartilhar um documento: `/khala:doc`
 
@@ -307,6 +327,7 @@ Como o Khala trata esses dados: [Política de Privacidade](https://console.khala
 | Consulta de trechos | O texto do pedido | A cada pedido | Desligado (configuração da sua org; `KHALA_CONTEXT_ON_PROMPT=1` liga) |
 | Barra da sessão | Nenhum dado; a chave vai no header de `/me` e `/ranking` | Saúde (`/health/ready`, sem chave), preferências (`/me`) e ranking (`/ranking`) | Ligado |
 | MCP `khala` | Os argumentos que o modelo escrever (uma consulta, um id de projeto ou de desenvolvedor), com a chave do `/khala:login` | Quando o modelo chama uma ferramenta | Sob demanda |
+| Ata de reunião | A ata que o seu `claude` escreveu de uma reunião pedida no console, e o id do pedido | Depois que você pede no console | Sob demanda (`KHALA_MEETING_MINUTES=0` desliga; perguntar se há um pedido, no máximo uma vez por minuto, manda só a sua chave) |
 | `/khala:share` | O liga/desliga do compartilhamento (`PATCH /me`) | Quando você roda o comando | Sob demanda |
 | `/khala:doc` | O arquivo original (.md, .markdown ou .pdf, até 20 MB), a leitura que a sua sessão fez dele (resumo e seções) e o nome do arquivo. Visíveis a todos com acesso ao projeto | Só depois do seu sim, quando você roda o comando ou a IA o inicia | Sob demanda |
 | Identificação | O nome do repositório (ou `KHALA_PROJECT`) e o id da sessão do Claude Code | Em toda chamada | Ligado |
@@ -397,6 +418,7 @@ O plugin guarda o seu estado em `~/.khala/` (diretório `0700`, arquivos `0600`)
 | `repository-projects-<conta>.json` | O projeto de cada endereço Git que o plugin perguntou, buscado de novo após 24 horas e usado por até 30 dias com a API fora do ar. Depois de uma falha, espera 5 minutos para perguntar de novo. `<conta>` é uma impressão digital, nunca a chave. |
 | `plugin-version.json` | A última versão do plugin publicada no GitHub, quando ela foi conferida (a cada 40 minutos) e quando o aviso apareceu pela última vez. Uma por máquina, nada sobre você. |
 | `memory-settings.json` | As configurações de memória da sua org (quais hooks agem na sessão), buscadas no início da sessão e guardadas para a conta que as buscou. Sem segredo: uma impressão digital da conta, nunca a chave. |
+| `meeting-minutes.json` | Quando o plugin perguntou por um pedido de ata pela última vez, se a sua org está com reuniões desligadas (pergunta de novo depois de 6 horas ou numa sessão nova) e as falhas do pedido atual, por conta. Nada da reunião. |
 | `reading-prompt-<conta>.json` | As instruções com que o `/khala:doc` lê documentos. `<conta>` é uma impressão digital, nunca a chave. Mesmos prazos: 24 horas, até 7 dias com a API fora do ar. |
 | `tmp/doc-reading-*/` | A leitura que o `/khala:doc` escreveu, com o projeto e um hash do arquivo de origem. Apagada depois de um envio aceito; se o envio falha ou você diz não, fica por até 7 dias. |
 | `tmp/` | Espaço de rascunho privado para o estado por sessão. Arquivos com mais de uma semana são apagados quando uma sessão começa. |
@@ -448,6 +470,7 @@ com `KHALA_PROJECT_ENV=1` no ambiente), do `~/.khala/credentials` ou de um `.env
 | `KHALA_ERROR_RECALL` | configuração da sua org (desligado) | `1` liga o recall de correções para erros repetidos e `0` desliga, seja qual for a configuração da org. | sim |
 | `KHALA_SESSION_ALERTS` | configuração da sua org (desligado) | `1` liga os [alertas da sessão](#alertas-da-sessão) nesta máquina e `0` desliga, seja qual for a configuração da org. Com os da org desligados, `1` avisa só você. | sim |
 | `KHALA_WORK_RESUME` | `1` | `0` deixa de guardar onde o trabalho parou e de oferecer a [retomada](#continue-de-onde-parou). | sim |
+| `KHALA_MEETING_MINUTES` | `1` | `0` deixa de escrever a [ata de reunião](#ata-de-reunião-com-o-seu-claude-code) que você pede no console. | sim |
 | `KHALA_ERROR_RECALL_SHARP` | `0.78` | Nota a partir da qual a correção é injetada. `KHALA_ERROR_RECALL_MIN_SCORE` é o nome antigo. | sim |
 | `KHALA_ERROR_RECALL_SPLIT` | `0.71` | Nota a partir da qual, abaixo do sharp, só um aviso para consultar o MCP é injetado. | sim |
 | `KHALA_ERROR_RECALL_TIMEOUT_MS` | `3000` | Tempo máximo da busca de correção. | sim |
