@@ -25,6 +25,7 @@ const envFallback = require("./env-fallback");
 const audit = require("./audit-log");
 const { projectIdForPath, learnProjects } = require("./project-id");
 const { isProjectBlocked, isRestrictedResponse, markRestricted } = require("./project-access");
+const { isNameConflictResponse, sessionConflicts } = require("./project-name-conflict");
 
 const { DEFAULT_URL } = require("./default-url");
 const { buildAuthHeaders } = require("./auth-headers");
@@ -152,6 +153,18 @@ function readStdin(stream) {
 }
 
 /**
+ * What a refusal says of the project. 404 PROJECT_RESTRICTED: the account lost access; nothing of this
+ * project is kept here anymore. A name that is not available: this session does not send to it again.
+ * @returns {Promise<boolean>} is the project restricted?
+ */
+async function noteRefusal(response, { url, apiKey, projectId, sessionId }) {
+    const restricted = await isRestrictedResponse(response);
+    if (restricted) markRestricted(projectId, { url, apiKey });
+    if (await isNameConflictResponse(response)) sessionConflicts(sessionId, { url, apiKey }).add(projectId);
+    return restricted;
+}
+
+/**
  * Triggers the inference on the backend. Resolves `false` on a non-2xx status; a network error
  * or timeout rejects, and `run` turns it into `false`. The response is never logged; `onResult`
  * gets only the status and how many observations the server stored (the audit trail). With
@@ -172,9 +185,7 @@ async function postInference({ url, apiKey, projectId, transcript, sessionId, gi
         signal: AbortSignal.timeout(timeoutMs),
     });
     if (!response.ok) {
-        // 404 PROJECT_RESTRICTED: the account lost access; nothing of this project is kept here anymore.
-        const restricted = await isRestrictedResponse(response);
-        if (restricted) markRestricted(projectId, { url, apiKey });
+        const restricted = await noteRefusal(response, { url, apiKey, projectId, sessionId });
         onResult({ status: response.status, ...(restricted ? { restricted: true } : {}) });
         return false;
     }
@@ -287,6 +298,7 @@ async function attemptInference(auth, env, deps) {
         if (!projectId) return skipped("no project", session); // no project, nowhere to store it
         // No access to a restricted project: nothing of the session leaves the machine.
         if (isProjectBlocked(projectId, { ...auth, store: deps.store })) return skipped("restricted", session);
+        if (sessionConflicts(session, auth).has(projectId)) return skipped("name-taken", session);
 
         let result = {};
         const watch = serverWatch({ auth, projectId, sessionProjectId: resolveProjectId(projectRoot(event, env), env), env, store: deps.store });

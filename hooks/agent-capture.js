@@ -30,6 +30,7 @@ const { projectRoot, gitSignal } = require("./session-files");
 const { serverWatch } = require("./alert-notices");
 const audit = require("./audit-log");
 const { isProjectBlocked } = require("./project-access");
+const { sessionConflicts } = require("./project-name-conflict");
 const sessionSeen = require("./session-seen");
 const { distilledOffset, distilledAt, recordDistilled, readTranscriptFrom } = require("./distill-transcript");
 const { settingsOf, dueReason, MIN_PART_CHARS } = require("./capture-parts");
@@ -117,7 +118,8 @@ async function sendNew(event, adapter, auth, env, deps) {
     const offset = distilledOffset(event.session_id, deps);
     const now = (deps.now || Date.now)();
     const projectId = await capture.learnProjectId(event.cwd, env);
-    if (skipBlocked(event, adapter, { projectId, offset, auth }, deps)) return { outcome: "skipped", reason: "restricted" };
+    const blocked = skipBlocked(event, adapter, { projectId, offset, auth }, deps);
+    if (blocked) return { outcome: "skipped", reason: blocked };
     const fresh = readNew(event, adapter, offset, deps);
     const reason = skipReason(event, fresh, { offset, now, env, deps });
     if (reason) return { outcome: "skipped", reason };
@@ -147,15 +149,17 @@ function readNew(event, adapter, offset, deps) {
 }
 
 /**
- * Restricted project without access? Checked before anything is turned into conversation or
+ * Restricted project without access, or a name the API refused in this session? Checked before anything is turned into conversation or
  * judged due: on EVERY capture while blocked, the text written so far is skipped, so none of it
  * goes out once the access is released.
- * @returns {boolean} true when blocked (the offset already moved past that text)
+ * @returns {string} why it is blocked (the offset already moved past that text), or ""
  */
 function skipBlocked(event, adapter, { projectId, offset, auth }, deps) {
-    if (!projectId || !isProjectBlocked(projectId, { ...auth, store: deps.store })) return false;
+    if (!projectId) return "";
+    const restricted = isProjectBlocked(projectId, { ...auth, store: deps.store });
+    if (!restricted && !sessionConflicts(event.session_id, auth, deps.seenOpts).has(projectId)) return "";
     advance(event, adapter, endOfCompleteLines(event, offset, deps), deps);
-    return true;
+    return restricted ? "restricted" : "name-taken";
 }
 
 /**

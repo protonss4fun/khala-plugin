@@ -1,5 +1,21 @@
 # Changelog
 
+## 0.28.0
+
+### A new project that differs from a restricted one only in letter case
+
+- A folder `Shop` next to a restricted project `shop` used to write to a new project, open to the whole
+  team. The API now refuses those writes, and the session start says that nothing will be saved: with the
+  name to use, `KHALA_PROJECT=shop`, for who may open the restricted project; for anyone else, only that
+  the name is not available.
+- The session then stops distilling and sending (memory, alerts and usage), the server fallback
+  included. A refusal learned halfway
+  (another repository of the session, or a session without memory of the control group, which is not
+  told at the start) stops it from there on.
+- It is kept for the session only, in `~/.khala/tmp`. On a case-insensitive disk (macOS, Windows) the two
+  projects share a folder under `~/.khala/projects`: the copy and the queue of the restricted one stay.
+- `/khala:doc` says that the project name is not available. An older API never sends any of this.
+
 ## 0.27.1
 
 ### A document of the delivery: a question with buttons, no command to type

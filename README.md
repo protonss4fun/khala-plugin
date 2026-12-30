@@ -370,6 +370,11 @@ Without access (`none`):
   (`queue.json.corrupt-*`) that mixes your account with another account that still has access
   stays on disk, because a corrupt file cannot be split.
 
+A **new** project whose name differs from a restricted one only in letter case (a folder `Shop`, a
+restricted project `shop`) would be born open to the whole team, so the API refuses it. The session start
+says that nothing will be saved, and the session stops distilling and sending. If you may open the
+restricted project, set `KHALA_PROJECT=shop` and open a new session.
+
 With the API down, the last access saved still holds; with none saved, the project counts as open
 and the API refuses the write (`404 PROJECT_RESTRICTED`), which the plugin then saves as `none`.
 A later session start that reports access (or no access field) lifts the block.
