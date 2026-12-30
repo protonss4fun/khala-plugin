@@ -31,6 +31,7 @@ const { isProjectBlocked } = require("./project-access");
 const { classifyFreshness, FRESH } = require("./freshness");
 const localStore = require("./local-store");
 const { ACCESS_VALUES, RESTRICTED } = require("./access-values");
+const { nameConflictOf, nameConflictNotice, sessionConflicts } = require("./project-name-conflict");
 const memorySettings = require("./memory-settings");
 const memoryArm = require("./memory-arm");
 const { refreshAlertSettings } = require("./alert-settings");
@@ -150,14 +151,15 @@ function accessOf(body) {
     return ACCESS_VALUES.has(body.projectAccess) ? body.projectAccess : null;
 }
 
-/** Normalizes the response body (the gateway may or may not wrap it in `data`) to `{ observations, projectAccess }`. */
+/** Normalizes the response body (the gateway may or may not wrap it in `data`) to `{ observations, projectAccess, nameConflict }`. */
 function unwrapDigest(payload) {
     if (!payload || typeof payload !== "object") return null;
     const body = isDigest(payload) ? payload : isDigest(payload.data) ? payload.data : null;
     if (!body) return null;
     const list = Array.isArray(body.observations) ? body.observations : body[LEGACY_DIGEST_KEY];
     const projectAccess = accessOf(body);
-    return { observations: toObservations(list), ...(projectAccess ? { projectAccess } : {}) };
+    const nameConflict = nameConflictOf(body);
+    return { observations: toObservations(list), ...(projectAccess ? { projectAccess } : {}), ...(nameConflict ? { nameConflict } : {}) };
 }
 
 // How much of the memory goes to the MODEL (`KHALA_SESSION_CONTEXT`). The default is `compact`:
@@ -369,8 +371,9 @@ function blockProject(store, key, owner) {
  * of THIS account (up to 7 days, `local-store`). 401/403 deletes the copy. Nothing → `null`.
  * Access `"none"` (restricted project, from the API or from the last one saved when the API is
  * down) → `{ restricted: true }`: no digest, and the local data of the project is forgotten.
+ * A new project whose name is not available → `{ nameConflict }` (project-name-conflict.js).
  * @param {{ url: string, apiKey: string, projectId?: string, sessionId?: string, store: object }} params
- * @returns {Promise<({ digest: object, offline: (object|null), access: (string|null) }|{ restricted: true }|null)>}
+ * @returns {Promise<({ digest: object, offline: (object|null), access: (string|null) }|{ restricted: true }|{ nameConflict: { projectId: string, use: string } }|null)>}
  */
 async function loadDigest({ url, apiKey, projectId, sessionId, store }) {
     const key = projectId || TEAM_STORE_KEY;
@@ -408,6 +411,8 @@ function onlineDigest(store, digest, { key, owner, projectId }) {
         blockProject(store, key, owner);
         return { restricted: true };
     }
+    // Nothing is saved: on a case-insensitive disk this folder is the other project's.
+    if (projectId && digest.nameConflict) return { nameConflict: { projectId, ...digest.nameConflict } };
     if (projectId) saveAccessSafely(store, key, digest.projectAccess || null, owner);
     store.saveDigest(key, digest.observations, { owner });
     return { digest, offline: null, access: digest.projectAccess || null };
@@ -617,12 +622,13 @@ function writeOutput(out, env, output = {}) {
 /**
  * The start with no digest. Down with no copy / not authorized / unexpected body: the model gets
  * nothing, and neither do this session's subagents (a resumed session drops what it recorded
- * before). A restricted project prints nothing of its own; the bar warns. A newer plugin is still told:
+ * before). A project whose name is not available tells the person that nothing will be saved. A restricted project prints nothing of its own; the bar warns. A newer plugin is still told:
  * it is about this machine, says nothing of the project, and the person may only have this one.
  */
 function startWithoutDigest(env, out, { sessionId, loaded, contextStore, lastSession }) {
     contextStore.saveSessionContext(sessionId, "");
     if (loaded?.restricted) print(out, {}, [updateNotice(env)]);
+    else if (loaded?.nameConflict) print(out, { systemMessage: nameConflictNotice(loaded.nameConflict, env) }, [updateNotice(env)]);
     else writeOutput(out, env, withLastSession({}, lastSession));
 }
 
@@ -660,6 +666,9 @@ async function run(env = process.env, out = process.stdout, deps = {}) {
         const projectId = await learnProjectId(sessionRoot, env);
         const root = sessionRoot || process.cwd();
         recordForBar(event.session_id, projectId, deps);
+        // Asked again at every start: the project may exist by now.
+        const conflicts = sessionConflicts(event.session_id, { url, apiKey });
+        conflicts.clear();
         // A session of the memory control group (memory-arm.js) asks the API for no memory at all:
         // the digest request would count a delivery the model never got. Decided with the settings
         // saved before this start; the decision is kept for the session.
@@ -675,6 +684,7 @@ async function run(env = process.env, out = process.stdout, deps = {}) {
         }
         // Restricted for this person: nothing for the model, nothing of the project printed; the bar warns.
         recordAccessForBar(event.session_id, loaded, deps);
+        if (loaded?.nameConflict) conflicts.add(projectId);
         if (!loaded?.digest) {
             startWithoutDigest(env, out, { sessionId: event.session_id, loaded, contextStore, lastSession });
             return;

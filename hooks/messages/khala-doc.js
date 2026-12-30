@@ -51,6 +51,7 @@ module.exports = {
         exists: ({ name, version, author }) =>
             `The project already has ${name}${version ? `, version ${version}` : ""}${author ? `, sent by ${author}` : ""}. To replace it, send again with --replace.`,
         nameTaken: "The document may have changed during the send: send again. If it is refused again, another person sent a document with this name: rename the file, or ask its author or an organization admin to replace it.",
+        projectNameTaken: "This project name is not available. Nothing was sent. Use --project with another name, or ask an organization admin.",
         projectRestricted: "This project is restricted and you do not have access. Ask an organization admin for access, then start a new session.",
         projectUnknown: "The project does not exist in Khala yet, or this Khala server is older than this command. Nothing was sent.",
         tooLarge: "The document is too large: the limits are 20 MB, 500 pages and 2,000,000 characters.",
@@ -122,6 +123,7 @@ module.exports = {
         exists: ({ name, version, author }) =>
             `O projeto já tem ${name}${version ? `, versão ${version}` : ""}${author ? `, enviado por ${author}` : ""}. Para trocar, envie de novo com --replace.`,
         nameTaken: "O documento pode ter mudado durante o envio: envie de novo. Se for recusado outra vez, outra pessoa enviou um documento com este nome: renomeie o arquivo, ou peça a troca ao autor ou a um admin da organização.",
+        projectNameTaken: "Este nome de projeto não está disponível. Nada foi enviado. Use --project com outro nome, ou fale com um admin da organização.",
         projectRestricted: "Este projeto é restrito e você não tem acesso. Peça acesso a um admin da organização e abra uma sessão nova.",
         projectUnknown: "O projeto ainda não existe no Khala, ou este servidor do Khala é mais antigo que este comando. Nada foi enviado.",
         tooLarge: "O documento é grande demais: os limites são 20 MB, 500 páginas e 2.000.000 de caracteres.",
@@ -193,6 +195,7 @@ module.exports = {
         exists: ({ name, version, author }) =>
             `El proyecto ya tiene ${name}${version ? `, versión ${version}` : ""}${author ? `, enviado por ${author}` : ""}. Para reemplazarlo, envía de nuevo con --replace.`,
         nameTaken: "El documento puede haber cambiado durante el envío: envía de nuevo. Si se rechaza otra vez, otra persona envió un documento con este nombre: cambia el nombre del archivo, o pide el reemplazo a su autor o a un admin de la organización.",
+        projectNameTaken: "Este nombre de proyecto no está disponible. No se envió nada. Usa --project con otro nombre, o habla con un admin de la organización.",
         projectRestricted: "Este proyecto es restringido y no tienes acceso. Pide acceso a un admin de la organización y abre una sesión nueva.",
         projectUnknown: "El proyecto todavía no existe en Khala, o este servidor de Khala es más antiguo que este comando. No se envió nada.",
         tooLarge: "El documento es demasiado grande: los límites son 20 MB, 500 páginas y 2.000.000 de caracteres.",

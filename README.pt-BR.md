@@ -370,6 +370,11 @@ Sem acesso (`none`):
   corrompido (`queue.json.corrupt-*`) que mistura a sua conta com outra conta que ainda tem acesso
   fica no disco, porque um arquivo corrompido não dá para dividir.
 
+Um projeto **novo** que difere de um restrito só nas maiúsculas (a pasta `Loja`, o projeto restrito
+`loja`) nasceria aberto ao time todo, então a API o recusa. O início da sessão avisa que nada será
+gravado, e a sessão para de destilar e enviar. Se você tem acesso ao restrito, defina
+`KHALA_PROJECT=loja` e abra uma sessão nova.
+
 Com a API fora do ar, vale o último acesso guardado; sem nenhum, o projeto conta como aberto e a
 API recusa a gravação (`404 PROJECT_RESTRICTED`), que o plugin passa a guardar como `none`. Um
 início de sessão seguinte que informe acesso (ou venha sem o campo) libera o bloqueio.

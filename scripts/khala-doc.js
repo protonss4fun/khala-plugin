@@ -36,6 +36,7 @@ const { safeProjectDir, writeJson } = require("../hooks/local-store");
 const messages = require("../hooks/messages/khala-doc");
 const { ensurePrivateTmpDir, privateTmpDir, pruneOld } = require("../hooks/private-tmp");
 const { isProjectBlocked, markRestricted, RESTRICTED_CODE } = require("../hooks/project-access");
+const { NAME_TAKEN_CODE } = require("../hooks/project-name-conflict");
 const { projectIdForPath, learnProjects } = require("../hooks/project-id");
 const { cleanBlock, cleanLine, cleanList } = require("../hooks/sanitize");
 
@@ -71,6 +72,7 @@ const CONTROL_CHARS = /[\u0000-\u001f\u007f-\u009f]/;
 // The catalog entry of each refusal: by the API's code first, then by the status.
 const KEY_BY_CODE = Object.freeze({
     [RESTRICTED_CODE]: "projectRestricted",
+    [NAME_TAKEN_CODE]: "projectNameTaken",
     DOCUMENT_NAME_TAKEN: "nameTaken",
     DOCUMENT_TOO_LARGE: "tooLarge",
     DOCUMENT_QUOTA_EXCEEDED: "quotaExceeded",

@@ -373,6 +373,11 @@ Sin acceso (`none`):
   corrupto (`queue.json.corrupt-*`) que mezcla tu cuenta con otra cuenta que aún tiene acceso se
   queda en el disco, porque un archivo corrupto no se puede dividir.
 
+Un proyecto **nuevo** que difiere de uno restringido solo en las mayúsculas (la carpeta `Tienda`, el
+proyecto restringido `tienda`) nacería abierto a todo el equipo, así que la API lo rechaza. El inicio de
+sesión avisa que nada se guardará, y la sesión deja de destilar y enviar. Si tienes acceso al
+restringido, define `KHALA_PROJECT=tienda` y abre una sesión nueva.
+
 Con la API caída, vale el último acceso guardado; sin ninguno, el proyecto cuenta como abierto y la
 API rechaza la escritura (`404 PROJECT_RESTRICTED`), que el plugin pasa a guardar como `none`. Un
 inicio de sesión posterior que informe acceso (o llegue sin el campo) levanta el bloqueo.
