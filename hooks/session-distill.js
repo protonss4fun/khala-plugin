@@ -124,7 +124,7 @@ async function postIngest({ url, apiKey, projectId, observations, sessionId, git
  * stopping at the first one that still does not go in. A REJECTED item (payload 4xx) leaves the
  * queue: resending it will never work, and keeping it would block everything behind it forever.
  */
-async function drainPending({ store, projectIds: ids, auth, send, sendFindings = sendAlerts, trail = () => undefined }) {
+async function drainPending({ store, projectIds: ids, auth, send, sendFindings = sendAlerts, conflicts = { add: () => undefined }, trail = () => undefined }) {
     // Only resends what THIS account queued (fingerprint of url + key, never the key).
     const owner = localStore.ownerOf(auth);
     const resend = async (payload) => {
@@ -136,6 +136,7 @@ async function drainPending({ store, projectIds: ids, auth, send, sendFindings =
         const isAlerts = payload.type === "alerts";
         const outcome = isAlerts ? await sendFindings({ ...auth, ...payload, onResult }) : outcomeOf(await send({ ...auth, ...payload, onResult }));
         if (outcome === INGEST.RESTRICTED) markRestricted(payload.projectId, { store, owner });
+        if (outcome === INGEST.NAME_TAKEN) conflicts.add(payload.projectId);
         // A REJECTED item leaves the queue for good: this line is the only trace of it.
         // Tagged with the session that QUEUED it: that is the session someone investigates.
         const how = { outcome: outcome === INGEST.RETRY ? "still queued" : outcome, project: payload.projectId, count: ((isAlerts ? payload.findings : payload.observations) || []).length };
@@ -552,7 +553,10 @@ function sessionWorthDistilling(groups, { jsonl, cwd, env, deps, blocked }) {
  * discarded) instead of falling back to the session's project.
  */
 function markBlocked(groups, { store, owner, conflicts }) {
-    return groups.map((group) => (isProjectBlocked(group.projectId, { store, owner }) || conflicts.has(group.projectId) ? { ...group, blocked: true } : group));
+    return groups.map((group) => {
+        if (isProjectBlocked(group.projectId, { store, owner })) return { ...group, blocked: true, reason: INGEST.RESTRICTED };
+        return conflicts.has(group.projectId) ? { ...group, blocked: true, reason: INGEST.NAME_TAKEN } : group;
+    });
 }
 
 /**
@@ -562,7 +566,7 @@ function markBlocked(groups, { store, owner, conflicts }) {
  */
 async function drainOrSkip({ store, owner, projectId, groups, auth, send, trail, conflicts }) {
     const open = groups.filter((group) => !group.blocked);
-    if (!groups[0].blocked) await drainPending({ store, projectIds: open.map((group) => group.projectId), auth, send, trail });
+    if (!groups[0].blocked) await drainPending({ store, projectIds: open.map((group) => group.projectId), auth, send, conflicts, trail });
     return skipIfBlocked(projectId, { store, owner, trail, conflicts });
 }
 
@@ -716,7 +720,7 @@ function commitsByProject(groups, { cwd, since, withBranch }) {
 /** Everything distilled was about blocked repos: nothing goes out, not even the server fallback. */
 function skipRestricted(groups, trail) {
     const first = groups.find((group) => group.blocked);
-    trail("skip", { outcome: INGEST.RESTRICTED, project: first && first.projectId });
+    trail("skip", { outcome: (first && first.reason) || INGEST.RESTRICTED, project: first && first.projectId });
     return undefined;
 }
 

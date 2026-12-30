@@ -633,6 +633,16 @@ function startWithoutDigest(env, out, { sessionId, loaded, contextStore, lastSes
 }
 
 /**
+ * Keeps or forgets the session's conflict (project-name-conflict.js). Only an answer of the API forgets
+ * it: with the API down, a resumed session keeps what it had. The control group asks nothing, so it
+ * starts over and the first refusal stops it again.
+ */
+function rememberConflict(conflicts, projectId, { control, loaded }) {
+    if (loaded?.nameConflict) conflicts.add(projectId);
+    else if (control || (loaded?.digest && !loaded.offline)) conflicts.clear();
+}
+
+/**
  * Entry point: reads the config from the environment, calls the backend and prints the digest.
  * Headless auth: the per-tenant API KEY (`KHALA_API_KEY`), issued by the device flow
  * (`/khala:login`) and tied to the real user. Without an api-key → silence (hook disabled, not
@@ -666,13 +676,11 @@ async function run(env = process.env, out = process.stdout, deps = {}) {
         const projectId = await learnProjectId(sessionRoot, env);
         const root = sessionRoot || process.cwd();
         recordForBar(event.session_id, projectId, deps);
-        // Asked again at every start: the project may exist by now.
-        const conflicts = sessionConflicts(event.session_id, { url, apiKey });
-        conflicts.clear();
         // A session of the memory control group (memory-arm.js) asks the API for no memory at all:
         // the digest request would count a delivery the model never got. Decided with the settings
         // saved before this start; the decision is kept for the session.
         const { control, loaded } = await loadWithSettings({ url, apiKey, projectId, event, root }, env, deps);
+        rememberConflict(sessionConflicts(event.session_id, { url, apiKey }), projectId, { control, loaded });
         const contextStore = deps.contextStore || sessionContext;
         const lastSession = {
             notice: lastSessionOf(event, { projectId, loaded, auth: { url, apiKey } }, env, deps),
@@ -684,7 +692,6 @@ async function run(env = process.env, out = process.stdout, deps = {}) {
         }
         // Restricted for this person: nothing for the model, nothing of the project printed; the bar warns.
         recordAccessForBar(event.session_id, loaded, deps);
-        if (loaded?.nameConflict) conflicts.add(projectId);
         if (!loaded?.digest) {
             startWithoutDigest(env, out, { sessionId: event.session_id, loaded, contextStore, lastSession });
             return;

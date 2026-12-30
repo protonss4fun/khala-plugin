@@ -14,6 +14,7 @@ const localStore = require("./local-store");
 const { buildAuthHeaders } = require("./auth-headers");
 const { OUTCOME, outcomeOfStatus } = require("./api-outcome");
 const { isProjectBlocked, isRestrictedResponse, markRestricted } = require("./project-access");
+const { isNameConflictResponse, sessionConflicts } = require("./project-name-conflict");
 const { CATEGORY_OF, PERSONAL } = require("./alert-options");
 const { translator } = require("./i18n");
 const messages = require("./messages/session-alerts");
@@ -56,7 +57,7 @@ async function outcomeOfAccepted(response) {
 /**
  * Sends the findings of one project. Never throws and never queues (see `reportAlerts`).
  * @param {{ url: string, apiKey: string, projectId: string, sessionId: string, findings: object[], timeoutMs?: number, fetchImpl?: Function, onResult?: Function }} params
- * @returns {Promise<"accepted"|"unrecorded"|"retry"|"rejected"|"restricted">}
+ * @returns {Promise<"accepted"|"unrecorded"|"retry"|"rejected"|"restricted"|"name-taken">}
  */
 async function sendAlerts({ url, apiKey, projectId, sessionId, findings, timeoutMs = REQUEST_TIMEOUT_MS, fetchImpl = fetch, onResult = () => undefined }) {
     try {
@@ -68,12 +69,19 @@ async function sendAlerts({ url, apiKey, projectId, sessionId, findings, timeout
         });
         onResult({ status: response.status });
         if (await isRestrictedResponse(response)) return OUTCOME.RESTRICTED;
+        if (await isNameConflictResponse(response)) return OUTCOME.NAME_TAKEN;
         const outcome = outcomeOfStatus(response.status);
         return outcome === OUTCOME.ACCEPTED ? await outcomeOfAccepted(response) : outcome;
     } catch (error) {
         onResult({ reason: audit.errorLabel(error) });
         return OUTCOME.RETRY;
     }
+}
+
+/** What a refusal says of the project, for the next sends: no access, or a name that is not available. */
+function noteRefusal(outcome, projectId, { store, owner, conflicts }) {
+    if (outcome === OUTCOME.RESTRICTED) markRestricted(projectId, { store, owner });
+    if (outcome === OUTCOME.NAME_TAKEN) conflicts.add(projectId);
 }
 
 /**
@@ -86,11 +94,12 @@ async function sendAlerts({ url, apiKey, projectId, sessionId, findings, timeout
 async function reportAlerts({ auth, projectId, sessionId, findings: found, settings }, { send = sendAlerts, store = localStore, trail = () => undefined } = {}) {
     if (!settings || !settings.enabled || !settings.report || !sessionId || !projectId) return false;
     const owner = localStore.ownerOf(auth);
-    if (isProjectBlocked(projectId, { store, owner })) return false;
+    const conflicts = sessionConflicts(sessionId, auth);
+    if (isProjectBlocked(projectId, { store, owner }) || conflicts.has(projectId)) return false;
     const findings = found.map((finding) => withoutSubject(finding, settings.options));
     let result = {};
     const outcome = await send({ ...auth, projectId, sessionId, findings, onResult: (seen) => (result = seen) });
-    if (outcome === OUTCOME.RESTRICTED) markRestricted(projectId, { store, owner });
+    noteRefusal(outcome, projectId, { store, owner, conflicts });
     const queued = outcome === OUTCOME.RETRY && store.enqueueIngest(projectId, { type: "alerts", projectId, sessionId, findings: findings.map(toSent) }, { owner });
     trail({ outcome: queued ? "queued" : outcome, project: projectId, count: findings.length, ...result });
     return outcome === OUTCOME.ACCEPTED;

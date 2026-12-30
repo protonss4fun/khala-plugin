@@ -58,6 +58,7 @@ const { projectOfFile, recentRoots } = require("./session-repos");
 const { memoryArmOf, keepMemoryDecision, INJECTED_KIND, MAX_INJECTED_IDS } = require("./memory-arm");
 const audit = require("./audit-log");
 const { isProjectBlocked, isRestrictedResponse, markRestricted } = require("./project-access");
+const { sessionConflicts } = require("./project-name-conflict");
 const barState = require("./bar-state");
 
 const EVENT_PREFIX = "khala-usage-";
@@ -424,6 +425,12 @@ async function reportFollowups(target, event, env, record, deps) {
     }
 }
 
+/** Why nothing of the project may be sent, or "". */
+function blockedReason({ projectId, auth }, sessionId, deps) {
+    if (isProjectBlocked(projectId, { ...auth, store: deps.store })) return "restricted";
+    return sessionConflicts(sessionId, auth).has(projectId) ? "name-taken" : "";
+}
+
 /**
  * The work, in the detached process: the session's totals, then the read gate's follow-ups. Each
  * is on its own: one failing does not stop the other.
@@ -457,9 +464,11 @@ async function report(raw, env = process.env, deps = {}) {
             await barOnly();
             return;
         }
-        // No access to a restricted project: no request, and only the bar's numbers on this machine.
-        if (isProjectBlocked(target.projectId, { ...target.auth, store: deps.store })) {
-            record({ hook: "usage", step: "report", session: event.session_id, project: target.projectId, outcome: "skipped", reason: "restricted" });
+        // No access to a restricted project, or a name the API refused: no request, and only the bar's
+        // numbers on this machine.
+        const blocked = blockedReason(target, event.session_id, deps);
+        if (blocked) {
+            record({ hook: "usage", step: "report", session: event.session_id, project: target.projectId, outcome: "skipped", reason: blocked });
             await barOnly();
             return;
         }

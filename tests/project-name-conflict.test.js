@@ -11,6 +11,8 @@ const start = require("../hooks/session-start");
 const distiller = require("../hooks/session-distill");
 const capture = require("../hooks/session-capture");
 const agentCapture = require("../hooks/agent-capture");
+const usage = require("../hooks/session-usage");
+const { reportAlerts, sendAlerts } = require("../hooks/session-alerts");
 const { createLocalStore, ownerOf } = require("../hooks/local-store");
 const { sessionConflicts, isNameConflictResponse, nameConflictNotice } = require("../hooks/project-name-conflict");
 
@@ -114,6 +116,20 @@ describe("session start", () => {
     });
 });
 
+it("a resumed session with the API down keeps the conflict", async () => {
+    // Arrange
+    conflicts().add("Shop");
+    global.fetch = jest.fn(async () => {
+        throw new Error("down");
+    });
+
+    // Act
+    await start.run(ENV, { write: () => undefined }, { input: event(), store: freshStore(), refreshSettings: async () => null, refreshAlertSettings: async () => null, buildProjectMap: () => "" });
+
+    // Assert
+    expect(conflicts().has("Shop")).toBe(true);
+});
+
 describe("distillation", () => {
     const run = (extra) =>
         distiller.run(ENV, { input: event(), readFile: () => JSONL, distill: () => [{ type: "bugfix", title: "Rate limit" }], fallback: jest.fn(), audit: jest.fn(), ...extra });
@@ -161,6 +177,57 @@ describe("distillation", () => {
 
         // Assert
         expect(postIngest).toHaveBeenCalledTimes(1);
+    });
+});
+
+describe("resend, alerts and usage", () => {
+    it("a 409 on the queue stops the session before the claude -p, and the refused item leaves", async () => {
+        // Arrange
+        respond(409, REFUSAL);
+        const store = freshStore();
+        store.enqueueIngest("Shop", { projectId: "Shop", observations: [{ title: "A" }] }, { owner: OWNER });
+        const distill = jest.fn();
+        const fallback = jest.fn();
+
+        // Act
+        await distiller.run(ENV, { input: event(), readFile: () => JSONL, store, distill, fallback, audit: jest.fn() });
+
+        // Assert
+        expect(global.fetch).toHaveBeenCalledTimes(1);
+        expect(distill).not.toHaveBeenCalled();
+        expect(fallback).not.toHaveBeenCalled();
+        expect(store.queueSize("Shop")).toBe(0);
+    });
+
+    it("an alert refused with 409 is not queued, and the next one is not sent", async () => {
+        // Arrange
+        const fetchImpl = jest.fn(async () => ({ ok: false, status: 409, json: async () => REFUSAL }));
+        const store = freshStore();
+        const finding = { origin: "rule", category: "secret", option: "password", severity: "high" };
+        const params = { auth: AUTH, projectId: "Shop", sessionId, findings: [finding], settings: { enabled: true, report: true, options: [] } };
+        const send = (one) => sendAlerts({ ...one, fetchImpl });
+
+        // Act
+        const told = [await reportAlerts(params, { send, store }), await reportAlerts(params, { send, store })];
+
+        // Assert
+        expect(told).toEqual([false, false]);
+        expect(fetchImpl).toHaveBeenCalledTimes(1);
+        expect(store.queueSize("Shop")).toBe(0);
+    });
+
+    it("usage is not sent", async () => {
+        // Arrange
+        conflicts().add("Shop");
+        const postUsage = jest.fn();
+        const audit = jest.fn();
+
+        // Act
+        await usage.report(event(), ENV, { postUsage, audit, store: freshStore(), readUsage: async () => ({ buckets: [] }) });
+
+        // Assert
+        expect(postUsage).not.toHaveBeenCalled();
+        expect(audit).toHaveBeenCalledWith(expect.objectContaining({ step: "report", reason: "name-taken" }));
     });
 });
 

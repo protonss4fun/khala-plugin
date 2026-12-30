@@ -1089,6 +1089,7 @@ describe("khala-doc compare — the reading against the version in Khala", () =>
     it.each([
         ["404 DOCUMENT_UNKNOWN_PROJECT", refusal(404, "DOCUMENT_UNKNOWN_PROJECT"), /does not exist in Khala yet/],
         ["404 PROJECT_RESTRICTED", refusal(404, "PROJECT_RESTRICTED"), /restricted/],
+        ["409 PROJECT_NAME_TAKEN", refusal(409, "PROJECT_NAME_TAKEN"), /not available.*existing project/],
         ["401", refusal(401, "UNAUTHENTICATED"), /\/khala:login/],
         ["403", refusal(403, "FORBIDDEN"), /write access/],
         ["429", refusal(429, "TOO_MANY_REQUESTS", { retryAfter: "12" }), /12 seconds/],
