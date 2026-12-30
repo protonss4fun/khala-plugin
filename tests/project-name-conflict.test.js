@@ -16,7 +16,8 @@ const { reportAlerts, sendAlerts } = require("../hooks/session-alerts");
 const { createLocalStore, ownerOf } = require("../hooks/local-store");
 const { sessionConflicts, isNameConflictResponse, nameConflictNotice } = require("../hooks/project-name-conflict");
 
-const ENV = { KHALA_API_KEY: "p4f_live_SECRET", KHALA_URL: "http://localhost:5001", KHALA_PROJECT: "Shop", KHALA_LANG: "en", NO_COLOR: "1" };
+// Out of the memory control group: one session in ten asks for no memory at start, so it gets no notice.
+const ENV = { KHALA_API_KEY: "p4f_live_SECRET", KHALA_URL: "http://localhost:5001", KHALA_PROJECT: "Shop", KHALA_LANG: "en", NO_COLOR: "1", KHALA_MEMORY_CONTROL: "0" };
 const AUTH = { url: ENV.KHALA_URL, apiKey: ENV.KHALA_API_KEY };
 const OWNER = ownerOf(AUTH);
 const REFUSAL = { cause: { errors: [{ error: "PROJECT_NAME_TAKEN", message: "x" }] } };
