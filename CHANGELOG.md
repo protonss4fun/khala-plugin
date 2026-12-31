@@ -1,5 +1,17 @@
 # Changelog
 
+## 0.34.0
+
+### A decision is kept even when saving it was not confirmed
+
+- When a session ended with `save_memory` waiting for your yes, or refused, the extraction at the end of the
+  session could take the agent's "it was not saved" as "there was no decision" and store nothing. Now what
+  you stated is recorded, and what only the agent suggested is not.
+- A short conversation with no file is now read by the extractor in more ways of asking, in English,
+  Portuguese and Spanish: "note that", "save this", "remember", "anote", "guarde", "lembre", "definimos",
+  "recuerda" and others. Also when the agent tried to save and nobody confirmed, whatever the words were.
+- Those sessions now make one `claude -p` call (Haiku by default) at the end, where before there was none.
+
 ## 0.33.1
 
 ### `/khala:share` says what turning sharing off really does

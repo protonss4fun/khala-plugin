@@ -407,22 +407,71 @@ const MIN_CONVERSATION_CHARS = 60;
 // Portuguese patterns are written without accents.
 const REMEMBER_MARKERS = [
     // Portuguese: "decided" (any form), "decision(s)", "record (this)", "agreed", "we agreed",
-    // "from now on" (twice), "becomes".
+    // "from now on" (three ways), "becomes".
     /\bdecid/,
     /\bdecis(ao|oes)\b/,
-    /\bregistr(e|a|ar|em)\b/,
+    /\bregistr(e|a|ar|em|ad[oa]s?)\b/,
     /\bcombinad[oa]s?\b/,
     /\bcombinamos\b/,
-    /\ba partir de agora\b/,
-    /\bdaqui (pra|para) frente\b/,
+    /\ba partir de (agora|hoje|ahora|hoy)\b/,
+    /\b(daqui (pra|para) frente|de agora em diante)\b/,
     /\bpassa(m)? a ser\b/,
+    // Portuguese and Spanish, measured on 31/12/2026 (29 of 40 ways of asking were dropped): "note",
+    // "keep", "save", "document", "don't forget", "we defined", "we settled", "we will use", "the rule is".
+    /\banot(e|a|ar|em)\b/,
+    /\bguard(e|a|em)\b/,
+    /\bsalv(e|a|em)\b/,
+    /\bdocument(e|em)\b/,
+    /\bmemoriz/,
+    /\b(grava|grave|toma nota|(na|en la) memoria)\b/,
+    // Not "você lembra…?" nor "¿recuerdas…?": those ask, they do not record.
+    /\b(lembr(e|em)|tem que lembrar)\b/,
+    /\blembra (que|disso|disto)\b/,
+    /\bnao (se )?esque(c|ca|cam)/,
+    /\bdefini(mos|d[oa]s?)\b/,
+    /\b(fechamos|escolhemos|batemos o martelo|fica valendo)\b/,
+    /\bvamos (usar|adotar|manter)\b/,
+    /\b(a regra|o padrao) (e|agora|passa)\b/,
+    // Spanish.
+    /\bacordamos\b/,
+    /\bquedamos en\b/,
+    /\bde ahora en adelante\b/,
+    /\b(apunta|ten en cuenta)\b/,
+    /\brecuerd[ae]n?\b/,
+    /\bno (te )?olvid/,
     // English.
     /\bdecision\b/,
     /\bdecided\b/,
     /\bfrom now on\b/,
     /\bgoing forward\b/,
     /\bwe agreed\b/,
+    /\b(save|record|note|store) (this|that)\b/,
+    // Not "do you remember…?".
+    /(^|[.!,;:\n] *|please )remember\b/,
+    /\b(make a note|let['’]?s go with|the rule is)\b/,
+    /\bkeep in mind\b/,
+    /\bdon['’]?t forget\b/,
 ];
+
+// Any Khala connection: the plugin's own, or a claude.ai connector (named by an id).
+const SAVE_MEMORY_TOOL = /^mcp__.+__save_memory$/;
+
+/**
+ * Did the agent try to save a memory that nobody confirmed? The person asked for it, in whatever words
+ * and language, and nothing was stored: `save_memory` only writes on the call with the
+ * `confirmationToken`. Once one was confirmed the words of the person decide, as before.
+ * @param {string} jsonl
+ * @returns {boolean}
+ */
+function hasUnconfirmedSave(jsonl) {
+    if (typeof jsonl !== "string" || !jsonl.includes("__save_memory")) return false;
+    const saves = jsonl
+        .split("\n")
+        .map((line) => (parsedLine(line) || {}).message)
+        .flatMap((message) => (message && Array.isArray(message.content) ? message.content : []))
+        .filter((block) => block && block.type === "tool_use" && SAVE_MEMORY_TOOL.test(block.name));
+    return saves.length > 0 && !saves.some((block) => block.input && block.input.confirmationToken);
+}
 
 /** Normalizes for comparison: lowercase, no accents. */
 function foldText(text) {
@@ -449,8 +498,9 @@ function userUtterances(jsonl) {
 }
 
 /**
- * Is a session that touched no file worth distilling? Only when the person wrote a "record this"
- * marker and their text passes the floor (see the block above).
+ * Is a session that touched no file worth distilling? Only when the person's text passes the floor
+ * and either carries a "record this" marker (see the block above) or led the agent to a save nobody
+ * confirmed.
  * @param {string} jsonl
  * @returns {boolean}
  */
@@ -458,6 +508,7 @@ function conversationWorthDistilling(jsonl) {
     const said = userUtterances(jsonl);
     const total = said.reduce((sum, text) => sum + text.length, 0);
     if (total < MIN_CONVERSATION_CHARS) return false;
+    if (hasUnconfirmedSave(jsonl)) return true;
     return said.some((text) => {
         const folded = foldText(text);
         return REMEMBER_MARKERS.some((marker) => marker.test(folded));

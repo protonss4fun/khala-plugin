@@ -55,6 +55,12 @@ const PROMPT = [
     `"type" ∈ ${JSON.stringify(OBSERVATION_TYPES)}. "title" short and specific.`,
     "Record ONLY what the session VERIFIED: read in the code, seen in a test or command, or decided",
     "by the user. The answer to a question is NOT a fact; neither is a conclusion the session did not check.",
+    // Measured on 31/12/2026 on short conversations written for the test: when the agent's last words were
+    // that saving waited for a yes, or was refused, 9 and 17 of 60 runs dropped the decision itself.
+    "What the person decided, agreed or asked to keep counts by the person's own words, whatever the agent answers: also when",
+    "the agent says it did not save it, that saving failed, or that it waits for a confirmation. Record the decision itself, with",
+    "every value, reason and exception the person gave, not the save that failed or is pending.",
+    "What only the agent suggested and the person did not accept is not a decision; neither is what the person says is still open.",
     // Measured on 07/12/2026 (12 local runs each): without this line, a "não sei" answer became a
     // "decision not found" observation in 12 of 12 runs.
     "Never record a lack of information, in any language (\"I don't know\", \"not found\", \"decision not located\"):",
@@ -74,8 +80,16 @@ const PROMPT = [
 
 // The last thing the model reads, after the transcript. Measured on 15/12/2026 on 5 real stretches
 // of transcript, 6 runs each: without it, 8 of 30 answers went on with the conversation instead of
-// giving the JSON; with it, none did.
-const CLOSING = "\n\nThe transcript is over: do not continue it. Answer now ONLY with the JSON object described at the start.";
+// giving the JSON; with it, none did. The sentence about the decision is here and not only in PROMPT
+// because it is the agent's last words that made the extractor drop it (measured on 31/12/2026).
+const CLOSING = [
+    "",
+    "",
+    "The transcript is over: do not continue it. A decision the person stated in it is recorded even when the agent's last words are",
+    "that it was not saved, could not be saved or waits for a yes: this answer is what saves it. A value or rule that only the",
+    "agent suggested, and the person never accepted, is not a decision: do not record it.",
+    "Answer now ONLY with the JSON object described at the start.",
+].join("\n");
 
 // Goes after the rules of the observations when the org asked the sessions to be watched; the
 // instruction itself comes from the API (distill-alerts.js). Without it, PROMPT is all there is.

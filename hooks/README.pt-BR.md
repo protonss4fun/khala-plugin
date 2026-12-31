@@ -416,8 +416,8 @@ sequenceDiagram
   cerca de 25 s. O hook grava o evento num arquivo privado e sobe um processo destacado
   (`node session-distill.js`) que sobrevive ao fim do Claude Code.
 - **Vale destilar.** O processo só roda o `claude -p` quando a sessão tocou um arquivo, ou quando você
-  escreveu um marcador explícito de "registre isto" (como "decidimos" ou "a partir de agora") e texto
-  suficiente. Senão, nada roda e nada sai da máquina.
+  escreveu um marcador explícito de "registre isto" (como "decidimos", "lembre que" ou "a partir de
+  agora") e texto suficiente, ou quando a IA chamou o `save_memory` e ninguém confirmou. Senão, nada roda e nada sai da máquina.
 - **Filho isolado.** O destilador roda com `--model $KHALA_DISTILL_MODEL` (padrão `haiku`), sem
   ferramentas, sem servidores MCP e sem nenhuma variável `KHALA_*` nem credencial no ambiente. Ele
   para depois de `KHALA_DISTILL_TIMEOUT_MS` (45 s). O `CLAUDE_CODE_PATH` aponta o binário quando ele

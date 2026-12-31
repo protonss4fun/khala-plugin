@@ -303,9 +303,63 @@ describe("run — a decision made only in the conversation (no file) becomes mem
             ["Daqui pra frente toda migração roda primeiro no staging antes de ir para produção, ok?"],
             ["From now on every new endpoint must ship with a rate limit and an OpenAPI entry, please."],
             ["We decided to keep the old queue until the end of the quarter because of the audit."],
+            // Measured on 31/12/2026: 29 of 40 ways of asking were dropped before the extractor.
+            ["Anote: o prazo do relatório é de 10 dias úteis para todos os clientes."],
+            ["Guarda na memória que o prazo do relatório é de 10 dias úteis para todos."],
+            ["Salva no Khala que o prazo do relatório é de 10 dias úteis para todos."],
+            ["Lembre que o prazo do relatório é de 10 dias úteis para todos os clientes."],
+            ["Lembra disso: o prazo do relatório é de 10 dias úteis para todos os clientes."],
+            ["Não esqueça: o prazo do relatório é de 10 dias úteis para todos os clientes."],
+            ["Definimos que o prazo do relatório é de 10 dias úteis para todos os clientes."],
+            ["Ficou definido que o prazo do relatório é de 10 dias úteis para todos."],
+            ["Fechamos em 10 dias úteis o prazo do relatório para todos os clientes."],
+            ["Vamos usar 10 dias úteis como prazo do relatório para todos os clientes."],
+            ["O padrão agora é entregar o relatório em 10 dias úteis para todos os clientes."],
+            ["A regra é: relatório entregue em 10 dias úteis para todos os clientes."],
+            ["De agora em diante o prazo do relatório é de 10 dias úteis para todos."],
+            ["Documente que o prazo do relatório é de 10 dias úteis para todos os clientes."],
+            ["Remember this: the report deadline is 10 business days for every customer."],
+            ["Save this: the report deadline is 10 business days for every customer we have."],
+            ["Record this: the report deadline is 10 business days for every customer."],
+            ["Note that the report deadline is 10 business days for every customer we have."],
+            ["Keep in mind that the report deadline is 10 business days for every customer."],
+            ["Don't forget: the report deadline is 10 business days for every customer."],
+            ["Don’t forget: the report deadline is 10 business days for every customer."],
+            ["Acordamos que el plazo del informe es de 10 días hábiles para todos."],
+            ["A partir de ahora el plazo del informe es de 10 días hábiles para todos."],
+            ["Recuerda que el plazo del informe es de 10 días hábiles para todos."],
+            // Wordings written before the fix, to check it: only 4 of 20 passed the first list.
+            ["Deixa registrado que o acesso ao painel exige aprovação de duas pessoas do time."],
+            ["Bota na memória que o acesso ao painel exige aprovação de duas pessoas do time."],
+            ["Grava aí: o acesso ao painel exige aprovação de duas pessoas do time, sempre."],
+            ["Toma nota: o acesso ao painel exige aprovação de duas pessoas do time, sempre."],
+            ["Batemos o martelo: o acesso ao painel exige aprovação de duas pessoas do time."],
+            ["Fica valendo que o acesso ao painel exige aprovação de duas pessoas do time."],
+            ["Tem que lembrar que o acesso ao painel exige aprovação de duas pessoas do time."],
+            ["Escolhemos exigir aprovação de duas pessoas do time para o acesso ao painel."],
+            ["A partir de hoje o acesso ao painel exige aprovação de duas pessoas do time."],
+            ["Make a note: access to the dashboard needs approval from two people on the team."],
+            ["Please remember access to the dashboard needs approval from two people on the team."],
+            ["Let's go with two approvals from the team for any access to the dashboard, always."],
+            ["The rule is that access to the dashboard needs approval from two people on the team."],
+            ["Ten en cuenta que el acceso al panel exige la aprobación de dos personas del equipo."],
+            ["Apunta esto: el acceso al panel exige la aprobación de dos personas del equipo."],
+            ["De ahora en adelante el acceso al panel exige la aprobación de dos personas."],
+            ["Quedamos en que el plazo del informe es de 10 días hábiles para todos."],
         ])("accepts a marked, substantive user message: %s", (text) => {
             // Act / Assert
             expect(hook.conversationWorthDistilling(say("user", text))).toBe(true);
+        });
+
+        it.each([
+            ["Você lembra onde fica o arquivo que define a rota de login do portal de clientes?"],
+            ["Do you remember which file holds the login route of the customer portal? One line."],
+            ["¿Recuerdas en qué archivo está la ruta de inicio de sesión del portal de clientes?"],
+            ["Qual comando roda a suíte de testes deste repositório? Responda em uma linha, por favor."],
+            ["Onde o botão de salvar chama a API nesta tela? Quero só o nome do arquivo, sem mudar nada."],
+        ])("still leaves a short question out: %s", (text) => {
+            // Act / Assert
+            expect(hook.conversationWorthDistilling(say("user", text))).toBe(false);
         });
 
         it("ignores tool_result blocks and broken lines (only what the person typed counts)", () => {
@@ -324,6 +378,46 @@ describe("run — a decision made only in the conversation (no file) becomes mem
             expect(hook.MIN_CONVERSATION_CHARS).toBeGreaterThan("ok, combinado".length);
             expect(hook.conversationWorthDistilling(say("user", "decided"))).toBe(false);
         });
+    });
+});
+
+describe("the last words of the extractor's prompt", () => {
+    it("say, after the transcript, that an unsaved decision counts and a suggestion of the agent does not", () => {
+        // Arrange
+        const exec = jest.fn(() => '{"request":"","observations":[]}');
+
+        // Act
+        hook.distillLocally({ transcript: "user: hi", env: { CLAUDE_CODE_PATH: process.execPath }, exec });
+
+        // Assert
+        const { input } = exec.mock.calls[0][2];
+        const closing = input.slice(input.indexOf("</transcript>"));
+        expect(closing).toMatch(/decision the person stated .* recorded even when/);
+        expect(closing).toMatch(/agent suggested, and the person never accepted, is not a decision/);
+        expect(closing.trim().endsWith("Answer now ONLY with the JSON object described at the start.")).toBe(true);
+    });
+});
+
+describe("a decision the agent tried to save and nobody confirmed", () => {
+    const line = (type, content) => JSON.stringify({ type, message: { role: type, content } });
+    const save = (input, name = "mcp__plugin_khala_khala__save_memory") => line("assistant", [{ type: "tool_use", name, input }]);
+    // No word of the list: what the person asked is known by what the agent tried to do.
+    const said = line("user", "O acesso ao painel exige sempre duas aprovações do time, sem exceção.");
+
+    it("goes to the extractor whatever the words were, on any Khala connection", () => {
+        expect(hook.conversationWorthDistilling(said)).toBe(false);
+        expect(hook.conversationWorthDistilling([said, save({ title: "x" })].join("\n"))).toBe(true);
+        expect(hook.conversationWorthDistilling([said, save({ title: "x" }, "mcp__647ef170__save_memory")].join("\n"))).toBe(true);
+    });
+
+    it("does not count once a save was confirmed: that memory is already stored", () => {
+        const confirmed = [said, save({ title: "x" }), save({ title: "x", confirmationToken: "t" })].join("\n");
+        expect(hook.conversationWorthDistilling(confirmed)).toBe(false);
+    });
+
+    it("does not count other tools, nor a short message", () => {
+        expect(hook.conversationWorthDistilling([said, save({}, "mcp__plugin_khala_khala__search_memory")].join("\n"))).toBe(false);
+        expect(hook.conversationWorthDistilling([line("user", "ok, pode"), save({ title: "x" })].join("\n"))).toBe(false);
     });
 });
 
