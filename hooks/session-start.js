@@ -489,7 +489,7 @@ function outputOptions(env, deps, { root, sessionRoot, projectId, offline, auth 
         offline,
         env,
         projectMap: wantsContext ? buildMap(sessionRoot, { env, auth }) : "",
-        projectHint: wantsContext ? projectHint(projectId) : "",
+        projectHint: wantsContext ? projectHint(projectId, { isFolder: sessionRepos.isFolderSession(sessionRoot, env) }) : "",
         synapseHint: wantsContext ? synapseHint(projectId) : "",
         docOffer: wantsContext ? docOffer(env, projectId) : "",
     };

@@ -6,14 +6,15 @@
 // 0.78 cut, and asking for two shared words left none (measured 2026-12-31; see memory-answer.js).
 
 const MIN_WORD = 4;
-// Compared by the first letters, so that plurals and verb endings match. A crude stem, on purpose.
+// Compared by the first letters, so that plurals and verb endings match. A crude stem, on purpose: it
+// also takes "controller" for "control".
 const STEM = 6;
 
-/** Words too common, in the three languages of the product, to say what a text is about. */
+/** Words too common, in the three languages of the product, to say what a text is about; any ending counts. */
 const COMMON = [
-    "about after also anterior before code does each earlier every file files from have implement into just make more must only other project session should some team test tests that their them then there these they this those were what when where which will with would write your decided decision",
-    "agora ainda antes aqui arquivo arquivos cada como decidiu decisao depois deve essa esse esta este faca foram implemente isso jest mais menos muito mude nova novo numa onde para pela pelas pelo pelos pode projeto quais qual quando quem rode seus sessao sessoes suas tambem teste testes time toda todas todo todos entre escreva sobre khala utils",
-    "ahora antes aqui archivo archivos cada como cuando cual cuales decidio decision deben despues desde donde equipo escribe esta este esto haga hasta implementa nueva nuevo otra otro para pero porque prueba pruebas proyecto puede quien sesion sobre tambien tiene toda todas todo todos",
+    "about after also anterior before code does each earlier every file files from have implement into just make more must only other project session should some team test tests that their them then there these they this those were what when where which will with would write your decided decision error function",
+    "agora ainda antes aqui arquivo arquivos cada como decidiu decisao decisoes depois deve essa esse esta este faca foram implemente erro funcao funcoes isso jest mais menos muito mude nova novo numa onde para pela pelas pelo pelos pode projeto quais qual quando quem rode seus sessao sessoes suas tambem teste testes time toda todas todo todos entre escreva sobre khala utils",
+    "ahora antes aqui archivo archivos cada como cuando cual cuales decidio decision deben despues desde donde equipo escribe esta este esto funcion haga hasta implementa nueva nuevo otra otro para pero porque prueba pruebas proyecto puede quien sesion sobre tambien tiene toda todas todo todos",
 ];
 
 const plain = (text) =>
@@ -22,11 +23,13 @@ const plain = (text) =>
         .replace(/\p{M}/gu, "")
         .toLowerCase();
 
-const COMMON_WORDS = new Set(COMMON.join(" ").split(" "));
+const stem = (word) => word.slice(0, STEM);
+
+const COMMON_STEMS = new Set(COMMON.join(" ").split(" ").map(stem));
 
 function termsOf(text) {
     const words = plain(text).match(/[a-z0-9]+/g) || [];
-    return new Set(words.filter((word) => word.length >= MIN_WORD && !COMMON_WORDS.has(word)).map((word) => word.slice(0, STEM)));
+    return new Set(words.filter((word) => word.length >= MIN_WORD).map(stem).filter((term) => !COMMON_STEMS.has(term)));
 }
 
 /**

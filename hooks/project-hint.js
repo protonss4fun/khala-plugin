@@ -13,12 +13,14 @@
 const PLAIN_PROJECT = /^[\p{L}\p{N}._@/:-]{1,80}$/u;
 
 /**
- * The line, or "" when the session has no project or its name is not a plain id.
+ * The line, or "" when the session has no project, its name is not a plain id, or it was opened in a
+ * folder that only holds repositories: what is decided there belongs to one of them, not to the folder.
  * @param {(string|null)} projectId - the session's project, already known not to be restricted
+ * @param {{ isFolder?: boolean }} [session]
  * @returns {string}
  */
-function projectHint(projectId) {
-    if (!projectId || !PLAIN_PROJECT.test(projectId)) return "";
+function projectHint(projectId, { isFolder = false } = {}) {
+    if (!projectId || isFolder || !PLAIN_PROJECT.test(projectId)) return "";
     return `Khala project: this session's projectId \`${projectId}\`. Use it in search_memory, save_memory and the other Khala MCP tools; never guess another id.`;
 }
 

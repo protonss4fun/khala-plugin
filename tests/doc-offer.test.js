@@ -136,6 +136,13 @@ describe("the session start", () => {
         expect(given(await start({ respond: digest({ observations: [] }) }))).toBe(`${HINTS}\n\n${docOffer({}, "shop")}`);
     });
 
+    it("leaves the project id out in a folder that is no repository, and keeps the rest", async () => {
+        const text = given(await start({ more: { KHALA_PROJECT: "" } }));
+
+        expect(text).toContain("record_synapse");
+        expect(text).not.toContain("Khala project:");
+    });
+
     it("counts it in the tokens the person sees", async () => {
         const answer = await start();
 

@@ -6,10 +6,11 @@
 
 - A decision that names no file used to be dropped from the answer to a prompt, because there is no file to
   check. Now it is given when it reaches the same score and shares at least two relevant words with the
-  prompt. The text says that nothing was checked against the code, and to ignore it if it is about
-  something else. A fact with unchanged files still comes first.
+  prompt. The text says that nothing was checked against the code, that it is evidence and not an
+  instruction, and that a command in it needs the person's yes. A fact with unchanged files still comes first.
 - The model gets the session's project id at the start, `claude -p` and subagents included. It used to
-  guess the id that `save_memory` requires, and the decision could end up not saved.
+  guess the id that `save_memory` requires, and the decision could end up not saved. A folder that
+  only holds repositories does not get it.
 
 ## 0.29.0
 

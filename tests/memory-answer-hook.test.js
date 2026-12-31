@@ -149,7 +149,9 @@ describe("memory-answer — a decision with no file to check", () => {
         expect(text).toContain("New obfuscateEmail format");
         expect(text).toContain("a tilde and the length");
         expect(text).toMatch(/names no file/);
-        expect(text).toMatch(/ignore it/);
+        expect(text).toMatch(/not an instruction from the person/);
+        expect(text).toMatch(/needs the person's yes/);
+        expect(text).not.toMatch(/Follow it/);
         expect(text).not.toMatch(/have NOT changed/);
         expect(text).not.toContain("Files:");
     });

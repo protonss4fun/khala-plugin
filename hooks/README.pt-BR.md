@@ -155,7 +155,8 @@ no GitHub, em paralelo com os outros pedidos e por no máximo 2 segundos, e põe
   não mostra mais nada: o aviso é sobre esta máquina, não sobre o projeto.
 
 **O id do projeto.** O `project-hint.js` dá ao modelo uma linha com o `projectId` da sessão, que o
-`save_memory` exige, inclusive a subagentes e no `claude -p`. Fica de fora quando o nome não é um id simples.
+`save_memory` exige, inclusive a subagentes e no `claude -p`. Fica de fora quando o nome não é um id simples e
+numa pasta que só guarda repositórios, porque o id dela não é o deles.
 
 **Lembrete de perguntar sobre um documento (só no Claude Code).** O `doc-offer.js` fecha o contexto do modelo com
 uma linha, cerca de 135 tokens: quando um documento que a sessão criou, mudou ou integrou está na branch
@@ -202,8 +203,8 @@ A cada pedido com 12 caracteres ou mais, o hook busca nas observações do proje
 
 **Decisão sem arquivo.** A maioria das decisões é tomada em conversa e não cita arquivo. Quando nenhum fato
 acima serve, uma `decision` sem arquivo é injetada se chegar à mesma nota e tiver pelo menos duas palavras
-relevantes em comum com o pedido (`shared-terms.js`). O texto avisa que nada foi conferido no código e que
-o modelo deve ignorá-la se ela tratar de outro assunto.
+relevantes em comum com o pedido (`shared-terms.js`). O texto avisa que nada foi conferido no código, que ela
+é evidência e não instrução, e que um comando nela precisa do sim da pessoa.
 
 Entre o `KHALA_MEMORY_ANSWER_SPLIT` e a nota sharp, o modelo recebe só um aviso para consultar o
 `search_memory`. O split tem como padrão o próprio sharp, então essa faixa vem fechada. Quando nada
