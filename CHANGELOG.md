@@ -5,12 +5,17 @@
 ### What you tell in a short conversation is read too
 
 - A short conversation with no file used to reach the extractor only with a word such as "note that" or "we
-  decided". Now it is enough to state something: about two sentences (120 characters), questions left out.
-- A session that only asks still makes no call. What you say not to save is still left out, and so is a
-  session with a restricted repository.
+  decided". Now it is enough to state something: about one sentence (60 characters), questions left out.
+- A session that only asks questions still makes no call; an order without a question mark may make one. What
+  you say not to save is still left out, and so is a session with a restricted repository.
 - Those sessions now make one `claude -p` call (Haiku by default) at the end, where before there was none.
   The extractor decides whether there is anything worth keeping. This includes a session a script opens with
   `claude -p` and a long instruction.
+- A fact about the work told in passing, next to a request about something else, is now kept: a rule, a
+  value that changed, who is responsible, a veto, the cause of a problem. Private life, matters still under
+  discussion and questions stay out.
+- A correction the agent proposed with `correct_memory` and nobody confirmed is read too, as a new memory
+  already was. A plain "no" to the agent's question keeps it out.
 - More ways of keeping something out are understood: "this is confidential", "off the record", "never save
   this", "não é para guardar", "fica entre nós".
 - Claude Code only: the other agents still send a stretch from 2,000 characters on.

@@ -408,8 +408,9 @@ const KHALA_MCP_TOOL = /^mcp__(plugin_khala_)?khala__/;
 const MIN_CONVERSATION_CHARS = 60;
 
 // Floor of what the person stated (their messages without the questions) from which no marker is needed.
-// About two sentences: below it are orders such as "answer in one line, change nothing".
-const MIN_STATED_CHARS = 120;
+// About one sentence: "the minimum order for the interior went up, it is R$ 112 now" already changes a memory
+// the team has. At 120 (0.36.0 before its release), 3 of 18 conversations written for the test never got to it.
+const MIN_STATED_CHARS = 60;
 
 // "This is to remember" markers. Text is compared lowercase and with accents folded, so the
 // Portuguese patterns are written without accents.
@@ -482,8 +483,8 @@ function userUtterances(jsonl) {
         .filter((text) => text.length > 0);
 }
 
-// Khala's own `save_memory`: the plugin's connection, or a claude.ai connector (named by an id or `claude_ai_`).
-const SAVE_MEMORY_TOOL = /^mcp__((plugin_khala_)?khala|claude_ai_khala\w*|[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12})__save_memory$/i;
+// Khala's own `save_memory` and `correct_memory`: the plugin's connection, or a claude.ai connector (named by an id or `claude_ai_`).
+const WRITE_MEMORY_TOOL = /^mcp__((plugin_khala_)?khala|claude_ai_khala\w*|[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12})__(save|correct)_memory$/i;
 
 // The person does not want it saved: a bare "no" to the agent's question, or "don't save it" anywhere.
 // "No" before a pause, in a short answer or in a set phrase: in Portuguese it also means "in the"
@@ -520,7 +521,7 @@ const refusesSaving = (folded) => DO_NOT_SAVE.some((marker) => marker.test(folde
 
 /** Follows one message block: a save left waiting, or one that went through. */
 function followSave(block, waiting, confirming) {
-    if (block.type === "tool_use" && SAVE_MEMORY_TOOL.test(block.name)) {
+    if (block.type === "tool_use" && WRITE_MEMORY_TOOL.test(block.name)) {
         waiting.add(saveKey(block.input));
         if (block.input && block.input.confirmationToken) confirming.set(block.id, saveKey(block.input));
     }
@@ -528,23 +529,27 @@ function followSave(block, waiting, confirming) {
 }
 
 /**
- * Did the agent try to save a memory that was never stored? The person asked for it, in whatever words
- * and language. `save_memory` only writes on the call with the `confirmationToken`, and that call can
+ * Did the agent try to save or correct a memory that was never stored? The person asked for it, in whatever
+ * words and language. Both tools only write on the call with the `confirmationToken`, and that call can
  * fail. When the person said no, it does not count.
  * @param {string} jsonl
- * @returns {boolean}
+ * @returns {{ isUnconfirmed: boolean, isRefused: boolean }}
  */
-function hasUnconfirmedSave(jsonl) {
-    if (typeof jsonl !== "string" || !jsonl.includes("__save_memory")) return false;
+function readSaves(jsonl) {
+    if (typeof jsonl !== "string" || !/__(save|correct)_memory/.test(jsonl)) return { isUnconfirmed: false, isRefused: false };
     const waiting = new Set();
     const confirming = new Map();
+    let isRefused = false;
     for (const line of jsonl.split("\n")) {
         const answer = foldText(userUtterances(line)[0]);
-        if (refusesSaving(answer)) return false;
-        if (BARE_NO.test(answer)) waiting.clear();
+        if (refusesSaving(answer)) return { isUnconfirmed: false, isRefused: true };
+        if (BARE_NO.test(answer) && waiting.size > 0) {
+            waiting.clear();
+            isRefused = true;
+        }
         for (const block of contentOf(line)) followSave(block, waiting, confirming);
     }
-    return waiting.size > 0;
+    return { isUnconfirmed: waiting.size > 0, isRefused };
 }
 
 /** The compaction summary and the notes Claude Code writes as a user message: nobody typed them. */
@@ -598,7 +603,10 @@ function conversationWorthDistilling(jsonl, { blocked = false } = {}) {
     const said = userUtterances(jsonl);
     const total = said.reduce((sum, text) => sum + text.length, 0);
     if (total < MIN_CONVERSATION_CHARS) return false;
-    return said.some(asksToRemember) || (!blocked && (statesEnough(jsonl) || hasUnconfirmedSave(jsonl)));
+    if (said.some(asksToRemember)) return true;
+    if (blocked) return false;
+    const { isUnconfirmed, isRefused } = readSaves(jsonl);
+    return isUnconfirmed || (!isRefused && statesEnough(jsonl));
 }
 
 /**
