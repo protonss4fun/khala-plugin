@@ -26,5 +26,6 @@
             "pedido": "Corrigir o IP do cliente atrás do proxy"
         }
     ],
-    "baselineTokens": 62
+    "baselineTokens": 62,
+    "hasIndexedFiles": true
 }

@@ -22,6 +22,12 @@ describe("session-start contract", () => {
         expect(digest.observations[0].title).toBe("IP do cliente");
     });
 
+    it("carries whether the project has indexed files, and unwrapDigest reads it", () => {
+        // Arrange / Act / Assert
+        expect(fixture.hasIndexedFiles).toBe(true);
+        expect(hook.unwrapDigest(fixture).hasIndexedFiles).toBe(true);
+    });
+
     it("carries baselineTokens, an additive number the hook does not need", () => {
         // Arrange / Act / Assert
         expect(Number.isInteger(fixture.baselineTokens)).toBe(true);

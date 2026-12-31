@@ -256,7 +256,8 @@ the code (one service calls the route another serves) is kept only when the mode
 
 - **Session start** gives the model one line (`synapse-hint.js`), subagents included: record such a link
   with the Khala MCP tool `record_synapse`, citing the indexed file that shows it and, when there is one,
-  the test that proves it. The link starts as a hypothesis.
+  the test that proves it. The link starts as a hypothesis. When the API says the project has no indexed file
+  (`hasIndexedFiles: false`), the line is left out, since every link would be refused.
 - **`PostToolUse` on `record_synapse`** (`synapse-proof.js`) keeps the link's `uuid`, the test and the
   projects of its two ends in `~/.khala/synapse-tests.json` (0600, per account, atomic write; at most 50
   per account, for 30 days). Nothing is sent.

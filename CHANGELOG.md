@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.33.0
+
+### No reminder to record links where none can be recorded
+
+- At session start the model is reminded to record links between files with `record_synapse`, which only takes
+  files indexed in Khala. In a project with no indexed file every call was refused. Now the reminder is left
+  out there, for the subagents too.
+- It stays when the API does not say (an older API, or Khala down), in a session of the memory control
+  group, and in a folder that holds repositories, where the links are between their projects.
+
 ## 0.32.0
 
 ### The smart quota pauses at the cap (preview)
