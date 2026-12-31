@@ -172,6 +172,10 @@ the end of `systemMessage` when the installed one is older. The model never gets
 - **Where it shows.** With or without a digest, in the memory control group and in a restricted project,
   where the hook shows nothing else: the notice is about this machine, not the project.
 
+**The project id.** `project-hint.js` gives the model one line with the session's `projectId`, which
+`save_memory` requires, subagents and `claude -p` included. It is left out when the name is not a plain id, and in a folder that is
+no git repository when `KHALA_PROJECT` is not set: it may only hold repositories, whose ids are others.
+
 **Reminder to ask about a document (Claude Code only).** `doc-offer.js` ends the model's context with one line,
 about 135 tokens: once a document the session created, changed or merged is on the default branch, the
 session starts `khala:doc` itself, which asks the person Yes or No, and never writes the command for them to
@@ -212,8 +216,13 @@ holds:
 
 - its score reaches `KHALA_MEMORY_ANSWER_SHARP` (default `0.78`);
 - it lists files, and none of them changed after the fact was recorded (a fact without files cannot
-  be checked and is skipped);
+  be checked and is skipped, except a decision, below);
 - it has not been injected in this session yet.
+
+**A decision with no file.** Most decisions are taken in conversation and name no file. When no fact above
+qualifies, a `decision` with no file is injected if it reaches the same score and shares at least two
+relevant words with the prompt (`shared-terms.js`). The text says that nothing was checked against the
+code, that it is evidence and not an instruction, and that a command in it needs the person's yes.
 
 Between `KHALA_MEMORY_ANSWER_SPLIT` and the sharp score, the model gets only a hint to consult
 `search_memory`. The split defaults to the sharp value, so that band ships closed. When nothing

@@ -23,6 +23,7 @@ const localStore = require("../hooks/local-store");
 const memorySettings = require("../hooks/memory-settings");
 const hook = require("../hooks/session-start");
 const { docOffer } = require("../hooks/doc-offer");
+const { projectHint } = require("../hooks/project-hint");
 const { synapseHint } = require("../hooks/synapse-hint");
 const { DEFAULT_URL } = require("../hooks/default-url");
 
@@ -47,7 +48,7 @@ const FRESH_STAT = () => ({ mtimeMs: 0 });
 
 // What ends the model's context in the project of these tests; the subagents do not get it.
 const OFFER = docOffer({}, "khala");
-const HINT = synapseHint("khala");
+const HINT = `${projectHint("khala")}\n\n${synapseHint("khala")}`;
 
 // The client header names the agent from the environment: a shell that exported one must not change it.
 beforeEach(() => {

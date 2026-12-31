@@ -14,10 +14,7 @@
 // text it records for them). The text is stable, so the prompt cache stays warm. Never throws.
 
 const { hasReader } = require("./client-version");
-
-// The folder's name may come from a cloned repository: only a plain id, with no spaces, goes to the
-// model. It already sees that name in the path of its working directory.
-const PLAIN_PROJECT = /^[\p{L}\p{N}._@/:-]{1,80}$/u;
+const { PLAIN_PROJECT } = require("./project-hint");
 
 /**
  * The reminder, or "" when there is no project or nobody to answer.
