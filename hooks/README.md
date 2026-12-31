@@ -257,7 +257,9 @@ the code (one service calls the route another serves) is kept only when the mode
 - **Session start** gives the model one line (`synapse-hint.js`), subagents included: record such a link
   with the Khala MCP tool `record_synapse`, citing the indexed file that shows it and, when there is one,
   the test that proves it. The link starts as a hypothesis. When the API says the project has no indexed file
-  (`hasIndexedFiles: false`), the line is left out, since every link would be refused.
+  (`hasIndexedFiles: false`), the line is left out, since every link would be refused. The same when the
+  person has sharing off or a profile that only reads: the hook knows it from `report: false` in the alert
+  settings, asked at most once a day, so a change of sharing may take a day to show here.
 - **`PostToolUse` on `record_synapse`** (`synapse-proof.js`) keeps the link's `uuid`, the test and the
   projects of its two ends in `~/.khala/synapse-tests.json` (0600, per account, atomic write; at most 50
   per account, for 30 days). Nothing is sent.
@@ -276,7 +278,7 @@ the code (one service calls the route another serves) is kept only when the mode
     confirms it again.
 
   The test must be a file name of at least 4 characters with an extension. The same result twice sends
-  nothing; a 404 or 422 forgets the link; anything else keeps it for the next run. In Devin, a call with
+  nothing; a 404, a 422 or a 403 `SYNAPSE_SHARING_OFF` (the person has sharing off) forgets the link; anything else keeps it for the next run. In Devin, a call with
   `success: false` or an exit code other than 0 counts as a failure, and one that exited non-zero without
   printing anything proves nothing. The line goes to the memory control group too: it is no memory.
 - **The commits** (`session-commits.js`): each send of the distillation carries the commits made in its

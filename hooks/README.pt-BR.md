@@ -215,13 +215,15 @@ máquina vence (`1` liga, `0` desliga).
 
 ## Ligações inferidas — `synapse-hint.js`, `synapse-proof.js` e os commits
 
-O grafo da Mente Suprema liga arquivos pelo que as sessões mudaram juntas. Uma ligação que o modelo
+O grafo do Overmind liga arquivos pelo que as sessões mudaram juntas. Uma ligação que o modelo
 conclui lendo o código (um serviço chama a rota que outro atende) só fica quando o modelo a grava:
 
 - **O início da sessão** dá ao modelo uma linha (`synapse-hint.js`), subagentes inclusive: grave essa
   ligação com a tool MCP `record_synapse` do Khala, citando o arquivo indexado que a mostra e, quando houver,
   o teste que a prova. A ligação nasce hipótese. Quando a API diz que o projeto não tem arquivo indexado
-  (`hasIndexedFiles: false`), a linha não vai, porque toda ligação seria recusada.
+  (`hasIndexedFiles: false`), a linha não vai, porque toda ligação seria recusada. O mesmo quando a pessoa
+  desligou o compartilhamento ou tem perfil que só lê: o hook sabe pelo `report: false` da configuração de
+  alertas, buscada no máximo uma vez por dia, então mudar o compartilhamento pode levar um dia para valer aqui.
 - **`PostToolUse` em `record_synapse`** (`synapse-proof.js`) guarda o `uuid` da ligação, o teste e os
   projetos das duas pontas em `~/.khala/synapse-tests.json` (0600, por conta, gravação atômica; no máximo
   50 por conta, por 30 dias). Nada é enviado.
@@ -240,7 +242,7 @@ conclui lendo o código (um serviço chama a rota que outro atende) só fica qua
     passa a confirma de novo.
 
   O teste precisa ser um nome de arquivo de pelo menos 4 caracteres com extensão. O mesmo resultado duas
-  vezes não manda nada; 404 ou 422 esquece a ligação; o resto a guarda para a próxima vez. No Devin, chamada
+  vezes não manda nada; 404, 422 ou 403 `SYNAPSE_SHARING_OFF` (a pessoa desligou o compartilhamento) esquece a ligação; o resto a guarda para a próxima vez. No Devin, chamada
   com `success: false` ou código de saída diferente de 0 conta como falha, e uma que saiu com código
   diferente de 0 sem imprimir nada não prova nada. A linha vai também ao grupo de controle da memória: não é memória.
 - **Os commits** (`session-commits.js`): cada envio da destilação leva os commits feitos no repositório dele

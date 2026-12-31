@@ -31,4 +31,12 @@ describe("synapse-hint", () => {
     it.each([true, undefined])("stays when it has one, or when the API does not say (%p)", (hasIndexedFiles) => {
         expect(synapseHint("shop", { hasIndexedFiles })).toBe(synapseHint("shop"));
     });
+
+    it("is left out when the API says this person's links would be refused", () => {
+        expect(synapseHint("shop", { mayReport: false })).toBe("");
+    });
+
+    it.each([true, null, undefined])("stays when they are accepted, or when the API did not say (%p)", (mayReport) => {
+        expect(synapseHint("shop", { mayReport })).toBe(synapseHint("shop"));
+    });
 });

@@ -59,6 +59,8 @@ const MIN_STEM_CHARS = 4;
 // Links sent in one run: a command rarely runs more than a few of the tests kept.
 const MAX_SENDS = 5;
 const REQUEST_TIMEOUT_MS = 3000;
+// The API's refusal when the person turned sharing off: no result of theirs is accepted.
+const SHARING_OFF = "SYNAPSE_SHARING_OFF";
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 // The project of an end: `file:<projectId>:<path>`.
 const FILE_KEY = /^file:([^:]+):./;
@@ -236,6 +238,17 @@ function tellsOf(event, status, test) {
     return status === "passed" || stemPattern(test).test(printed(event));
 }
 
+/** Did the API refuse because the person has sharing off? Any other 403 is a plain refusal. */
+async function isSharingOff(response) {
+    if (response.status !== 403) return false;
+    try {
+        const { cause } = await response.json();
+        return cause.errors.some((item) => item.error === SHARING_OFF);
+    } catch {
+        return false;
+    }
+}
+
 /** Sends one result. Never throws: `kept`, `sent` or `forget`. */
 async function sendEvidence(auth, entry, status, fetchImpl) {
     try {
@@ -247,7 +260,7 @@ async function sendEvidence(auth, entry, status, fetchImpl) {
             signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
         });
         if (response.status >= 200 && response.status < 300) return "sent";
-        return response.status === 404 || response.status === 422 ? "forget" : "kept";
+        return response.status === 404 || response.status === 422 || (await isSharingOff(response)) ? "forget" : "kept";
     } catch {
         return "kept";
     }
