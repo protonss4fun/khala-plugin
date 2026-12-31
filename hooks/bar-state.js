@@ -90,6 +90,9 @@ function normalizeUsage(raw) {
     return Object.keys(usage).length ? usage : null;
 }
 
+/** The marks a session may carry: a restricted project, and the smart quota watching. */
+const marksOf = (raw) => ({ ...(raw.access === RESTRICTED ? { access: RESTRICTED } : {}), ...(raw.quota === true ? { quota: true } : {}) });
+
 /** Normalizes what came from disk: only the known fields, with the right types. */
 function normalize(raw) {
     const state = empty();
@@ -97,7 +100,7 @@ function normalize(raw) {
     if (typeof raw.projectId === "string" && raw.projectId) state.projectId = raw.projectId;
     const memory = raw.memory;
     if (memory && MEMORY_KINDS.has(memory.kind)) state.memory = { kind: memory.kind, at: count(memory.at) };
-    if (raw.access === RESTRICTED) state.access = RESTRICTED;
+    Object.assign(state, marksOf(raw));
     if (raw.saved && typeof raw.saved === "object") state.saved = { tokens: count(raw.saved.tokens), reads: count(raw.saved.reads) };
     const usage = normalizeUsage(raw.usage);
     if (usage) state.usage = usage;
@@ -217,6 +220,24 @@ function recordAccess(sessionId, access, opts = {}) {
 }
 
 /**
+ * Whether the smart quota watches this session: the module (quota-mod.ts) asks the guard before each request only then.
+ * @param {string} sessionId
+ * @param {boolean} isOn
+ */
+function recordQuota(sessionId, isOn, opts = {}) {
+    if (!sessionId || Boolean(load(sessionId, opts).quota) === isOn) return false;
+    return mutate(
+        sessionId,
+        (state) => {
+            const next = { ...state };
+            delete next.quota;
+            return isOn ? { ...next, quota: true } : next;
+        },
+        opts
+    );
+}
+
+/**
  * Deletes session states older than 7 days. Never throws.
  * @returns {number} how many it deleted
  */
@@ -245,4 +266,4 @@ function prune(opts = {}) {
     return removed;
 }
 
-module.exports = { statePath, load, recordMemory, recordSaved, recordUsage, recordProject, recordAccess, prune };
+module.exports = { statePath, load, recordMemory, recordSaved, recordUsage, recordProject, recordAccess, recordQuota, prune };

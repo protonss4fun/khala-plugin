@@ -33,6 +33,7 @@ the [main README](../README.md).
 | `UserPromptSubmit` | any prompt | `prompt-context.js` | 8 s | Injects matching snippets. Off by default. |
 | `UserPromptSubmit` | any prompt | `memory-answer.js` | 5 s | Injects one verified fact that answers the prompt. On by default. |
 | `SessionStart`, `UserPromptSubmit` | same as above | `meeting-minutes.js` | 5 s | Writes, in a separate process, the meeting minutes the person asked for in the console. On. |
+| `UserPromptSubmit`, `PreToolUse` | any prompt; `Agent`, `Task`, `Bash`, `Edit`, `Write`, `NotebookEdit` | `quota-prompt.js` | 5 s | Stops at the caps of the smart quota in a Claude Code that runs no modules. Off by default. |
 | `PreToolUse` | `Read`, `Bash` | `read-gate.js` | 5 s | Replaces a whole-file read with memory's summary when memory is fresh. On by default. With the cost by branch on, also marks a Bash call that may commit or open a pull request. |
 | `PostToolUseFailure` | any tool | `error-recall.js` | 5 s | Recalls how the team fixed this error before. Off by default. Also notes the commits of a marked Bash call that failed. |
 | `PostToolUse` | `Bash` | `error-recall.js` | 5 s | The same recall, for a piped test or build run that exited 0 but printed a failure. Off by default. Also notes the commits and the pull request of a marked Bash call. |
@@ -43,7 +44,7 @@ the [main README](../README.md).
 | `PreCompact` | `manual`, `auto` | `session-distill.js` | 60 s | The same, before compaction. |
 | `Stop` | any | `capture-parts.js` | 5 s | The same, for a part of the session still running, when one is due. Off by default. |
 | `Stop`, `SessionEnd`, `StopFailure` | any; for `StopFailure`, the errors of an account that reached its limit or lost access | `work-capture.js` | 5 s | Hands the event to a detached process that keeps on this machine where the work stopped. On by default. |
-| module | — | `session-bar.tsx` | — | The session bar above the prompt, and `/khala debug`. |
+| module | — | `session-bar.tsx` | — | The session bar above the prompt, `/khala debug`, and the pause of the smart quota. |
 
 > [!IMPORTANT]
 > **Silent failure is a rule.** No credential, API down, timeout, `4xx`/`5xx`, malformed response:
@@ -687,6 +688,58 @@ net saving, split by what the denial handed over (map or memory).
 A session without a denial sends nothing. Each report writes one line to the audit trail
 (`read-gate followup`, with `n=` the files sent in reports the server accepted). It runs with the session usage report,
 so `KHALA_SESSION_USAGE=0` turns it off too: the console then shows those denials as not measured.
+
+## Smart quota — `quota-guard.js`
+
+> [!NOTE]
+> **TL;DR** — before each request to the model, the plugin compares what the task spent with the cap your
+> org set for that kind of work. At the cap it sends nothing and asks you. Off by default (`smartQuota`,
+> turned on per org by Khala's team; `KHALA_SMART_QUOTA` on the machine wins).
+
+| Piece | What it does |
+| --- | --- |
+| `quota-start.js` | At the session start, brings the org's policy and marks the session as watched. |
+| `quota-mod.ts` | Inside Claude Code (`turn.step`, `session.compact`, `agent.spawn`): holds the request, asks you, reports what was spent. Registered in `session-bar.tsx`. |
+| `quota-guard.js` | Decides: `node quota-guard.js <hello\|check\|decide\|record\|route>`, JSON in, JSON out. |
+| `quota-rules.js`, `quota-ledger.js`, `quota-policy.js` | The arithmetic, the spending kept on the machine and the copy of the policy. |
+| `quota-prompt.js` | The partial pause, where modules do not run. |
+
+**What holds a request**
+
+| Reason | When |
+| --- | --- |
+| cap of the task | what the session spent in that role reached the policy's `taskCap` |
+| cap of the day | what you spent in that role in this project today, in every session, reached `dayCap` |
+| heavy work on an economy model | planning, code or review on a model of the economy tier, unless the policy itself gives that role one |
+| review on the author's model | the reviewer runs on the model that wrote the code in this session |
+
+- **The question** offers half of the cap more, for the task or for the day. When your org asks for a reason,
+  no button approves: the text you write does.
+- **What is approved is a fingerprint** of the session, folder, role, model, account, exact request and extra
+  amount. Change one and it is another request. An approval lasts 10 minutes and works once.
+- **A message approves nothing.** Only the plugin's own question, or the approval in Khala, does.
+- **The role** follows [the table above](#usage-by-role--usage-rolesjs-and-usage-accountjs). Work it cannot
+  classify counts in the cap of Build here, while the usage report still sends it without a role.
+- **A broken check pauses.** An error in the guard, or spending it could not write down, never lets the next
+  request go.
+- **Khala out of reach:** the copy of the policy counts for 7 days, and then the session goes on without the
+  quota, with a notice. You still answer for your own task; the cap of the day waits.
+- **A cap raised** in the policy counts for new sessions; a cap lowered counts at once.
+
+**Files:** `~/.khala/quota/` (the spending, 35 days) and `~/.khala/quota-policy-<account>-<project>.json`, all
+0600. The spending file keeps the text of the open request, which is what you approve.
+
+**Known limits**
+
+- It is a brake for honest work, not a wall: a program that runs as you can change these files.
+- The day is the UTC day. A request you interrupt reports no usage, so it is not counted.
+- Without modules (`quota-prompt.js`) only the caps stop you, at the next prompt or tool: no question, no
+  model choice, and a request already on its way goes through. Counting starts when the hook first sees the
+  session.
+- Only Claude Code pauses, not the other agents.
+
+[`docs/quota-guard-proof`](../docs/quota-guard-proof/README.md) runs all of it in the real Claude Code,
+against a model on your machine, with no account and no cost.
 
 ## Work to pick up — `work-capture.js` and `work-resume.js`
 

@@ -239,4 +239,4 @@ function fitting(entries) {
     return [...kept, { buckets: rest }];
 }
 
-module.exports = { createRoleCollector, agentTypeReader, activityOfAgent, MAX_ENTRIES, MAX_ROWS };
+module.exports = { createRoleCollector, agentTypeReader, activityOfAgent, activityOfTurn, signOf, ROLE_OF, MAX_ENTRIES, MAX_ROWS };

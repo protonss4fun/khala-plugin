@@ -25,6 +25,8 @@ declare module 'claude-code' {
         /** What the read gate (Prism) saved this session: `/khala debug` says it. */
         saved: { tokens: number; reads: number }
         access?: 'none'
+        /** The smart quota watches this session (quota-mod.ts). */
+        quota?: true
         /** The session's tokens per model so far (the bar turns them into the session's cost). */
         usage?: Record<string, { input: number; write5m: number; write1h: number; read: number; output: number }>
       } | null

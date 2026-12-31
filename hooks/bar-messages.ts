@@ -106,6 +106,7 @@ const en = {
   // /khala debug
   commandDescription: 'Khala: /khala debug shows the state of the bar and the credential.',
   commandUsage: 'Use /khala debug.',
+  quotaBroken: 'Paused: the check of the quota failed, so nothing was sent to the model. Try again. To work without it, open the session with KHALA_SMART_QUOTA=0.',
   debugFailed: 'Khala: the diagnostic failed ({error})',
   debugCredential: 'credential: {source}',
   debugContext: 'context: {percent}%',
@@ -211,6 +212,7 @@ const ptBR: Record<BarKey, Message> = {
     'Handoff do chat anterior:\n\n{text}\n\nContinue com o próximo passo. Se ele estiver marcado "needs the user" (precisa do usuário), diga o que precisa e espere.',
   commandDescription: 'Khala: /khala debug mostra o estado da barra e da credencial.',
   commandUsage: 'Use /khala debug.',
+  quotaBroken: 'Pausada: a conferência da quota falhou, então nada foi enviado ao modelo. Tente de novo. Para trabalhar sem ela, abra a sessão com KHALA_SMART_QUOTA=0.',
   debugFailed: 'Khala: o diagnóstico falhou ({error})',
   debugCredential: 'credencial: {source}',
   debugContext: 'contexto: {percent}%',
@@ -314,6 +316,7 @@ const es: Record<BarKey, Message> = {
     'Traspaso del chat anterior:\n\n{text}\n\nContinúa con el siguiente paso. Si está marcado "needs the user" (necesita al usuario), di lo que necesitas y espera.',
   commandDescription: 'Khala: /khala debug muestra el estado de la barra y de la credencial.',
   commandUsage: 'Usa /khala debug.',
+  quotaBroken: 'En pausa: la verificación de la cuota falló, así que no se envió nada al modelo. Inténtalo de nuevo. Para trabajar sin ella, abre la sesión con KHALA_SMART_QUOTA=0.',
   debugFailed: 'Khala: el diagnóstico falló ({error})',
   debugCredential: 'credencial: {source}',
   debugContext: 'contexto: {percent}%',
