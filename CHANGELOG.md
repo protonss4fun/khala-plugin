@@ -1,5 +1,17 @@
 # Changelog
 
+## 0.35.0
+
+### The bar tells an admin what waits on the console
+
+- Two buttons on the session bar, for an org's admin: **3 alerts** (alerts nobody reviewed yet) and
+  **5 new skills** (skill suggestions nobody decided yet). A press opens that page of the console in the
+  browser, and the button leaves the bar until the next session.
+- They show only while something waits, with the numbers of when the session started. On a narrow bar the
+  phrase buttons and **fork** leave first, then the skills; the alerts stay.
+- Only the number and the page's address reach this machine: no title, no file, no text of an alert.
+- Needs a Khala API that sends them: with an older one the bar stays as it was.
+
 ## 0.34.1
 
 ### The smart quota's day turns at midnight in São Paulo (preview)

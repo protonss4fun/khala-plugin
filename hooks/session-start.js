@@ -25,6 +25,7 @@ const {
     buildAuthHeaders: captureAuthHeaders,
 } = require("./session-capture");
 const barState = require("./bar-state");
+const { reviewsOf } = require("./pending-reviews");
 const { projectRoot } = require("./session-files");
 const sessionRepos = require("./session-repos");
 const { isProjectBlocked } = require("./project-access");
@@ -154,7 +155,7 @@ function accessOf(body) {
     return ACCESS_VALUES.has(body.projectAccess) ? body.projectAccess : null;
 }
 
-/** Normalizes the response body (the gateway may or may not wrap it in `data`) to `{ observations, projectAccess, nameConflict }`. */
+/** Normalizes the response body (the gateway may or may not wrap it in `data`) to `{ observations, projectAccess, nameConflict, alerts, skillSuggestions }`. */
 function unwrapDigest(payload) {
     if (!payload || typeof payload !== "object") return null;
     const body = isDigest(payload) ? payload : isDigest(payload.data) ? payload.data : null;
@@ -167,6 +168,7 @@ function unwrapDigest(payload) {
         ...(projectAccess ? { projectAccess } : {}),
         ...(nameConflict ? { nameConflict } : {}),
         ...(typeof body.hasIndexedFiles === "boolean" ? { hasIndexedFiles: body.hasIndexedFiles } : {}),
+        ...reviewsOf(body),
     };
 }
 
@@ -452,6 +454,18 @@ function recordAccessForBar(sessionId, loaded, deps) {
 }
 
 /**
+ * Leaves what waits for this admin on the console for the bar's buttons. Only from an answer of the API: the local copy
+ * does not know what was reviewed since. Never throws.
+ */
+function recordReviewsForBar(sessionId, loaded, deps) {
+    try {
+        if (sessionId && loaded && !loaded.offline) (deps.barState || barState).recordReviews(sessionId, loaded.digest || {});
+    } catch {
+        // the bar goes without the buttons; the session start carries on
+    }
+}
+
+/**
  * Leaves the session's project for the bar (before the digest: with Khala down, the bar still
  * shows the project) and deletes session state older than 7 days. Never throws.
  */
@@ -711,6 +725,7 @@ async function run(env = process.env, out = process.stdout, deps = {}) {
         }
         // Restricted for this person: nothing for the model, nothing of the project printed; the bar warns.
         recordAccessForBar(event.session_id, loaded, deps);
+        recordReviewsForBar(event.session_id, loaded, deps);
         if (!loaded?.digest) {
             startWithoutDigest(env, out, { sessionId: event.session_id, loaded, contextStore, lastSession });
             return;

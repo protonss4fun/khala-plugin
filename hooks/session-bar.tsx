@@ -28,7 +28,7 @@ import {
   sessionCost,
   shortPath,
 } from './bar-format'
-import type { BarButton, BarLayout, BarPhrase, BarStyle, CacheTtl, Ranking, SessionBar } from './bar-format'
+import type { BarButton, BarLayout, BarPhrase, BarStyle, CacheTtl, Ranking, Review, SessionBar } from './bar-format'
 import { DEFAULT_LOCALE, resolveLocale } from './bar-i18n'
 import type { Locale } from './bar-i18n'
 import { barText } from './bar-messages'
@@ -100,6 +100,7 @@ const login = atom({ plugin: 'khala', key: 'login' } as const, null)
 const credential = atom({ plugin: 'khala', key: 'credential' } as const, null)
 const meter = atom({ plugin: 'khala', key: 'meter' } as const, null)
 const sessionBar = atom({ plugin: 'khala', key: 'sessionBar' } as const, null)
+const openedReviews = atom({ plugin: 'khala', key: 'openedReviews' } as const, [])
 const online = atom({ plugin: 'khala', key: 'online' } as const, null)
 const barStyle = atom({ plugin: 'khala', key: 'barStyle' } as const, null)
 const where = atom({ plugin: 'khala', key: 'where' } as const, null)
@@ -927,6 +928,37 @@ function startTimers($: EngineInterface) {
 /** The week's savings and the position, from the ranking; both unknown (null) before it is read or when isolated. */
 const rankingFacts = (ranking: Ranking | null) => ({ savedTokens: ranking ? ranking.savedTokens : null, rank: ranking ? ranking.rank : null })
 
+type ReviewKind = 'alerts' | 'skillSuggestions'
+type ReviewButton = Review & { label: string }
+
+/** The review buttons of this session: one with something waiting that was not pressed yet. */
+async function reviewButtons($: EngineInterface, bar: SessionBar | null, t: ReturnType<typeof barText>): Promise<Record<ReviewKind, ReviewButton | null>> {
+  const opened: readonly ReviewKind[] = (await read($, openedReviews)) ?? []
+  const buttonOf = (kind: ReviewKind, one: 'alertsButtonOne' | 'skillsButtonOne', many: 'alertsButton' | 'skillsButton') => {
+    const review = opened.includes(kind) ? undefined : bar?.[kind]
+    return review ? { ...review, label: t(review.pending === 1 ? one : many, { n: review.pending }) } : null
+  }
+  return {
+    alerts: buttonOf('alerts', 'alertsButtonOne', 'alertsButton'),
+    skillSuggestions: buttonOf('skillSuggestions', 'skillsButtonOne', 'skillsButton'),
+  }
+}
+
+const labelsOf = (reviews: Record<ReviewKind, ReviewButton | null>) => ({
+  alerts: reviews.alerts?.label ?? null,
+  skills: reviews.skillSuggestions?.label ?? null,
+})
+
+/** Opens the console page and takes that button off this session's bar. A browser that did not open keeps the button. */
+async function openReview($: EngineInterface, kind: ReviewKind, url: string) {
+  if (!(await openBrowser($, url))) {
+    $.ui.toast(barText(await localeNow($))('openFailed', { url }), UPDATE_TOAST)
+    return
+  }
+  await update($, openedReviews, (opened: ReviewKind[] | null) => [...new Set([...(opened ?? []), kind])])
+  $.ui.invalidate('ui.render')
+}
+
 /** The buttons drawn now: restart only while it is lit (a heavy chat or a cold cache). */
 const buttonsNow = (turnedOn: readonly BarButton[], lit: boolean): readonly BarButton[] => turnedOn.filter(button => button !== 'restart' || lit)
 
@@ -971,10 +1003,22 @@ async function barNow($: EngineInterface, columns: number, locale: Locale, withF
   const all = layout.phrases ?? []
   const names = all.map(phrase => phrase.label.toLowerCase())
   const turnedOn = buttonsNow(buttonsTurnedOn(layout), lit)
-  const { styled, showFork, phraseCount } = buttons
-    ? styledWithButtons(style, facts, columns, locale, buttons.busy, buttons.chrome, buttons.update, names, turnedOn)
-    : { styled: styledBar(style, facts, columns, locale), showFork: false, phraseCount: 0 }
-  return { styled, cold, lit, up, bottom: layout.bottom, showFork, turnedOn, phrases: all.slice(0, phraseCount), restricted: facts.restricted }
+  const reviews = await reviewButtons($, bar, barText(locale))
+  const { styled, showFork, showSkills, phraseCount } = buttons
+    ? styledWithButtons(style, facts, columns, locale, buttons.busy, buttons.chrome, buttons.update, names, turnedOn, labelsOf(reviews))
+    : { styled: styledBar(style, facts, columns, locale), showFork: false, showSkills: false, phraseCount: 0 }
+  return {
+    reviews: { alerts: reviews.alerts, skillSuggestions: showSkills ? reviews.skillSuggestions : null },
+    styled,
+    cold,
+    lit,
+    up,
+    bottom: layout.bottom,
+    showFork,
+    turnedOn,
+    phrases: all.slice(0, phraseCount),
+    restricted: facts.restricted,
+  }
 }
 
 /** A session that came from a plugin before 0.20.0 still has the layout without `buttons`: the default. */
@@ -1078,6 +1122,7 @@ function actionButtons(
     offer,
     phrases,
     turnedOn,
+    reviews,
   }: {
     working: string | null
     styled: StyledBar
@@ -1086,9 +1131,11 @@ function actionButtons(
     offer: { version: string; label: string } | null
     phrases: BarPhrase[]
     turnedOn: readonly BarButton[]
+    reviews: Record<ReviewKind, ReviewButton | null>
   },
 ) {
   const { Text, Button } = ui
+  const { alerts, skillSuggestions } = reviews
   if (working) return <Text key="khala-busy" dimColor>{working}</Text>
   return [
     ...(turnedOn.includes('summarize') ? [<Button key="khala-compact" variant="secondary" label={styled.compact} onPress={() => compact($)} />] : []),
@@ -1096,6 +1143,10 @@ function actionButtons(
       ? [<Button key="khala-handoff" variant={lit ? 'primary' : 'secondary'} label={styled.handoff} onPress={() => startHandoff($)} />]
       : []),
     ...(showFork ? [<Button key="khala-fork" variant="secondary" label={styled.fork} onPress={() => startFork($)} />] : []),
+    ...(alerts ? [<Button key="khala-alerts" variant="primary" label={alerts.label} onPress={() => openReview($, 'alerts', alerts.url)} />] : []),
+    ...(skillSuggestions
+      ? [<Button key="khala-skills" variant="primary" label={skillSuggestions.label} onPress={() => openReview($, 'skillSuggestions', skillSuggestions.url)} />]
+      : []),
     ...(offer ? [<Button key="khala-update" variant="primary" label={offer.label} onPress={() => updatePlugin($, offer.version)} />] : []),
     ...phrases.map((phrase, i) => (
       <Button key={`khala-phrase-${i + 1}`} variant="secondary" label={phrase.label.toLowerCase()} onPress={() => sendPhrase($, phrase)} />
@@ -1204,7 +1255,7 @@ export const register: Register = on => {
     // Terminal buttons carry a border; the desktop app's are narrow pills (`buttonChrome`).
     const chrome = buttonChrome(await settled($.env.get('CLAUDE_CODE_ENTRYPOINT')))
     const offer = await updateOffer($, t)
-    const { styled, cold, lit, showFork, turnedOn, phrases } = await barNow($, columns, locale, true, { busy: state ? busyLabel(state, t) : null, chrome, update: offer?.label ?? null })
+    const { styled, cold, lit, showFork, turnedOn, phrases, reviews } = await barNow($, columns, locale, true, { busy: state ? busyLabel(state, t) : null, chrome, update: offer?.label ?? null })
     await pushStatus($, locale).catch(() => undefined)
     // The whole bar, coloured and with the buttons, sits above the prompt on every surface. In
     // the terminal it also goes, as text only, to the line underneath (`pushStatus`): in a test, both.
@@ -1217,7 +1268,7 @@ export const register: Register = on => {
             </Text>
           ))}
         </Text>
-        {actionButtons($, ui, { working: state ? busyLabel(state, t) : null, styled, lit, showFork, offer, phrases, turnedOn })}
+        {actionButtons($, ui, { working: state ? busyLabel(state, t) : null, styled, lit, showFork, offer, phrases, turnedOn, reviews })}
       </Box>
     )
   })

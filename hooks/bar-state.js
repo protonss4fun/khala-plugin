@@ -8,7 +8,7 @@
 //
 // One JSON per session at `~/.khala/bar/<session>.json` (same root as `local-store.js`):
 //
-//   { projectId, memory: { kind, at }, saved: { tokens, reads }, access?, usage? }
+//   { projectId, memory: { kind, at }, saved: { tokens, reads }, access?, usage?, alerts?, skillSuggestions? }
 //
 //   memory.kind → "fact" (a verified fact came in), "hint" (only the possible-memory notice),
 //                 "none" (the search ran and nothing was relevant). Only the LAST request counts.
@@ -18,6 +18,8 @@
 //   usage       → what the session spent so far, per model, read from its transcript by
 //                 `session-usage.js` on every turn: `{ [model]: { input, write5m, write1h, read, output } }`.
 //                 Token counts only; the bar turns them into the session's cost.
+//   alerts, skillSuggestions → what waits for this admin on the console when the session started:
+//                 `{ pending, url }`, a count and the page's address. Never a title nor a text.
 //
 // Rules: never stores a secret nor user text; dir 0700, file 0600; atomic write (tmp + rename);
 // a missing or corrupt file counts as empty; never throws — a mistake here costs at most one
@@ -30,6 +32,7 @@ const os = require("os");
 const path = require("path");
 const { withLock } = require("./file-lock");
 const { RESTRICTED } = require("./access-values");
+const { REVIEW_KINDS, reviewsOf } = require("./pending-reviews");
 
 const DIR_MODE = 0o700;
 const FILE_MODE = 0o600;
@@ -100,7 +103,7 @@ function normalize(raw) {
     if (typeof raw.projectId === "string" && raw.projectId) state.projectId = raw.projectId;
     const memory = raw.memory;
     if (memory && MEMORY_KINDS.has(memory.kind)) state.memory = { kind: memory.kind, at: count(memory.at) };
-    Object.assign(state, marksOf(raw));
+    Object.assign(state, marksOf(raw), reviewsOf(raw));
     if (raw.saved && typeof raw.saved === "object") state.saved = { tokens: count(raw.saved.tokens), reads: count(raw.saved.reads) };
     const usage = normalizeUsage(raw.usage);
     if (usage) state.usage = usage;
@@ -237,6 +240,27 @@ function recordQuota(sessionId, isOn, opts = {}) {
     );
 }
 
+/**
+ * What waits for this admin on the console, as the session start answered. A kind that did not come is cleared: it was
+ * reviewed, or this person no longer reviews it.
+ * @param {string} sessionId
+ * @param {{ alerts?: { pending: number, url: string }, skillSuggestions?: { pending: number, url: string } }} reviews
+ */
+function recordReviews(sessionId, reviews, opts = {}) {
+    const next = reviewsOf(reviews);
+    return mutate(
+        sessionId,
+        (state) => {
+            const had = REVIEW_KINDS.some((kind) => state[kind]);
+            if (!had && Object.keys(next).length === 0) return null;
+            const kept = { ...state };
+            for (const kind of REVIEW_KINDS) delete kept[kind];
+            return { ...kept, ...next };
+        },
+        opts
+    );
+}
+
 /** How long a file stays after its last change. */
 const keepMsOf = (name, opts) => (name.endsWith(".json") && load(name.slice(0, -".json".length), opts).quota ? 5 : 1) * WEEK_MS;
 
@@ -270,4 +294,4 @@ function prune(opts = {}) {
     return removed;
 }
 
-module.exports = { statePath, load, recordMemory, recordSaved, recordUsage, recordProject, recordAccess, recordQuota, prune };
+module.exports = { statePath, load, recordMemory, recordSaved, recordUsage, recordProject, recordAccess, recordQuota, recordReviews, prune };

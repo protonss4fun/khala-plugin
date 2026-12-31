@@ -240,6 +240,10 @@ const MIN_TEXT_COLUMNS = 20
 const lineWidth = (bar: StyledBar) => bar.segments.reduce((n, seg) => n + seg.text.length, 0)
 const roomOf = (labels: string[], chrome: number) => labels.reduce((n, label) => n + label.length + chrome, 0)
 
+/** The labels of the review buttons; null when there is nothing to review. */
+export type ReviewLabels = { alerts: string | null; skills: string | null }
+const NO_REVIEWS: ReviewLabels = { alerts: null, skills: null }
+
 /**
  * The bar fitted next to its buttons. While a button works, its busy text takes their place.
  * Otherwise the line is cut to leave room for the three buttons; when even the shortest line of
@@ -248,6 +252,7 @@ const roomOf = (labels: string[], chrome: number) => labels.reduce((n, label) =>
  * update button while there is a newer plugin; it keeps its place, and fork leaves before it.
  * `phrases`: the names of the person's phrase buttons; they leave first, from the last one, then fork.
  * `turnedOn`: summarize, restart and fork as the person chose them on the portal; one turned off takes no room.
+ * `reviews`: the labels of what waits for an admin; the alerts keep their place, and the skills leave after fork.
  */
 export function styledWithButtons(
   style: BarStyle | null | undefined,
@@ -259,18 +264,28 @@ export function styledWithButtons(
   update: string | null = null,
   phrases: string[] = [],
   turnedOn: readonly BarButton[] = BAR_BUTTONS,
-): { styled: StyledBar; showFork: boolean; phraseCount: number } {
-  if (busy) return { styled: styledBar(style, facts, Math.max(MIN_TEXT_COLUMNS, columns - busy.length - 1), locale), showFork: false, phraseCount: 0 }
+  reviews: ReviewLabels = NO_REVIEWS,
+): { styled: StyledBar; showFork: boolean; showSkills: boolean; phraseCount: number } {
+  if (busy) {
+    const styled = styledBar(style, facts, Math.max(MIN_TEXT_COLUMNS, columns - busy.length - 1), locale)
+    return { styled, showFork: false, showSkills: false, phraseCount: 0 }
+  }
   const labels = styledBar(style, facts, columns, locale)
   const on = (button: BarButton, label: string) => (turnedOn.includes(button) ? [label] : [])
-  const both = roomOf([...on('summarize', labels.compact), ...on('restart', labels.handoff), ...(update ? [update] : [])], chrome)
-  const withFork = both + roomOf(on('fork', labels.fork), chrome)
+  const some = (label: string | null) => (label ? [label] : [])
+  const always = roomOf([...on('summarize', labels.compact), ...on('restart', labels.handoff), ...some(update), ...some(reviews.alerts)], chrome)
+  const skills = roomOf(some(reviews.skills), chrome)
+  const fork = roomOf(on('fork', labels.fork), chrome)
+  const fitted = (room: number) => styledBar(style, facts, Math.max(MIN_TEXT_COLUMNS, columns - room), locale)
+  const showSkills = reviews.skills !== null
   for (let phraseCount = phrases.length; phraseCount >= 0; phraseCount--) {
-    const all = withFork + roomOf(phrases.slice(0, phraseCount), chrome)
-    const styled = styledBar(style, facts, Math.max(MIN_TEXT_COLUMNS, columns - all), locale)
-    if (lineWidth(styled) + all <= columns) return { styled, showFork: turnedOn.includes('fork'), phraseCount }
+    const room = always + skills + fork + roomOf(phrases.slice(0, phraseCount), chrome)
+    const styled = fitted(room)
+    if (lineWidth(styled) + room <= columns) return { styled, showFork: turnedOn.includes('fork'), showSkills, phraseCount }
   }
-  return { styled: styledBar(style, facts, Math.max(MIN_TEXT_COLUMNS, columns - both), locale), showFork: false, phraseCount: 0 }
+  const withSkills = fitted(always + skills)
+  if (showSkills && lineWidth(withSkills) + always + skills <= columns) return { styled: withSkills, showFork: false, showSkills, phraseCount: 0 }
+  return { styled: fitted(always), showFork: false, showSkills: false, phraseCount: 0 }
 }
 
 /**

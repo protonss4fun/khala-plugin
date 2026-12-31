@@ -28,6 +28,17 @@ describe("session-start contract", () => {
         expect(hook.unwrapDigest(fixture).hasIndexedFiles).toBe(true);
     });
 
+    it("carries what waits for an admin on the console, and unwrapDigest reads it", () => {
+        // Act
+        const digest = hook.unwrapDigest(fixture);
+
+        // Assert
+        expect(fixture.alerts.pending).toBeGreaterThan(0);
+        expect(fixture.skillSuggestions.pending).toBeGreaterThan(0);
+        expect(digest.alerts).toEqual(fixture.alerts);
+        expect(digest.skillSuggestions).toEqual(fixture.skillSuggestions);
+    });
+
     it("carries baselineTokens, an additive number the hook does not need", () => {
         // Arrange / Act / Assert
         expect(Number.isInteger(fixture.baselineTokens)).toBe(true);

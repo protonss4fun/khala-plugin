@@ -29,7 +29,12 @@ declare module 'claude-code' {
         quota?: true
         /** The session's tokens per model so far (the bar turns them into the session's cost). */
         usage?: Record<string, { input: number; write5m: number; write1h: number; read: number; output: number }>
+        /** What waits for this admin on the console when the session started: how many, and the page to open. */
+        alerts?: { pending: number; url: string }
+        skillSuggestions?: { pending: number; url: string }
       } | null
+      /** The review buttons already pressed in this session: they stay off the bar until the next one. */
+      openedReviews: Array<'alerts' | 'skillSuggestions'>
       /** Did Khala answer /health/ready on the last check? null before the first. */
       online: boolean | null
       /** The bar style the developer chose on the portal (GET /me); null before the first read = classic. */

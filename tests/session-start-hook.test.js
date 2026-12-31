@@ -480,6 +480,35 @@ describe("session-start hook — the project for the session bar", () => {
         expect(barState.recordProject).toHaveBeenCalledWith("s9", "khala");
     });
 
+    it("leaves what waits for the admin for the bar, never for the model; the local copy of an API that is down changes nothing", async () => {
+        // Arrange
+        const alerts = { pending: 3, url: "https://khala.p4f.example/alerts" };
+        const answer = { observations: [], projectAccess: "open", alerts, skillSuggestions: { pending: 0, url: "https://khala.p4f.example/drusa" } };
+        global.fetch = jest.fn().mockResolvedValue({ ok: true, status: 200, json: async () => answer });
+        const barState = { prune: jest.fn(), recordProject: jest.fn(), recordAccess: jest.fn(), recordReviews: jest.fn() };
+        const store = { ownerOf: () => "o", loadDigest: () => ({ observations: [], savedAt: 1 }), saveDigest: jest.fn(), loadAccess: () => null, saveAccess: jest.fn(), drainQueue: jest.fn(async () => 0) };
+        const deps = { input: JSON.stringify({ session_id: "s9", cwd: "/repos/khala" }), barState, store, privateTmp: { pruneOld: jest.fn() } };
+
+        // Act
+        await hook.run(process.env, sink, deps);
+
+        // Assert
+        expect(barState.recordReviews).toHaveBeenCalledTimes(1);
+        const [session, reviews] = barState.recordReviews.mock.calls[0];
+        expect(session).toBe("s9");
+        expect(reviews.alerts).toEqual(alerts);
+        expect(reviews.skillSuggestions).toBeUndefined();
+        expect(JSON.stringify(sink.write.mock.calls)).not.toContain("khala.p4f.example/alerts");
+        expect(JSON.stringify(store.saveDigest.mock.calls)).not.toContain("khala.p4f.example/alerts");
+
+        // Act: the next start finds the API down
+        global.fetch = jest.fn().mockRejectedValue(new Error("ECONNREFUSED"));
+        await hook.run(process.env, sink, deps);
+
+        // Assert
+        expect(barState.recordReviews).toHaveBeenCalledTimes(1);
+    });
+
     it("skips the project without a session id, and never breaks when the bar write throws", async () => {
         global.fetch = jest.fn().mockResolvedValue({ ok: true, status: 200, json: async () => ({}) });
         const quiet = { prune: jest.fn(), recordProject: jest.fn() };
