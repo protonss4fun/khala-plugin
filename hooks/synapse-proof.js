@@ -27,7 +27,8 @@
 // output says nothing of the test. When in doubt, nothing is sent: a link stays as it was.
 //
 // The same result twice sends nothing. A link the API no longer knows, or a test that is not the one
-// recorded (404, 422), is forgotten. Network down, 5xx, 401/403 or 429: kept, tried at the next run.
+// recorded (404, 422), is forgotten; so is one refused because the person has sharing off (403
+// SYNAPSE_SHARING_OFF). Network down, 5xx, 401, any other 403 or 429: kept, tried at the next run.
 // Entries older than MAX_AGE_MS go; at most MAX_ENTRIES are kept per account. Two runs of the same
 // test at the same time may both send the result: the API answers the second with `changed: false`.
 //
