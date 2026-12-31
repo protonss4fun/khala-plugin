@@ -478,12 +478,13 @@ function userUtterances(jsonl) {
 const SAVE_MEMORY_TOOL = /^mcp__((plugin_khala_)?khala|claude_ai_khala\w*|[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12})__save_memory$/i;
 
 // The person does not want it saved: a bare "no" to the agent's question, or "don't save it" anywhere.
-// "No" alone or before a pause: in Portuguese it also means "in the" ("no painel vale a mesma regra").
-const BARE_NO = /^\W*(nao\b|(no|nope)(\s*$|\s*[,.!;:]|\s+(thanks|thank you|gracias)\b))/;
+// "No" before a pause, in a short answer or in a set phrase: in Portuguese it also means "in the"
+// ("no painel de faturas vale a mesma regra").
+const BARE_NO = /^\W*(nao\b|(no|nope)(\s*[,.!;:]|(\s+\S+){0,4}\s*$|\s+(need|way|please|thanks|thank you|thx|gracias|deixa)\b))/;
 const DO_NOT_SAVE = [
     /\b(nao|nem|no) (grav|salv|guard|registr|anot|memoriz|apunt)(e|es|em|en) (isso|isto|nada|esto|eso)\b/,
     // Not a rule about something else: "definimos que o aplicativo não salve o token".
-    /(?<!\bque (o|a|os|as|el|la|los|las) [^.,;:!?\n]{1,60} )\b(nao|nem|no) ((o|a|os|as|lo|la|los|las|me|nos) )?(grav|salv|guard|registr|anot|memoriz|apunt)(e|es|em|en)\b/,
+    /(?<!\b(decid|defini|combina|acord|fecha|regra)[^.,;:!?\n]{0,30}\bque (o|a|os|as|el|la|los|las) [^.,;:!?\n]{1,60} )\b(nao|nem|no) ((o|a|os|as|lo|la|los|las|me|nos) )?(grav|salv|guard|registr|anot|memoriz|apunt)(e|es|em|en)\b/,
     /\b(nao|no) (quero|quiero|precisa|preciso|hace falta) (que )?(grav|salv|guard|registr|anot)/,
     /\b(do not|don['’]?t) (save|record|store|keep|remember) (this|that|it|any|anything)\b/,
 ];
@@ -535,7 +536,9 @@ function hasUnconfirmedSave(jsonl) {
 /** Does the text ask to keep something, or state a decision? Questions only count for the older markers. */
 function asksToRemember(text) {
     const folded = foldText(text);
-    if (REMEMBER_MARKERS.some((marker) => marker.test(folded))) return true;
+    // The "registre" of "não registre" is no request; a "decidimos" next to it still counts.
+    const asked = DO_NOT_SAVE.reduce((rest, marker) => rest.replace(marker, " "), folded);
+    if (REMEMBER_MARKERS.some((marker) => marker.test(asked))) return true;
     if (refusesSaving(folded)) return false;
     const stated = folded.replace(/,? (ok|okay|certo|ta|right|vale)\?/g, ".").replace(/[^.!?\n]*\?/g, " ").trim();
     return REQUEST_MARKERS.some((marker) => marker.test(stated));

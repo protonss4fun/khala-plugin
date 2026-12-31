@@ -452,6 +452,15 @@ describe("a decision the agent tried to save and nobody confirmed", () => {
         ["Deixa, não grave isso no Khala."],
         ["Please don't save that."],
         ["Mejor no lo guardes."],
+        ["No need to save it"],
+        ["no please"],
+        ["No way, leave it out"],
+        ["nope leave it"],
+        ["no deixa"],
+        ["Peço que o assistente não grave essa conversa"],
+        ["Prefiro que o time não registre esse valor"],
+        ["Melhor que o Khala não guarde"],
+        ["Já que o assunto é sensível não grave na memória"],
     ])("does not count when the person answered: %s", (answer) => {
         expect(worth([said, save({ title: "x" }), result("t1"), line("user", answer)])).toBe(false);
     });
