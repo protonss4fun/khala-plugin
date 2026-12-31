@@ -101,7 +101,7 @@ nueva, o reconectar `khala` en `/mcp`).
 | Cuota inteligente | cada solicitud al modelo | Pausa la tarea en el tope que tu org definió para ese tipo de trabajo y te pregunta antes de seguir. Ve [`hooks/README.md`](hooks/README.md#smart-quota--quota-guardjs) (en inglés). Desactivada por defecto (vista previa que el equipo de Khala activa por org). |
 | `SessionStart` y `UserPromptSubmit` | inicio de sesión y en cada solicitud, como máximo una vez por minuto | Escribe, fuera de la conversación, el acta de una reunión que pediste en la consola. Ve [Acta de reunión](#acta-de-reunión-con-tu-claude-code). |
 | `PreToolUse` (`Read`, `Bash`) | antes de leer un archivo | **Prism**: antes de que un archivo grande se lea completo, entrega su esbozo y, cuando la memoria cubre el archivo tal como está, lo que ella sabe de él. |
-| `SessionEnd` y `PreCompact` | fin de la sesión y compactación | Destila la sesión en observaciones y las envía. Todo tramo con 2.000 caracteres de conversación o más va al modelo, que guarda solo lo que vale. Un tramo más corto se omite cuando no tocó archivos, hizo menos de 10 comandos en repositorios (los tuyos con `!` cuentan) y llamadas MCP, no repitió un error de herramienta y no registró nada; `~/.khala/audit.log` dice cuántos caracteres quedaron fuera. |
+| `SessionEnd` y `PreCompact` | fin de la sesión y compactación | Destila la sesión en observaciones y las envía. Todo tramo con 2.000 caracteres de conversación o más va al modelo, que guarda solo lo que vale. Un tramo más corto se omite cuando no tocó archivos, hizo menos de 10 comandos en repositorios (los tuyos con `!` cuentan) y llamadas MCP, no repitió un error de herramienta, no registró nada y afirmó poco (menos de 120 caracteres, sin contar las preguntas); `~/.khala/audit.log` dice cuántos caracteres quedaron fuera. |
 | `Stop` | fin de un turno | Con la captura por partes activada (configuración de tu org, desactivada por defecto), destila la sesión mientras corre, cada 30.000 caracteres de conversación o 15 minutos, para que una sesión larga no pierda el comienzo. |
 | `Stop`, `StopFailure`, `PreCompact` y `SessionEnd` | fin de un turno (como máximo cada 10 minutos), compactación y fin de la sesión | Informa lo que la sesión realmente gastó: conteo de tokens por día y modelo, solo números. |
 | `Stop`, `StopFailure` y `SessionEnd` | fin de un turno, límite de la cuenta y fin de la sesión | Guarda en tu máquina dónde se detuvo el trabajo. La siguiente sesión en la misma carpeta ofrece continuar, con cualquier cuenta de Claude. Ve [Continúa donde lo dejaste](#continúa-donde-lo-dejaste). |
@@ -367,7 +367,7 @@ Desactivadas por defecto. Un admin de la org las activa y elige qué vigilar en 
 - **El resto** (una ruta abierta, datos de un cliente, un secreto que alguien escribió): el modelo
   que destila la sesión lo busca, y el próximo inicio de sesión en el proyecto te lo muestra una vez.
   Una sesión que no se destila (menos de 2.000 caracteres de conversación, ningún archivo tocado,
-  menos de 10 comandos y llamadas MCP, ningún error de herramienta repetido y nada registrado) no se revisa.
+  menos de 10 comandos y llamadas MCP, ningún error de herramienta repetido, nada registrado y poco afirmado) no se revisa.
 - **Quién se entera.** Tú y los admins de la org, que reciben la clasificación y el lugar, nunca el
   valor. Con tu uso compartido desactivado, o con las alertas de la org desactivadas y
   `KHALA_SESSION_ALERTS=1` en tu máquina, solo tú. El plugin lee las dos configuraciones una vez al

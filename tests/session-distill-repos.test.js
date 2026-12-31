@@ -417,6 +417,15 @@ describe("run — a decision made only in the conversation (no file) becomes mem
             expect(hook.conversationWorthDistilling(say("user", `${fact} ${refusal}`))).toBe(false);
         });
 
+        it.each([
+            ["O CVV não pode ser guardado em nenhuma tabela, nem em log, nem por um minuto: a auditoria do cartão reprovou o parceiro por causa disso na semana passada."],
+            ["The card number must not be stored anywhere in our database, not even for a minute: the auditor failed our partner for exactly that last week."],
+            ["We never save this kind of token on the client, because the last audit found three of them in local storage and it took a week to rotate them all."],
+            ["The latency between us and the bank doubled at noon because their proxy moved to another region, so our timeout had to follow it that same afternoon."],
+        ])("a rule about data is no request for privacy: %s", (text) => {
+            expect(hook.conversationWorthDistilling(say("user", text))).toBe(true);
+        });
+
         it("reads what the person typed after a tag of the editor", () => {
             const fact = "A impressora da filial sumia da rede porque o DHCP renovava o endereço dela toda noite, e só um IP fixo resolveu de vez o problema.";
             expect(hook.conversationWorthDistilling(say("user", `<ide_opened_file>The user opened a.js</ide_opened_file>\n${fact}`))).toBe(true);

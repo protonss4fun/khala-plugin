@@ -496,9 +496,11 @@ const DO_NOT_SAVE = [
     /\b(nao|no) (quero|quiero|precisa|preciso|hace falta) (que )?(grav|salv|guard|registr|anot)/,
     /\b(do not|don['’]?t) (save|record|store|keep|remember) (this|that|it|any|anything)\b/,
     /\b(nao|no) (e|es|era) (para|pra) (grav|salv|guard|registr|anot|memoriz|apunt)/,
-    /\b(nao|no) (se )?(deve|debe|pode|puede) (ser |se )?(grav|salv|guard|registr|anot|memoriz|apunt)/,
-    /\b(never|not to be|not be|shouldn['’]?t be|must not be|cannot be|can['’]?t be) (save|record|store|keep|kept)/,
-    /\b(off the record|em off|fica entre nos|que quede entre nosotros|between us|(isso|isto|esto|eso|this|that)( aqui)? (e|es|is) (confidencial|sigiloso|segredo|secreto|confidential|private))\b/,
+    // Only what points at the conversation: "o CVV não pode ser guardado" is a rule worth keeping.
+    /\b(isso|isto|esto|eso) (nao|no) (se )?(deve|debe|pode|puede) (ser |se )?(grav|salv|guard|registr|anot|memoriz|apunt)/,
+    /\bnever (save|record|store|keep) (this|that|it)(?! \w)/,
+    /\b(this|that|it) (should not|shouldn['’]?t|must not|cannot|can['’]?t) be (saved|recorded|stored|kept)\b/,
+    /\b(off the record|em off|fica entre nos|que quede entre nosotros|just between us|(isso|isto|esto|eso|this|that)( aqui)? (e|es|is) (confidencial|sigiloso|segredo|secreto|confidential|private))\b/,
 ];
 
 /** The message blocks of a transcript line, or an empty list. */
