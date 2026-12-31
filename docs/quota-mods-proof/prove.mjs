@@ -60,6 +60,14 @@ async function fakeModel(getFirst) {
   return { requests, url: `http://127.0.0.1:${server.address().port}`, close: () => (server.closeAllConnections(), server.close()) }
 }
 
+/** Sessions still open: an interrupted run closes them too. */
+const open = new Set()
+for (const [signal, code] of [['SIGINT', 130], ['SIGTERM', 143]])
+  process.on(signal, () => {
+    open.forEach((close) => close())
+    process.exit(code)
+  })
+
 /** A session in its own folder: nothing of the person's settings, credentials or plugins comes in. */
 async function session(first) {
   const root = mkdtempSync(join(tmpdir(), 'quota-proof-'))
@@ -74,11 +82,13 @@ async function session(first) {
     HTTPS_PROXY: 'http://127.0.0.1:9', HTTP_PROXY: 'http://127.0.0.1:9', NO_PROXY: '127.0.0.1',
     CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: '1', DISABLE_AUTOUPDATER: '1',
   }
+  const children = new Set()
   const run = (scenario, args = [], prompt = 'Run the task') => {
     writeFileSync(join(mod, 'hooks/scenario.ts'), `export const scenario: string = '${scenario}'\n`)
     const from = model.requests.length
     return new Promise((ok, fail) => {
       const p = spawn(claude, ['-p', prompt, '--model', MAIN, '--output-format', 'json', '--dangerously-skip-permissions', '--plugin-dir', mod, ...args], { cwd, env, stdio: ['ignore', 'pipe', 'pipe'] })
+      children.add(p)
       let out = ''
       let err = ''
       const timer = setTimeout(() => p.kill('SIGKILL'), 50_000)
@@ -87,6 +97,7 @@ async function session(first) {
       p.on('error', fail)
       p.on('close', (code, signal) => {
         clearTimeout(timer)
+        children.delete(p)
         try {
           const parsed = JSON.parse(out)
           ok({ result: Array.isArray(parsed) ? parsed.at(-1) : parsed, sent: model.requests.slice(from) })
@@ -96,7 +107,14 @@ async function session(first) {
       })
     })
   }
-  return { run, ran: () => existsSync(join(cwd, 'ran.txt')), close: () => (model.close(), rmSync(root, { recursive: true, force: true })) }
+  const close = () => {
+    children.forEach((p) => p.kill('SIGKILL'))
+    model.close()
+    rmSync(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 })
+    open.delete(close)
+  }
+  open.add(close)
+  return { run, ran: () => existsSync(join(cwd, 'ran.txt')), close }
 }
 
 const BASH = tool('Bash', { command: 'echo yes > ran.txt', description: 'Leave a mark' })
@@ -124,6 +142,8 @@ const CASES = [
   }],
   ['going on after the pause: the resumed session keeps the conversation and the tool result', BASH, async (s) => {
     const paused = await s.run('pause-mid-turn')
+    assert.equal(paused.sent.length, 1)
+    assert.match(paused.result.result, /Paused: over the cap/)
     const { sent } = await s.run('none', ['--resume', paused.result.session_id])
     assert.equal(sent.length, 1)
     assert.match(JSON.stringify(sent[0].messages), /tool_result/)
@@ -142,9 +162,9 @@ const CASES = [
     assert.deepEqual(models(sent.filter(isSub)), [CHEAP])
     assert.deepEqual(models(sent.filter((b) => !isSub(b))), [MAIN, MAIN])
   }],
-  ['change the main model for one request', BASH, async (s) => {
+  ['change the main model for one request: the next one is back to the session\'s', BASH, async (s) => {
     const { sent } = await s.run('main-model')
-    assert.deepEqual(models(sent), [CHEAP, CHEAP])
+    assert.deepEqual(models(sent), [CHEAP, MAIN])
   }],
   ['holding only `turn.step` is not enough: the summary of the conversation still asks the model', BASH, async (s) => {
     const { result } = await s.run('none')
@@ -157,6 +177,11 @@ const CASES = [
     assert.equal(paused.sent.length, 0)
     const { sent } = await s.run('none', ['--resume', result.session_id])
     assert.match(JSON.stringify(sent[0].messages), /tool_result/)
+  }],
+  ['a check of the summary that fails, with a guard, pauses too', BASH, async (s) => {
+    const { result } = await s.run('none')
+    const { sent } = await s.run('broken-compact', ['--resume', result.session_id], '/compact')
+    assert.equal(sent.length, 0)
   }],
   ['a check that fails with no guard lets the request through', BASH, async (s) => {
     const { sent } = await s.run('broken')
@@ -189,4 +214,4 @@ const worker = async () => {
 }
 await Promise.all([worker(), worker(), worker(), worker()])
 process.stdout.write(`${chosen.length - failed} of ${chosen.length} passed\n`)
-process.exitCode = failed ? 1 : 0
+process.exitCode = failed || !chosen.length ? 1 : 0

@@ -36,18 +36,20 @@ node docs/quota-mods-proof/prove.mjs claude "going on"
 | Can the session go on afterwards? | Yes, with `--resume`: same conversation, tool result included |
 | Can only a subagent be paused? | Yes, by `agentId`; the main conversation goes on |
 | Can the subagent's model be chosen? | Yes, in `agent.spawn`; the main model stays |
-| Can the main model change for one request? | Yes. It rereads the conversation without cache, so the plan does not use it |
+| Can the main model change for one request? | Yes, and the next request is back to the session's model |
 | Is `turn.step` enough? | **No.** `/compact` asks the model outside it. Hook `session.compact` too and return `skip` |
-| What if the check itself fails? | Without `.catch`, the request goes through. With it, the session pauses |
+| What if the check itself fails? | With no working `.catch`, the request goes through. With one, the session pauses, in both hooks |
 
 ## What this means for the cap
 
 - Hook `turn.step` **and** `session.compact`, both with a `.catch` that pauses.
-- Count the tokens of the summary (`usage` in the result of `session.compact`), or the session's spending comes out short.
+- The summary spends too, so it has to enter the session's total. In the proof one `/compact` made two requests.
 
 ## Not proven here
 
 - A session with a screen: every case runs with `claude -p`.
+- How many tokens the summary spends, as `usage` in the result of `session.compact`: the proof counts requests, not tokens.
+- What changing the main model costs in cache: the fake model reports no cache.
 - Reading the quota of a subscription, and going on in another account: both need real logins.
 - Other requests outside a turn, such as titles and suggestions: nonessential traffic is off in the proof.
 - A summary Claude Code starts by itself: only `/compact` was tried.
