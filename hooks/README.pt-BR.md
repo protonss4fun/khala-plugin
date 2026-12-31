@@ -220,7 +220,8 @@ conclui lendo o código (um serviço chama a rota que outro atende) só fica qua
 
 - **O início da sessão** dá ao modelo uma linha (`synapse-hint.js`), subagentes inclusive: grave essa
   ligação com a tool MCP `record_synapse` do Khala, citando o arquivo indexado que a mostra e, quando houver,
-  o teste que a prova. A ligação nasce hipótese.
+  o teste que a prova. A ligação nasce hipótese. Quando a API diz que o projeto não tem arquivo indexado
+  (`hasIndexedFiles: false`), a linha não vai, porque toda ligação seria recusada.
 - **`PostToolUse` em `record_synapse`** (`synapse-proof.js`) guarda o `uuid` da ligação, o teste e os
   projetos das duas pontas em `~/.khala/synapse-tests.json` (0600, por conta, gravação atômica; no máximo
   50 por conta, por 30 dias). Nada é enviado.

@@ -19,6 +19,9 @@ jest.mock("../hooks/memory-settings", () => ({
     refreshSettings: jest.fn(async () => null),
 }));
 
+const fs = require("fs");
+const os = require("os");
+const path = require("path");
 const localStore = require("../hooks/local-store");
 const memorySettings = require("../hooks/memory-settings");
 const hook = require("../hooks/session-start");
@@ -559,6 +562,65 @@ describe("session-start hook — the record for this session's subagents", () =>
 
         // Assert
         expect(contextStore.saveSessionContext).toHaveBeenCalledWith("s10", "");
+    });
+});
+
+describe("session-start hook — the reminder to record a link", () => {
+    const OLD_ENV = process.env;
+    const LINKS = synapseHint("khala");
+    const observation = { id: "o1", type: "decision", title: "A fact", files: ["a.js"], createdAt: "2026-12-01T10:00:00Z" };
+
+    beforeEach(() => {
+        process.env = { ...OLD_ENV, KHALA_API_KEY: "p4f_live_abc", KHALA_PROJECT: "khala" };
+    });
+
+    afterEach(() => {
+        process.env = OLD_ENV;
+        delete global.fetch;
+    });
+
+    /** What the model and the subagents get when the API answers `body`. */
+    async function given(body, { env = process.env, cwd = "/repos/khala" } = {}) {
+        global.fetch = jest.fn().mockResolvedValue({ ok: true, status: 200, json: async () => body });
+        const contextStore = { saveSessionContext: jest.fn() };
+        const sink = { write: jest.fn() };
+        await hook.run(env, sink, { input: JSON.stringify({ session_id: "s12", cwd }), stat: FRESH_STAT, contextStore });
+        return {
+            model: JSON.parse(sink.write.mock.calls[0][0]).hookSpecificOutput.additionalContext,
+            subagents: contextStore.saveSessionContext.mock.calls[0][1],
+        };
+    }
+
+    it.each([[[observation]], [[]]])("goes to nobody when the project has no indexed file", async (observations) => {
+        const { model, subagents } = await given({ observations, projectAccess: "open", hasIndexedFiles: false });
+
+        expect(model).not.toContain("record_synapse");
+        expect(subagents).not.toContain("record_synapse");
+        expect(model).toContain(projectHint("khala"));
+    });
+
+    it.each([
+        ["the project has indexed files", { hasIndexedFiles: true }],
+        ["an older API does not say", {}],
+        ["the field is not a boolean", { hasIndexedFiles: "no" }],
+    ])("goes to the model and the subagents when %s", async (_case, field) => {
+        const { model, subagents } = await given({ observations: [observation], projectAccess: "open", ...field });
+
+        expect(model).toContain(LINKS);
+        expect(subagents).toContain(LINKS);
+    });
+
+    it("stays in a folder that holds repositories: the links are between their projects, not the folder's", async () => {
+        const folder = fs.mkdtempSync(path.join(os.tmpdir(), "khala-folder-"));
+        const { KHALA_PROJECT, ...env } = process.env;
+        try {
+            const { model } = await given({ observations: [observation], projectAccess: "open", hasIndexedFiles: false }, { env, cwd: folder });
+
+            expect(KHALA_PROJECT).toBe("khala");
+            expect(model).toContain("record_synapse");
+        } finally {
+            fs.rmSync(folder, { recursive: true, force: true });
+        }
     });
 });
 
