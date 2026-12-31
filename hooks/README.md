@@ -503,7 +503,7 @@ sequenceDiagram
   lock between its steps; a worker that died leaves it stale after `KHALA_DISTILL_TIMEOUT_MS` plus
   2 minutes, and the next one takes it over.
 
-## Session usage — `session-usage.js` (`Stop`, `PreCompact` and `SessionEnd`)
+## Session usage — `session-usage.js` (`Stop`, `StopFailure`, `PreCompact` and `SessionEnd`)
 
 Tells Khala what the session really spent, so the console shows measured cost next to its
 estimates. The hook adds up the `usage` the model reported for every request in the session's
@@ -617,6 +617,45 @@ most 100 branches and 400 rows, the heaviest first; the session's totals never d
 
 Only branch names, counts and that one address leave the machine: no commit message, no commit id,
 no diff, no file path.
+
+### Usage by role — `usage-roles.js` and `usage-account.js`
+
+With the smart quota on (`smartQuota`, off by default and turned on per org by Khala's team;
+`KHALA_SMART_QUOTA` on the machine wins), the usage report also carries `roles`: the same requests
+added up per role, activity and Claude account, so the console can show what each kind of work cost.
+
+| Where the request was made | Role and activity |
+| --- | --- |
+| a subagent of type `Explore` or `claude-code-guide` | light, search |
+| a subagent of type `web-fetch` | light, reading |
+| a subagent of type `Plan` | planner, plan |
+| a subagent whose type ends in `reviewer` | checker, review |
+| a turn of the main conversation that changed a file other than a document (`.md`, `.txt`…) | builder, code |
+| the part of a turn up to the plan it handed in (`ExitPlanMode`); what follows is told by its own tools | planner, plan |
+| a turn that only read or searched (`Read`, `Grep`, `Glob`, `WebFetch`, `WebSearch`) | light, reading or search |
+| anything else: a turn that ran a command, called another tool or used none; a subagent of another type | sent without a role, never guessed |
+
+- **Always whole:** the split has the same requests as the totals. Above 100 entries or 400 rows, the
+  lightest ones are added up in the entry without a role. A session with more than 200 (day, model)
+  rows sends no split.
+- **Usage limit:** each time Claude Code answers that the limit was reached counts as one `quotaStops`,
+  on the model in use. A passing refusal (`Server is temporarily limiting requests`, `Request rejected
+  (429)`) does not count.
+- **An older server** refuses the report (400), and the usage goes again without the roles.
+
+**The account goes as a code.** The transcript does not say which account answered, so the account in use
+is noted at each prompt and at the end of each turn, a turn stopped by the limit included. Only between two notes that agree is the account
+known. The hook reads the account's opaque id (`oauthAccount.accountUuid` in Claude Code's
+`.claude.json`, or `CLAUDE_CODE_ACCOUNT_UUID`), never the name, the e-mail or a token; it keeps a
+fingerprint in `~/.khala/tmp` (0600, for 35 days after the session's last turn) and sends a hash of it with the organization's id. The same account
+has one code on every machine, and another in another organization. With an API key, a gateway token or a
+cloud provider (`ANTHROPIC_API_KEY`, `ANTHROPIC_AUTH_TOKEN`, `CLAUDE_CODE_USE_BEDROCK`…), no code goes.
+
+The organization's id comes from `GET /me` and stays in `~/.khala/organization-<account>.json` for 30
+days per credential; with the API out, the old copy is used. Delete the file to ask again.
+
+Known limits: a key set by `apiKeyHelper` is not seen, and the signed-in account is taken for the payer;
+only Claude Code sends the split, not the other agents.
 
 ### What the agent read after a denial — `read-gate-followup.js`
 

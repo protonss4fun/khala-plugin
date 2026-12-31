@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 "use strict";
 
-// SESSION USAGE hook (Stop / PreCompact / SessionEnd) — tells Khala what the session really spent.
+// SESSION USAGE hook (Stop / StopFailure / PreCompact / SessionEnd) — tells Khala what the session really spent.
 //
 // The console's other numbers are estimates of what Khala delivered. This one is what the model
 // reported: the hook adds up the `usage` of every request in the session's transcript (see
@@ -15,6 +15,8 @@
 // When the org asks for the cost by branch (`costByBranch`, off by default), the report also carries
 // the same usage split by git branch, the commits the session made on each branch and the pull
 // request it opened there (usage-deliveries.js): branch names and that address, nothing else.
+// With the smart quota on (`smartQuota`, off by default), it also carries the same usage split by role,
+// activity and account (usage-roles.js): fixed words and a code of the account, never its name.
 //
 // The same detached process also reports what the agent read of the files the read gate denied in
 // this session, after each denial (read-gate-followup.js → `POST /metrics/read-gate/followups`):
@@ -48,6 +50,8 @@ const { privateTmpDir, ensurePrivateTmpDir } = require("./private-tmp");
 const { positiveIntEnv } = require("./env-int");
 const { createCollector, feed, MAX_BUCKETS } = require("./usage-transcript");
 const { createHomeFinder, deliveriesOf } = require("./usage-deliveries");
+const { createRoleCollector, agentTypeReader } = require("./usage-roles");
+const { noteAccount, accountCodes } = require("./usage-account");
 const memorySettings = require("./memory-settings");
 const { followupsOf, MAX_FOLLOWUPS } = require("./read-gate-followup");
 // The list the read gate keeps of the files it denied in a session.
@@ -188,7 +192,7 @@ async function outcomeOfResponse(response, { projectId, url, apiKey }, started) 
  * Sends the totals. Never throws: the answer says how it ended, for the audit trail.
  * @returns {Promise<{ outcome: "recorded"|"rejected"|"failed", status?: number, reason?: string, ms: number }>}
  */
-async function postUsage({ url, apiKey, projectId, sessionId, arm, gateFiles, memoryArm, injectedObservationIds, branches, buckets }) {
+async function postUsage({ url, apiKey, projectId, sessionId, arm, gateFiles, memoryArm, injectedObservationIds, branches, roles, buckets }) {
     const started = Date.now();
     try {
         const response = await fetch(`${url.replace(/\/+$/, "")}/metrics/session-usage`, {
@@ -202,6 +206,7 @@ async function postUsage({ url, apiKey, projectId, sessionId, arm, gateFiles, me
                 ...(injectedObservationIds && injectedObservationIds.length ? { injectedObservationIds } : {}),
                 buckets,
                 ...(branches ? { branches } : {}),
+                ...(roles ? { roles } : {}),
             }),
             signal: AbortSignal.timeout(REPORT_TIMEOUT_MS),
         });
@@ -273,30 +278,32 @@ function memoryOf(sessionId, env, auth, deps) {
 /**
  * What the session spent, read from its transcript in one pass: the totals per day and model and,
  * when the org asks for the cost by branch, the same usage per git branch with what the session
- * delivered on each (commits, pull request).
+ * delivered on each (commits, pull request); with the smart quota on, the usage per role too.
  * @param {string} transcriptPath - the main agent's `.jsonl`
  * @param {string} sessionId - only lines of this session count
- * @param {{ byBranch?: boolean, now?: number, fs?: object, stateDir?: string }} [opts] - `now`, `fs` and `stateDir` for tests
- * @returns {Promise<{ buckets: Array<object>, branches: (Array<object>|null) }>}
+ * @param {{ byBranch?: boolean, byRole?: { accountAt?: (ms: number) => string }, now?: number, fs?: object, stateDir?: string }} [opts] - `now`, `fs` and `stateDir` for tests
+ * @returns {Promise<{ buckets: Array<object>, branches: (Array<object>|null), roles?: (Array<object>|null) }>} `roles` only with `byRole`
  */
-async function readUsage(transcriptPath, sessionId, { byBranch = false, now, fs: fsImpl, stateDir } = {}) {
+async function readUsage(transcriptPath, sessionId, { byBranch = false, byRole, now, fs: fsImpl, stateDir } = {}) {
     const usage = createCollector(sessionId, { now });
     const home = byBranch ? createHomeFinder(sessionId) : null;
-    await feed(transcriptPath, home ? [usage, home] : [usage], fsImpl);
-    if (!home) return { buckets: usage.buckets(), branches: null };
+    const work = byRole ? createRoleCollector(sessionId, { typeOf: agentTypeReader(transcriptPath, fsImpl), accountAt: byRole.accountAt, now }) : null;
+    await feed(transcriptPath, [usage, home, work].filter(Boolean), fsImpl);
+    const split = work ? { roles: work.roles(usage.requests(), { byBranch }) } : {};
+    if (!home) return { buckets: usage.buckets(), branches: null, ...split };
     // Noted by the hooks around each Bash call, in the repository the session was opened in.
     const delivered = deliveriesOf(sessionId, home.home(), { dir: stateDir });
     const branches = usage.branches().map((entry) => {
         const made = entry.scope === "branch" ? delivered.get(entry.branch) : null;
         return { ...entry, ...(made && made.commits > 0 ? { commits: made.commits } : {}), ...(made && made.prUrl ? { prUrl: made.prUrl } : {}) };
     });
-    return { buckets: usage.buckets(), branches: branches.length ? branches : null };
+    return { buckets: usage.buckets(), branches: branches.length ? branches : null, ...split };
 }
 
-/** Does the org (or this machine) ask for the cost by branch? In doubt, no: nothing extra is sent. */
-function wantsBranches(env, auth, deps) {
+/** Does the org (or this machine) ask for this split? In doubt, no: nothing extra is sent. */
+function wants(setting, env, auth, deps) {
     try {
-        return (deps.isOn || memorySettings.isOn)("costByBranch", env, auth);
+        return (deps.isOn || memorySettings.isOn)(setting, env, auth);
     } catch {
         return false;
     }
@@ -308,11 +315,12 @@ const refusedShape = (result) => result.outcome === "rejected" && result.status 
 // The optional parts of a report other than the memory fields, the newest first: the order they
 // are left out in.
 const OTHER_PARTS = Object.freeze([
+    ["roles", "the roles"],
     ["branches", "the branches"],
     ["experiment", "the experiment"],
 ]);
 const MEMORY_LABEL = "the memory group";
-const NO_PARTS = Object.freeze({ experiment: {}, memory: {}, branches: null });
+const NO_PARTS = Object.freeze({ experiment: {}, memory: {}, branches: null, roles: null });
 
 /** The outcome, saying what was left out when the usage went through without it. */
 const leftOut = (result, dropped) => (dropped.length && result.outcome === "recorded" ? { ...result, reason: `sent without ${dropped.join(" and ")}` } : result);
@@ -324,8 +332,8 @@ const leftOut = (result, dropped) => (dropped.length && result.outcome === "reco
  * first), so a 400 caused by another part never costs the memory group. Only when all of that is
  * refused too does the usage go alone. The outcome says what was left out (the audit line). Only a
  * refusal of the first report tells that: by then the first was already taken.
- * @param {(parts: { experiment: object, memory: object, branches: (Array<object>|null) }) => Promise<object>} send
- * @param {{ experiment: object, memory: object, branches: (Array<object>|null) }} parts - `{}`/null when absent
+ * @param {(parts: { experiment: object, memory: object, branches: (Array<object>|null), roles: (Array<object>|null) }) => Promise<object>} send
+ * @param {{ experiment: object, memory: object, branches: (Array<object>|null), roles: (Array<object>|null) }} parts - `{}`/null when absent
  * @returns {Promise<object>} the outcome of the last attempt
  */
 async function sendDroppingRefused(send, parts) {
@@ -355,7 +363,8 @@ async function sendDroppingRefused(send, parts) {
 /** The session's totals: read the transcript, add up, send, write one audit line. */
 async function reportUsage(target, env, record, deps) {
     const { auth, projectId, sessionId } = target;
-    const { buckets, branches } = await (deps.readUsage || readUsage)(target.transcriptPath, sessionId, { byBranch: wantsBranches(env, auth, deps) });
+    const byRole = wants("smartQuota", env, auth, deps) ? { byRole: { accountAt: await (deps.accountCodes || accountCodes)(sessionId, env, auth) } } : {};
+    const { buckets, branches, roles = null } = await (deps.readUsage || readUsage)(target.transcriptPath, sessionId, { byBranch: wants("costByBranch", env, auth, deps), ...byRole });
     recordBarUsage(sessionId, buckets, deps);
     if (buckets.length === 0) {
         // Said in the trail: a session that never reports would otherwise leave no clue.
@@ -366,13 +375,15 @@ async function reportUsage(target, env, record, deps) {
     // and in the memory control group (memory-arm.js), with the observations injected.
     const experiment = experimentOf(sessionId, env, auth, deps);
     const memory = memoryOf(sessionId, env, auth, deps);
+    // The server checks the roles against the totals it has: with totals still to come in another report, it would refuse them.
+    const fitsOneReport = buckets.length <= MAX_BUCKETS;
     // The groups go in every report of the batch; the split by branch and the ids only with the first.
     const send = (parts) => {
         const { injectedObservationIds, ...group } = parts.memory;
-        const first = { ...(parts.branches ? { branches: parts.branches } : {}), ...(injectedObservationIds ? { injectedObservationIds } : {}) };
+        const first = { ...(parts.branches ? { branches: parts.branches } : {}), ...(parts.roles ? { roles: parts.roles } : {}), ...(injectedObservationIds ? { injectedObservationIds } : {}) };
         return sendInBatches({ auth, projectId, sessionId, rows: buckets, size: MAX_BUCKETS, field: "buckets", extra: { ...parts.experiment, ...group }, first }, deps.postUsage || postUsage);
     };
-    const result = await sendDroppingRefused(send, { experiment, memory, branches });
+    const result = await sendDroppingRefused(send, { experiment, memory, branches, roles: fitsOneReport ? roles : null });
     record({ hook: "usage", step: "report", session: sessionId, project: projectId, ...result });
 }
 
@@ -567,6 +578,9 @@ function workerTurn(event, dir, deps) {
     return barLock ? { due: false, barLock } : null;
 }
 
+/** Notes the account the turn ends with, while the smart quota is on (usage-account.js). */
+const noteTurnEnd = (event, env, dir, deps) => (deps.noteAccount || noteAccount)(event.session_id, env, capture.resolveAuth(env), { dir });
+
 /**
  * The hook: decides whether to report and hands the event to a detached process.
  * @param {string} raw - the hook's raw event
@@ -580,6 +594,7 @@ function dispatch(raw, env = process.env, deps = {}) {
         const event = JSON.parse(raw);
         if (!hasTranscript(event)) return null;
         const dir = deps.tmpDir || ensurePrivateTmpDir();
+        noteTurnEnd(event, env, dir, deps);
         const turn = workerTurn(event, dir, deps);
         if (!turn) return null;
         const file = writeEvent(raw, dir, deps);

@@ -11,7 +11,8 @@
 // Who decides, in order:
 //   1. the machine's own variable (`KHALA_READ_GATE`, `KHALA_CONTEXT_ON_PROMPT`,
 //      `KHALA_ERROR_RECALL`, `KHALA_READ_GATE_CONTROL`, `KHALA_COST_BY_BRANCH`,
-//      `KHALA_PROJECT_MAP`, `KHALA_CAPTURE_PARTS`, `KHALA_MEMORY_ANSWER`, `KHALA_MEMORY_CONTROL`): a local test
+//      `KHALA_PROJECT_MAP`, `KHALA_CAPTURE_PARTS`, `KHALA_MEMORY_ANSWER`, `KHALA_MEMORY_CONTROL`,
+//      `KHALA_SMART_QUOTA`): a local test
 //      never needs the whole org to change;
 //   2. the org's setting, from the copy saved for THIS account, up to MAX_AGE_MS old: a copy saved
 //      under another key or server is never used, and a copy no refresh has renewed for a week is
@@ -59,6 +60,9 @@ const SETTINGS = Object.freeze({
     // the hooks, so the console can measure what memory really saves. On by default, as in the API;
     // the console tells the org, and the org may turn it off.
     memoryControl: Object.freeze({ variable: "KHALA_MEMORY_CONTROL", defaultOn: true }),
+    // The smart quota (preview): the usage report also carries the usage split by role, activity and
+    // account (usage-roles.js, usage-account.js). Khala's team turns it on per org.
+    smartQuota: Object.freeze({ variable: "KHALA_SMART_QUOTA", defaultOn: false }),
 });
 
 /**
@@ -140,7 +144,7 @@ function readSettings(auth, env = process.env, fsImpl = fs) {
 /**
  * Is this hook on? The machine's variable wins (`1` on, `0` off, for every setting); then the
  * org's setting saved for this account; then the default.
- * @param {("readGate"|"contextOnPrompt"|"errorRecall"|"readGateControl"|"costByBranch"|"projectMap"|"captureParts"|"memoryAnswer"|"memoryControl")} key
+ * @param {("readGate"|"contextOnPrompt"|"errorRecall"|"readGateControl"|"costByBranch"|"projectMap"|"captureParts"|"memoryAnswer"|"memoryControl"|"smartQuota")} key
  * @param {object} [env=process.env]
  * @param {({ url: string, apiKey: string }|null)} [auth] - without it, the org's setting is not read
  * @param {object} [deps] - `fsImpl` (tests)

@@ -35,6 +35,7 @@ const { isProjectBlocked } = require("./project-access");
 const { cleanBlock } = require("./sanitize");
 const memorySettings = require("./memory-settings");
 const memoryArm = require("./memory-arm");
+const { noteAccount } = require("./usage-account");
 
 // The user is idle waiting for the turn to start: a slow retrieval is worse than none.
 // Read when used, not when the module loads: the `.env` fallback fills `process.env` only
@@ -172,10 +173,25 @@ async function run(env = process.env, out = process.stdout, deps = {}) {
     }
 }
 
-module.exports = { fetchContext, formatContext, isEnabled, minScoreOf, run, DEFAULT_MIN_SCORE };
+/**
+ * Direct execution, in Claude Code: with the smart quota on, notes the account the turn starts with
+ * (usage-account.js), whether or not the prompt retrieval is on.
+ * @param {object} [env=process.env]
+ * @param {object} [deps] - `loadEnv`, `readStdin`, `noteAccount`, `run` (tests)
+ */
+async function main(env = process.env, deps = {}) {
+    (deps.loadEnv || capture.loadEnvFallback)(env);
+    if (capture.isInsideDistill(env)) return;
+    const input = await (deps.readStdin || (() => capture.readStdin(process.stdin)))();
+    try {
+        (deps.noteAccount || noteAccount)(JSON.parse(input).session_id, env, capture.resolveAuth(env));
+    } catch {
+        // an unreadable event: nothing to note
+    }
+    await (deps.run || run)(env, process.stdout, { input });
+}
+
+module.exports = { fetchContext, formatContext, isEnabled, minScoreOf, run, main, DEFAULT_MIN_SCORE };
 
 // Direct execution (Claude Code runs `node hooks/prompt-context.js`).
-if (require.main === module) {
-    capture.loadEnvFallback(process.env);
-    run();
-}
+if (require.main === module) main().catch(() => undefined);
