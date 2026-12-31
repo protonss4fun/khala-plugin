@@ -17,7 +17,8 @@
 - A correction the agent proposed with `correct_memory` and nobody confirmed is read too, as a new memory
   already was. A plain "no" to the agent's question keeps it out.
 - More ways of keeping something out are understood: "this is confidential", "off the record", "never save
-  this", "não é para guardar", "fica entre nós".
+  this", "não é para guardar", "fica entre nós", "keep this out of memory", "don't tell anyone".
+- A "no" to one save leaves out what came before it; what you state after it is still read.
 - Claude Code only: the other agents still send a stretch from 2,000 characters on.
 
 ## 0.35.0

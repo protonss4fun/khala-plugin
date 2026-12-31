@@ -489,7 +489,7 @@ const WRITE_MEMORY_TOOL = /^mcp__((plugin_khala_)?khala|claude_ai_khala\w*|[0-9a
 // The person does not want it saved: a bare "no" to the agent's question, or "don't save it" anywhere.
 // "No" before a pause, in a short answer or in a set phrase: in Portuguese it also means "in the"
 // ("no painel de faturas vale a mesma regra").
-const BARE_NO = /^\W*(nao\b|(no|nope)(\s*[,.!;:]|(\s+\S+){0,4}\s*$|\s+(need|way|please|thanks|thank you|thx|gracias|deixa)\b))/;
+const BARE_NO = /^\W*(nao\b(?! (sei|entendi|lembro|achei|encontrei|consegui|vi)\b)|(no|nope)(\s*[,.!;:]|(\s+\S+){0,4}\s*$|\s+(need|way|please|thanks|thank you|thx|gracias|deixa)\b))/;
 const DO_NOT_SAVE = [
     /\b(nao|nem|no) (grav|salv|guard|registr|anot|memoriz|apunt)(e|es|em|en) (isso|isto|nada|esto|eso)\b/,
     // Not a rule about something else: "definimos que o aplicativo não salve o token".
@@ -501,7 +501,13 @@ const DO_NOT_SAVE = [
     /\b(isso|isto|esto|eso) (nao|no) (se )?(deve|debe|pode|puede) (ser |se )?(grav|salv|guard|registr|anot|memoriz|apunt)/,
     /\bnever (save|record|store|keep) (this|that|it)(?! \w)/,
     /\b(this|that|it) (should not|shouldn['’]?t|must not|cannot|can['’]?t) be (saved|recorded|stored|kept)\b/,
-    /\b(off the record|em off|fica entre nos|que quede entre nosotros|just between us|(isso|isto|esto|eso|this|that)( aqui)? (e|es|is) (confidencial|sigiloso|segredo|secreto|confidential|private))\b/,
+    /\b(off the record|em off|fica entre nos|que quede entre nosotros|(so )?entre a gente|(keep|stays?) (this |that |it )?between us|just between us|(isso|isto|esto|eso|this|that)( aqui)? (e|es|is) (confidencial|sigiloso|segredo|secreto|confidential|private))\b/,
+    // Keep it out of Khala, or from everyone.
+    /\b(nao|no) (lo |la )?(quero|quiero|poe|ponha|coloca|coloque|bota|pongas|pon|deixa|deixe|adiciona|adicione) (isso |isto |esto |eso )?(no khala|en khala|(na|en la) memoria)(?! d[aeo])/,
+    /\b(deixa|deixe|tira|tire|deja|mantenha|mantem) (isso |isto |esto |eso )?(fora|fuera) (da|do|de la|de) (memoria|khala)\b(?! d[aeo])/,
+    /\b(do not|don['’]?t|never) (add|put|send) (this|that|it|any of this) (to|in|on|into) (khala|(the )?(team['’]?s )?memory)\b/,
+    /\b(nao|no) (comenta|comente|conta|conte|fala|fale|espalha|espalhe|cuentes|comentes|digas) (isso |isto |esto |eso |nada )?(com|para|pra|a|con) (ninguem|nadie)\b/,
+    /\b(do not|don['’]?t) (tell|share (this|that|it) with) (anyone|anybody)\b/,
 ];
 
 /** The message blocks of a transcript line, or an empty list. */
@@ -533,23 +539,25 @@ function followSave(block, waiting, confirming) {
  * words and language. Both tools only write on the call with the `confirmationToken`, and that call can
  * fail. When the person said no, it does not count.
  * @param {string} jsonl
- * @returns {{ isUnconfirmed: boolean, isRefused: boolean }}
+ * @returns {{ isUnconfirmed: boolean, afterRefusal: string }} `afterRefusal`: the transcript from the last "no"
+ *   to a save on, or all of it; what came before that "no" is not to be kept.
  */
 function readSaves(jsonl) {
-    if (typeof jsonl !== "string" || !/__(save|correct)_memory/.test(jsonl)) return { isUnconfirmed: false, isRefused: false };
+    if (typeof jsonl !== "string" || !/__(save|correct)_memory/.test(jsonl)) return { isUnconfirmed: false, afterRefusal: jsonl };
     const waiting = new Set();
     const confirming = new Map();
-    let isRefused = false;
-    for (const line of jsonl.split("\n")) {
+    const lines = jsonl.split("\n");
+    let from = 0;
+    for (const [index, line] of lines.entries()) {
         const answer = foldText(userUtterances(line)[0]);
-        if (refusesSaving(answer)) return { isUnconfirmed: false, isRefused: true };
+        if (refusesSaving(answer)) return { isUnconfirmed: false, afterRefusal: "" };
         if (BARE_NO.test(answer) && waiting.size > 0) {
             waiting.clear();
-            isRefused = true;
+            from = index;
         }
         for (const block of contentOf(line)) followSave(block, waiting, confirming);
     }
-    return { isUnconfirmed: waiting.size > 0, isRefused };
+    return { isUnconfirmed: waiting.size > 0, afterRefusal: lines.slice(from).join("\n") };
 }
 
 /** The compaction summary and the notes Claude Code writes as a user message: nobody typed them. */
@@ -605,8 +613,8 @@ function conversationWorthDistilling(jsonl, { blocked = false } = {}) {
     if (total < MIN_CONVERSATION_CHARS) return false;
     if (said.some(asksToRemember)) return true;
     if (blocked) return false;
-    const { isUnconfirmed, isRefused } = readSaves(jsonl);
-    return isUnconfirmed || (!isRefused && statesEnough(jsonl));
+    const { isUnconfirmed, afterRefusal } = readSaves(jsonl);
+    return isUnconfirmed || statesEnough(afterRefusal);
 }
 
 /**

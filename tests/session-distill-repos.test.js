@@ -419,6 +419,16 @@ describe("run — a decision made only in the conversation (no file) becomes mem
             ["Never save this."],
             ["This should not be saved."],
             ["Esto no se debe guardar."],
+            ["Isso é só entre a gente."],
+            ["Keep this between us."],
+            ["Não comenta isso com ninguém."],
+            ["Deixa isso fora da memória."],
+            ["Não quero isso na memória."],
+            ["Não põe isso no Khala."],
+            ["Don't add this to Khala."],
+            ["Do not put this in memory."],
+            ["No lo pongas en la memoria."],
+            ["Don't tell anyone."],
         ])("leaves out what the person wants kept private: %s", (refusal) => {
             const fact = "A impressora da filial sumia da rede porque o DHCP renovava o endereço dela toda noite, e só um IP fixo resolveu de vez o problema.";
             expect(hook.conversationWorthDistilling(say("user", `${fact} ${refusal}`))).toBe(false);
@@ -428,6 +438,7 @@ describe("run — a decision made only in the conversation (no file) becomes mem
             ["O CVV não pode ser guardado em nenhuma tabela, nem em log, nem por um minuto: a auditoria do cartão reprovou o parceiro por causa disso na semana passada."],
             ["The card number must not be stored anywhere in our database, not even for a minute: the auditor failed our partner for exactly that last week."],
             ["We never save this kind of token on the client, because the last audit found three of them in local storage and it took a week to rotate them all."],
+            ["Não coloca o token na memória do navegador por mais de um minuto, porque a auditoria achou três deles lá e levou uma semana para trocar todos."],
             ["The latency between us and the bank doubled at noon because their proxy moved to another region, so our timeout had to follow it that same afternoon."],
         ])("a rule about data is no request for privacy: %s", (text) => {
             expect(hook.conversationWorthDistilling(say("user", text))).toBe(true);
@@ -528,6 +539,19 @@ describe("a decision the agent tried to save and nobody confirmed", () => {
         expect(worth([stated])).toBe(true);
         expect(worth([stated, save({ title: "x" }), result("t1"), line("user", "Não")])).toBe(false);
         expect(worth([stated, line("user", "Não")])).toBe(true);
+    });
+
+    it("a no to one save leaves out what came before it, not what the person states later", () => {
+        const stated = line("user", "O acesso ao painel exige sempre duas aprovações do time, sem exceção, inclusive em feriado.");
+        const later = line("user", "O piso da compra pro interior subiu, agora é R$ 112. Só guarda, sem mexer em arquivos.");
+        expect(worth([stated, save({ title: "x" }), line("user", "Não"), later])).toBe(true);
+        expect(worth([stated, save({ title: "x" }), line("user", "Não"), line("user", "obrigado")])).toBe(false);
+        // The no comes with the right value: that is a correction, not a refusal alone.
+        expect(worth([said, save({ title: "x" }), line("user", "Não, o pedido mínimo pro interior é de R$ 112 desde segunda, e vale para todo o Norte.")])).toBe(true);
+    });
+
+    it.each([["Não sei qual é o arquivo, procura aí"], ["Não entendi, explica de novo"], ["Não achei o botão"]])("does not take for a no: %s", (answer) => {
+        expect(worth([said, save({ title: "x" }), result("t1"), line("user", answer)])).toBe(true);
     });
 
     it("does not count once the save went through: that memory is already stored", () => {
