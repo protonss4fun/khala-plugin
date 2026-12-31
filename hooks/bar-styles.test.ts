@@ -40,7 +40,7 @@ describe('the bar style, chosen on the portal', () => {
     const bar = styledBar('classic', FACTS, 200, 'en')
 
     // Assert
-    expect(line('classic')).toBe('khala · khala ● · cache 3m · session $0.06 · saved ~18k tok/wk')
+    expect(line('classic')).toBe('khala · khala ● · cache 3m · session $0.06 · saved ~18k tok/wk (est.)')
     expect([...buttons('classic'), bar.dimWhenWarm]).toEqual(['summarize', 'restart', 'fork', true])
     // A style not read yet, or from a newer API: classic.
     expect(line(null)).toBe(line('classic'))
@@ -95,7 +95,7 @@ describe('the bar style, chosen on the portal', () => {
     const facts = { ...FACTS, who: WHO, folder: '~/…/p4f/khala', branch: 'main' }
 
     // Act / Assert
-    expect(line('mirc', facts, 300)).toBe('-=[khala]=- <ana@acme> ::: (~/…/p4f/khala@main) ::: #khala ● ::: cache 3m ::: session $0.06 ::: saved 18k tok/wk =-')
+    expect(line('mirc', facts, 300)).toBe('-=[khala]=- <ana@acme> ::: (~/…/p4f/khala@main) ::: #khala ● ::: cache 3m ::: session $0.06 ::: saved ~18k tok/wk (est.) =-')
     expect(buttons('mirc')).toEqual(['[summarize]', '[restart]', '[fork]'])
     expect(buttons('mirc', { ...FACTS, lit: true })[1]).toBe('[*restart*]')
     expect(colorOf('mirc', { ...FACTS, cacheMinutes: -1 }, '*cache cold*')).toBe('#f87171')
@@ -108,7 +108,7 @@ describe('the bar style, chosen on the portal', () => {
     const cold = styledBar('bbs', { ...FACTS, cacheMinutes: -1 }, 300, 'en').segments.find(seg => seg.text === ' ◷ cold ')
 
     // Act / Assert
-    expect(line('bbs', facts)).toBe('▓▒░ ana@acme ║ khala ● ║ cache 3m ║ session $0.06 ║ saved 18k tok/wk ░▒▓')
+    expect(line('bbs', facts)).toBe('▓▒░ ana@acme ║ khala ● ║ cache 3m ║ session $0.06 ║ saved ~18k tok/wk (est.) ░▒▓')
     expect(styledBar('bbs', facts, 200, 'en').base).toEqual({ color: '#ffffff', backgroundColor: '#1e1e8f' })
     expect(cold?.backgroundColor).toBe('#b91c1c')
     expect(buttons('bbs', { ...FACTS, lit: true })).toEqual(['summarize', '▶ restart', 'fork'])
@@ -119,14 +119,14 @@ describe('the bar style, chosen on the portal', () => {
     const facts = { ...FACTS, who: WHO, folder: '~/…/p4f/khala', branch: 'main' }
 
     // Act / Assert
-    expect(line('avalanche', facts, 300)).toBe('¸.·´¯[ khala ]¯`·.¸ «ana@acme» ¤ «~/…/p4f/khala@main» ¤ «khala ●» ¤ cache 3m ¤ session $0.06 ¤ saved 18k tok/wk')
+    expect(line('avalanche', facts, 300)).toBe('¸.·´¯[ khala ]¯`·.¸ «ana@acme» ¤ «~/…/p4f/khala@main» ¤ «khala ●» ¤ cache 3m ¤ session $0.06 ¤ saved ~18k tok/wk (est.)')
     expect(buttons('avalanche')).toEqual(['«summarize»', '«restart»', '«fork»'])
     expect(line('avalanche', { ...FACTS, cacheMinutes: -1 })).toContain('❄ cache froze')
   })
 
   test('ninja: »»» khala ««« in blood red and × between fields', () => {
     // Arrange / Act / Assert
-    expect(line('ninja', { ...FACTS, who: WHO })).toBe('»»» khala ««« ×÷· ana@acme × khala ● × cache 3m × session $0.06 × saved 18k tok/wk')
+    expect(line('ninja', { ...FACTS, who: WHO })).toBe('»»» khala ««« ×÷· ana@acme × khala ● × cache 3m × session $0.06 × saved ~18k tok/wk (est.)')
     expect(buttons('ninja')).toEqual(['»summarize«', '»restart«', '»fork«'])
     expect(colorOf('ninja', { ...FACTS, cacheMinutes: -1 }, '✕ cache cold')).toBe('#ef4444')
   })
@@ -136,7 +136,7 @@ describe('the bar style, chosen on the portal', () => {
     const facts = { ...FACTS, who: WHO }
 
     // Act / Assert
-    expect(line('matrix', facts)).toBe('ｱ ﾊ ﾐ wake up, ana@acme ░ khala ● ░ cache 3m ░ session $0.06 ░ saved 18k tok/wk ﾘ ｸ ｦ')
+    expect(line('matrix', facts)).toBe('ｱ ﾊ ﾐ wake up, ana@acme ░ khala ● ░ cache 3m ░ session $0.06 ░ saved ~18k tok/wk (est.) ﾘ ｸ ｦ')
     expect(styledBar('matrix', facts, 200, 'en').base.color).toBe('#00ff41')
     expect(buttons('matrix', { ...FACTS, lit: true })).toEqual(['summarize', 'red pill', 'fork'])
     expect(colorOf('matrix', { ...FACTS, cacheMinutes: -1 }, 'déjà vu: cache cold')).toBe('#ff3b3b')
@@ -148,7 +148,7 @@ describe('the bar style, chosen on the portal', () => {
     const cold = { ...facts, cacheMinutes: -1 }
 
     // Act / Assert
-    expect(line('messenger', facts)).toBe('● ana (acme) says: | at khala ● | cache 3m | session $0.06 | saved 18k tok/wk (:')
+    expect(line('messenger', facts)).toBe('● ana (acme) says: | at khala ● | cache 3m | session $0.06 | saved ~18k tok/wk (est.) (:')
     expect(line('messenger', cold)).toContain('ana (acme) is away | at khala ● | the cache cooled off')
     expect(colorOf('messenger', facts, '● ')).toBe('#2e8b57')
     expect(colorOf('messenger', cold, '● ')).toBe('#d97706')
@@ -159,7 +159,7 @@ describe('the bar style, chosen on the portal', () => {
 
   test('pager: a flower status, the user and "uh-oh!" when the cache goes cold', () => {
     // Arrange / Act / Assert
-    expect(line('pager', { ...FACTS, who: WHO })).toBe('✿ ana@acme · khala ● · cache 3m · session $0.06 · saved 18k tok/wk')
+    expect(line('pager', { ...FACTS, who: WHO })).toBe('✿ ana@acme · khala ● · cache 3m · session $0.06 · saved ~18k tok/wk (est.)')
     expect(colorOf('pager', { ...FACTS, cacheMinutes: -1 }, 'uh-oh! cache cold')).toBe('#c2410c')
     expect(styledBar('pager', FACTS, 200, 'en').base).toEqual({ color: '#1f2d12', backgroundColor: '#f3f7ee' })
   })
@@ -200,7 +200,21 @@ describe('the bar style, chosen on the portal', () => {
         }
       }
     }
-    expect(line('win95', { ...FACTS, lit: true })).toContain('⌕ it looks like you are trying to save tokens.')
+    expect(line('win95', { ...FACTS, lit: true })).toContain('⌕ it looks like you are looking for a team decision.')
+  })
+
+  test('the week number reads as an estimate in every style that spells it out, in both languages', () => {
+    // Mainframe, hacker and win95 draw only the number ("⇣ 18k").
+    const spelled = BAR_STYLES.filter(style => !['mainframe', 'hacker', 'win95'].includes(style))
+    for (const style of spelled) {
+      expect({ style, text: line(style, FACTS, 300) }).toEqual({ style, text: expect.stringContaining('saved ~18k tok/wk (est.)') })
+      expect({ style, text: line(style, FACTS, 300, 'pt-BR') }).toEqual({ style, text: expect.stringContaining('poupou ~18k tok/sem (est.)') })
+    }
+  })
+
+  test('the win95 tip talks of a team decision, not of saving tokens', () => {
+    expect(line('win95', { ...FACTS, lit: true }, 300)).toContain('⌕ it looks like you are looking for a team decision.')
+    expect(line('win95', { ...FACTS, lit: true }, 300, 'pt-BR')).toContain('⌕ parece que você está procurando uma decisão do time.')
   })
 
   test('a long project name gets short, at the last whole word, in every style', () => {
@@ -235,7 +249,7 @@ describe('the bar style, chosen on the portal', () => {
     const empty = { ...FACTS, projectId: null, up: null, cacheMinutes: null, costUsd: null, savedTokens: 0 }
     expect(line('mainframe', empty)).toBe('ready ▏ ⇣ 0')
     expect(line('hacker', empty)).toBe('┌[k}{4l4]─[⇣ 0 pwn3d]')
-    expect(line('classic', empty)).toBe('khala · saved ~0 tok/wk')
+    expect(line('classic', empty)).toBe('khala · saved ~0 tok/wk (est.)')
     // The ranking not read yet (or isolated): the savings leave instead of saying 0.
     for (const style of BAR_STYLES) expect(line(style, { ...empty, savedTokens: null })).not.toMatch(/⇣|saved|tok/)
   })
@@ -259,7 +273,7 @@ describe('the bar style, chosen on the portal', () => {
     const cold = { ...FACTS, cacheMinutes: -1, nextCostUsd: 0.9 }
 
     // Act / Assert
-    expect(line('classic', cold)).toBe('khala · khala ● · ❄ cache cold · next msg ~$0.90 · session $0.06 · saved ~18k tok/wk')
+    expect(line('classic', cold)).toBe('khala · khala ● · ❄ cache cold · next msg ~$0.90 · session $0.06 · saved ~18k tok/wk (est.)')
     expect(line('pager', cold)).toContain('uh-oh! cache cold · next $0.90 · session $0.06')
     expect(line('pager', cold, 200, 'pt-BR')).toContain('uh-oh! cache frio · próx $0,90 · sessão $0,06')
     for (const style of BAR_STYLES) {
@@ -276,18 +290,18 @@ describe('the bar style, chosen on the portal', () => {
     const team = { ...FACTS, parts: [...BAR_PARTS], sharing: true, rank: 2 }
 
     // Act / Assert
-    expect(line('classic', FACTS, 200, 'pt-BR')).toBe('khala · khala ● · cache 3m · sessão $0,06 · poupou ~18k tok/sem')
+    expect(line('classic', FACTS, 200, 'pt-BR')).toBe('khala · khala ● · cache 3m · sessão $0,06 · poupou ~18k tok/sem (est.)')
     expect(buttons('classic', FACTS, 'pt-BR')).toEqual(['resumir', 'recomeçar', 'bifurcar'])
     expect(line('win95', FACTS, 200, 'pt-BR')).toBe('▣ khala.exe │ ⌂ khala ● │ ◷ 3 min │ ¢ 0,06 │ ⇣ 18k')
     expect(line('win95', { ...FACTS, costUsd: 0.004 }, 200, 'pt-BR')).toContain('¢ <0,01')
-    expect(line('win95', { ...FACTS, lit: true }, 300, 'pt-BR')).toContain('⌕ parece que você está tentando economizar tokens.')
+    expect(line('win95', { ...FACTS, lit: true }, 300, 'pt-BR')).toContain('⌕ parece que você está procurando uma decisão do time.')
     expect(line('mainframe', cold, 200, 'pt-BR')).toContain('◷ frio')
     expect(line('hacker', cold, 200, 'pt-BR')).toContain('◷ fr10')
     expect(line('classic', cold, 200, 'pt-BR')).toContain('❄ cache frio')
     expect(line('classic', team, 300, 'pt-BR')).not.toContain('∞ time')
     expect(line('mainframe', { ...team, sharing: false }, 300, 'pt-BR')).toContain('  ⊘ só  ')
     expect(line('win95', { ...FACTS, up: false }, 200, 'pt-BR')).toContain('⌂ khala ○ fora')
-    expect(line('mirc', FACTS, 200, 'pt-BR')).toContain('sessão $0,06 ::: poupou 18k tok/sem')
+    expect(line('mirc', FACTS, 200, 'pt-BR')).toContain('sessão $0,06 ::: poupou ~18k tok/sem (est.)')
     expect(line('mirc', cold, 200, 'pt-BR')).toContain('*cache frio*')
     expect(buttons('matrix', { ...FACTS, lit: true }, 'pt-BR')[1]).toBe('pílula vermelha')
     expect(buttons('messenger', { ...FACTS, lit: true }, 'pt-BR')[1]).toBe('chamar atenção')
@@ -348,7 +362,7 @@ describe('bar parts, sharing and ranking (portal Preferences)', () => {
     const hacker = styledBar('hacker', TEAM, 300, 'en').segments
 
     // Assert
-    expect(line('classic', TEAM, 300)).toBe('khala · khala ● · cache 3m · session $0.06 · saved ~18k tok/wk · 🏆 #2')
+    expect(line('classic', TEAM, 300)).toBe('khala · khala ● · cache 3m · session $0.06 · saved ~18k tok/wk (est.) · 🏆 #2')
     expect(line('mainframe', TEAM, 300)).toBe('ready ▏ ⌂ khala ●  ◷ 3m  ¢ .06  ⇣ 18k  ♛ #2')
     expect(line('hacker', TEAM, 300)).toBe('┌[k}{4l4]─[⌂ kh4l4 ●]─[◷ 3m]─[$.06]─[⇣ 18k pwn3d]─[#2 3l1t3]')
     expect(line('win95', TEAM, 300)).toBe('▣ khala.exe │ ⌂ khala ● │ ◷ 3 min │ ¢ 0.06 │ ⇣ 18k │ 🏆 #2')
@@ -378,7 +392,7 @@ describe('bar parts, sharing and ranking (portal Preferences)', () => {
     expect(line('mainframe', { ...TEAM, parts: [] }, 300)).toBe('ready ▏ ')
     // The savings go only when the person turns the part off.
     expect(line('classic', { ...TEAM, parts: BAR_PARTS.filter(part => part !== 'saved') }, 300)).not.toContain('saved')
-    expect(line('classic', TEAM, 300)).toContain('saved ~18k tok/wk · 🏆 #2')
+    expect(line('classic', TEAM, 300)).toContain('saved ~18k tok/wk (est.) · 🏆 #2')
   })
 
   test('a chosen part without data does not show: sharing unknown, outside the ranking', () => {

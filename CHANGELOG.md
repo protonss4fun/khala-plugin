@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.33.2
 
 ### With sharing off, no reminder to record links and no refused result sent again
 
@@ -11,6 +11,12 @@
 - A test result Khala refuses because sharing is off is sent once: the link leaves this machine's list, so
   the next runs of the test send nothing. Turning sharing on again does not bring it back; the link stays in
   Khala as it was.
+
+### The bar shows the week's number as an estimate
+
+- `saved ~18k tok/wk (est.)`, in every style that spells it out; seven of them left out the `~`. The longer
+  text leaves the bar a little sooner in a narrow window.
+- The tip of the win95 style talks of a team decision, no longer of saving tokens.
 
 ## 0.33.1
 

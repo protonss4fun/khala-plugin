@@ -763,7 +763,7 @@ acima do prompt e reage a cliques. A ideia e a mecânica vêm do
 | projeto | O projeto da sessão, e se o Khala responde ao `/health/ready` (checado a cada 60 s, só com credencial). |
 | cache | O tempo que resta no cache do prompt, contado da última resposta do chat principal; o TTL (5 min ou 1 h) vem da própria resposta. |
 | custo da próxima mensagem | O piso do que a próxima mensagem paga para reenviar o contexto, pelo preço do modelo; some para modelo desconhecido. |
-| poupado | A soma da sessão do que o Prisma poupou (estimativa); aparece desde 0, então a economia nunca some. |
+| poupado | O que a memória poupou para você na semana (`poupou ~38k tok/sem (est.)`; é estimativa, e `mainframe`, `hacker` e `win95` mostram só `⇣ 38k`), o mesmo número do ranking do portal: `me.savedTokens` do `GET /ranking?limit=1`, guardado por conta por 5 minutos no store do plugin. Some para quem está isolado ou antes da primeira leitura. O que o Prisma poupou nesta sessão está no `/khala debug`. |
 | compartilhamento | Se você compartilha com o time ou está isolado (`sharedConsciousness` do `GET /me`). |
 | ranking | A sua posição no ranking de economia da semana (`GET /ranking?limit=1`); some quando você não está nele. |
 | **resumir** | Roda o `/compact` no lugar; o `PreCompact` do Khala destila a sessão antes. |

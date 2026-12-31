@@ -907,9 +907,9 @@ describe('bar parts, sharing, ranking and the bottom line from the portal', () =
     expect(ranking?.url).toBe('http://khala.test:5001/ranking?limit=1')
     expect(ranking?.key).toBe('p4f_live_test')
     // The week's savings come from /ranking (`me.savedTokens`); sharing with the team says nothing.
-    expect(await shown(bar)).toContain('khala ● · session $0.06 · saved ~900 tok/wk · 🏆 #2')
+    expect(await shown(bar)).toContain('khala ● · session $0.06 · saved ~900 tok/wk (est.) · 🏆 #2')
     expect(await shown(bar)).not.toContain('∞')
-    expect(lastStatus()).toContain('saved ~900 tok/wk')
+    expect(lastStatus()).toContain('saved ~900 tok/wk (est.)')
     await bar.unmount()
   })
 
@@ -939,7 +939,7 @@ describe('bar parts, sharing, ranking and the bottom line from the portal', () =
 
     // Assert
     expect(calls.some(call => call.url.includes('/ranking'))).toBe(true)
-    expect(await shown(bar)).toBe('khala · saved ~900 tok/wk')
+    expect(await shown(bar)).toBe('khala · saved ~900 tok/wk (est.)')
     await bar.unmount()
   })
 
@@ -963,7 +963,7 @@ describe('bar parts, sharing, ranking and the bottom line from the portal', () =
     // Assert
     expect(within).toBe(first)
     expect(rankings()).toBeGreaterThan(first)
-    expect(await shown(bar)).toContain('saved ~5k tok/wk')
+    expect(await shown(bar)).toContain('saved ~5k tok/wk (est.)')
     await bar.unmount()
   })
 
@@ -978,7 +978,7 @@ describe('bar parts, sharing, ranking and the bottom line from the portal', () =
 
     // Assert
     expect(calls.some(call => call.url.includes('/ranking'))).toBe(true)
-    expect(await shown(bar)).toBe('khala · saved ~900 tok/wk')
+    expect(await shown(bar)).toBe('khala · saved ~900 tok/wk (est.)')
     await bar.unmount()
   })
 
@@ -1063,7 +1063,7 @@ describe('bar parts, sharing, ranking and the bottom line from the portal', () =
     const me: Record<string, unknown> = { barParts: ['sharing', 'saved', 'rank'], barBottom: 'always', sharedConsciousness: true }
     const calls = portal(on, me, 2)
     const { bar, clock } = await mounted($, on, WIDE)
-    expect(await shown(bar)).toBe('khala · saved ~900 tok/wk · 🏆 #2')
+    expect(await shown(bar)).toBe('khala · saved ~900 tok/wk (est.) · 🏆 #2')
 
     // Act
     me.sharedConsciousness = false
@@ -1089,7 +1089,7 @@ describe('bar parts, sharing, ranking and the bottom line from the portal', () =
     // Assert
     // The usual parts carry the week's savings, read from /ranking.
     expect(calls.some(call => call.url.includes('/ranking'))).toBe(true)
-    expect(await shown(bar)).toContain('khala ● · session $0.06 · saved ~900 tok/wk')
+    expect(await shown(bar)).toContain('khala ● · session $0.06 · saved ~900 tok/wk (est.)')
     expect(await shown(bar)).not.toMatch(/∞|⊘|🏆/)
     expect(lastStatus()).toContain('session $0.06')
     await bar.unmount()
