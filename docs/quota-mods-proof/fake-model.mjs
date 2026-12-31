@@ -27,6 +27,9 @@ function stream(res, body, blocks) {
   res.end()
 }
 
+export const REFUSAL_TEXT = 'refused on purpose'
+const REFUSAL = JSON.stringify({ type: 'error', error: { type: 'invalid_request_error', message: REFUSAL_TEXT } })
+
 export async function fakeModel(getFirst) {
   const requests = []
   const server = createServer((req, res) => {
@@ -37,6 +40,8 @@ export async function fakeModel(getFirst) {
       const body = JSON.parse(raw)
       if (req.url.includes('count_tokens')) return res.writeHead(200, { 'content-type': 'application/json' }).end('{"input_tokens":1000}')
       requests.push(body)
+      // `null`: the model refuses the request.
+      if (getFirst() === null) return res.writeHead(400, { 'content-type': 'application/json' }).end(REFUSAL)
       if (body.stream) return stream(res, body, reply(body, getFirst()))
       res.writeHead(200, { 'content-type': 'application/json' })
       res.end(JSON.stringify({ id: 'msg_1', type: 'message', role: 'assistant', model: body.model, content: [text('ok')], stop_reason: 'end_turn', stop_sequence: null, usage: { input_tokens: 10, output_tokens: 1 } }))

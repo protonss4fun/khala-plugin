@@ -8,7 +8,7 @@ import { createServer } from 'node:http'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { fakeModel, tool } from '../quota-mods-proof/fake-model.mjs'
+import { fakeModel, REFUSAL_TEXT, tool } from '../quota-mods-proof/fake-model.mjs'
 
 const plugin = join(dirname(fileURLToPath(import.meta.url)), '../..')
 const claude = process.argv[2] ?? 'claude'
@@ -142,6 +142,10 @@ const CASES = [
     const { sent, result } = await s.run(PROMPT, [], CHEAP)
     assert.equal(sent.length, 1)
     assert.match(result.result, /Build is heavy work, and claude-haiku-5-5 is an economy model/)
+  }],
+  ['an error of the model reaches the person as it came', null, CAP, async (s) => {
+    const { result } = await s.run(PROMPT)
+    assert.match(result.result, new RegExp(REFUSAL_TEXT))
   }],
   ['the subagent runs on the model of its role, and only it does', EXPLORE, { light: { model: CHEAP } }, async (s) => {
     const { sent } = await s.run(PROMPT)

@@ -30,10 +30,11 @@ node docs/quota-guard-proof/prove.mjs /path/to/claude "the cap"
 | a message, `/compact` | "I approve" in the chat sends nothing, and a paused summary spends nothing |
 | approved | a changed request is refused; the same one goes, once; the next one pauses again |
 | heavy work on an economy model | it pauses after the first file is written |
+| the model refuses the request | its error reaches the person as it came |
 | model of the role | the subagent runs on it, and the main conversation stays on its own |
 | subagent at its cap | it stops, and the main conversation goes on |
 
-All 7 passed on 31 December 2026 with Claude Code 2.1.327 (the version in CI) and 2.1.352.
+All 8 passed on 31 December 2026 with Claude Code 2.1.327 (the version in CI) and 2.1.352.
 
 ## What it does not check
 

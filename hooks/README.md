@@ -727,7 +727,7 @@ so `KHALA_SESSION_USAGE=0` turns it off too: the console then shows those denial
 - **A cap raised** in the policy counts for new sessions; a cap lowered counts at once.
 
 **Files:** `~/.khala/quota/` (the spending, 35 days) and `~/.khala/quota-policy-<account>-<project>.json`, all
-0600. The spending file keeps the start of the text of the open request (2,000 characters, with the
+0600. The spending file keeps the start of the text of the open request and of each subagent's (2,000 characters, with the
 credentials the plugin recognizes masked), which is what you approve.
 
 **Known limits**

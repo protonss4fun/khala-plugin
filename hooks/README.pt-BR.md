@@ -685,7 +685,7 @@ negações como não medidas.
 - **Teto maior** na política vale para sessões novas; teto menor vale na hora.
 
 **Arquivos:** `~/.khala/quota/` (o gasto, 35 dias) e `~/.khala/quota-policy-<conta>-<projeto>.json`, todos 0600.
-O arquivo de gasto guarda o começo do texto do pedido em aberto (2.000 caracteres, com as credenciais que o plugin
+O arquivo de gasto guarda o começo do texto do pedido em aberto e do de cada subagente (2.000 caracteres, com as credenciais que o plugin
 reconhece mascaradas), que é o que você aprova.
 
 **Limites conhecidos**
