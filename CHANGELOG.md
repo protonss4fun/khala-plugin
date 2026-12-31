@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.33.2
+
+### The smart quota's day turns at midnight in São Paulo (preview)
+
+- The cap of the day, and the usage by kind of work it reads, now follow the day of São Paulo. It was the UTC
+  day, which turned at 21:00 there. The session's totals keep the UTC day.
+- Needs a Khala API that takes that day: an older one leaves out the usage by kind of work of a
+  session that ran past 21:00 there.
+
 ## 0.33.1
 
 ### `/khala:share` says what turning sharing off really does

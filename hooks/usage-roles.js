@@ -12,6 +12,7 @@
 //      before it is planning, and what follows is told by its own tools;
 //   3. anything else is sent without a role. A shell command can be any work, so it says nothing.
 // It is never guessed: the console shows the part without a role next to the others.
+// The day is São Paulo's (quota-day.js), so the server's total of the day is the one the cap uses.
 //
 // Only the role, the activity, day, model and counts leave this module (with the account's code, and
 // the branch when the org asks for the cost by branch): no tool input, file name or subagent type.
@@ -20,6 +21,7 @@
 
 const fs = require("fs");
 const path = require("path");
+const { quotaDayOf } = require("./quota-day");
 const { METERS, MODEL_PATTERN, MAX_LINE_CHARS, SUBAGENT_DIR, bucketsOf, branchOf, dayInWindow, weightOf } = require("./usage-transcript");
 
 // What the server takes in one report.
@@ -100,6 +102,9 @@ function placeOf(entry, turn) {
     return { agentId, isAgent, turn, at: Date.parse(entry.timestamp), branch: branchOf(entry) };
 }
 
+/** The day of São Paulo an answer counts in, for the cap of the day; `utcDay` when its moment is not known. */
+const dayAt = (place, utcDay) => (place && Number.isFinite(place.at) ? quotaDayOf(place.at) : utcDay);
+
 /** The entry of a line that opens a turn or answers in one; null for any other, unparsed when the text already tells. */
 function entryOf(line, sessionId) {
     if (!line || line.length > MAX_LINE_CHARS) return null;
@@ -154,7 +159,7 @@ function createRoleCollector(sessionId, { typeOf, accountAt = () => "", now = Da
     function addStop(entry, place) {
         const model = lastModel.get(place.agentId);
         if (!model || !isQuotaStop(entry)) return;
-        stops.set(entry.uuid || entry.message.id, { ...place, model, date: String(entry.timestamp).slice(0, 10) });
+        stops.set(entry.uuid || entry.message.id, { ...place, model, date: dayAt(place, String(entry.timestamp).slice(0, 10)) });
     }
 
     /** The role, activity, account and (when asked) branch of a place; what is not known is left out. */
@@ -186,7 +191,10 @@ function createRoleCollector(sessionId, { typeOf, accountAt = () => "", now = Da
                 if (!groups.has(key)) groups.set(key, { split, requests: [], stops: [] });
                 return groups.get(key);
             };
-            for (const request of requests) groupOf(places.get(request.id)).requests.push(request);
+            for (const request of requests) {
+                const place = places.get(request.id);
+                groupOf(place).requests.push({ ...request, date: dayAt(place, request.date) });
+            }
             for (const stop of stops.values()) if (dayInWindow(stop.date, now)) groupOf(stop).stops.push(stop);
             const entries = [...groups.values()]
                 .map(({ split, requests: list, stops: halted }) => ({ ...split, buckets: withStops(bucketsOf(list, now), halted) }))

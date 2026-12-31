@@ -58,6 +58,22 @@ function read(lines, { agents = {}, ...opts } = {}) {
 const byActivity = (list) => Object.fromEntries(list.map((entry) => [entry.activity || "none", entry.buckets.reduce((sum, b) => sum + b.outputTokens, 0)]));
 const sumOf = (buckets) => METERS.map((name) => buckets.reduce((sum, bucket) => sum + bucket[name], 0));
 
+describe("usage-roles — the day", () => {
+    it("counts in the day of São Paulo, which turns at 03:00 UTC, while the totals keep the UTC day", async () => {
+        // Arrange: 23:59 of the 2nd and 00:00 of the 3rd in São Paulo, both on the 3rd in UTC
+        const lines = [
+            prompt(), answer({ ts: `${DAY}T02:59:59.000Z`, output: 40 }), limit({ timestamp: `${DAY}T02:59:59.000Z` }), answer({ ts: `${DAY}T03:00:00.000Z`, output: 5 }),
+        ];
+
+        // Act
+        const { buckets, roles: [split] } = await read(lines);
+
+        // Assert
+        expect(buckets.map(({ date, outputTokens }) => [date, outputTokens])).toEqual([[DAY, 45]]);
+        expect(split.buckets.map(({ date, outputTokens, quotaStops }) => [date, outputTokens, quotaStops])).toEqual([["2026-12-02", 40, 1], [DAY, 5, undefined]]);
+    });
+});
+
 describe("usage-roles — the main conversation, by the tools of the turn", () => {
     it.each([
         ["only read", [tool("Read", { file_path: "a.js" }), tool("TodoWrite")], { role: "light", activity: "reading" }],
