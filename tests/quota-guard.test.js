@@ -5,7 +5,7 @@ const fs = require("fs");
 const barState = require("../hooks/bar-state");
 const { run } = require("../hooks/quota-guard");
 const Ledger = require("../hooks/quota-ledger");
-const { markPath } = require("../hooks/session-usage");
+const { sentPath } = require("../hooks/session-usage");
 const { ensurePrivateTmpDir } = require("../hooks/private-tmp");
 const { AUTH, PROJECT, NOW, policyWith, world, khala } = require("./quota-kit");
 
@@ -207,13 +207,33 @@ describe("the cap of the day", () => {
     test("does not count twice what the session already reported", async () => {
         await record(5);
         ensurePrivateTmpDir();
-        fs.writeFileSync(markPath(sessionId), "");
-        fs.utimesSync(markPath(sessionId), new Date(NOW + MINUTE), new Date(NOW + MINUTE));
+        fs.writeFileSync(sentPath(sessionId), "");
+        fs.utimesSync(sentPath(sessionId), new Date(NOW + MINUTE), new Date(NOW + MINUTE));
         server.costs = [cost(5)];
         await check({}, { now: NOW + 2 * MINUTE });
         const day = Ledger.readDay(AUTH, PROJECT, "2027-01-04", home.env);
         expect(Ledger.spentToday(day, "builder").nano).toBe(5e9);
-        fs.rmSync(markPath(sessionId));
+        fs.rmSync(sentPath(sessionId));
+    });
+
+    test("a request added to a row after the report is not taken as reported", async () => {
+        await record(1);
+        ensurePrivateTmpDir();
+        fs.writeFileSync(sentPath(sessionId), "");
+        fs.utimesSync(sentPath(sessionId), new Date(NOW + 20_000), new Date(NOW + 20_000));
+        await record(1, { index: 1 }, { now: NOW + 40_000 });
+        server.costs = [cost(1)];
+        await check({}, { now: NOW + MINUTE });
+        expect(Ledger.spentToday(Ledger.readDay(AUTH, PROJECT, "2027-01-04", home.env), "builder").nano).toBeGreaterThanOrEqual(2e9);
+        fs.rmSync(sentPath(sessionId));
+    });
+
+    test("with Khala out, only one request a minute waits for its total", async () => {
+        server.down = true;
+        for (const seconds of [0, 10, 20]) await check({}, { now: NOW + seconds * 1000 });
+        expect(server.requests).toHaveLength(1);
+        await check({}, { now: NOW + 2 * MINUTE });
+        expect(server.requests).toHaveLength(2);
     });
 
     test("work without a role on the server counts for the builder, as on this machine", async () => {
@@ -360,10 +380,43 @@ describe("the files", () => {
         expect(fs.existsSync(file)).toBe(false);
     });
 
-    test("without a credential or a project there is nothing to guard", async () => {
+    test("without a credential there is nothing to guard; with no project the check failed, and it pauses", async () => {
         expect(await run("check", step(), { ...home.env, KHALA_API_KEY: "" }, deps())).toEqual({ go: true });
         barState.recordQuota("no-project", true);
-        expect(await run("check", step({ sessionId: "no-project" }), home.env, deps())).toEqual({ go: true });
+        await expect(run("check", step({ sessionId: "no-project" }), home.env, deps())).rejects.toThrow("project is unknown");
+    });
+});
+
+describe("what is written down", () => {
+    test("a record sent again after half of it was written counts once", async () => {
+        const full = Ledger.dayPath(AUTH, PROJECT, "2027-01-04", home.env);
+        fs.mkdirSync(full, { recursive: true });
+        await expect(record(0.6, { recordId: "r1" })).rejects.toThrow();
+        fs.rmdirSync(full);
+        await record(0.6, { recordId: "r1" });
+        await record(0.6, { recordId: "r1" });
+        expect((await check()).go).toBe(true);
+        expect(Ledger.readDay(AUTH, PROJECT, "2027-01-04", home.env).rows).toMatchObject([{ nano: 6e8 }]);
+    });
+
+    test("the text of a request is kept masked and cut, and a change after the cut is still another request", async () => {
+        const token = `ghp_${"a1B2".repeat(9)}`;
+        const prompt = `use ${token} ${"x".repeat(3000)}`;
+        await record(1, { prompt });
+        await check({ prompt });
+        await check({ prompt: `${prompt}!`, turnId: "t2" });
+        const text = fs.readFileSync(Ledger.sessionPath(sessionId, home.env), "utf8");
+        expect(text).not.toContain(token);
+        expect(text.length).toBeLessThan(4000);
+        expect(server.decisions).toHaveLength(2);
+        expect(server.decisions[0].command).toBe(server.decisions[1].command);
+    });
+
+    test("keeps the newest subagents only", async () => {
+        for (let i = 0; i < Ledger.MAX_AGENTS + 5; i += 1) await record(0.0001, { agentId: `a${i}`, agentType: "Explore" });
+        const { agents } = Ledger.readSession(sessionId, home.env);
+        expect(Object.keys(agents)).toHaveLength(Ledger.MAX_AGENTS);
+        expect(agents[`a${Ledger.MAX_AGENTS + 4}`]).toBeDefined();
     });
 });
 

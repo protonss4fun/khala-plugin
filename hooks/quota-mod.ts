@@ -70,6 +70,9 @@ async function requestOf($: EngineInterface, e: TurnStepInput): Promise<Request>
   return { ...(await sessionOf($)), model: e.model, turnId: e.turnId, index: e.index, prompt: prompts.get(e.turnId) ?? '', ...agent }
 }
 
+/** The id of a piece of spending: a retry after half of it was written does not count it again. */
+const recordId = () => Math.random().toString(36).slice(2)
+
 /** Writes down what was spent. What fails stays for the next check. Subagents get here at the same time: each piece is taken out first. */
 async function flush($: EngineInterface) {
   for (let piece = unrecorded.shift(); piece; piece = unrecorded.shift()) {
@@ -166,7 +169,7 @@ export async function holdStep($: EngineInterface, e: TurnStepInput): Promise<{ 
 export async function noteStep($: EngineInterface, request: Request, answer: TurnStepResult) {
   const model = answer.usage?.model ?? request.model
   keep(models, request.agentId ?? MAIN, model)
-  if (answer.usage) unrecorded.push({ ...request, model, usage: answer.usage, toolUses: signsOf(answer.toolUses) })
+  if (answer.usage) unrecorded.push({ ...request, recordId: recordId(), model, usage: answer.usage, toolUses: signsOf(answer.toolUses) })
   await flush($).catch(() => undefined)
 }
 
@@ -180,6 +183,6 @@ export async function holdCompact($: EngineInterface, e: Pick<SessionCompactInpu
 
 /** Writes down what a summary spent, as `noteStep` does. */
 export async function noteCompact($: EngineInterface, request: Request, done: SessionCompactResult) {
-  if ('usage' in done && done.usage) unrecorded.push({ ...request, usage: done.usage })
+  if ('usage' in done && done.usage) unrecorded.push({ ...request, recordId: recordId(), usage: done.usage })
   await flush($).catch(() => undefined)
 }

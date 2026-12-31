@@ -4,17 +4,20 @@
 //
 // One file per session (the spending of each role, the caps it started with, what a person approved) and one per person,
 // project and UTC day (the spending of the day on this machine, so the total of the server can be brought up to date).
-// Numbers, roles and ids only, except the text of the request that is waiting for a person, so the same text can be recognized.
+// Numbers, roles and ids only, except the start of the open request's text, with the credentials masked: it is what a person
+// approves. A digest tells one request from another.
 //
 // The guard runs as a short process per request, and subagents run at the same time: every change goes under a lock.
 //
 // Native modules only (hooks/ has no node_modules).
 
+const crypto = require("crypto");
 const fs = require("fs");
 const path = require("path");
 const { writeJson, ownerOf } = require("./local-store");
 const { withLock } = require("./file-lock");
 const { quotaDir, digest } = require("./quota-policy");
+const { maskSecrets } = require("./secret-rules");
 const Rules = require("./quota-rules");
 
 const DIR_MODE = 0o700;
@@ -22,6 +25,12 @@ const DIR_MODE = 0o700;
 const KEEP_MS = 35 * 24 * 60 * 60 * 1000;
 // Requests of the same work within a minute are one row of the day.
 const ROW_MS = 60 * 1000;
+const COMMAND_MAX = 2000;
+// A long session starts many subagents, and the file is written again at every request.
+const MAX_AGENTS = 200;
+// The records a retry can bring again.
+const MAX_RECORDED = 100;
+const UNWATCHED = "unwatched";
 
 const dayOf = (ms) => new Date(ms).toISOString().slice(0, 10);
 const sessionPath = (sessionId, env) => path.join(quotaDir(env), `session-${digest(sessionId)}.json`);
@@ -49,8 +58,8 @@ function change(file, empty, apply) {
     });
 }
 
-const EMPTY_SESSION = () => ({ totals: {}, open: null, agents: {}, caps: {}, dayCaps: {}, extra: {}, granted: [], builderModels: [], warned: [], hasMod: false, unwatched: null, model: "" });
-const EMPTY_DAY = () => ({ rows: [], extra: {}, server: null });
+const EMPTY_SESSION = () => ({ totals: {}, open: null, agents: {}, caps: {}, dayCaps: {}, extra: {}, granted: [], recorded: {}, builderModels: [], warned: [], hasMod: false, unwatched: null, model: "" });
+const EMPTY_DAY = () => ({ rows: [], extra: {}, server: null, triedAt: 0, recorded: {} });
 
 const readSession = (sessionId, env) => readFile(sessionPath(sessionId, env), EMPTY_SESSION());
 const changeSession = (sessionId, env, apply) => change(sessionPath(sessionId, env), EMPTY_SESSION(), apply);
@@ -63,13 +72,21 @@ function workOf(open, policy) {
     return { activity, role: Rules.roleOf(activity, policy) || Rules.DEFAULT_ROLE };
 }
 
+/** A request's text as it is kept: masked, cut, and the digest of the whole. */
+const textOf = (text) => ({ command: maskSecrets(text).slice(0, COMMAND_MAX), digest: crypto.createHash("sha256").update(text).digest("hex") });
+
+/** Keeps the newest `max` of a map written in order. */
+function keepNewest(map, max) {
+    for (const key of Object.keys(map).slice(0, -max)) delete map[key];
+}
+
 /** Closes the open stretch into its role and opens another. */
-function openStretch(state, policy, { turnId, command }) {
+function openStretch(state, policy, { turnId, ...text }) {
     if (state.open) {
         const { role } = workOf(state.open, policy);
         state.totals[role] = Rules.add(state.totals[role], state.open);
     }
-    state.open = { turnId, command, part: (state.open?.turnId === turnId ? state.open.part : 0) + 1, signs: [], nano: 0, tokens: 0 };
+    state.open = { turnId, command: text.command, digest: text.digest, part: (state.open?.turnId === turnId ? state.open.part : 0) + 1, signs: [], nano: 0, tokens: 0 };
 }
 
 /** What a role spent while no module watched (quota-prompt.js): the transcript now, less what it had at first sight. */
@@ -79,6 +96,22 @@ function spentUnwatched({ unwatched }, role) {
     const base = Rules.add(unwatched.base[role]);
     // A turn that turned out to be other work takes its spending to another role.
     return { nano: Math.max(0, now.nano - base.nano), tokens: Math.max(0, now.tokens - base.tokens) };
+}
+
+/**
+ * Takes what the transcript says now, with no module. @returns {object} what each role spent since the last time; less than
+ * zero for a role that lost a turn to another
+ */
+function noteUnwatched(state, totals, at) {
+    const roles = [...new Set([...Object.keys(totals), ...Object.keys(state.unwatched?.totals || {})])];
+    const before = Object.fromEntries(roles.map((role) => [role, spentUnwatched(state, role)]));
+    state.unwatched = { base: state.unwatched?.base || totals, totals, at };
+    return Object.fromEntries(
+        roles.map((role) => {
+            const now = spentUnwatched(state, role);
+            return [role, { nano: now.nano - before[role].nano, tokens: now.tokens - before[role].tokens }];
+        })
+    );
 }
 
 /** Puts what was spent with no module into the totals. */
@@ -109,8 +142,9 @@ function spentInSession(state, role, policy) {
 function addToDay(day, { sessionId, stretch, role, spend, at }) {
     for (const row of day.rows) if (stretch && row.session === sessionId && row.stretch === stretch) row.role = role;
     const last = day.rows.findLast((row) => row.session === sessionId && row.stretch === stretch && row.role === role);
-    if (last && at - last.at < ROW_MS) Object.assign(last, Rules.add(last, spend));
-    else day.rows.push({ session: sessionId, stretch, role, at, ...spend });
+    // The row takes the time of its last request: a report sent in between is counted twice until the next one, never zero times.
+    if (last && at - last.since < ROW_MS) Object.assign(last, Rules.add(last, spend), { at });
+    else day.rows.push({ session: sessionId, stretch, role, since: at, at, ...spend });
 }
 
 /**
@@ -149,7 +183,12 @@ module.exports = {
     workOf,
     openStretch,
     spentInSession,
-    spentUnwatched,
+    noteUnwatched,
+    textOf,
+    keepNewest,
+    MAX_AGENTS,
+    MAX_RECORDED,
+    UNWATCHED,
     forgetModule,
     seeModule,
     addToDay,

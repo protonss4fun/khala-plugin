@@ -1151,8 +1151,10 @@ export const register: Register = on => {
     if (e.agentId === undefined) await afterStep($, answer?.usage ?? null)
     return answer
   }).catch(async function* ($, e, next) {
-    // Already sent: what came stands. Not sent, in a watched session: a check that failed never lets the request go.
-    if (next.called || !(await isQuotaWatched($))) return yield* next(e)
+    // Already sent: the failure goes on as it came. On a stream, `next(e)` here would send the request again.
+    if (next.called) throw new Error('turn.step failed after the request was sent')
+    // Not sent, in a watched session: a check that failed never lets the request go.
+    if (!(await isQuotaWatched($))) return yield* next(e)
     const text = await quotaBroken($)
     yield { kind: 'text', index: 0, text }
     return pausedStep(e, text)

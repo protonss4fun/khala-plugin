@@ -18,7 +18,7 @@ const { METERS } = require("./usage-transcript");
 const { signOf } = require("./usage-roles");
 const { readUsage } = require("./session-usage");
 const { policyInForce } = require("./quota-policy");
-const { textsOf } = require("./quota-guard");
+const { textsOf, refreshDay, hasDayCap } = require("./quota-guard");
 const Rules = require("./quota-rules");
 const Ledger = require("./quota-ledger");
 
@@ -42,40 +42,69 @@ async function spentOf(transcriptPath, sessionId, policy, read) {
 /** The role this event works for: the tool's, or the main conversation's. */
 const roleOfEvent = (event, policy) => Rules.roleOf(event.tool_name ? signOf({ name: event.tool_name, input: event.tool_input }) : "", policy) || Rules.DEFAULT_ROLE;
 
-/** The cap this event would go past, or null. */
-function overCap(state, day, role, policy) {
+/** The cap of the task this event would go past, or null. */
+function taskOver(state, role, policy) {
     state.caps[role] = Rules.lowest(state.caps[role], Rules.capsOf(role, policy, "taskCap"));
     const task = Rules.reached({ caps: state.caps[role], extra: state.extra[role], spend: Ledger.spentInSession(state, role, policy) });
-    if (task) return { kind: "task_cap", role, ...task };
-    const inSession = Ledger.spentUnwatched(state, role);
-    const today = Rules.reached({ caps: Rules.capsOf(role, policy, "dayCap"), extra: day.extra[role], spend: Rules.add(Ledger.spentToday(day, role), inSession) });
+    return task && { kind: "task_cap", role, ...task };
+}
+
+/** The same for the cap of the day, which every session of the person in this project adds to. */
+function dayOver(day, role, policy) {
+    const today = Rules.reached({ caps: Rules.capsOf(role, policy, "dayCap"), extra: day.extra[role], spend: Ledger.spentToday(day, role) });
     return today && { kind: "day_cap", role, ...today };
+}
+
+/** Adds what this session spent since the last time to the day. */
+function addToToday({ auth, projectId, today, env }, { sessionId, added, at }) {
+    const rows = Object.entries(added).filter(([, spend]) => spend.nano || spend.tokens);
+    if (rows.length === 0) return;
+    Ledger.changeDay(auth, projectId, today, env, (day) => {
+        for (const [role, spend] of rows) Ledger.addToDay(day, { sessionId, stretch: `${Ledger.UNWATCHED}:${role}`, role, spend, at });
+    });
+}
+
+/** What the session spent so far: the last reading while it is new, else the transcript again. */
+async function readingOf({ unwatched }, { transcriptPath, sessionId, policy, now, read = readUsage }) {
+    if (unwatched && now - unwatched.at < FRESH_MS) return unwatched;
+    return { totals: await spentOf(transcriptPath, sessionId, policy, read), at: now };
+}
+
+/** The session and its policy, or null where there is nothing to stop. */
+function watchedOf(event, env, now) {
+    const { quota, projectId } = barState.load(event.session_id);
+    const auth = capture.resolveAuth(env);
+    if (!quota || !auth || !event.transcript_path) return null;
+    const { policy } = policyInForce(auth, projectId, env, now);
+    const session = Ledger.readSession(event.session_id, env);
+    return policy && !session.hasMod ? { auth, projectId, policy, session } : null;
 }
 
 /**
  * @param {object} event - Claude Code's event
  * @param {object} [env]
- * @param {{ read?: Function, now?: number }} [deps]
+ * @param {{ read?: Function, now?: number, fetchImpl?: Function }} [deps]
  * @returns {Promise<(object|null)>} the cap that stops the event, or null
  */
 async function check(event, env = process.env, deps = {}) {
-    const { session_id: sessionId, transcript_path: transcriptPath } = event;
-    const { quota, projectId } = barState.load(sessionId);
-    const auth = capture.resolveAuth(env);
-    if (!quota || !auth || !transcriptPath) return null;
     const now = deps.now || Date.now();
-    const { policy } = policyInForce(auth, projectId, env, now);
-    const { hasMod, unwatched } = Ledger.readSession(sessionId, env);
-    if (!policy || hasMod) return null;
-    const isFresh = unwatched && now - unwatched.at < FRESH_MS;
-    const totals = isFresh ? unwatched.totals : await spentOf(transcriptPath, sessionId, policy, deps.read || readUsage);
-    const day = Ledger.readDay(auth, projectId, Ledger.dayOf(now), env);
-    return Ledger.changeSession(sessionId, env, (state) => {
+    const watched = watchedOf(event, env, now);
+    if (!watched) return null;
+    const { auth, projectId, policy, session } = watched;
+    const sessionId = event.session_id;
+    const { totals, at } = await readingOf(session, { transcriptPath: event.transcript_path, sessionId, policy, now, read: deps.read });
+    const role = roleOfEvent(event, policy);
+    const seen = Ledger.changeSession(sessionId, env, (state) => {
         // The module started while the transcript was being read.
         if (state.hasMod) return null;
-        state.unwatched = { base: state.unwatched?.base || totals, totals, at: isFresh ? unwatched.at : now };
-        return overCap(state, day, roleOfEvent(event, policy), policy);
+        return { added: Ledger.noteUnwatched(state, totals, at), over: taskOver(state, role, policy) };
     });
+    if (!seen) return null;
+    const today = Ledger.dayOf(now);
+    addToToday({ auth, projectId, today, env }, { sessionId, added: seen.added, at: now });
+    if (seen.over || !hasDayCap(policy)) return seen.over;
+    await refreshDay({ auth, projectId, env, now, fetchImpl: deps.fetchImpl }, today);
+    return dayOver(Ledger.readDay(auth, projectId, today, env), role, policy);
 }
 
 /** What Claude Code reads to stop the event. */

@@ -7,6 +7,8 @@ const { startQuota } = require("../hooks/quota-start");
 const { policyPath, readPolicy, refreshPolicy } = require("../hooks/quota-policy");
 const quotaPrompt = require("../hooks/quota-prompt");
 const guard = require("../hooks/quota-guard");
+const Ledger = require("../hooks/quota-ledger");
+const usage = require("../hooks/session-usage");
 const { AUTH, PROJECT, NOW, policyWith, world, khala, answer, refusal } = require("./quota-kit");
 
 const DAY = 24 * 60 * 60 * 1000;
@@ -72,6 +74,41 @@ describe("the session start", () => {
     });
 });
 
+describe("a session left open", () => {
+    test("keeps its mark for 35 days, not 7", () => {
+        const dir = `${home.dir}/bar`;
+        barState.recordProject("idle", PROJECT, { dir });
+        barState.recordQuota("idle", true, { dir });
+        barState.recordProject("plain", PROJECT, { dir });
+        barState.prune({ dir, now: () => Date.now() + 10 * DAY });
+        expect(barState.load("idle", { dir }).quota).toBe(true);
+        expect(barState.load("plain", { dir }).projectId).toBeNull();
+        barState.prune({ dir, now: () => Date.now() + 36 * DAY });
+        expect(barState.load("idle", { dir }).projectId).toBeNull();
+    });
+});
+
+describe("the report the cap of the day trusts", () => {
+    const bucket = { day: "2027-01-04", model: "claude-opus-5-6", inputTokens: 1, cacheWrite5mTokens: 0, cacheWrite1hTokens: 0, cacheReadTokens: 0, outputTokens: 1, requests: 1 };
+    const report = (outcome) =>
+        usage.report(JSON.stringify({ session_id: sessionId, transcript_path: "/t.jsonl", cwd: home.dir }), { ...home.env, KHALA_PROJECT: PROJECT }, {
+            tmpDir: home.dir,
+            isOn: (name) => name === "smartQuota",
+            accountCodes: async () => () => null,
+            readUsage: async () => ({ buckets: [bucket], roles: [{ buckets: [bucket] }] }),
+            postUsage: async () => ({ outcome, reason: "x", ms: 1 }),
+            audit: () => {},
+        });
+
+    test("is marked only after Khala took it", async () => {
+        await report("failed");
+        expect(fs.existsSync(usage.sentPath(sessionId, home.dir))).toBe(false);
+        const before = Date.now();
+        await report("recorded");
+        expect(fs.statSync(usage.sentPath(sessionId, home.dir)).mtimeMs).toBeGreaterThanOrEqual(before - 1);
+    });
+});
+
 describe("the copy of the policy", () => {
     test("is of one account and one project", async () => {
         await start();
@@ -109,7 +146,7 @@ describe("the partial pause, with no module", () => {
     });
     const event = (over = {}) => ({ session_id: sessionId, transcript_path: "/t.jsonl", hook_event_name: "UserPromptSubmit", prompt: "go", ...over });
     const at = (minutes) => NOW + minutes * 60_000;
-    const check = (read, minutes, over) => quotaPrompt.check(event(over), home.env, { read, now: at(minutes) });
+    const check = (read, minutes, over) => quotaPrompt.check(event(over), home.env, { read, now: at(minutes), fetchImpl: server.fetchImpl });
 
     beforeEach(() => {
         home.savePolicy(policyWith({ builder: { taskCap: 100 } }));
@@ -133,6 +170,34 @@ describe("the partial pause, with no module", () => {
         home.savePolicy(policyWith({ builder: { dayCap: 100 } }));
         await check(spentSoFar(0), 0);
         expect(await check(spentSoFar(1), 1)).toMatchObject({ kind: "day_cap" });
+    });
+
+    test("the cap of the day adds up the sessions that ran with no module", async () => {
+        home.savePolicy(policyWith({ builder: { dayCap: 100 } }));
+        const other = `${sessionId}-b`;
+        home.watch(other);
+        const inOther = { session_id: other };
+        await check(spentSoFar(0), 0);
+        await check(spentSoFar(0), 0, inOther);
+        expect(await check(spentSoFar(0.6), 1)).toBeNull();
+        expect(await check(spentSoFar(0.6), 1)).toBeNull();
+        expect(await check(spentSoFar(0.6), 2, inOther)).toMatchObject({ kind: "day_cap", spent: 120 });
+    });
+
+    test("a turn that turned out to be other work leaves the role it was counted in", async () => {
+        home.savePolicy(policyWith({ builder: { dayCap: 100 }, light: { dayCap: 1000 } }));
+        await check(spentSoFar(0), 0);
+        await check(spentSoFar(0.9), 1);
+        await check(spentSoFar(0.9, "search"), 2);
+        const day = Ledger.readDay(AUTH, PROJECT, "2027-01-04", home.env);
+        expect(Ledger.spentToday(day, "builder").nano).toBe(0);
+        expect(Ledger.spentToday(day, "light").nano).toBe(9e8);
+    });
+
+    test("the cap of the day counts what Khala knows of other machines", async () => {
+        home.savePolicy(policyWith({ builder: { dayCap: 100 } }));
+        server.costs = [{ role: "builder", costNanoUsd: "1000000000" }];
+        expect(await check(spentSoFar(0), 0)).toMatchObject({ kind: "day_cap" });
     });
 
     test("leaves at once when the module is there", async () => {

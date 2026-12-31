@@ -16,7 +16,7 @@ const PAUSED = { go: false, text: 'Paused: the cap.' }
  * A session with the quota on (`quota: false` in the state file for one without it). `guard` answers each command, in order; null: it fails.
  * `said` is what the person answers; null: there is no one to ask.
  */
-function world(on: On, { isWatched = true, guard = {}, said = null }: { isWatched?: boolean; guard?: Record<string, Reply[]>; said?: string | null } = {}): World {
+function world(on: On, { isWatched = true, guard = {}, said = null, isModelDown = false }: { isWatched?: boolean; guard?: Record<string, Reply[]>; said?: string | null; isModelDown?: boolean } = {}): World {
   const seen: World = { sent: [], models: [], asked: [], ran: [], toasts: [] }
   mock.clock(on)
   engine(on, 30, [], { KHALA_API_KEY: 'p4f_live_test', KHALA_BAR_DIR: '/bar' })
@@ -43,14 +43,18 @@ function world(on: On, { isWatched = true, guard = {}, said = null }: { isWatche
     seen.asked.push(question)
     return (said === null ? { deny: 'no one to ask' } : { result: { questions: [], answers: { [question]: said } } }) as never
   })
-  // eslint-disable-next-line require-yield -- the kit's turn.step hook is a generator that answers without streaming
   on('turn.step', async function* (_$, e) {
     seen.sent.push(e.agentId ?? 'main')
     seen.models.push(e.model)
+    if (isModelDown) {
+      yield { kind: 'text', index: 0, text: 'partial' } as never
+      throw new Error('the model went down')
+    }
     return { turnId: e.turnId, index: e.index, answer: 'done', toolUses: [{ name: 'Write', input: { file_path: 'a.js', content: 'secret text' } }], stopReason: 'end_turn', usage: USAGE } as never
   })
   on('session.compact', () => {
     seen.sent.push('summary')
+    if (isModelDown) throw new Error('the model went down')
     return { messages: [ROW], usage: USAGE } as never
   })
   on('agent.spawn', (_$, e) => {
@@ -185,6 +189,20 @@ describe('a watched session', () => {
     await ask($)
     expect(seen.toasts).toContain('Build is at 80%')
   })
+})
+
+describe('the model fails after the request was sent', () => {
+  for (const isWatched of [true, false]) {
+    test(`it is never sent again (watched: ${isWatched})`, async ($, on) => {
+      const seen = world(on, { isWatched, isModelDown: true })
+      await start($)
+      const said = await ask($).catch(() => 'partial')
+      expect(said).toBe('partial')
+      expect(seen.sent).toEqual(['main'])
+      await compact($).catch(() => undefined)
+      expect(seen.sent).toEqual(['main', 'summary'])
+    })
+  }
 })
 
 describe('a subagent', () => {

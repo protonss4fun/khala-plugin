@@ -31,7 +31,7 @@ const { maskSecrets } = require("./secret-rules");
 const { metersOf, METERS } = require("./usage-transcript");
 const { activityOfAgent, signOf } = require("./usage-roles");
 const { accountCodes } = require("./usage-account");
-const { markPath } = require("./session-usage");
+const { sentPath } = require("./session-usage");
 const { policyInForce, refreshPolicy } = require("./quota-policy");
 const Rules = require("./quota-rules");
 const Ledger = require("./quota-ledger");
@@ -39,9 +39,10 @@ const Ledger = require("./quota-ledger");
 const REQUEST_TIMEOUT_MS = 3000;
 const POLICY_TIMEOUT_MS = 1500;
 const DAY_FRESH_MS = 5 * 60 * 1000;
+// With Khala out of reach, not every request waits for it.
+const DAY_RETRY_MS = 60 * 1000;
 // Each round spends an approval that was waiting; a request can wait for the task's cap, the day's and the model's.
 const MAX_ROUNDS = 4;
-const COMMAND_MAX = 2000;
 const COMMAND_SHOWN = 160;
 const DAY_CAP = "day_cap";
 const TASK_CAP = "task_cap";
@@ -69,15 +70,21 @@ async function call({ auth, fetchImpl = fetch }, method, route, body) {
     }
 }
 
-/** Brings the server's total of the day, at most every five minutes. A failure keeps the one there was. */
+/**
+ * Brings the server's total of the day, at most every five minutes. A failure keeps the one there was.
+ * @param {{ auth: object, projectId: string, env: object, now: number, fetchImpl?: Function }} ctx
+ */
 async function refreshDay(ctx, day) {
-    const { server, rows } = Ledger.readDay(ctx.auth, ctx.projectId, day, ctx.env);
-    if (server && ctx.now - server.askedAt < DAY_FRESH_MS) return;
+    const { server, rows, triedAt } = Ledger.readDay(ctx.auth, ctx.projectId, day, ctx.env);
+    if ((server && ctx.now - server.askedAt < DAY_FRESH_MS) || ctx.now - triedAt < DAY_RETRY_MS) return;
     // The reports are read first: one that goes out during the request counts twice, never zero times.
     const reported = Object.fromEntries([...new Set(rows.map(({ session }) => session))].map((session) => [session, reportedAt(session)]));
     const query = `userId=me&groupBy=role&projectId=${encodeURIComponent(ctx.projectId)}&from=${day}&to=${day}`;
     const { body } = await call(ctx, "GET", `/quota/costs?${query}`);
-    if (!Array.isArray(body?.data)) return;
+    if (!Array.isArray(body?.data)) {
+        Ledger.changeDay(ctx.auth, ctx.projectId, day, ctx.env, (state) => void (state.triedAt = ctx.now));
+        return;
+    }
     const roles = {};
     for (const row of body.data) {
         const role = row.role || Rules.DEFAULT_ROLE;
@@ -89,10 +96,10 @@ async function refreshDay(ctx, day) {
     });
 }
 
-/** When the session last told Khala what it spent (session-usage.js); 0 when it never did. */
+/** Up to when Khala has what the session spent (session-usage.js); 0 when it has nothing. */
 function reportedAt(sessionId) {
     try {
-        return fs.statSync(markPath(sessionId)).mtimeMs;
+        return fs.statSync(sentPath(sessionId)).mtimeMs;
     } catch {
         return 0;
     }
@@ -104,16 +111,17 @@ function reportedAt(sessionId) {
 const subjectOf = (state, event, policy) => (event.agentId ? agentOf : mainOf)(state, event, policy);
 
 function agentOf(state, { agentId, agentType, prompt = "" }, policy) {
-    state.agents[agentId] ||= { activity: activityOfAgent(agentType), command: prompt };
-    const { activity, command } = state.agents[agentId];
-    return { key: agentId, stretch: agentId, command, activity, role: Rules.roleOf(activity, policy) || Rules.DEFAULT_ROLE };
+    state.agents[agentId] ||= { activity: activityOfAgent(agentType), ...Ledger.textOf(prompt) };
+    const { activity, command, digest } = state.agents[agentId];
+    Ledger.keepNewest(state.agents, Ledger.MAX_AGENTS);
+    return { key: agentId, stretch: agentId, command, digest, activity, role: Rules.roleOf(activity, policy) || Rules.DEFAULT_ROLE };
 }
 
 function mainOf(state, { turnId, prompt = "" }, policy) {
-    if (turnId && state.open?.turnId !== turnId) Ledger.openStretch(state, policy, { turnId, command: prompt });
+    if (turnId && state.open?.turnId !== turnId) Ledger.openStretch(state, policy, { turnId, ...Ledger.textOf(prompt) });
     const work = Ledger.workOf(state.open, policy);
-    if (!state.open) return { key: "", stretch: "", command: "", ...work };
-    return { key: state.open.turnId, stretch: `${state.open.turnId}:${state.open.part}`, command: state.open.command, ...work };
+    if (!state.open) return { key: "", stretch: "", ...Ledger.textOf(""), ...work };
+    return { key: state.open.turnId, stretch: `${state.open.turnId}:${state.open.part}`, command: state.open.command, digest: state.open.digest, ...work };
 }
 
 /** The first thing that holds the request, or null; and the notice of 80%, once per cap. */
@@ -150,19 +158,19 @@ function look(ctx, event, policy, day) {
         Ledger.seeModule(state);
         const subject = subjectOf(state, event, policy);
         const { held, notice } = heldBy(state, Ledger.readDay(ctx.auth, ctx.projectId, day, ctx.env), subject, { event, policy });
-        return { notice, held: held && { ...held, role: subject.role, key: subject.key, command: subject.command, model: event.model, day } };
+        return { notice, held: held && { ...held, role: subject.role, key: subject.key, command: subject.command, digest: subject.digest, model: event.model, day } };
     });
 }
 
 /** The fingerprint of what is approved. */
 const hashOf = (held, event, account) =>
-    sha256(JSON.stringify([event.sessionId, event.root || "", held.role, held.model, account, held.command, held.extra || 0, held.unit || "", held.kind]));
+    sha256(JSON.stringify([event.sessionId, event.root || "", held.role, held.model, account, held.digest, held.extra || 0, held.unit || "", held.kind]));
 
 // ── What the person reads ───────────────────────────────────────────────────────────────────────
 
 /** The request in one line, with no secret in it. */
 function shortOf(command) {
-    const line = maskSecrets(command).replace(/\s+/g, " ").trim();
+    const line = command.replace(/\s+/g, " ").trim();
     return line.length > COMMAND_SHOWN ? `${line.slice(0, COMMAND_SHOWN)}…` : line;
 }
 
@@ -222,7 +230,6 @@ async function spend(ctx, event, held, id) {
 
 /** Opens the request on Khala, or finds the one already open for the same fingerprint. */
 async function openRequest(ctx, event, held) {
-    const text = maskSecrets(held.command || textsOf(ctx.env).t("noText")).slice(0, COMMAND_MAX);
     return call(ctx, "POST", "/quota/decisions", {
         projectId: ctx.projectId,
         sessionId: event.sessionId,
@@ -231,7 +238,7 @@ async function openRequest(ctx, event, held) {
         role: held.role,
         model: held.model,
         ...(ctx.account ? { account: ctx.account } : {}),
-        command: text,
+        command: held.command || textsOf(ctx.env).t("noText"),
         ...(held.unit ? { unit: held.unit, cap: held.cap, spent: held.spent, extra: held.extra } : {}),
     });
 }
@@ -320,33 +327,45 @@ function usageOf(usage) {
     return metersOf({ ...rest, cache_creation: { ephemeral_5m_input_tokens: (short || 0) + unnamed, ephemeral_1h_input_tokens: long || 0 } });
 }
 
+/** Runs `apply` once per record: a retry after half of it was written gets what the first time gave. */
+function once(state, id, apply) {
+    if (id && Object.hasOwn(state.recorded, id)) return state.recorded[id];
+    const result = apply() ?? true;
+    if (id) state.recorded[id] = result;
+    Ledger.keepNewest(state.recorded, Ledger.MAX_RECORDED);
+    return result;
+}
+
 function record(ctx, event) {
     const { policy } = policyInForce(ctx.auth, ctx.projectId, ctx.env, ctx.now);
     if (!policy || !event.usage) return { go: true };
     const meters = usageOf(event.usage);
-    const row = Ledger.changeSession(event.sessionId, ctx.env, (state) => {
-        // A summary right after a resume does not say its model: it is the one of the session's last request.
-        const model = event.model || state.model || "";
-        if (!event.agentId) state.model = model;
-        const spent = Rules.spendOf(model, meters);
-        const before = subjectOf(state, event, policy);
-        if (event.agentId || !state.open) {
-            state.totals[before.role] = Rules.add(state.totals[before.role], spent);
-            return { ...before, spent };
-        }
-        Object.assign(state.open, Rules.add(state.open, spent));
-        const signs = (event.toolUses || []).map(signOf).filter(Boolean);
-        state.open.signs = [...new Set([...state.open.signs, ...signs])];
-        const after = subjectOf(state, event, policy);
-        if (after.activity === "code" && !state.builderModels.includes(event.model)) state.builderModels.push(event.model);
-        // The approved plan is carried out under the same request, and it is other work.
-        if (signs.includes("plan")) Ledger.openStretch(state, policy, state.open);
-        return { ...after, spent };
-    });
+    const { role, stretch, spent } = Ledger.changeSession(event.sessionId, ctx.env, (state) => once(state, event.recordId, () => addToSession(state, event, policy, meters)));
     Ledger.changeDay(ctx.auth, ctx.projectId, Ledger.dayOf(ctx.now), ctx.env, (day) =>
-        Ledger.addToDay(day, { sessionId: event.sessionId, stretch: row.stretch, role: row.role, spend: row.spent, at: ctx.now })
+        once(day, event.recordId, () => Ledger.addToDay(day, { sessionId: event.sessionId, stretch, role, spend: spent, at: ctx.now }))
     );
     return { go: true };
+}
+
+/** Adds a request to the session. @returns {{ role: string, stretch: string, spent: object }} */
+function addToSession(state, event, policy, meters) {
+    // A summary right after a resume does not say its model: it is the one of the session's last request.
+    const model = event.model || state.model || "";
+    if (!event.agentId) state.model = model;
+    const spent = Rules.spendOf(model, meters);
+    const before = subjectOf(state, event, policy);
+    if (event.agentId || !state.open) {
+        state.totals[before.role] = Rules.add(state.totals[before.role], spent);
+        return { role: before.role, stretch: before.stretch, spent };
+    }
+    Object.assign(state.open, Rules.add(state.open, spent));
+    const signs = (event.toolUses || []).map(signOf).filter(Boolean);
+    state.open.signs = [...new Set([...state.open.signs, ...signs])];
+    const after = subjectOf(state, event, policy);
+    if (after.activity === "code" && !state.builderModels.includes(event.model)) state.builderModels.push(event.model);
+    // The approved plan is carried out under the same request, and it is other work.
+    if (signs.includes("plan")) Ledger.openStretch(state, policy, state.open);
+    return { role: after.role, stretch: after.stretch, spent };
 }
 
 function route(ctx, event) {
@@ -375,11 +394,13 @@ const COMMANDS = Object.freeze({ hello, check, decide, record, route });
 async function run(name, event, env = process.env, deps = {}) {
     const auth = capture.resolveAuth(env);
     const projectId = deps.projectId || barState.load(event.sessionId).projectId;
-    if (!auth || !projectId) return { go: true };
+    if (!auth) return { go: true };
+    // The module only asks in a watched session, which has a project: without it the bar's file was lost, and the check failed.
+    if (!projectId) throw new Error("quota: the session's project is unknown");
     return COMMANDS[name]({ env, auth, projectId, now: deps.now || Date.now(), fetchImpl: deps.fetchImpl }, event);
 }
 
-module.exports = { run, hashOf, textsOf };
+module.exports = { run, hashOf, textsOf, refreshDay, hasDayCap };
 
 // Direct execution (quota-mod.ts runs `node hooks/quota-guard.js <command>`).
 if (require.main === module) {

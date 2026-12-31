@@ -237,8 +237,12 @@ function recordQuota(sessionId, isOn, opts = {}) {
     );
 }
 
+/** How long a file stays after its last change. */
+const keepMsOf = (name, opts) => (name.endsWith(".json") && load(name.slice(0, -".json".length), opts).quota ? 5 : 1) * WEEK_MS;
+
 /**
- * Deletes session states older than 7 days. Never throws.
+ * Deletes session states older than 7 days; one the smart quota watches, only after 35: without it an idle session would lose
+ * its caps. Never throws.
  * @returns {number} how many it deleted
  */
 function prune(opts = {}) {
@@ -252,7 +256,7 @@ function prune(opts = {}) {
             if (!name.endsWith(".json") && !name.endsWith(".tmp") && !name.endsWith(".lock")) continue;
             const file = path.join(dir, name);
             try {
-                if (now - fs.statSync(file).mtimeMs > WEEK_MS) {
+                if (now - fs.statSync(file).mtimeMs > keepMsOf(name, opts)) {
                     fs.rmSync(file, { recursive: true, force: true });
                     removed += 1;
                 }
