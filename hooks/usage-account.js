@@ -4,7 +4,7 @@
 //
 // Someone with two Claude accounts may switch between them in the middle of a session, and the
 // transcript does not say which one answered. So, with the smart quota on (`smartQuota`), the hooks
-// note the account of the moment at each prompt and at the end of each turn. Two notes in a row with
+// note the account of the moment at each prompt and at the end of each turn (a limit reached included). Two notes in a row with
 // the same account tell the account of everything in between; anything else stays "not known".
 //
 // THE ACCOUNT NEVER LEAVES THE MACHINE:
@@ -25,11 +25,15 @@ const { credentialsPathFor } = require("./machine-credentials");
 const { ownerOf, writeJson } = require("./local-store");
 const { buildAuthHeaders } = require("./session-capture");
 const { privateTmpDir, ensurePrivateTmpDir } = require("./private-tmp");
-const { seenPath } = require("./session-seen");
 const { withLock } = require("./file-lock");
 const memorySettings = require("./memory-settings");
 
-const NOTES_KIND = "usage-account";
+// Not `khala-…`, whose files go after a week idle: a session resumed later would report its earlier
+// requests without the account. These last longer than Claude Code keeps a transcript (30 days).
+const NOTES_PREFIX = "account-notes-";
+const NOTES_MAX_AGE_MS = 35 * 24 * 60 * 60 * 1000;
+// A key belongs to one organization for as long as it exists: asking again is only a safety net.
+const ORGANIZATION_MAX_AGE_MS = 30 * 24 * 60 * 60 * 1000;
 const MAX_SPANS = 200;
 const REQUEST_TIMEOUT_MS = 3000;
 const OWNER_CHARS = 16;
@@ -39,6 +43,7 @@ const ID_PATTERN = /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
 const OTHER_PAYER = ["ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "CLAUDE_CODE_USE_BEDROCK", "CLAUDE_CODE_USE_VERTEX", "CLAUDE_CODE_USE_FOUNDRY"];
 
 const sha256 = (text) => crypto.createHash("sha256").update(text).digest("hex");
+const notesPath = (sessionId, dir) => path.join(dir, `${NOTES_PREFIX}${String(sessionId).replace(/[^A-Za-z0-9_-]/g, "_")}.json`);
 const isId = (value) => typeof value === "string" && ID_PATTERN.test(value);
 
 /** The id in Claude Code's own file, or "". Nothing else of that file is kept. */
@@ -71,7 +76,7 @@ const isSpan = (span) => Boolean(span) && Number.isFinite(span.from) && Number.i
 /** The stretches of the session with a known account, oldest first; `[]` on any problem. */
 function readSpans(sessionId, dir = privateTmpDir()) {
     try {
-        const spans = JSON.parse(fs.readFileSync(seenPath(sessionId, NOTES_KIND, dir), "utf8"));
+        const spans = JSON.parse(fs.readFileSync(notesPath(sessionId, dir), "utf8"));
         return Array.isArray(spans) ? spans.filter(isSpan) : [];
     } catch {
         return [];
@@ -79,7 +84,7 @@ function readSpans(sessionId, dir = privateTmpDir()) {
 }
 
 /**
- * Notes the account in use now. Does nothing with the smart quota off. Never throws: a note that is
+ * Notes the account in use now. Reads and writes nothing with the smart quota or the usage report off. Never throws: a note that is
  * lost only leaves that stretch without an account.
  * @param {string} sessionId
  * @param {object} env
@@ -88,11 +93,11 @@ function readSpans(sessionId, dir = privateTmpDir()) {
  */
 function noteAccount(sessionId, env, auth, deps = {}) {
     try {
-        if (!sessionId || !auth || !(deps.isOn || memorySettings.isOn)("smartQuota", env, auth)) return;
+        if (!sessionId || !auth || env.KHALA_SESSION_USAGE === "0" || !(deps.isOn || memorySettings.isOn)("smartQuota", env, auth)) return;
         const account = (deps.account || currentAccount)(env);
         const dir = deps.dir || ensurePrivateTmpDir();
         const now = deps.now || Date.now();
-        const file = seenPath(sessionId, NOTES_KIND, dir);
+        const file = notesPath(sessionId, dir);
         withLock(`${file}.lock`, () => {
             const spans = readSpans(sessionId, dir);
             const last = spans[spans.length - 1];
@@ -111,28 +116,47 @@ function accountAt(spans, ms) {
     return span ? span.account : "";
 }
 
-/** The organization of this credential: asked once, then read from the copy. "" when not known. */
+/** This credential's copy of its organization, or null. */
+function savedOrganization(file, owner) {
+    try {
+        const saved = JSON.parse(fs.readFileSync(file, "utf8"));
+        return saved.owner === owner && isId(saved.organizationId) ? saved : null;
+    } catch {
+        return null;
+    }
+}
+
+/** What the API says is the organization of this credential, or "". Never throws. */
+async function askOrganization(auth, fetchImpl) {
+    try {
+        const response = await fetchImpl(`${String(auth.url).replace(/\/+$/, "")}/me`, {
+            headers: { ...buildAuthHeaders({ apiKey: auth.apiKey }), accept: "application/json" },
+            signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
+        });
+        if (!response.ok) return "";
+        const body = await response.json();
+        const { tenantId } = (body && body.data) || body || {};
+        return isId(tenantId) ? tenantId : "";
+    } catch {
+        return "";
+    }
+}
+
+/**
+ * The organization of this credential: the copy while it is fresh, else what the API says; with the
+ * API out, the old copy. "" when not known. Deleting the file asks again.
+ */
 async function organizationOf(auth, env, fetchImpl) {
     const owner = ownerOf(auth);
     const file = path.join(path.dirname(credentialsPathFor(env)), `organization-${owner.slice(0, OWNER_CHARS)}.json`);
-    try {
-        const saved = JSON.parse(fs.readFileSync(file, "utf8"));
-        // No deadline: a key belongs to one organization for as long as it exists.
-        if (saved.owner === owner && isId(saved.organizationId)) return saved.organizationId;
-    } catch {
-        // no copy yet
-    }
-    const response = await fetchImpl(`${String(auth.url).replace(/\/+$/, "")}/me`, {
-        headers: { ...buildAuthHeaders({ apiKey: auth.apiKey }), accept: "application/json" },
-        signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
-    });
-    if (!response.ok) return "";
-    const body = await response.json();
-    const organizationId = (body && body.data ? body.data : body || {}).tenantId;
-    if (!isId(organizationId)) return "";
+    const saved = savedOrganization(file, owner);
+    const age = saved ? Date.now() - saved.savedAt : NaN;
+    if (age >= 0 && age < ORGANIZATION_MAX_AGE_MS) return saved.organizationId;
+    const organizationId = await askOrganization(auth, fetchImpl);
+    if (!organizationId) return saved ? saved.organizationId : "";
     try {
         fs.mkdirSync(path.dirname(file), { recursive: true, mode: 0o700 });
-        writeJson(file, { owner, organizationId });
+        writeJson(file, { owner, savedAt: Date.now(), organizationId });
     } catch {
         // asked again at the next report
     }
@@ -164,4 +188,4 @@ async function accountCodes(sessionId, env, auth, deps = {}) {
     }
 }
 
-module.exports = { currentAccount, noteAccount, readSpans, accountCodes };
+module.exports = { currentAccount, noteAccount, readSpans, accountCodes, NOTES_PREFIX, NOTES_MAX_AGE_MS };

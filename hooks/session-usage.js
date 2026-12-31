@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 "use strict";
 
-// SESSION USAGE hook (Stop / PreCompact / SessionEnd) — tells Khala what the session really spent.
+// SESSION USAGE hook (Stop / StopFailure / PreCompact / SessionEnd) — tells Khala what the session really spent.
 //
 // The console's other numbers are estimates of what Khala delivered. This one is what the model
 // reported: the hook adds up the `usage` of every request in the session's transcript (see

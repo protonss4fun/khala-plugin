@@ -8,7 +8,8 @@
 //   1. a request of a subagent: the subagent's type (`Explore` searches, `Plan` plans, a type whose
 //      name ends in "reviewer" reviews);
 //   2. a request of the main conversation: the tools of its turn. A turn that changed code is code;
-//      one that handed in a plan is planning; one that only read or searched is light;
+//      one that only read or searched is light. A plan handed in closes a stretch of its own: what came
+//      before it is planning, and what follows is told by its own tools;
 //   3. anything else is sent without a role. A shell command can be any work, so it says nothing.
 // It is never guessed: the console shows the part without a role next to the others.
 //
@@ -19,7 +20,7 @@
 
 const fs = require("fs");
 const path = require("path");
-const { METERS, MAX_LINE_CHARS, SUBAGENT_DIR, bucketsOf, branchOf, dayInWindow, weightOf } = require("./usage-transcript");
+const { METERS, MODEL_PATTERN, MAX_LINE_CHARS, SUBAGENT_DIR, bucketsOf, branchOf, dayInWindow, weightOf } = require("./usage-transcript");
 
 // What the server takes in one report.
 const MAX_ENTRIES = 100;
@@ -38,8 +39,10 @@ const NEUTRAL_TOOLS = /^(TodoWrite|TodoRead|TaskCreate|TaskUpdate|TaskList|TaskG
 // Writing a document is not writing code, and may be anything from a plan to a report.
 const DOCUMENT = /\.(md|mdx|markdown|txt|rst|adoc)$/i;
 const AGENT_ID = /^[A-Za-z0-9_-]{1,128}$/;
-// The only API error that means the quota ran out.
+// The API error that says the quota ran out, and the texts of a passing refusal that comes under the
+// same name: the person's quota is fine then.
 const QUOTA_ERROR = "rate_limit";
+const PASSING_REFUSAL = /temporarily limiting requests|request rejected \(429\)/i;
 
 /** The activity of a subagent by its type, or "". */
 function activityOfAgent(type) {
@@ -87,7 +90,8 @@ function agentTypeReader(transcriptPath, fsImpl = fs) {
 const hasText = (content) => typeof content === "string" || (Array.isArray(content) && content.some((block) => block && block.type !== "tool_result"));
 
 const toolCalls = (content) => (Array.isArray(content) ? content.filter((block) => block && block.type === "tool_use") : []);
-const isRealModel = (model) => typeof model === "string" && !model.startsWith("<");
+const isRealModel = (model) => typeof model === "string" && MODEL_PATTERN.test(model);
+const isQuotaStop = ({ error, message }) => error === QUOTA_ERROR && !PASSING_REFUSAL.test(JSON.stringify(message.content || ""));
 
 /** Where an answer was given: the subagent or the turn, the moment and the branch. */
 function placeOf(entry, turn) {
@@ -139,13 +143,17 @@ function createRoleCollector(sessionId, { typeOf, accountAt = () => "", now = Da
         }
         if (!places.has(id)) places.set(id, place);
         if (isRealModel(model)) lastModel.set(place.agentId, model.toLowerCase());
-        if (!place.isAgent) for (const call of toolCalls(content)) places.get(id).turn.signs.add(signOf(call));
+        if (place.isAgent) return;
+        const signs = toolCalls(content).map(signOf);
+        for (const sign of signs) places.get(id).turn.signs.add(sign);
+        // The approved plan is carried out under the same prompt.
+        if (signs.includes("plan")) turn = { signs: new Set() };
     }
 
     /** The quota ran out: counted on the model the conversation was using. */
     function addStop(entry, place) {
         const model = lastModel.get(place.agentId);
-        if (entry.error !== QUOTA_ERROR || !model) return;
+        if (!model || !isQuotaStop(entry)) return;
         stops.set(entry.uuid || entry.message.id, { ...place, model, date: String(entry.timestamp).slice(0, 10) });
     }
 

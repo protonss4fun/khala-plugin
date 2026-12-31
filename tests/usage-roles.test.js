@@ -40,6 +40,8 @@ function answer({ tools = [], id, model = "claude-opus-5-6", output = 10, ts = `
 
 const limit = (over = {}) => JSON.stringify({ type: "assistant", sessionId: "s1", uuid: `u${(seq += 1)}`, timestamp: `${DAY}T10:02:00.000Z`, isApiErrorMessage: true, error: "rate_limit", message: { id: `e${seq}`, model: "<synthetic>", content: [], usage: { input_tokens: 0, output_tokens: 0 } }, ...over });
 
+const refusal = (text) => limit({ message: { id: `e${(seq += 1)}`, model: "<synthetic>", content: [{ type: "text", text }] } });
+
 /** Writes the session's transcript and its subagents' (`{ id: { type, lines } }`), and reads the usage. */
 function read(lines, { agents = {}, ...opts } = {}) {
     const file = path.join(dir, "s1.jsonl");
@@ -61,7 +63,6 @@ describe("usage-roles — the main conversation, by the tools of the turn", () =
         ["only read", [tool("Read", { file_path: "a.js" }), tool("TodoWrite")], { role: "light", activity: "reading" }],
         ["only searched", [tool("Grep"), tool("mcp__ccd_turn__update_plan")], { role: "light", activity: "search" }],
         ["changed code after reading and running a command", [tool("Read"), tool("Bash"), tool("Edit", { file_path: "src/a.js" })], { role: "builder", activity: "code" }],
-        ["handed in a plan", [tool("Read"), tool("ExitPlanMode")], { role: "planner", activity: "plan" }],
         ["wrote a document", [tool("Read"), tool("Write", { file_path: "docs/plan.md" })], {}],
         ["ran a command", [tool("Read"), tool("Bash")], {}],
         ["used no tool", [], {}],
@@ -71,6 +72,17 @@ describe("usage-roles — the main conversation, by the tools of the turn", () =
 
         // Assert
         expect(split.map(({ buckets: _buckets, ...entry }) => entry)).toEqual([expected]);
+    });
+
+    it("counts as planning what came before the plan, and the work that follows it apart", async () => {
+        // Arrange: the person approves the plan inside the same prompt
+        const lines = [
+            prompt(), answer({ tools: [tool("Read")], output: 40 }), answer({ id: "m-plan", tools: [tool("ExitPlanMode")], output: 1 }), answer({ id: "m-plan", output: 2 }),
+            answer({ tools: [tool("Edit", { file_path: "a.js" })], output: 5 }),
+        ];
+
+        // Act / Assert
+        expect(byActivity((await read(lines)).roles)).toEqual({ plan: 42, code: 5 });
     });
 
     it("starts a new turn at each prompt, not at a skill's text or a compaction summary", async () => {
@@ -132,7 +144,7 @@ describe("usage-roles — the numbers", () => {
     it("counts the times the quota ran out on the model in use, and no other error", async () => {
         // Act: the second stop is on a day without a request
         const { roles: split } = await read([
-            limit(), prompt(), answer({ tools: [tool("Read")] }), limit(), limit({ error: "overloaded" }), limit({ timestamp: "2026-12-02T10:00:00.000Z" }),
+            limit(), prompt(), answer({ tools: [tool("Read")] }), limit(), limit({ error: "overloaded" }), refusal("API Error: Server is temporarily limiting requests"), refusal("API Error: Request rejected (429)"), limit({ timestamp: "2026-12-02T10:00:00.000Z" }),
         ]);
 
         // Assert: a stop before any answer has no model, and is left out
@@ -141,6 +153,14 @@ describe("usage-roles — the numbers", () => {
             expect.objectContaining({ date: DAY, model: "claude-opus-5-6", requests: 1, quotaStops: 1 }),
             expect.objectContaining({ date: "2026-12-02", model: "claude-opus-5-6", requests: 0, outputTokens: 0, quotaStops: 1 }),
         ]);
+    });
+
+    it("counts no stop on a model the server would refuse", async () => {
+        // Act
+        const { roles: split } = await read([prompt(), answer(), answer({ model: "vendor:model" }), limit()]);
+
+        // Assert
+        expect(split[0].buckets).toEqual([expect.objectContaining({ model: "claude-opus-5-6", quotaStops: 1 })]);
     });
 
     it("splits by branch only when asked", async () => {
@@ -273,6 +293,40 @@ describe("usage-account — the notes of a session", () => {
         expect(codeAt(100)).not.toBe("");
     });
 
+    it("asks again after 30 days, and keeps the old answer while the API is out", async () => {
+        // Arrange
+        note(100, "a");
+        const before = (await codes(me()))(100);
+        const [file] = fs.readdirSync(dir).filter((name) => name.startsWith("organization-"));
+        const saved = JSON.parse(fs.readFileSync(path.join(dir, file), "utf8"));
+        fs.writeFileSync(path.join(dir, file), JSON.stringify({ ...saved, savedAt: Date.now() - 31 * 86400000 }));
+
+        // Act
+        const offline = (await codes(jest.fn(async () => { throw new Error("offline"); })))(100);
+        const renewed = (await codes(me(OTHER_ORG)))(100);
+
+        // Assert
+        expect(offline).toBe(before);
+        expect(renewed).not.toBe(before);
+    });
+
+    it("keeps the notes out of the weekly cleanup of the other session files", () => {
+        // Arrange
+        note(100, "a");
+        const [file] = fs.readdirSync(dir).filter((name) => name.endsWith(".json"));
+
+        // Assert: Claude Code keeps a transcript for 30 days
+        expect(file.startsWith("khala-")).toBe(false);
+        expect(file.startsWith(account.NOTES_PREFIX)).toBe(true);
+        expect(account.NOTES_MAX_AGE_MS).toBeGreaterThan(30 * 86400000);
+    });
+
+    it("notes the account when the limit stops the turn, before the person signs in to another one", () => {
+        const { hooks } = JSON.parse(fs.readFileSync(path.join(__dirname, "../hooks/hooks.json"), "utf8"));
+        const entry = hooks.StopFailure.find(({ hooks: list }) => list[0].command.includes("session-usage.js"));
+        expect(entry.matcher.split("|")).toContain("rate_limit");
+    });
+
     it("knows no account, and does not throw, when the organization cannot be told", async () => {
         // Arrange
         note(100, "a");
@@ -292,10 +346,14 @@ describe("usage-account — the notes of a session", () => {
         expect(fetchImpl).not.toHaveBeenCalled();
     });
 
-    it("notes nothing with the smart quota off or without a credential, and never throws", () => {
+    it("reads and notes nothing with the smart quota or the usage report off, or without a credential, and never throws", () => {
+        const read = jest.fn(() => "a");
+
         // Act
-        note(100, "a", { isOn: () => false });
-        account.noteAccount("s1", {}, null, { ...on, dir, account: () => "a" });
+        note(100, "a", { isOn: () => false, account: read });
+        account.noteAccount("s1", {}, null, { ...on, dir, account: read });
+        account.noteAccount("s1", { KHALA_SESSION_USAGE: "0" }, AUTH, { ...on, dir, account: read });
+        expect(read).not.toHaveBeenCalled();
         note(100, "a", { account: () => { throw new Error("EACCES"); } });
 
         // Assert

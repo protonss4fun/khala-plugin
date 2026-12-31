@@ -252,6 +252,7 @@ module.exports = {
     feed,
     transcriptFiles,
     METERS,
+    MODEL_PATTERN,
     SUBAGENT_DIR,
     MAX_LINE_CHARS,
     MAX_BUCKETS,

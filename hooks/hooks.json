@@ -232,6 +232,16 @@
             "timeout": 5
           }
         ]
+      },
+      {
+        "matcher": "rate_limit|billing_error|authentication_failed|oauth_org_not_allowed|account_on_hold",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "node \"${CLAUDE_PLUGIN_ROOT}/hooks/session-usage.js\"",
+            "timeout": 5
+          }
+        ]
       }
     ]
   }

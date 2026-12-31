@@ -40,6 +40,7 @@ const { withInstruction } = require("./session-alerts");
 const { DEFAULT_URL } = require("./default-url");
 const { cleanLine, cleanList } = require("./sanitize");
 const privateTmp = require("./private-tmp");
+const { NOTES_PREFIX, NOTES_MAX_AGE_MS } = require("./usage-account");
 const sessionContext = require("./session-context");
 const projectMap = require("./project-map");
 const { docOffer } = require("./doc-offer");
@@ -453,6 +454,7 @@ function recordForBar(sessionId, projectId, deps) {
         // Per-session scratch files (seen keys, distill events, login output) older than a week.
         (deps.privateTmp || privateTmp).pruneOld("khala-");
         (deps.privateTmp || privateTmp).pruneOld("login-");
+        (deps.privateTmp || privateTmp).pruneOld(NOTES_PREFIX, { maxAgeMs: NOTES_MAX_AGE_MS });
         // Fork summaries carry the conversation: they go after a week like the rest.
         (deps.privateTmp || privateTmp).pruneOld("fork-");
         // What a Devin session already sent (node ids, no text): kept longer than its copy, so a
