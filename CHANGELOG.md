@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.32.1
+
+### `/khala:share` says what turning sharing off really does
+
+- With sharing off, your sessions start without the team summary and what they learn on their own is
+  discarded. The AI still searches the memory, and what you ask it to save (`save_memory`, `/khala:doc`)
+  still goes to the team. The command said that nothing came from the memory or went to it.
+- Only the text changed, in the three languages, to match the console. Sharing works as before.
+
 ## 0.32.0
 
 ### The smart quota pauses at the cap (preview)

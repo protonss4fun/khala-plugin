@@ -137,7 +137,10 @@ describe("khala-share — Spanish (KHALA_LANG=es)", () => {
         // Assert
         expect(on).toContain("ACTIVADA");
         expect(on).toContain("aurora");
-        expect(off).toContain("DESACTIVADA");
+        expect(off).toContain(
+            "DESACTIVADA. Tus sesiones empiezan sin el resumen del equipo, y lo que aprenden por su cuenta se descarta. " +
+                "La IA sigue consultando la memoria, y lo que pides guardar sigue yendo al equipo."
+        );
         expect(lines.join("")).toContain("KHALA_API_KEY no está configurada");
     });
 });

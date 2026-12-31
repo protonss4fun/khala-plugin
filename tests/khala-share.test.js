@@ -59,8 +59,11 @@ describe("khala-share — statusLine", () => {
         expect(khalaShare.statusLine({ sharedConsciousness: true, tenantId: "aurora" })).toContain("ON");
     });
 
-    it("describes the DEACTIVATED (isolated) state", () => {
-        expect(khalaShare.statusLine({ sharedConsciousness: false })).toContain("OFF");
+    it("describes the DEACTIVATED (isolated) state: what stops and what goes on", () => {
+        expect(khalaShare.statusLine({ sharedConsciousness: false })).toContain(
+            "OFF. Your sessions start without the team summary, and what they learn on their own is discarded. " +
+                "The AI still searches the memory, and what you ask it to save still goes to the team."
+        );
     });
 });
 
@@ -239,7 +242,10 @@ describe("khala-share — Portuguese output (KHALA_LANG=pt-BR)", () => {
         // Assert
         expect(on).toContain("ATIVADA");
         expect(on).toContain("aurora");
-        expect(off).toContain("DESATIVADA");
+        expect(off).toContain(
+            "DESATIVADA. Suas sessões começam sem o resumo do time, e o que aprendem sozinhas é descartado. " +
+                "A IA continua consultando a memória, e o que você pede para guardar continua indo para o time."
+        );
     });
 
     it("prints the missing key, the invalid argument and the HTTP failure in Portuguese", async () => {

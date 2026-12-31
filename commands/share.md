@@ -10,8 +10,10 @@ language they use.
 
 - **On (default):** your sessions CONTRIBUTE to the team memory (`SessionEnd`/`PreCompact` send
   observations) and CONSUME it (`SessionStart` injects the digest).
-- **Off ("Dark Templar"):** your sessions are ISOLATED. `SessionStart` injects nothing from the team,
-  and the server discards the observations the capture sends (the upload still leaves the machine).
+- **Off (isolated):** your sessions start without the team summary, and the server discards what they
+  learn on their own (the upload still leaves the machine). The AI still searches the memory: the facts
+  that come with a prompt, Prism and the MCP searches keep using it. What you ask it to save
+  (`save_memory`, `/khala:doc`) still goes to the team.
 
 ## Steps
 
