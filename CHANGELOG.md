@@ -1,6 +1,6 @@
 # Changelog
 
-## 0.33.2
+## Unreleased
 
 ### The smart quota's day turns at midnight in São Paulo (preview)
 
