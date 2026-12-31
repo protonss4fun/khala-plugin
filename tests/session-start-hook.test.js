@@ -8,6 +8,8 @@
 jest.mock("../hooks/local-store", () => ({
     saveDigest: jest.fn(() => true),
     loadDigest: jest.fn(() => null),
+    // A copy of today: the start asks for no alert settings, and these tests count the requests.
+    loadAlerts: jest.fn(() => ({ settings: { enabled: false, report: true, options: [] }, settingsAt: Date.now() })),
     clearDigest: jest.fn(() => true),
     ownerOf: jest.requireActual("../hooks/local-store").ownerOf,
 }));

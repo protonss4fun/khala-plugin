@@ -27,6 +27,7 @@ function makeDeps(overrides = {}) {
             ownerOf: jest.fn(() => OWNER),
             saveDigest: jest.fn(() => true),
             loadDigest: jest.fn(() => null),
+            loadAlerts: jest.fn(() => null),
             clearDigest: jest.fn(() => true),
             saveAccess: jest.fn(() => true),
             loadAccess: jest.fn(() => null),

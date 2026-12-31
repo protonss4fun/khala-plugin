@@ -34,7 +34,7 @@ const { ACCESS_VALUES, RESTRICTED } = require("./access-values");
 const { nameConflictOf, nameConflictNotice, sessionConflicts } = require("./project-name-conflict");
 const memorySettings = require("./memory-settings");
 const memoryArm = require("./memory-arm");
-const { refreshAlertSettings } = require("./alert-settings");
+const { mayReport, refreshAlertSettings } = require("./alert-settings");
 const { takeNotices, lastSessionNotice } = require("./alert-notices");
 const { withInstruction } = require("./session-alerts");
 const { DEFAULT_URL } = require("./default-url");
@@ -500,7 +500,7 @@ function outputOptions(env, deps, { root, sessionRoot, projectId, offline, auth,
         projectMap: wantsContext ? buildMap(sessionRoot, { env, auth }) : "",
         projectHint: wantsContext ? projectHint(projectId, { isFolder }) : "",
         // In a folder that holds repositories the links are between their projects: the folder's own says nothing.
-        synapseHint: wantsContext ? synapseHint(projectId, isFolder ? {} : { hasIndexedFiles }) : "",
+        synapseHint: wantsContext ? synapseHint(projectId, { mayReport: mayReport(auth, projectId, { store: deps.store }), ...(isFolder ? {} : { hasIndexedFiles }) }) : "",
         docOffer: wantsContext ? docOffer(env, projectId) : "",
     };
 }

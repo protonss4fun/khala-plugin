@@ -244,7 +244,7 @@ export function formatTokens(n: number): string {
   return String(Math.round(n))
 }
 
-/** "saved ~18k tok/wk": what memory saved this person in the week, "~0" included once known. */
+/** "saved ~18k tok/wk (est.)": what memory saved this person in the week, "~0" included once known. */
 export function savedLabel(tokens: number, locale: Locale): string {
   return barText(locale)('saved', { tokens: formatTokens(tokens) })
 }

@@ -6,7 +6,7 @@
 const fs = require("fs");
 const os = require("os");
 const path = require("path");
-const { readAlertSettings, refreshAlertSettings, alertsOn, DEFAULT_SECRET_OPTIONS } = require("../hooks/alert-settings");
+const { readAlertSettings, refreshAlertSettings, mayReport, alertsOn, DEFAULT_SECRET_OPTIONS } = require("../hooks/alert-settings");
 const { createLocalStore, ownerOf } = require("../hooks/local-store");
 const { markRestricted } = require("../hooks/project-access");
 // The same file the API tests its answer against.
@@ -197,5 +197,24 @@ describe("on or off", () => {
 
         expect(settings).toEqual({ enabled: true, report: false, options: [...DEFAULT_SECRET_OPTIONS], prompt: "", lessons: [] });
         expect(DEFAULT_SECRET_OPTIONS).toEqual(["login", "api_key", "database", "credential_link", "cloud", "certificate"]);
+    });
+});
+
+describe("mayReport", () => {
+    it.each([true, false])("is what the API said of this person (%p)", async (report) => {
+        deps.fetchImpl = jest.fn(async () => ok({ ...SETTINGS, report }));
+        await refresh();
+
+        expect(mayReport(AUTH, PROJECT, deps)).toBe(report);
+        expect(deps.fetchImpl).toHaveBeenCalledTimes(1);
+    });
+
+    it("is null with no copy, for another account and with a copy too old", async () => {
+        const before = mayReport(AUTH, PROJECT, deps);
+        await refresh();
+        const otherAccount = mayReport(OTHER, PROJECT, deps);
+        clock += 8 * DAY;
+
+        expect([before, otherAccount, mayReport(AUTH, PROJECT, deps)]).toEqual([null, null, null]);
     });
 });

@@ -95,7 +95,7 @@ describe('the bar above the prompt', () => {
 
     // Assert
     expect(fetched).toContain('https://console.khala.p4f.app/api/health/ready')
-    expect(text).toContain('khala · khala ● · session $0.06 · saved ~18k tok/wk')
+    expect(text).toContain('khala · khala ● · session $0.06 · saved ~18k tok/wk (est.)')
   })
 
   test('Khala down shows the hollow dot, and a bar without hook state just omits those parts', async ($, on) => {
@@ -189,7 +189,7 @@ describe('the bar above the prompt', () => {
     const { tree } = await barAfterReply($, on, bandOf(52))
 
     // Assert
-    expect(tree).toContain('saved ~18k tok/wk')
+    expect(tree).toContain('saved ~18k tok/wk (est.)')
     expect(tree).not.toContain('$0.06')
   })
 
@@ -647,7 +647,7 @@ describe('in the terminal: the bar above the prompt and the line under it, both 
     // Assert
     expect(text).toMatch(/^khala · /)
     expect(tree).toContain('"label":"summarize"')
-    expect(lastStatus()).toContain('khala · khala ● · session $0.06 · saved ~18k tok/wk')
+    expect(lastStatus()).toContain('khala · khala ● · session $0.06 · saved ~18k tok/wk (est.)')
     // The status line already shows the folder.
     expect(lastStatus()).not.toContain('~/')
     // The same text is not sent again on every redraw.
@@ -798,7 +798,7 @@ describe('the locale through the engine', () => {
     const { text, tree } = await barAfterReply($, on, bandOf(140))
 
     // Assert
-    expect(text).toContain('khala · khala ● · sessão $0,06 · poupou ~18k tok/sem')
+    expect(text).toContain('khala · khala ● · sessão $0,06 · poupou ~18k tok/sem (est.)')
     expect(tree).toContain('"label":"resumir"')
     expect(lastStatus()).toContain('poupou ~18k tok')
   })

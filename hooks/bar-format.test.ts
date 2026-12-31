@@ -171,8 +171,8 @@ describe('the parts, piece by piece', () => {
     expect(formatTokens(1_250_000)).toBe('1.3M')
     // The savings always show, zero included, so they never hide.
     // The week's savings: zero included once known.
-    expect(savedLabel(0, 'en')).toBe('saved ~0 tok/wk')
-    expect(savedLabel(18_400, 'en')).toBe('saved ~18k tok/wk')
+    expect(savedLabel(0, 'en')).toBe('saved ~0 tok/wk (est.)')
+    expect(savedLabel(18_400, 'en')).toBe('saved ~18k tok/wk (est.)')
     expect(projectLabel('khala', true, 'en')).toBe('khala ●')
     expect(projectLabel('khala', false, 'en')).toBe('khala ○ offline')
     expect(projectLabel(null, false, 'en')).toBe('Khala ○ offline')
@@ -182,7 +182,7 @@ describe('the parts, piece by piece', () => {
 
   test('labels in pt-BR', () => {
     // Arrange / Act / Assert
-    expect(savedLabel(18_400, 'pt-BR')).toBe('poupou ~18k tok/sem')
+    expect(savedLabel(18_400, 'pt-BR')).toBe('poupou ~18k tok/sem (est.)')
     expect(sessionCostLabel(1.234, 'pt-BR')).toBe('sessão $1,23')
     expect(projectLabel('khala', false, 'pt-BR')).toBe('khala ○ fora')
     expect(projectLabel(null, false, 'pt-BR')).toBe('Khala ○ fora')

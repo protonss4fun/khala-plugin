@@ -13,15 +13,16 @@
 //
 // The API only takes links between indexed files. When it says at session start that the project has none
 // (`hasIndexedFiles: false`), the reminder is left out: every call would be refused.
+// The same goes for a person whose writes the API refuses: sharing off, or a profile that only reads (`mayReport: false`).
 
 /**
- * The reminder, or "" when the session has no project or the project has no indexed file.
+ * The reminder, or "" when the session has no project, the project has no indexed file or the API refuses this person's links.
  * @param {(string|null)} projectId - the session's project, already known not to be restricted
- * @param {{ hasIndexedFiles?: boolean }} [options] - what the API said; missing (older API, API down) keeps the reminder
+ * @param {{ hasIndexedFiles?: boolean, mayReport?: (boolean|null) }} [options] - what the API said; missing (older API, API down) keeps the reminder
  * @returns {string}
  */
-function synapseHint(projectId, { hasIndexedFiles } = {}) {
-    if (!projectId || hasIndexedFiles === false) return "";
+function synapseHint(projectId, { hasIndexedFiles, mayReport } = {}) {
+    if (!projectId || hasIndexedFiles === false || mayReport === false) return "";
     return (
         "Khala links: when you conclude that two files depend on each other (in this project or across projects), " +
         "record it with the Khala MCP tool record_synapse: from and to as file:<projectId>:<path> keys of indexed files, " +
