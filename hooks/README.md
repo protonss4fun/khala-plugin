@@ -257,7 +257,10 @@ the code (one service calls the route another serves) is kept only when the mode
 - **Session start** gives the model one line (`synapse-hint.js`), subagents included: record such a link
   with the Khala MCP tool `record_synapse`, citing the indexed file that shows it and, when there is one,
   the test that proves it. The link starts as a hypothesis. When the API says the project has no indexed file
-  (`hasIndexedFiles: false`), the line is left out, since every link would be refused.
+  (`hasIndexedFiles: false`), the line is left out, since every link would be refused. The same when the
+  person has sharing off or a profile that only reads: the hook knows it from `report: false` in the alert
+  settings, asked at most once a day, so a change of sharing may take a day to show here, or up to
+  seven while the API is down or `KHALA_SESSION_ALERTS=0` keeps it from being asked. With no copy the line is given.
 - **`PostToolUse` on `record_synapse`** (`synapse-proof.js`) keeps the link's `uuid`, the test and the
   projects of its two ends in `~/.khala/synapse-tests.json` (0600, per account, atomic write; at most 50
   per account, for 30 days). Nothing is sent.
@@ -276,7 +279,7 @@ the code (one service calls the route another serves) is kept only when the mode
     confirms it again.
 
   The test must be a file name of at least 4 characters with an extension. The same result twice sends
-  nothing; a 404 or 422 forgets the link; anything else keeps it for the next run. In Devin, a call with
+  nothing; a 404, a 422 or a 403 `SYNAPSE_SHARING_OFF` (the person has sharing off) forgets the link; anything else keeps it for the next run. In Devin, a call with
   `success: false` or an exit code other than 0 counts as a failure, and one that exited non-zero without
   printing anything proves nothing. The line goes to the memory control group too: it is no memory.
 - **The commits** (`session-commits.js`): each send of the distillation carries the commits made in its
@@ -803,7 +806,7 @@ prompt and reacts to clicks. The idea and the mechanics come from
 | project | The session's project, and whether Khala answers `/health/ready` (checked every 60 s, only with a credential). |
 | cache | Only as an alert: under 5 minutes left on the prompt cache, or cold. Counted from the last main-chat response; the TTL (5 min or 1 h) comes from the response itself. When cold, it also says what the next message costs to resend the whole context (`next $0.90`). |
 | session cost | What the session cost so far at list price (`session $1.23`): input, cache writes, cache reads and output, per model, read from the transcript by `session-usage.js` at the end of each turn. For a subscription, it is what the same use costs on the API. Hidden for a model outside the price table. |
-| saved | What memory saved you this week (`saved ~38k tok/wk`), the same number as the portal's ranking: `me.savedTokens` of `GET /ranking?limit=1`, kept per account for 5 minutes in the plugin's store. Hidden while isolated or before the first read. What Prism saved in this session is in `/khala debug`. |
+| saved | What memory saved you this week (`saved ~38k tok/wk (est.)`; an estimate, and `mainframe`, `hacker` and `win95` draw only `⇣ 38k`), the same number as the portal's ranking: `me.savedTokens` of `GET /ranking?limit=1`, kept per account for 5 minutes in the plugin's store. Hidden while isolated or before the first read. What Prism saved in this session is in `/khala debug`. |
 | sharing | Only when you are isolated (`⊘ solo`); sharing with the team is the usual state and says nothing. |
 | ranking | Your position in the week's savings ranking, from the same read; hidden when you are not in it. |
 | **summarize** | Runs `/compact` in place; Khala's `PreCompact` distills the session first. |

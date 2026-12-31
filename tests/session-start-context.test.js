@@ -7,6 +7,7 @@
 jest.mock("../hooks/local-store", () => ({
     saveDigest: jest.fn(() => true),
     loadDigest: jest.fn(() => null),
+    loadAlerts: jest.fn(() => null),
     clearDigest: jest.fn(() => true),
     ownerOf: jest.requireActual("../hooks/local-store").ownerOf,
 }));

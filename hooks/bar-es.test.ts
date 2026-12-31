@@ -58,6 +58,10 @@ describe('the bar in Spanish — catalog', () => {
 
     // Act / Assert
     expect(line('classic', cold)).toContain('❄ caché fría')
+    // Classic and the short form of the other styles: the week's number is an estimate.
+    expect(line('classic')).toContain('ahorró ~18k tok/sem (est.)')
+    expect(line('mirc')).toContain('ahorró ~18k tok/sem (est.)')
+    expect(line('win95', { ...FACTS, lit: true })).toContain('⌕ parece que buscas una decisión del equipo.')
     expect(connectedNote(false, 'es')).toBe('Vale para todos los proyectos de esta máquina, desde el próximo mensaje.')
     expect(handoffMessage('- Objetivo: X', 'es')).toContain('- Objetivo: X')
     expect(forkMessage('- Goal: x', 'es')).not.toBe(forkMessage('- Goal: x', 'en'))
