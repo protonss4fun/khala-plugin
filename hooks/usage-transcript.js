@@ -155,6 +155,10 @@ function createCollector(sessionId, { now = Date.now() } = {}) {
         buckets() {
             return bucketsOf([...requests.values()], now);
         },
+        /** The requests themselves, each once: what the split by role adds up (usage-roles.js). */
+        requests() {
+            return [...requests.values()];
+        },
         /**
          * The same requests per git branch: one entry per branch, and one for the requests made
          * where there was no branch. A request stays with the branch of the first line seen for it.
@@ -237,4 +241,20 @@ async function feed(transcriptPath, collectors, fsImpl = fs) {
     }
 }
 
-module.exports = { createCollector, requestOf, metersOf, branchOf, feed, transcriptFiles, MAX_BUCKETS, MAX_BRANCHES, MAX_BRANCH_BUCKETS };
+module.exports = {
+    createCollector,
+    requestOf,
+    metersOf,
+    branchOf,
+    bucketsOf,
+    dayInWindow,
+    weightOf,
+    feed,
+    transcriptFiles,
+    METERS,
+    SUBAGENT_DIR,
+    MAX_LINE_CHARS,
+    MAX_BUCKETS,
+    MAX_BRANCHES,
+    MAX_BRANCH_BUCKETS,
+};

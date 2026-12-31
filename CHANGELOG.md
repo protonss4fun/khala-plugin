@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.31.0
+
+### Usage by kind of work and by Claude account (preview)
+
+- With the smart quota on, the usage report also says how much of the session went to planning, building,
+  checking and light work, and how many times the usage limit stopped it. What the transcript does not
+  show goes without a role, never guessed.
+- The Claude account goes as a code, different in each organization: never its name, e-mail or id. Someone
+  who switches accounts in the middle of a session gets each part under the right one.
+- Off by default: Khala's team turns it on per org. `KHALA_SMART_QUOTA=0` turns it off on the machine.
+
 ## 0.29.0
 
 ### Meeting minutes written by your own Claude Code

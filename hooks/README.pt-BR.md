@@ -566,6 +566,44 @@ os totais da sessão nunca dependem da divisão.
 Só nomes de branch, contagens e esse único endereço saem da máquina: nenhuma mensagem de commit,
 nenhum id de commit, nenhum diff, nenhum caminho de arquivo.
 
+### Uso por papel — `usage-roles.js` e `usage-account.js`
+
+Com a quota inteligente ligada (`smartQuota`, desligada por padrão e ligada por org pela equipe do Khala;
+`KHALA_SMART_QUOTA` na máquina vence), o relato de uso também leva `roles`: as mesmas requisições somadas
+por papel, atividade e conta do Claude, para o console mostrar quanto custou cada tipo de trabalho.
+
+| Onde a requisição foi feita | Papel e atividade |
+| --- | --- |
+| um subagente do tipo `Explore` ou `claude-code-guide` | miúdo, busca |
+| um subagente do tipo `web-fetch` | miúdo, leitura |
+| um subagente do tipo `Plan` | planejar, plano |
+| um subagente cujo tipo termina em `reviewer` | conferir, revisão |
+| um turno da conversa principal que mudou um arquivo que não é documento (`.md`, `.txt`…) | construir, código |
+| um turno que entregou um plano (`ExitPlanMode`) | planejar, plano |
+| um turno que só leu ou buscou (`Read`, `Grep`, `Glob`, `WebFetch`, `WebSearch`) | miúdo, leitura ou busca |
+| o resto: um turno que rodou um comando, chamou outra ferramenta ou não usou nenhuma; um subagente de outro tipo | vai sem papel, nunca adivinhado |
+
+- **Sempre inteiro:** a divisão tem as mesmas requisições dos totais. Acima de 100 entradas ou 400 linhas,
+  as menores são somadas na entrada sem papel. Uma sessão com mais de 200 linhas (dia, modelo) não manda
+  divisão.
+- **Limite de uso:** cada vez que o Claude Code responde que o limite acabou conta um `quotaStops`, no
+  modelo em uso.
+- **Um servidor mais antigo** recusa o relato (400), e o uso vai de novo sem os papéis.
+
+**A conta vai como um código.** O transcript não diz qual conta respondeu, então a conta em uso é anotada a
+cada prompt e no fim de cada turno. Só entre duas anotações iguais a conta é conhecida. O hook lê o id opaco
+da conta (`oauthAccount.accountUuid` no `.claude.json` do Claude Code, ou `CLAUDE_CODE_ACCOUNT_UUID`), nunca
+o nome, o e-mail ou um token; guarda uma impressão dele em `~/.khala/tmp` (0600) e manda um hash dela com o
+id da organização. A mesma conta tem um código só em todas as máquinas, e outro em outra organização. Com
+chave de API, token de gateway ou provedor de nuvem (`ANTHROPIC_API_KEY`, `ANTHROPIC_AUTH_TOKEN`,
+`CLAUDE_CODE_USE_BEDROCK`…), nenhum código vai.
+
+O id da organização vem do `GET /me`, uma vez por credencial, e fica em
+`~/.khala/organization-<conta>.json` sem prazo: uma chave nunca muda de organização.
+
+Limites conhecidos: uma chave dada por `apiKeyHelper` não é vista, e a conta conectada é tomada como quem
+pagou; só o Claude Code manda a divisão, não os outros agentes.
+
 ### O que o agente leu depois de uma negação — `read-gate-followup.js`
 
 O mesmo processo destacado mede o que as negações do Prisma pouparam de verdade. Uma

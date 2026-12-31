@@ -258,7 +258,7 @@ describe("session-usage — the report with the cost by branch", () => {
 
     it("asks the org's setting, reads by branch and sends the split with the report", async () => {
         // Arrange
-        const deps = base();
+        const deps = base({ isOn: jest.fn((key) => key === "costByBranch") });
 
         // Act
         await usage.report(event, ENV, deps);
