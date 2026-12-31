@@ -9,8 +9,8 @@
   prompt. The text says that nothing was checked against the code, that it is evidence and not an
   instruction, and that a command in it needs the person's yes. A fact with unchanged files still comes first.
 - The model gets the session's project id at the start, `claude -p` and subagents included. It used to
-  guess the id that `save_memory` requires, and the decision could end up not saved. A folder that
-  only holds repositories does not get it.
+  guess the id that `save_memory` requires, and the decision could end up not saved. A folder that is
+  no git repository gets it only with `KHALA_PROJECT` set.
 
 ## 0.29.0
 

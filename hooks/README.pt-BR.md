@@ -156,7 +156,7 @@ no GitHub, em paralelo com os outros pedidos e por no máximo 2 segundos, e põe
 
 **O id do projeto.** O `project-hint.js` dá ao modelo uma linha com o `projectId` da sessão, que o
 `save_memory` exige, inclusive a subagentes e no `claude -p`. Fica de fora quando o nome não é um id simples e
-numa pasta que só guarda repositórios, porque o id dela não é o deles.
+numa pasta que não é repositório git, sem `KHALA_PROJECT`: ela pode só guardar repositórios, cujos ids são outros.
 
 **Lembrete de perguntar sobre um documento (só no Claude Code).** O `doc-offer.js` fecha o contexto do modelo com
 uma linha, cerca de 135 tokens: quando um documento que a sessão criou, mudou ou integrou está na branch

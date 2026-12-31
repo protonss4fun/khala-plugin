@@ -10,10 +10,10 @@ const MIN_WORD = 4;
 // also takes "controller" for "control".
 const STEM = 6;
 
-/** Words too common, in the three languages of the product, to say what a text is about; any ending counts. */
+/** Words too common, in the three languages of the product, to say what a text is about. Compared by the stem too. */
 const COMMON = [
-    "about after also anterior before code does each earlier every file files from have implement into just make more must only other project session should some team test tests that their them then there these they this those were what when where which will with would write your decided decision error function",
-    "agora ainda antes aqui arquivo arquivos cada como decidiu decisao decisoes depois deve essa esse esta este faca foram implemente erro funcao funcoes isso jest mais menos muito mude nova novo numa onde para pela pelas pelo pelos pode projeto quais qual quando quem rode seus sessao sessoes suas tambem teste testes time toda todas todo todos entre escreva sobre khala utils",
+    "about after also anterior before code does each earlier every file files from have implement into just make more must only other project session should some team test tests that their them then there these they this those were what when where which will with would write your decided decision error errors function",
+    "agora ainda antes aqui arquivo arquivos cada como decidiu decisao decisoes depois deve essa esse esta este faca foram implemente erro erros funcao funcoes isso jest mais menos muito mude nova novo numa onde para pela pelas pelo pelos pode projeto quais qual quando quem rode seus sessao sessoes suas tambem teste testes time toda todas todo todos entre escreva sobre khala utils",
     "ahora antes aqui archivo archivos cada como cuando cual cuales decidio decision deben despues desde donde equipo escribe esta este esto funcion haga hasta implementa nueva nuevo otra otro para pero porque prueba pruebas proyecto puede quien sesion sobre tambien tiene toda todas todo todos",
 ];
 

@@ -173,8 +173,8 @@ the end of `systemMessage` when the installed one is older. The model never gets
   where the hook shows nothing else: the notice is about this machine, not the project.
 
 **The project id.** `project-hint.js` gives the model one line with the session's `projectId`, which
-`save_memory` requires, subagents and `claude -p` included. It is left out when the name is not a plain id, and in a folder that only
-holds repositories, whose id is not theirs.
+`save_memory` requires, subagents and `claude -p` included. It is left out when the name is not a plain id, and in a folder that is
+no git repository when `KHALA_PROJECT` is not set: it may only hold repositories, whose ids are others.
 
 **Reminder to ask about a document (Claude Code only).** `doc-offer.js` ends the model's context with one line,
 about 135 tokens: once a document the session created, changed or merged is on the default branch, the
