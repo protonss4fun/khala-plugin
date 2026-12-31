@@ -96,7 +96,7 @@ describe("the report the cap of the day trusts", () => {
             isOn: (name) => name === "smartQuota",
             accountCodes: async () => () => null,
             readUsage: async () => ({ buckets: [bucket], roles: [{ buckets: [bucket] }] }),
-            postUsage: async () => ({ outcome, reason: "x", ms: 1 }),
+            postUsage: async () => ({ outcome, reason: "x", ms: 1, byRole: outcome === "recorded" }),
             audit: () => {},
         });
 
