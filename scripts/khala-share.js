@@ -3,8 +3,10 @@
 
 // "Shared consciousness" CLI (Khala), behind /khala:share. Reads or flips the PER-USER toggle:
 // ON (default), the developer CONTRIBUTES (SessionEnd/PreCompact writes observations) to and
-// CONSUMES (SessionStart injects the digest) the tenant's collective memory; OFF ("Dark
-// Templar"), the developer is ISOLATED: no collective digest and no inferred capture.
+// CONSUMES (SessionStart injects the digest) the tenant's collective memory; OFF, the developer is
+// ISOLATED: no digest at the start, and the server discards what the capture sends. The prompt
+// facts, Prism and the MCP searches still use the memory, and what the person asks to save
+// (`save_memory`, /khala:doc) still goes to the team.
 //
 // Usage:
 //   node scripts/khala-share.js         # shows the current state (GET /me)

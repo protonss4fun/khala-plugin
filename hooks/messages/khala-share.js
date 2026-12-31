@@ -5,7 +5,7 @@ module.exports = {
     en: {
         statusOn: "Shared consciousness: ON. You contribute to and use the collective memory of {tenant}.",
         statusOff:
-            "Shared consciousness: OFF. Your session is isolated (Dark Templar): it neither injects from nor writes to the collective memory.",
+            "Shared consciousness: OFF. Your sessions start without the team summary, and what they learn on their own is discarded. The AI still searches the memory, and what you ask it to save still goes to the team.",
         noApiKey: "KHALA_API_KEY is not set. Run /khala:login first.",
         invalidArgument: 'Invalid argument: "{arg}". Use "on", "off" or no argument.',
         meFailed: "Could not read /me (HTTP {status}).",
@@ -16,7 +16,7 @@ module.exports = {
     "pt-BR": {
         statusOn: "Consciência compartilhada: ATIVADA. Você contribui e consome a memória coletiva de {tenant}.",
         statusOff:
-            "Consciência compartilhada: DESATIVADA. Sua sessão está isolada (Dark Templar): não injeta nem grava no coletivo.",
+            "Consciência compartilhada: DESATIVADA. Suas sessões começam sem o resumo do time, e o que aprendem sozinhas é descartado. A IA continua consultando a memória, e o que você pede para guardar continua indo para o time.",
         noApiKey: "KHALA_API_KEY não configurada. Rode /khala:login primeiro.",
         invalidArgument: 'Argumento inválido: "{arg}". Use "on", "off" ou nenhum argumento.',
         meFailed: "Falha ao consultar /me (HTTP {status}).",
@@ -27,7 +27,7 @@ module.exports = {
     es: {
         statusOn: "Conciencia compartida: ACTIVADA. Contribuyes a la memoria colectiva de {tenant} y la usas.",
         statusOff:
-            "Conciencia compartida: DESACTIVADA. Tu sesión está aislada (Dark Templar): no recibe nada de la memoria colectiva ni escribe en ella.",
+            "Conciencia compartida: DESACTIVADA. Tus sesiones empiezan sin el resumen del equipo, y lo que aprenden por su cuenta se descarta. La IA sigue consultando la memoria, y lo que pides guardar sigue yendo al equipo.",
         noApiKey: "KHALA_API_KEY no está configurada. Ejecuta /khala:login primero.",
         invalidArgument: 'Argumento no válido: "{arg}". Usa "on", "off" o ningún argumento.',
         meFailed: "No se pudo consultar /me (HTTP {status}).",
