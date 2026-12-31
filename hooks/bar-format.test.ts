@@ -159,6 +159,13 @@ describe('the parts, piece by piece', () => {
       usage: { 'claude-opus-5-5': { input: 3, write5m: 0, write1h: 0, read: 0, output: 0 } },
     })
     expect(parseSessionBar('{"usage":[1,2]}')).toEqual({ projectId: null, saved: { tokens: 0, reads: 0 } })
+    // What waits for an admin: a count and a page, each on its own.
+    expect(parseSessionBar('{"alerts":{"pending":3,"url":"https://a.example/alerts","title":"x"},"skillSuggestions":{"pending":0,"url":"https://a.example/drusa"}}')).toEqual({
+      projectId: null,
+      saved: { tokens: 0, reads: 0 },
+      alerts: { pending: 3, url: 'https://a.example/alerts' },
+    })
+    expect(parseSessionBar('{"alerts":{"pending":3},"skillSuggestions":7}')).toEqual({ projectId: null, saved: { tokens: 0, reads: 0 } })
     expect(parseSessionBar('not json')).toBeNull()
     expect(parseSessionBar('null')).toBeNull()
     expect(sessionBarFile('/h/.khala/bar/', '../x y')).toBe('/h/.khala/bar/___x_y.json')

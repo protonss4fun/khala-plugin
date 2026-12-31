@@ -187,6 +187,9 @@ export function costLabel(usd: number | null, locale: Locale): string | null {
 
 // ── What the hooks left (hooks/bar-state.js) ──────────────────────────────────
 
+/** What waits for this admin on the console: how many, and the page that reviews them. */
+export type Review = { pending: number; url: string }
+
 export type SessionBar = {
   projectId: string | null
   /** What the read gate (Prism) saved this session: shown by `/khala debug`, not on the line. */
@@ -197,6 +200,10 @@ export type SessionBar = {
   access?: 'none'
   /** The smart quota watches this session (quota-mod.ts). */
   quota?: true
+  /** Alerts nobody reviewed yet; absent without any, or for who does not review them. */
+  alerts?: Review
+  /** Skill suggestions nobody decided yet; same rule. */
+  skillSuggestions?: Review
 }
 
 /** Reads the session state JSON; anything odd becomes null (the bar just leaves those parts out). */
@@ -208,7 +215,7 @@ export function parseSessionBar(text: unknown): SessionBar | null {
     return null
   }
   if (!raw || typeof raw !== 'object') return null
-  const r = raw as { projectId?: unknown; saved?: { tokens?: unknown; reads?: unknown }; access?: unknown; quota?: unknown; usage?: unknown }
+  const r = raw as { projectId?: unknown; saved?: { tokens?: unknown; reads?: unknown }; access?: unknown; quota?: unknown; usage?: unknown; alerts?: unknown; skillSuggestions?: unknown }
   const n = (v: unknown) => (typeof v === 'number' && Number.isFinite(v) && v > 0 ? Math.floor(v) : 0)
   const usage = usageOf(r.usage, n)
   return {
@@ -217,7 +224,21 @@ export function parseSessionBar(text: unknown): SessionBar | null {
     ...(r.access === 'none' ? { access: 'none' as const } : {}),
     ...(r.quota === true ? { quota: true as const } : {}),
     ...(usage ? { usage } : {}),
+    ...reviewsOf(r, n),
   }
+}
+
+/** What waits for this admin; a kind with nothing usable is left out. */
+function reviewsOf(raw: { alerts?: unknown; skillSuggestions?: unknown }, n: (v: unknown) => number): Pick<SessionBar, 'alerts' | 'skillSuggestions'> {
+  const alerts = reviewOf(raw.alerts, n)
+  const skillSuggestions = reviewOf(raw.skillSuggestions, n)
+  return { ...(alerts ? { alerts } : {}), ...(skillSuggestions ? { skillSuggestions } : {}) }
+}
+
+/** One pending review of the state file (`pending-reviews.js` already checked it); anything odd → null. */
+function reviewOf(raw: unknown, n: (v: unknown) => number): Review | null {
+  const { pending, url } = (raw ?? {}) as { pending?: unknown; url?: unknown }
+  return n(pending) > 0 && typeof url === 'string' && url ? { pending: n(pending), url } : null
 }
 
 /** The usage of the state file: known meters only, as counts; nothing usable → null. */

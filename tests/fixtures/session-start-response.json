@@ -27,5 +27,7 @@
         }
     ],
     "baselineTokens": 62,
-    "hasIndexedFiles": true
+    "hasIndexedFiles": true,
+    "alerts": { "pending": 3, "url": "https://khala.p4f.example/alerts" },
+    "skillSuggestions": { "pending": 5, "url": "https://khala.p4f.example/drusa" }
 }

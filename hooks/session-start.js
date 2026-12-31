@@ -25,6 +25,7 @@ const {
     buildAuthHeaders: captureAuthHeaders,
 } = require("./session-capture");
 const barState = require("./bar-state");
+const { reviewsOf } = require("./pending-reviews");
 const { projectRoot } = require("./session-files");
 const sessionRepos = require("./session-repos");
 const { isProjectBlocked } = require("./project-access");
@@ -154,7 +155,7 @@ function accessOf(body) {
     return ACCESS_VALUES.has(body.projectAccess) ? body.projectAccess : null;
 }
 
-/** Normalizes the response body (the gateway may or may not wrap it in `data`) to `{ observations, projectAccess, nameConflict }`. */
+/** Normalizes the response body (the gateway may or may not wrap it in `data`) to `{ observations, projectAccess, nameConflict, alerts, skillSuggestions }`. */
 function unwrapDigest(payload) {
     if (!payload || typeof payload !== "object") return null;
     const body = isDigest(payload) ? payload : isDigest(payload.data) ? payload.data : null;
@@ -167,6 +168,7 @@ function unwrapDigest(payload) {
         ...(projectAccess ? { projectAccess } : {}),
         ...(nameConflict ? { nameConflict } : {}),
         ...(typeof body.hasIndexedFiles === "boolean" ? { hasIndexedFiles: body.hasIndexedFiles } : {}),
+        ...reviewsOf(body),
     };
 }
 
@@ -418,13 +420,13 @@ function onlineDigest(store, digest, { key, owner, projectId }) {
     if (!digest) return null;
     if (projectId && digest.projectAccess === RESTRICTED) {
         blockProject(store, key, owner);
-        return { restricted: true };
+        return { restricted: true, reviews: reviewsOf(digest) };
     }
     // Nothing is saved: on a case-insensitive disk this folder is the other project's.
-    if (projectId && digest.nameConflict) return { nameConflict: { projectId, ...digest.nameConflict } };
+    if (projectId && digest.nameConflict) return { nameConflict: { projectId, ...digest.nameConflict }, reviews: reviewsOf(digest) };
     if (projectId) saveAccessSafely(store, key, digest.projectAccess || null, owner);
     store.saveDigest(key, digest.observations, { owner });
-    return { digest, offline: null, access: digest.projectAccess || null };
+    return { digest, offline: null, access: digest.projectAccess || null, reviews: reviewsOf(digest) };
 }
 
 /** The Claude Code event; a missing or invalid input becomes `{}` (the project falls back to the environment). */
@@ -448,6 +450,18 @@ function recordAccessForBar(sessionId, loaded, deps) {
         else if (loaded.access || !loaded.offline) (deps.barState || barState).recordAccess(sessionId, loaded.access);
     } catch {
         // the bar goes without the warning; the session start carries on
+    }
+}
+
+/**
+ * Leaves what waits for this admin on the console for the bar's buttons. Only from an answer of the API: the local copy
+ * does not know what was reviewed since. Never throws.
+ */
+function recordReviewsForBar(sessionId, loaded, deps) {
+    try {
+        if (sessionId && loaded?.reviews) (deps.barState || barState).recordReviews(sessionId, loaded.reviews);
+    } catch {
+        // the bar goes without the buttons; the session start carries on
     }
 }
 
@@ -711,6 +725,7 @@ async function run(env = process.env, out = process.stdout, deps = {}) {
         }
         // Restricted for this person: nothing for the model, nothing of the project printed; the bar warns.
         recordAccessForBar(event.session_id, loaded, deps);
+        recordReviewsForBar(event.session_id, loaded, deps);
         if (!loaded?.digest) {
             startWithoutDigest(env, out, { sessionId: event.session_id, loaded, contextStore, lastSession });
             return;

@@ -238,3 +238,50 @@ describe("bar-state — the session's usage, for the cost", () => {
         expect(Object.keys(bar.load("s1", { dir }).usage)).toHaveLength(20);
     });
 });
+
+describe("bar-state — what waits for the admin on the console", () => {
+    const ALERTS = { pending: 3, url: "https://khala.p4f.example/alerts" };
+    const SKILLS = { pending: 5, url: "https://khala.p4f.example/drusa" };
+
+    it("records both, keeps the rest of the state, and clears the one that did not come again", () => {
+        // Arrange
+        bar.recordProject("s1", "khala", { dir });
+
+        // Act / Assert
+        bar.recordReviews("s1", { alerts: ALERTS, skillSuggestions: SKILLS }, { dir });
+        expect(bar.load("s1", { dir })).toMatchObject({ projectId: "khala", alerts: ALERTS, skillSuggestions: SKILLS });
+        bar.recordReviews("s1", { skillSuggestions: { ...SKILLS, pending: 1 } }, { dir });
+        const later = bar.load("s1", { dir });
+        expect(later.alerts).toBeUndefined();
+        expect(later.skillSuggestions.pending).toBe(1);
+        // Another hook's write does not lose them.
+        bar.recordSaved("s1", { tokens: 10 }, { dir });
+        expect(bar.load("s1", { dir }).skillSuggestions.pending).toBe(1);
+    });
+
+    it("writes nothing when there is nothing waiting and nothing to clear", () => {
+        expect(bar.recordReviews("s1", {}, { dir })).toBe(false);
+        expect(fs.existsSync(bar.statePath("s1", dir))).toBe(false);
+    });
+
+    it.each([
+        ["no number", { url: ALERTS.url }],
+        ["zero", { ...ALERTS, pending: 0 }],
+        ["a number as text", { ...ALERTS, pending: "3" }],
+        ["a fraction", { ...ALERTS, pending: 1.5 }],
+        ["no address", { pending: 3 }],
+        ["a file address", { ...ALERTS, url: "file:///etc/hosts" }],
+        ["an address with a space", { ...ALERTS, url: "https://a.example/ x" }],
+        ["an address with an escape sequence", { ...ALERTS, url: "https://a.example/\u001b]0;x" }],
+        ["an endless address", { ...ALERTS, url: `https://a.example/${"x".repeat(3_000)}` }],
+        ["not an object", 3],
+    ])("leaves out %s", (_name, alerts) => {
+        // Act
+        bar.recordReviews("s1", { alerts, skillSuggestions: { ...SKILLS, title: "never stored" } }, { dir });
+
+        // Assert
+        const state = bar.load("s1", { dir });
+        expect(state.alerts).toBeUndefined();
+        expect(state.skillSuggestions).toEqual(SKILLS);
+    });
+});
