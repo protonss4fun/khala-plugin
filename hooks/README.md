@@ -260,7 +260,7 @@ the code (one service calls the route another serves) is kept only when the mode
   (`hasIndexedFiles: false`), the line is left out, since every link would be refused. The same when the
   person has sharing off or a profile that only reads: the hook knows it from `report: false` in the alert
   settings, asked at most once a day, so a change of sharing may take a day to show here, or up to
-  seven while the API is down or `KHALA_SESSION_ALERTS=0` keeps it from being asked. With no copy the line goes.
+  seven while the API is down or `KHALA_SESSION_ALERTS=0` keeps it from being asked. With no copy the line is given.
 - **`PostToolUse` on `record_synapse`** (`synapse-proof.js`) keeps the link's `uuid`, the test and the
   projects of its two ends in `~/.khala/synapse-tests.json` (0600, per account, atomic write; at most 50
   per account, for 30 days). Nothing is sent.
