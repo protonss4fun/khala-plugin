@@ -347,6 +347,8 @@ describe("run — a decision made only in the conversation (no file) becomes mem
             ["De ahora en adelante el acceso al panel exige la aprobación de dos personas."],
             // "Does not keep" is part of what was stated, not an order to leave it out.
             ["Anote: o serviço de pagamento não guarda o número do cartão em nenhum log."],
+            ["Definimos que o aplicativo de pagamento não salve o token do cliente em disco."],
+            ["Anote: o prazo do relatório é de 10 dias úteis para todos os clientes, ok?"],
             ["Remember that we don't store card numbers in any log of the payment service."],
             ["Quedamos en que el plazo del informe es de 10 días hábiles para todos."],
         ])("accepts a marked, substantive user message: %s", (text) => {
@@ -361,6 +363,7 @@ describe("run — a decision made only in the conversation (no file) becomes mem
             ["Qual comando roda a suíte de testes deste repositório? Responda em uma linha, por favor."],
             // The person asked to leave it out.
             ["Não grave isso na memória: o cliente está com três meses de pagamento em atraso."],
+            ["Quero que o Khala não guarde isso: o cliente está com três meses de atraso no pagamento."],
             ["Please don't save this: the customer is three months behind on the payments."],
             // A question or an order that only shares a word with a request.
             ["Onde está definido o timeout da chamada ao parceiro? Quero o arquivo e a linha, por favor."],
@@ -428,6 +431,7 @@ describe("a decision the agent tried to save and nobody confirmed", () => {
         expect(worth([said])).toBe(false);
         expect(worth([said, save({ title: "x" }), result("t1")])).toBe(true);
         expect(worth([said, save({ title: "x" }, { name: CONNECTOR })])).toBe(true);
+        expect(worth([said, save({ title: "x" }, { name: "mcp__claude_ai_Khala_MCP__save_memory" })])).toBe(true);
     });
 
     it("does not count once the save went through: that memory is already stored", () => {
@@ -450,6 +454,10 @@ describe("a decision the agent tried to save and nobody confirmed", () => {
         ["Mejor no lo guardes."],
     ])("does not count when the person answered: %s", (answer) => {
         expect(worth([said, save({ title: "x" }), result("t1"), line("user", answer)])).toBe(false);
+    });
+
+    it("still counts when the next message only starts with the Portuguese preposition 'no'", () => {
+        expect(worth([said, save({ title: "x" }), line("user", "No painel de faturas vale a mesma regra.")])).toBe(true);
     });
 
     it("does not count in a session with a restricted repository", () => {
