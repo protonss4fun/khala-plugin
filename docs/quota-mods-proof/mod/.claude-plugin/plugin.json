@@ -1,0 +1,1 @@
+{ "name": "quota-proof", "version": "0.1.0", "description": "Proof only: pauses before a model request and picks a subagent's model" }
