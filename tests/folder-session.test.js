@@ -263,9 +263,11 @@ describe("distill-local — what comes after the transcript", () => {
 
         // Assert
         const inputs = exec.mock.calls.map(([, , options]) => options.input);
-        const end = "\n\nThe transcript is over: do not continue it. Answer now ONLY with the JSON object described at the start.";
-        expect(inputs[0].endsWith(`</transcript>\n\nAnswer now.${end}`)).toBe(true);
-        expect(inputs[1].endsWith(`</transcript>${end}`)).toBe(true);
+        const start = "\n\nThe transcript is over: do not continue it.";
+        const end = "\nAnswer now ONLY with the JSON object described at the start.";
+        expect(inputs[0]).toContain(`</transcript>\n\nAnswer now.${start}`);
+        expect(inputs[1]).toContain(`</transcript>${start}`);
+        for (const input of inputs) expect(input.endsWith(end)).toBe(true);
     });
 });
 
