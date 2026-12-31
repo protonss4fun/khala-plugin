@@ -345,6 +345,9 @@ describe("run — a decision made only in the conversation (no file) becomes mem
             ["Ten en cuenta que el acceso al panel exige la aprobación de dos personas del equipo."],
             ["Apunta esto: el acceso al panel exige la aprobación de dos personas del equipo."],
             ["De ahora en adelante el acceso al panel exige la aprobación de dos personas."],
+            // "Does not keep" is part of what was stated, not an order to leave it out.
+            ["Anote: o serviço de pagamento não guarda o número do cartão em nenhum log."],
+            ["Remember that we don't store card numbers in any log of the payment service."],
             ["Quedamos en que el plazo del informe es de 10 días hábiles para todos."],
         ])("accepts a marked, substantive user message: %s", (text) => {
             // Act / Assert
@@ -356,6 +359,18 @@ describe("run — a decision made only in the conversation (no file) becomes mem
             ["Do you remember which file holds the login route of the customer portal? One line."],
             ["¿Recuerdas en qué archivo está la ruta de inicio de sesión del portal de clientes?"],
             ["Qual comando roda a suíte de testes deste repositório? Responda em uma linha, por favor."],
+            // The person asked to leave it out.
+            ["Não grave isso na memória: o cliente está com três meses de pagamento em atraso."],
+            ["Please don't save this: the customer is three months behind on the payments."],
+            // A question or an order that only shares a word with a request.
+            ["Onde está definido o timeout da chamada ao parceiro? Quero o arquivo e a linha, por favor."],
+            ["Em que arquivo o serviço guarda o token de sessão da pessoa? Responda em uma linha."],
+            ["Me diz qual função grava o log de acesso do serviço, só o nome dela, sem mudar nada."],
+            ["O formulário salva em qual bucket quando a pessoa clica em enviar? Só o nome, por favor."],
+            ["Hi, remember when we split the login module? Which file has the session check now?"],
+            ["Quanto o processo usa de banco de memória hoje? Responda só o número em megabytes."],
+            ["O teste não esquece a sessão entre os casos? Olhe o setup e responda em uma linha."],
+            ["Which class is the memorizer in this package? Give me only the name of the file, please."],
             ["Onde o botão de salvar chama a API nesta tela? Quero só o nome do arquivo, sem mudar nada."],
         ])("still leaves a short question out: %s", (text) => {
             // Act / Assert
@@ -394,30 +409,57 @@ describe("the last words of the extractor's prompt", () => {
         const closing = input.slice(input.indexOf("</transcript>"));
         expect(closing).toMatch(/decision the person stated .* recorded even when/);
         expect(closing).toMatch(/agent suggested, and the person never accepted, is not a decision/);
+        expect(closing).toMatch(/person said not to save[^.]*do not record it/);
         expect(closing.trim().endsWith("Answer now ONLY with the JSON object described at the start.")).toBe(true);
     });
 });
 
 describe("a decision the agent tried to save and nobody confirmed", () => {
     const line = (type, content) => JSON.stringify({ type, message: { role: type, content } });
-    const save = (input, name = "mcp__plugin_khala_khala__save_memory") => line("assistant", [{ type: "tool_use", name, input }]);
+    const TOOL = "mcp__plugin_khala_khala__save_memory";
+    const CONNECTOR = "mcp__0a1b2c3d-0000-4000-8000-1234567890ab__save_memory";
+    const save = (input, { name = TOOL, id = "t1" } = {}) => line("assistant", [{ type: "tool_use", id, name, input }]);
+    const result = (id, isError = false) => line("user", [{ type: "tool_result", tool_use_id: id, content: "x", ...(isError ? { is_error: true } : {}) }]);
     // No word of the list: what the person asked is known by what the agent tried to do.
     const said = line("user", "O acesso ao painel exige sempre duas aprovações do time, sem exceção.");
+    const worth = (lines, options) => hook.conversationWorthDistilling(lines.join("\n"), options);
 
-    it("goes to the extractor whatever the words were, on any Khala connection", () => {
-        expect(hook.conversationWorthDistilling(said)).toBe(false);
-        expect(hook.conversationWorthDistilling([said, save({ title: "x" })].join("\n"))).toBe(true);
-        expect(hook.conversationWorthDistilling([said, save({ title: "x" }, "mcp__647ef170__save_memory")].join("\n"))).toBe(true);
+    it("goes to the extractor whatever the words were, on the plugin's connection or a claude.ai connector", () => {
+        expect(worth([said])).toBe(false);
+        expect(worth([said, save({ title: "x" }), result("t1")])).toBe(true);
+        expect(worth([said, save({ title: "x" }, { name: CONNECTOR })])).toBe(true);
     });
 
-    it("does not count once a save was confirmed: that memory is already stored", () => {
-        const confirmed = [said, save({ title: "x" }), save({ title: "x", confirmationToken: "t" })].join("\n");
-        expect(hook.conversationWorthDistilling(confirmed)).toBe(false);
+    it("does not count once the save went through: that memory is already stored", () => {
+        const stored = [said, save({ title: "x" }), save({ title: "x", confirmationToken: "t" }, { id: "t2" }), result("t2")];
+        expect(worth(stored)).toBe(false);
     });
 
-    it("does not count other tools, nor a short message", () => {
-        expect(hook.conversationWorthDistilling([said, save({}, "mcp__plugin_khala_khala__search_memory")].join("\n"))).toBe(false);
-        expect(hook.conversationWorthDistilling([line("user", "ok, pode"), save({ title: "x" })].join("\n"))).toBe(false);
+    it("still counts when the confirmed call failed, or when another save was left waiting", () => {
+        const confirmed = save({ title: "x", confirmationToken: "t" }, { id: "t2" });
+        expect(worth([said, save({ title: "x" }), confirmed, result("t2", true)])).toBe(true);
+        expect(worth([said, save({ title: "x" }), confirmed, result("t2"), save({ title: "y" }, { id: "t3" })])).toBe(true);
+    });
+
+    it.each([
+        ["Não"],
+        ["não, obrigado"],
+        ["No, thanks"],
+        ["Deixa, não grave isso no Khala."],
+        ["Please don't save that."],
+        ["Mejor no lo guardes."],
+    ])("does not count when the person answered: %s", (answer) => {
+        expect(worth([said, save({ title: "x" }), result("t1"), line("user", answer)])).toBe(false);
+    });
+
+    it("does not count in a session with a restricted repository", () => {
+        expect(worth([said, save({ title: "x" })], { blocked: true })).toBe(false);
+    });
+
+    it("does not count other tools, another server's save_memory, nor a short message", () => {
+        expect(worth([said, save({}, { name: "mcp__plugin_khala_khala__search_memory" })])).toBe(false);
+        expect(worth([said, save({}, { name: "mcp__notes__save_memory" })])).toBe(false);
+        expect(worth([line("user", "ok, pode"), save({ title: "x" })])).toBe(false);
     });
 });
 

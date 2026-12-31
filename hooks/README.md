@@ -455,7 +455,7 @@ sequenceDiagram
   (`node session-distill.js`) that outlives Claude Code.
 - **Worth distilling.** The worker runs `claude -p` only when the session touched a file, or when you
   wrote an explicit "record this" marker (such as "we decided", "remember" or "from now on") and enough
-  text, or when the agent called `save_memory` for you and nobody confirmed it.
+  text, or when the agent called `save_memory` for you and it was not stored, unless you said no.
   Otherwise nothing runs and nothing of the session leaves the machine.
 - **Isolated child.** The distiller runs with `--model $KHALA_DISTILL_MODEL` (default `haiku`), no
   tools, no MCP servers, and without any `KHALA_*` variable or credential in its environment. It

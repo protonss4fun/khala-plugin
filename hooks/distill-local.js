@@ -61,6 +61,7 @@ const PROMPT = [
     "the agent says it did not save it, that saving failed, or that it waits for a confirmation. Record the decision itself, with",
     "every value, reason and exception the person gave, not the save that failed or is pending.",
     "What only the agent suggested and the person did not accept is not a decision; neither is what the person says is still open.",
+    "When the person said not to save or record something, do not record it, not even that they said so.",
     // Measured on 07/12/2026 (12 local runs each): without this line, a "não sei" answer became a
     // "decision not found" observation in 12 of 12 runs.
     "Never record a lack of information, in any language (\"I don't know\", \"not found\", \"decision not located\"):",
@@ -88,6 +89,7 @@ const CLOSING = [
     "The transcript is over: do not continue it. A decision the person stated in it is recorded even when the agent's last words are",
     "that it was not saved, could not be saved or waits for a yes: this answer is what saves it. A value or rule that only the",
     "agent suggested, and the person never accepted, is not a decision: do not record it.",
+    "What the person said not to save or record, or answered no to, is theirs to keep out: do not record it.",
     "Answer now ONLY with the JSON object described at the start.",
 ].join("\n");
 

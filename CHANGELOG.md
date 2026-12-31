@@ -9,7 +9,9 @@
   you stated is recorded, and what only the agent suggested is not.
 - A short conversation with no file is now read by the extractor in more ways of asking, in English,
   Portuguese and Spanish: "note that", "save this", "remember", "anote", "guarde", "lembre", "definimos",
-  "recuerda" and others. Also when the agent tried to save and nobody confirmed, whatever the words were.
+  "recuerda" and others. Also when the agent tried to save and nobody confirmed, or the save failed,
+  whatever the words were.
+- What you say not to save is left out: "don't save this", or "no" when the agent asks to save it.
 - Those sessions now make one `claude -p` call (Haiku by default) at the end, where before there was none.
 
 ## 0.33.1
