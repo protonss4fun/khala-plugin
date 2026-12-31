@@ -92,6 +92,19 @@ function readAlertSettings(auth, projectId, env = process.env, deps = {}) {
     return { enabled: true, report: false, options: [...DEFAULT_SECRET_OPTIONS], prompt: "", lessons: [] };
 }
 
+/**
+ * What the API last said of this person's writes, with no request: false with sharing off or a profile
+ * that only reads. Unlike `readAlertSettings`, a machine that turned the alerts on by itself says nothing here.
+ * @param {({ url: string, apiKey: string }|null)} auth
+ * @param {string} projectId
+ * @param {{ store?: object, now?: Function }} [deps] - tests
+ * @returns {(boolean|null)} null when there is no copy
+ */
+function mayReport(auth, projectId, deps = {}) {
+    const copy = savedCopy(auth, projectId, deps);
+    return copy ? copy.settings.report : null;
+}
+
 /** Are the session alerts on? The machine's variable wins over the org; off by default. */
 function alertsOn(settings, env = process.env) {
     if (env.KHALA_SESSION_ALERTS === "1") return true;
@@ -171,4 +184,4 @@ async function watchedByProject(findings, { auth, env, home, refresh = refreshAl
     return watched.filter((group) => group.findings.length > 0);
 }
 
-module.exports = { readAlertSettings, refreshAlertSettings, watchedByProject, alertsOn, DEFAULT_SECRET_OPTIONS };
+module.exports = { readAlertSettings, refreshAlertSettings, mayReport, watchedByProject, alertsOn, DEFAULT_SECRET_OPTIONS };

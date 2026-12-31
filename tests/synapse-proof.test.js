@@ -216,7 +216,8 @@ describe("synapse-proof", () => {
         it.each([
             ["a 5xx", async () => ({ status: 503 })],
             ["a 429", async () => ({ status: 429 })],
-            ["a 403", async () => ({ status: 403 })],
+            ["a 403 with no body", async () => ({ status: 403 })],
+            ["a 403 for another reason", async () => ({ status: 403, json: async () => ({ cause: { errors: [{ error: "ROLE_READ_ONLY" }] } }) })],
             ["the network down", async () => { throw new TypeError("fetch failed"); }],
         ])("keeps the link for the next run after %s", async (_name, impl) => {
             // Act
@@ -226,6 +227,22 @@ describe("synapse-proof", () => {
             expect(sent).toBe(0);
             expect(saved()).toHaveLength(1);
             expect(saved()[0]).not.toHaveProperty("lastStatus");
+        });
+
+        it("forgets only the refused link when the person has sharing off, so its test sends nothing again", async () => {
+            // Arrange
+            await runHook(recordEvent({ test: "tests/other.test.js" }, { uuid: OTHER_UUID }));
+            const body = { name: "SecurityError", cause: { errors: [{ error: "SYNAPSE_SHARING_OFF", message: "Sharing is off." }] } };
+            const fetchImpl = jest.fn(async () => ({ status: 403, json: async () => body }));
+
+            // Act
+            const first = await runHook(bashEvent("mvn test -Dtest=PaymentControllerTest"), { fetchImpl });
+            const second = await runHook(bashEvent("mvn test -Dtest=PaymentControllerTest"), { fetchImpl });
+
+            // Assert
+            expect([first, second]).toEqual([0, 0]);
+            expect(fetchImpl).toHaveBeenCalledTimes(1);
+            expect(saved().map((entry) => entry.uuid)).toEqual([OTHER_UUID]);
         });
 
         it("sends nothing outside the link's projects, for an interrupted call or a command that proves nothing", async () => {

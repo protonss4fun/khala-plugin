@@ -1,5 +1,23 @@
 # Changelog
 
+## 0.33.2
+
+### With sharing off, no reminder to record links and no refused result sent again
+
+- Khala refuses the links between files that the AI of a person with sharing off records. At session start
+  the model is no longer reminded to record them, nor in a profile that only reads. The plugin knows it from
+  a setting it already asks for once a day, so a change of sharing may take a day to show there, or up
+  to seven while Khala is down or with `KHALA_SESSION_ALERTS=0`.
+- A test result Khala refuses because sharing is off is sent once: the link leaves this machine's list, so
+  the next runs of the test send nothing. Turning sharing on again does not bring it back; the link stays in
+  Khala as it was.
+
+### The bar shows the week's number as an estimate
+
+- `saved ~18k tok/wk (est.)`, in every style that spells it out; seven of them left out the `~`. The longer
+  text leaves the bar a little sooner in a narrow window.
+- The tip of the win95 style talks of a team decision, no longer of saving tokens.
+
 ## 0.33.1
 
 ### `/khala:share` says what turning sharing off really does
