@@ -6,6 +6,7 @@
 
 - The cap of the day, and the usage by kind of work it reads, now follow the day of São Paulo. It was the UTC
   day, which turned at 21:00 there. The session's totals keep the UTC day.
+- When Khala takes a report but leaves out its usage by kind of work, the cap of the day keeps counting it.
 - Needs a Khala API that takes that day: an older one leaves out the usage by kind of work of a
   session that ran past 21:00 there.
 

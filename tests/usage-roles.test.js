@@ -477,6 +477,22 @@ describe("session-usage — the report with the split by role", () => {
         fetchMock.mockRestore();
     });
 
+    it.each([
+        ["kept the split", async () => ({ recorded: true, byRole: true }), true],
+        ["left the split out", async () => ({ recorded: true, byRole: false }), false],
+        ["did not say", async () => { throw new Error("not JSON"); }, false],
+    ])("only stops counting on this machine what the server has: it %s", async (_case, json, isSent) => {
+        // Arrange
+        const fetchMock = jest.spyOn(globalThis, "fetch").mockResolvedValue({ ok: true, status: 200, json });
+
+        // Act
+        await usage.report(event, ENV, base({ postUsage: usage.postUsage, tmpDir: dir }));
+
+        // Assert
+        expect(fs.existsSync(usage.sentPath("s1", dir))).toBe(isSent);
+        fetchMock.mockRestore();
+    });
+
     it("notes the account at the end of the turn, before the worker starts", () => {
         // Arrange
         const noteAccount = jest.fn();
