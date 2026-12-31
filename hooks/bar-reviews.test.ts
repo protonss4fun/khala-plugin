@@ -125,6 +125,13 @@ describe('the buttons of what waits for an admin', () => {
     expect(await later($, session, 'sess-2', { alerts: ALERTS })).toContain('3 alerts')
   })
 
+  test('a double click opens one page', async ($, on) => {
+    const { bar, ran } = await open($, on, { alerts: ALERTS })
+    await Promise.all([bar.press({ key: 'khala-alerts' }), bar.press({ key: 'khala-alerts' })])
+    await bar.unmount()
+    expect(ran).toEqual([`open ${ALERTS.url}`])
+  })
+
   test('on a narrow bar the skills button leaves and the alerts stay', async ($, on) => {
     const { bar } = await open($, on, { projectId: 'khala', alerts: ALERTS, skillSuggestions: SKILLS }, { columns: 60 })
     const tree = await drawn(bar)
