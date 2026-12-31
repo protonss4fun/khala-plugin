@@ -203,9 +203,19 @@ async function outcomeOfResponse(response, { projectId, url, apiKey }, started) 
     return { outcome: "rejected", status: response.status, ms };
 }
 
+/** Whether Khala kept the usage by role of a report it took: it can leave only that part out. In doubt, no. */
+async function keptRoles(response) {
+    try {
+        return (await response.json()).byRole === true;
+    } catch {
+        return false;
+    }
+}
+
 /**
  * Sends the totals. Never throws: the answer says how it ended, for the audit trail.
- * @returns {Promise<{ outcome: "recorded"|"rejected"|"failed", status?: number, reason?: string, ms: number }>}
+ * @returns {Promise<{ outcome: "recorded"|"rejected"|"failed", status?: number, reason?: string, byRole?: boolean, ms: number }>}
+ *   `byRole` only when the report carries the roles and was taken
  */
 async function postUsage({ url, apiKey, projectId, sessionId, arm, gateFiles, memoryArm, injectedObservationIds, branches, roles, buckets }) {
     const started = Date.now();
@@ -225,7 +235,8 @@ async function postUsage({ url, apiKey, projectId, sessionId, arm, gateFiles, me
             }),
             signal: AbortSignal.timeout(REPORT_TIMEOUT_MS),
         });
-        return await outcomeOfResponse(response, { projectId, url, apiKey }, started);
+        const result = await outcomeOfResponse(response, { projectId, url, apiKey }, started);
+        return roles && result.outcome === "recorded" ? { ...result, byRole: await keptRoles(response) } : result;
     } catch (error) {
         return { outcome: "failed", reason: audit.errorLabel(error), ms: Date.now() - started };
     }
@@ -398,7 +409,8 @@ async function reportUsage(target, env, record, deps) {
         const { injectedObservationIds, ...group } = parts.memory;
         const first = { ...(parts.branches ? { branches: parts.branches } : {}), ...(parts.roles ? { roles: parts.roles } : {}), ...(injectedObservationIds ? { injectedObservationIds } : {}) };
         const sent = await sendInBatches({ auth, projectId, sessionId, rows: buckets, size: MAX_BUCKETS, field: "buckets", extra: { ...parts.experiment, ...group }, first }, deps.postUsage || postUsage);
-        if (parts.roles && sent.outcome === "recorded") markSent(sessionId, readAt, deps.tmpDir);
+        // Left out by the server, the roles are not in its total of the day: this machine has to keep counting them.
+        if (parts.roles && sent.byRole) markSent(sessionId, readAt, deps.tmpDir);
         return sent;
     };
     const result = await sendDroppingRefused(send, { experiment, memory, branches, roles: fitsOneReport ? roles : null });

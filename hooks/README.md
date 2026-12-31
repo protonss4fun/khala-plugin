@@ -738,7 +738,7 @@ credentials the plugin recognizes masked), which is what you approve.
 **Known limits**
 
 - It is a brake for honest work, not a wall: a program that runs as you can change these files.
-- The day is the UTC day. A request you interrupt reports no usage, so it is not counted.
+- The day is São Paulo's, and turns at midnight there. A request you interrupt reports no usage, so it is not counted.
 - Without modules (`quota-prompt.js`) only the caps stop you, at the next prompt or tool: no question, no
   model choice, and a request already on its way goes through. Counting starts when the hook first sees the
   session.

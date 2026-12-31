@@ -204,6 +204,16 @@ describe("the cap of the day", () => {
         expect(ask.held.kind).toBe("day_cap");
     });
 
+    test("the day turns at midnight in São Paulo, not at 21:00", async () => {
+        home.watch("another");
+        const at = (time) => ({ now: Date.parse(time) });
+        server.policy = policyWith({ builder: { dayCap: 1000 } });
+        await record(10, {}, at("2027-01-04T23:00:00.000Z"));
+        expect((await check({ sessionId: "another" }, at("2027-01-05T02:59:00.000Z"))).go).toBe(false);
+        expect(server.requests.find(({ url }) => url.includes("/quota/costs")).url).toContain("from=2027-01-04&to=2027-01-04");
+        expect((await check({ sessionId: "another" }, at("2027-01-05T03:00:00.000Z"))).go).toBe(true);
+    });
+
     test("does not count twice what the session already reported", async () => {
         await record(5);
         ensurePrivateTmpDir();

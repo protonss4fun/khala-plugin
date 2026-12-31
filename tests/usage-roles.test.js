@@ -58,6 +58,34 @@ function read(lines, { agents = {}, ...opts } = {}) {
 const byActivity = (list) => Object.fromEntries(list.map((entry) => [entry.activity || "none", entry.buckets.reduce((sum, b) => sum + b.outputTokens, 0)]));
 const sumOf = (buckets) => METERS.map((name) => buckets.reduce((sum, bucket) => sum + bucket[name], 0));
 
+describe("usage-roles — the day", () => {
+    it("counts in the day of São Paulo, which turns at 03:00 UTC, while the totals keep the UTC day", async () => {
+        // Arrange: 23:59 of the 2nd and 00:00 of the 3rd in São Paulo, both on the 3rd in UTC
+        const lines = [
+            prompt(), answer({ ts: `${DAY}T02:59:59.000Z`, output: 40 }), limit({ timestamp: `${DAY}T02:59:59.000Z` }), answer({ ts: `${DAY}T03:00:00.000Z`, output: 5 }),
+        ];
+
+        // Act
+        const { buckets, roles: [split] } = await read(lines);
+
+        // Assert
+        expect(buckets.map(({ date, outputTokens }) => [date, outputTokens])).toEqual([[DAY, 45]]);
+        expect(split.buckets.map(({ date, outputTokens, quotaStops }) => [date, outputTokens, quotaStops])).toEqual([["2026-12-02", 40, 1], [DAY, 5, undefined]]);
+    });
+
+    it("leaves out what the totals leave out when the machine's clock is behind", async () => {
+        // Arrange: 20:30 of the 2nd in São Paulo by the clock, and an answer already on the 3rd in UTC
+        const now = Date.parse("2026-12-02T23:30:00Z");
+        const lines = [prompt(), answer({ ts: "2026-12-02T23:00:00.000Z", output: 5 }), answer({ ts: `${DAY}T00:30:00.000Z`, output: 40 })];
+
+        // Act
+        const { buckets, roles: [split] } = await read(lines, { now });
+
+        // Assert
+        expect(sumOf(split.buckets)).toEqual(sumOf(buckets));
+    });
+});
+
 describe("usage-roles — the main conversation, by the tools of the turn", () => {
     it.each([
         ["only read", [tool("Read", { file_path: "a.js" }), tool("TodoWrite")], { role: "light", activity: "reading" }],
@@ -446,6 +474,22 @@ describe("session-usage — the report with the split by role", () => {
 
         // Assert
         expect(JSON.parse(fetchMock.mock.calls[0][1].body).roles).toEqual(split);
+        fetchMock.mockRestore();
+    });
+
+    it.each([
+        ["kept the split", async () => ({ recorded: true, byRole: true }), true],
+        ["left the split out", async () => ({ recorded: true, byRole: false }), false],
+        ["did not say", async () => { throw new Error("not JSON"); }, false],
+    ])("only stops counting on this machine what the server has: it %s", async (_case, json, isSent) => {
+        // Arrange
+        const fetchMock = jest.spyOn(globalThis, "fetch").mockResolvedValue({ ok: true, status: 200, json });
+
+        // Act
+        await usage.report(event, ENV, base({ postUsage: usage.postUsage, tmpDir: dir }));
+
+        // Assert
+        expect(fs.existsSync(usage.sentPath("s1", dir))).toBe(isSent);
         fetchMock.mockRestore();
     });
 

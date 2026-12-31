@@ -3,7 +3,7 @@
 // WHAT A SESSION SPENT, FOR THE CAP — kept on this machine, in `~/.khala/quota` (0600).
 //
 // One file per session (the spending of each role, the caps it started with, what a person approved) and one per person,
-// project and UTC day (the spending of the day on this machine, so the total of the server can be brought up to date).
+// project and day in São Paulo (the spending of the day on this machine, so the total of the server can be brought up to date).
 // Numbers, roles and ids only, except the start of the open request's text, with the credentials masked: it is what a person
 // approves. A digest tells one request from another.
 //
@@ -19,6 +19,7 @@ const { withLock } = require("./file-lock");
 const { quotaDir, digest } = require("./quota-policy");
 const { maskSecrets } = require("./secret-rules");
 const Rules = require("./quota-rules");
+const { quotaDayOf: dayOf } = require("./quota-day");
 
 const DIR_MODE = 0o700;
 // Longer than Claude Code keeps a transcript (30 days): a session resumed later still has its spending.
@@ -32,7 +33,6 @@ const MAX_AGENTS = 200;
 const MAX_RECORDED = 100;
 const UNWATCHED = "unwatched";
 
-const dayOf = (ms) => new Date(ms).toISOString().slice(0, 10);
 const sessionPath = (sessionId, env) => path.join(quotaDir(env), `session-${digest(sessionId)}.json`);
 const dayPath = (auth, projectId, day, env) => path.join(quotaDir(env), `day-${ownerOf(auth).slice(0, 16)}-${digest(projectId)}-${day}.json`);
 

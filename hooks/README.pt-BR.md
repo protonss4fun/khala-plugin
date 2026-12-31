@@ -696,7 +696,7 @@ reconhece mascaradas), que é o que você aprova.
 **Limites conhecidos**
 
 - É um freio para trabalho honesto, não uma parede: um programa que roda como você pode mudar esses arquivos.
-- O dia é o dia UTC. Uma requisição que você interrompe não informa uso, então não é contada.
+- O dia é o de São Paulo e vira à meia-noite de lá. Uma requisição que você interrompe não informa uso, então não é contada.
 - Sem módulos (`quota-prompt.js`), só os tetos param você, no próximo pedido ou ferramenta: sem pergunta, sem
   escolha de modelo, e a requisição já a caminho passa. A conta começa quando o hook vê a sessão pela primeira vez.
 - Só o Claude Code pausa, não os outros agentes.
