@@ -381,7 +381,11 @@ async function sendBatch({ batch, auth, send, store, owner, sessionId, conflicts
 // through Bash and never use a file tool. Measured on 16/12/2026 over the 36 sessions of one
 // machine that only ran commands in repositories: 9 had 1 to 7 of them, nearly all short questions
 // or tests; the other 27 had 14 or more, nearly all long work, and were dropped.
-// A session with no file, no marker and few commands still makes no call at all (zero cost).
+// A session with no file, no marker, few commands and little stated still makes no call at all.
+//
+// Since 0.36.0 what the person STATED is enough, without a marker: a list of words only covers what
+// someone foresaw, and a fact told in passing has none of them. Questions are taken out before counting
+// (MIN_STATED_CHARS), so asking still costs nothing.
 //
 // Since 17/12/2026 a stretch with at least MIN_PART_CHARS of conversation goes to the extractor
 // too, file or not: the extractor already answers an empty list when nothing is worth keeping
@@ -402,6 +406,10 @@ const KHALA_MCP_TOOL = /^mcp__(plugin_khala_)?khala__/;
 
 // Floor of user text (sum of their messages) for a session without files to be worth distilling.
 const MIN_CONVERSATION_CHARS = 60;
+
+// Floor of what the person stated (their messages without the questions) from which no marker is needed.
+// About two sentences: below it are orders such as "answer in one line, change nothing".
+const MIN_STATED_CHARS = 120;
 
 // "This is to remember" markers. Text is compared lowercase and with accents folded, so the
 // Portuguese patterns are written without accents.
@@ -533,6 +541,25 @@ function hasUnconfirmedSave(jsonl) {
     return waiting.size > 0;
 }
 
+/** The text without its questions; "…, ok?" at the end of a statement does not make it one. */
+const withoutQuestions = (folded) => folded.replace(/,? (ok|okay|certo|ta|right|vale)\?/g, ".").replace(/[^.!?\n]*\?/g, " ").trim();
+
+/**
+ * What Claude Code writes as a user message and nobody typed: the compaction summary, and what comes in
+ * a tag (a `!` command and its output, a slash command, a reminder, a task that ended).
+ */
+const isTyped = (line) => {
+    const entry = parsedLine(line) || {};
+    return !entry.isCompactSummary && !entry.isMeta && !capture.textFromMessage(entry.message).trimStart().startsWith("<");
+};
+
+/** Did the person state enough for the extractor to decide? Never when they said to leave something out. */
+function statesEnough(jsonl) {
+    const folded = userUtterances(jsonl.split("\n").filter(isTyped).join("\n")).map(foldText);
+    if (folded.some(refusesSaving)) return false;
+    return folded.reduce((sum, text) => sum + withoutQuestions(text).length, 0) >= MIN_STATED_CHARS;
+}
+
 /** Does the text ask to keep something, or state a decision? Questions only count for the older markers. */
 function asksToRemember(text) {
     const folded = foldText(text);
@@ -540,15 +567,15 @@ function asksToRemember(text) {
     const asked = DO_NOT_SAVE.reduce((rest, marker) => rest.replace(marker, " "), folded);
     if (REMEMBER_MARKERS.some((marker) => marker.test(asked))) return true;
     if (refusesSaving(folded)) return false;
-    const stated = folded.replace(/,? (ok|okay|certo|ta|right|vale)\?/g, ".").replace(/[^.!?\n]*\?/g, " ").trim();
+    const stated = withoutQuestions(folded);
     return REQUEST_MARKERS.some((marker) => marker.test(stated));
 }
 
 /**
  * Is a session that touched no file worth distilling? Only when the person's text passes the floor
- * and either carries a "record this" marker (see the block above) or led the agent to a save nobody
- * confirmed. The latter not when one of its repositories is restricted: a save refused there could be
- * stored in an open one.
+ * and carries a "record this" marker (see the block above), states enough by itself, or led the agent to
+ * a save nobody confirmed. The last two not when one of its repositories is restricted: what belongs
+ * there could be stored in an open one.
  * @param {string} jsonl
  * @param {{ blocked?: boolean }} [session]
  * @returns {boolean}
@@ -557,7 +584,7 @@ function conversationWorthDistilling(jsonl, { blocked = false } = {}) {
     const said = userUtterances(jsonl);
     const total = said.reduce((sum, text) => sum + text.length, 0);
     if (total < MIN_CONVERSATION_CHARS) return false;
-    return said.some(asksToRemember) || (!blocked && hasUnconfirmedSave(jsonl));
+    return said.some(asksToRemember) || (!blocked && (statesEnough(jsonl) || hasUnconfirmedSave(jsonl)));
 }
 
 /**
@@ -732,7 +759,7 @@ async function distillSession({ env, deps, event, jsonl, transcript, auth, readF
  * a drop is never silent.
  */
 function skipUnworthy({ part, trail, projectId, lostChars, blocked }) {
-    const reason = blocked ? "restricted repository, no file touched" : "no file touched, few commands, nothing recorded, short stretch";
+    const reason = blocked ? "restricted repository, no file touched" : "no file touched, few commands, little stated, short stretch";
     if (!part.active) {
         trail("skip", { outcome: "not worth", project: projectId, reason, lostChars });
         return undefined;

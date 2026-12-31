@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.36.0
+
+### What you tell in a short conversation is read too
+
+- A short conversation with no file used to reach the extractor only with a word such as "note that" or "we
+  decided". Now it is enough to state something: about two sentences (120 characters), questions left out.
+- A session that only asks still makes no call. What you say not to save is still left out, and so is a
+  session with a restricted repository.
+- Those sessions now make one `claude -p` call (Haiku by default) at the end, where before there was none.
+  The extractor decides whether there is anything worth keeping.
+
 ## 0.35.0
 
 ### The bar tells an admin what waits on the console

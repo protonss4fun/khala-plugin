@@ -380,6 +380,39 @@ describe("run — a decision made only in the conversation (no file) becomes mem
             expect(hook.conversationWorthDistilling(say("user", text))).toBe(false);
         });
 
+        // A fact told in passing has no marker: nobody asks to keep it.
+        it.each([
+            ["Troquei a senha do roteador da filial, e descobri por que a impressora sumia da rede: o DHCP renovava o endereço dela toda noite. Fixei o IP na mão."],
+            ["Expliquei de novo para o fornecedor que o arquivo de remessa vai sempre em latin1, nunca em utf-8, porque o banco recusa o acento. Me ajuda com o texto?"],
+            ["The vendor demo looked great, but we turned it down: the export only works from their own app, and our accountants live in spreadsheets all day long."],
+        ])("accepts a fact told in passing, without any marker: %s", (text) => {
+            expect(hook.conversationWorthDistilling(say("user", text))).toBe(true);
+        });
+
+        it("adds up what was stated over several messages", () => {
+            const half = "A impressora da filial sumia da rede porque o DHCP renovava o endereço.";
+            expect(hook.conversationWorthDistilling(say("user", half))).toBe(false);
+            expect(hook.conversationWorthDistilling([say("user", half), say("user", half)].join("\n"))).toBe(true);
+        });
+
+        it("does not count what Claude Code writes as a user message and nobody typed", () => {
+            const text = "A impressora da filial sumia da rede porque o DHCP renovava o endereço dela toda noite. ".repeat(3);
+            const summary = JSON.stringify({ type: "user", isCompactSummary: true, message: { content: text } });
+            const meta = JSON.stringify({ type: "user", isMeta: true, message: { content: text } });
+            for (const line of [summary, meta, say("user", `<bash-stdout>${text}</bash-stdout>`), say("user", `<system-reminder>${text}</system-reminder>`)]) {
+                expect(hook.conversationWorthDistilling(line)).toBe(false);
+            }
+        });
+
+        it("still leaves out a long question, a refusal and a restricted repository", () => {
+            const question = `Em qual arquivo fica a rota de login, e ${"qual função confere a sessão da pessoa, ".repeat(5)}hoje?`;
+            const fact = "A impressora da filial sumia da rede porque o DHCP renovava o endereço dela toda noite, e só um IP fixo resolveu de vez o problema.";
+            expect(hook.conversationWorthDistilling(say("user", question))).toBe(false);
+            expect(hook.conversationWorthDistilling(say("user", `${fact} Não grave isso.`))).toBe(false);
+            expect(hook.conversationWorthDistilling(say("user", fact), { blocked: true })).toBe(false);
+            expect(hook.conversationWorthDistilling(say("user", fact))).toBe(true);
+        });
+
         it("ignores tool_result blocks and broken lines (only what the person typed counts)", () => {
             // Arrange
             const jsonl = [
@@ -512,10 +545,11 @@ describe("run — a stretch without files: the extractor decides once it is long
     });
 
     it("draws the line at MIN_STRETCH_CHARS of conversation as the extractor reads it", async () => {
-        // Arrange — "user: " + text: one character below and exactly at the floor
-        const prefix = "user: ".length;
-        const below = [say("user", "q".repeat(hook.MIN_STRETCH_CHARS - prefix - 1))];
-        const at = [say("user", "q".repeat(hook.MIN_STRETCH_CHARS - prefix))];
+        // Arrange — "assistant: " + text: one character below and exactly at the floor. The agent's text:
+        // what the person states goes to the extractor much sooner (MIN_STATED_CHARS).
+        const prefix = "assistant: ".length;
+        const below = [say("assistant", "q".repeat(hook.MIN_STRETCH_CHARS - prefix - 1))];
+        const at = [say("assistant", "q".repeat(hook.MIN_STRETCH_CHARS - prefix))];
 
         // Act / Assert
         expect(hook.MIN_STRETCH_CHARS).toBe(2000);
