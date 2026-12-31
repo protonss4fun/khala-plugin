@@ -9,7 +9,11 @@
 - A session that only asks still makes no call. What you say not to save is still left out, and so is a
   session with a restricted repository.
 - Those sessions now make one `claude -p` call (Haiku by default) at the end, where before there was none.
-  The extractor decides whether there is anything worth keeping.
+  The extractor decides whether there is anything worth keeping. This includes a session a script opens with
+  `claude -p` and a long instruction.
+- More ways of keeping something out are understood: "this is confidential", "off the record", "never save
+  this", "não é para guardar", "fica entre nós".
+- Claude Code only: the other agents still send a stretch from 2,000 characters on.
 
 ## 0.35.0
 

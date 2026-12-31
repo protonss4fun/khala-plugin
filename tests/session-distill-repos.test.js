@@ -395,6 +395,33 @@ describe("run — a decision made only in the conversation (no file) becomes mem
             expect(hook.conversationWorthDistilling([say("user", half), say("user", half)].join("\n"))).toBe(true);
         });
 
+        it.each([
+            ["a question with file paths", "Olhando o api/services/auth/session-gate.js, o api/services/auth/auth-services.js e o web/src/pages/login-page.tsx, qual deles confere a sessão da pessoa?"],
+            ["a question over several lines", `Qual destes arquivos confere a sessão?\n${"- api/services/auth/session-gate.js\n".repeat(5)}Ou nenhum deles?`],
+            ["interrupted turns", Array(6).fill("[Request interrupted by user]").join("\n")],
+        ])("still leaves out %s", (_, text) => {
+            expect(hook.conversationWorthDistilling(text.split("\n[").map((part, i) => say("user", i ? `[${part}` : part)).join("\n"))).toBe(false);
+        });
+
+        it.each([
+            ["Isso é confidencial, não é para guardar."],
+            ["Isto não deve ser registrado."],
+            ["Fica entre nós."],
+            ["Em off."],
+            ["Off the record."],
+            ["Never save this."],
+            ["This should not be saved."],
+            ["Esto no se debe guardar."],
+        ])("leaves out what the person wants kept private: %s", (refusal) => {
+            const fact = "A impressora da filial sumia da rede porque o DHCP renovava o endereço dela toda noite, e só um IP fixo resolveu de vez o problema.";
+            expect(hook.conversationWorthDistilling(say("user", `${fact} ${refusal}`))).toBe(false);
+        });
+
+        it("reads what the person typed after a tag of the editor", () => {
+            const fact = "A impressora da filial sumia da rede porque o DHCP renovava o endereço dela toda noite, e só um IP fixo resolveu de vez o problema.";
+            expect(hook.conversationWorthDistilling(say("user", `<ide_opened_file>The user opened a.js</ide_opened_file>\n${fact}`))).toBe(true);
+        });
+
         it("does not count what Claude Code writes as a user message and nobody typed", () => {
             const text = "A impressora da filial sumia da rede porque o DHCP renovava o endereço dela toda noite. ".repeat(3);
             const summary = JSON.stringify({ type: "user", isCompactSummary: true, message: { content: text } });

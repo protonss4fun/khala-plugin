@@ -495,6 +495,10 @@ const DO_NOT_SAVE = [
     /(?<!\b(decid|defini|combina|acord|fecha|regra)[^.,;:!?\n]{0,30}\bque (o|a|os|as|el|la|los|las) [^.,;:!?\n]{1,60} )\b(nao|nem|no) ((o|a|os|as|lo|la|los|las|me|nos) )?(grav|salv|guard|registr|anot|memoriz|apunt)(e|es|em|en)\b/,
     /\b(nao|no) (quero|quiero|precisa|preciso|hace falta) (que )?(grav|salv|guard|registr|anot)/,
     /\b(do not|don['’]?t) (save|record|store|keep|remember) (this|that|it|any|anything)\b/,
+    /\b(nao|no) (e|es|era) (para|pra) (grav|salv|guard|registr|anot|memoriz|apunt)/,
+    /\b(nao|no) (se )?(deve|debe|pode|puede) (ser |se )?(grav|salv|guard|registr|anot|memoriz|apunt)/,
+    /\b(never|not to be|not be|shouldn['’]?t be|must not be|cannot be|can['’]?t be) (save|record|store|keep|kept)/,
+    /\b(off the record|em off|fica entre nos|que quede entre nosotros|between us|(isso|isto|esto|eso|this|that)( aqui)? (e|es|is) (confidencial|sigiloso|segredo|secreto|confidential|private))\b/,
 ];
 
 /** The message blocks of a transcript line, or an empty list. */
@@ -541,23 +545,31 @@ function hasUnconfirmedSave(jsonl) {
     return waiting.size > 0;
 }
 
-/** The text without its questions; "…, ok?" at the end of a statement does not make it one. */
-const withoutQuestions = (folded) => folded.replace(/,? (ok|okay|certo|ta|right|vale)\?/g, ".").replace(/[^.!?\n]*\?/g, " ").trim();
-
-/**
- * What Claude Code writes as a user message and nobody typed: the compaction summary, and what comes in
- * a tag (a `!` command and its output, a slash command, a reminder, a task that ended).
- */
+/** The compaction summary and the notes Claude Code writes as a user message: nobody typed them. */
 const isTyped = (line) => {
     const entry = parsedLine(line) || {};
-    return !entry.isCompactSummary && !entry.isMeta && !capture.textFromMessage(entry.message).trimStart().startsWith("<");
+    return !entry.isCompactSummary && !entry.isMeta;
 };
+
+/**
+ * What the person stated in a message: without what comes in a tag (a `!` command and its output, a
+ * reminder, the file open in the editor), the interruption notice, a line that is a lone path or URL,
+ * and the questions. A sentence only ends at a mark followed by a space, so the dot of `gate.js` does not.
+ */
+const statedIn = (text) =>
+    foldText(text.replace(/<([\w-]+)[^>]*>[\s\S]*?<\/\1>/g, " "))
+        .replace(/^\[request interrupted[^\]]*\]\s*$/gm, "")
+        .replace(/^\s*(?:[-*]\s+)?\S+\s*$/gm, "")
+        .split(/(?<=[.!?])\s+|\n+/)
+        .filter((sentence) => !sentence.trim().endsWith("?"))
+        .join(" ")
+        .trim();
 
 /** Did the person state enough for the extractor to decide? Never when they said to leave something out. */
 function statesEnough(jsonl) {
-    const folded = userUtterances(jsonl.split("\n").filter(isTyped).join("\n")).map(foldText);
-    if (folded.some(refusesSaving)) return false;
-    return folded.reduce((sum, text) => sum + withoutQuestions(text).length, 0) >= MIN_STATED_CHARS;
+    const said = userUtterances(jsonl.split("\n").filter(isTyped).join("\n"));
+    if (said.map(foldText).some(refusesSaving)) return false;
+    return said.reduce((sum, text) => sum + statedIn(text).length, 0) >= MIN_STATED_CHARS;
 }
 
 /** Does the text ask to keep something, or state a decision? Questions only count for the older markers. */
@@ -567,7 +579,7 @@ function asksToRemember(text) {
     const asked = DO_NOT_SAVE.reduce((rest, marker) => rest.replace(marker, " "), folded);
     if (REMEMBER_MARKERS.some((marker) => marker.test(asked))) return true;
     if (refusesSaving(folded)) return false;
-    const stated = withoutQuestions(folded);
+    const stated = folded.replace(/,? (ok|okay|certo|ta|right|vale)\?/g, ".").replace(/[^.!?\n]*\?/g, " ").trim();
     return REQUEST_MARKERS.some((marker) => marker.test(stated));
 }
 
