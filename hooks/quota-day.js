@@ -8,9 +8,13 @@
 // Native modules only (hooks/ has no node_modules).
 
 const TIME_ZONE = "America/Sao_Paulo";
-const FORMAT = new Intl.DateTimeFormat("en-CA", { timeZone: TIME_ZONE, year: "numeric", month: "2-digit", day: "2-digit" });
+const FORMAT = new Intl.DateTimeFormat("en-US", { timeZone: TIME_ZONE, year: "numeric", month: "2-digit", day: "2-digit" });
 
+// By parts: the text of a locale changes with the ICU this Node was built with.
 /** The day "YYYY-MM-DD" of a moment, in São Paulo. @param {number} ms */
-const quotaDayOf = (ms) => FORMAT.format(new Date(ms));
+const quotaDayOf = (ms) => {
+    const part = Object.fromEntries(FORMAT.formatToParts(new Date(ms)).map(({ type, value }) => [type, value]));
+    return `${part.year}-${part.month}-${part.day}`;
+};
 
 module.exports = { quotaDayOf };

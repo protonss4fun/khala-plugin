@@ -72,6 +72,18 @@ describe("usage-roles — the day", () => {
         expect(buckets.map(({ date, outputTokens }) => [date, outputTokens])).toEqual([[DAY, 45]]);
         expect(split.buckets.map(({ date, outputTokens, quotaStops }) => [date, outputTokens, quotaStops])).toEqual([["2026-12-02", 40, 1], [DAY, 5, undefined]]);
     });
+
+    it("leaves out what the totals leave out when the machine's clock is behind", async () => {
+        // Arrange: 20:30 of the 2nd in São Paulo by the clock, and an answer already on the 3rd in UTC
+        const now = Date.parse("2026-12-02T23:30:00Z");
+        const lines = [prompt(), answer({ ts: "2026-12-02T23:00:00.000Z", output: 5 }), answer({ ts: `${DAY}T00:30:00.000Z`, output: 40 })];
+
+        // Act
+        const { buckets, roles: [split] } = await read(lines, { now });
+
+        // Assert
+        expect(sumOf(split.buckets)).toEqual(sumOf(buckets));
+    });
 });
 
 describe("usage-roles — the main conversation, by the tools of the turn", () => {

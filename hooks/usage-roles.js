@@ -192,6 +192,8 @@ function createRoleCollector(sessionId, { typeOf, accountAt = () => "", now = Da
                 return groups.get(key);
             };
             for (const request of requests) {
+                // Asked with the UTC day, as the totals do: a clock behind would leave here a request they do not have.
+                if (!dayInWindow(request.date, now)) continue;
                 const place = places.get(request.id);
                 groupOf(place).requests.push({ ...request, date: dayAt(place, request.date) });
             }
