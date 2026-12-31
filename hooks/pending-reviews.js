@@ -5,7 +5,8 @@
 
 const REVIEW_KINDS = Object.freeze(["alerts", "skillSuggestions"]);
 // The address opens in the person's browser: only a web page, never `file:` nor an app's scheme.
-const WEB_URL = /^https?:\/\/\S+$/i;
+// No spaces nor control characters: a browser that does not open leaves the address in a message on the terminal.
+const WEB_URL = /^https?:\/\/[^\s\p{Cc}]+$/iu;
 const MAX_URL_LENGTH = 2_000;
 
 /** One `{ pending, url }`, or null when it is missing, empty or malformed. */

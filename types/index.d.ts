@@ -33,8 +33,11 @@ declare module 'claude-code' {
         alerts?: { pending: number; url: string }
         skillSuggestions?: { pending: number; url: string }
       } | null
-      /** The review buttons already pressed in this session: they stay off the bar until the next one. */
-      openedReviews: Array<'alerts' | 'skillSuggestions'>
+      /**
+       * The review buttons pressed in the session `sessionId`, with how many waited then: each stays off the bar until more
+       * wait or another session starts (`/clear` changes the session, not this state). null before the first press.
+       */
+      openedReviews: { sessionId: string; alerts?: number; skillSuggestions?: number } | null
       /** Did Khala answer /health/ready on the last check? null before the first. */
       online: boolean | null
       /** The bar style the developer chose on the portal (GET /me); null before the first read = classic. */

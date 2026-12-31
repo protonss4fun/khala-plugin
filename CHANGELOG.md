@@ -6,9 +6,11 @@
 
 - Two buttons on the session bar, for an org's admin: **3 alerts** (alerts nobody reviewed yet) and
   **5 new skills** (skill suggestions nobody decided yet). A press opens that page of the console in the
-  browser, and the button leaves the bar until the next session.
+  browser, and the button leaves the bar until the next session, or until more is waiting.
 - They show only while something waits, with the numbers of when the session started. On a narrow bar the
-  phrase buttons and **fork** leave first, then the skills; the alerts stay.
+  phrase buttons and **fork** leave first, then the skills; **update** waits when it does not fit next
+  to the alerts, which leave last.
+- A session of the memory control group asks for nothing at its start, so these buttons do not show in it.
 - Only the number and the page's address reach this machine: no title, no file, no text of an alert.
 - Needs a Khala API that sends them: with an older one the bar stays as it was.
 

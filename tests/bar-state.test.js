@@ -272,6 +272,7 @@ describe("bar-state — what waits for the admin on the console", () => {
         ["no address", { pending: 3 }],
         ["a file address", { ...ALERTS, url: "file:///etc/hosts" }],
         ["an address with a space", { ...ALERTS, url: "https://a.example/ x" }],
+        ["an address with an escape sequence", { ...ALERTS, url: "https://a.example/\u001b]0;x" }],
         ["an endless address", { ...ALERTS, url: `https://a.example/${"x".repeat(3_000)}` }],
         ["not an object", 3],
     ])("leaves out %s", (_name, alerts) => {

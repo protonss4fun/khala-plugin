@@ -607,7 +607,7 @@ describe('the bar next to its buttons', () => {
     for (const style of BAR_STYLES) {
       for (const chrome of [BUTTON_CHROME_COLUMNS, PILL_CHROME_COLUMNS]) {
         const seen = new Set<string>()
-        for (let columns = 60; columns <= 260; columns += 2) {
+        for (let columns = 40; columns <= 260; columns += 2) {
           // Arrange / Act
           const got = styledWithButtons(style, FULL, columns, 'en', null, chrome, null, PHRASES, undefined, REVIEWS)
           seen.add(`${got.phraseCount}/${got.showFork}/${got.showSkills}`)
@@ -619,10 +619,33 @@ describe('the bar next to its buttons', () => {
           expect({ style, columns, fits: used <= columns }).toEqual({ style, columns, fits: true })
         }
         const order = ['0/false/false', '0/false/true', '0/true/true', '1/true/true', '2/true/true']
-        expect([...seen]).toEqual(order.filter(step => seen.has(step)))
-        expect(seen.has('2/true/true')).toBe(true)
+        expect([...seen]).toEqual(order)
       }
     }
+  })
+
+  test('alerts and update: when both do not fit, update waits, then the alerts leave; the bar is never wider than without them', () => {
+    const BOTH = ['summarize', 'restart'] as const
+    const used = (got: ReturnType<typeof styledWithButtons>) => {
+      const names = [got.styled.compact, got.styled.handoff, ...(got.showAlerts ? ['3 alerts'] : []), ...(got.showUpdate ? ['update 0.36.0'] : [])]
+      return width(got.styled.segments.map(seg => seg.text)) + width(names) + names.length * BUTTON_CHROME_COLUMNS
+    }
+    const seen = new Set<string>()
+    for (const style of BAR_STYLES) {
+      for (const lit of [false, true]) {
+        for (let columns = 60; columns <= 200; columns += 2) {
+          // Arrange / Act
+          const facts = { ...FULL, lit, cacheMinutes: lit ? -1 : 59 }
+          const bar = (alerts: string | null) => styledWithButtons(style, facts, columns, 'en', null, BUTTON_CHROME_COLUMNS, 'update 0.36.0', [], BOTH, { alerts, skills: null })
+          const got = bar('3 alerts')
+          seen.add(`${got.showAlerts}/${got.showUpdate}`)
+
+          // Assert
+          expect({ style, lit, columns, fits: used(got) <= Math.max(columns, used(bar(null))) }).toEqual({ style, lit, columns, fits: true })
+        }
+      }
+    }
+    expect([...seen].sort()).toEqual(['false/true', 'true/false', 'true/true'])
   })
 
   test('without anything to review the bar is the one of before', () => {

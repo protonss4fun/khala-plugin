@@ -244,6 +244,9 @@ const roomOf = (labels: string[], chrome: number) => labels.reduce((n, label) =>
 export type ReviewLabels = { alerts: string | null; skills: string | null }
 const NO_REVIEWS: ReviewLabels = { alerts: null, skills: null }
 
+/** The line, and which of the buttons that may leave show next to it. */
+export type FittedBar = { styled: StyledBar; showFork: boolean; showSkills: boolean; showAlerts: boolean; showUpdate: boolean; phraseCount: number }
+
 /**
  * The bar fitted next to its buttons. While a button works, its busy text takes their place.
  * Otherwise the line is cut to leave room for the three buttons; when even the shortest line of
@@ -252,7 +255,8 @@ const NO_REVIEWS: ReviewLabels = { alerts: null, skills: null }
  * update button while there is a newer plugin; it keeps its place, and fork leaves before it.
  * `phrases`: the names of the person's phrase buttons; they leave first, from the last one, then fork.
  * `turnedOn`: summarize, restart and fork as the person chose them on the portal; one turned off takes no room.
- * `reviews`: the labels of what waits for an admin; the alerts keep their place, and the skills leave after fork.
+ * `reviews`: the labels of what waits for an admin. The skills leave after fork. When the alerts and update do not fit
+ * together, update waits; the alerts leave last, when the bar would break in two with them.
  */
 export function styledWithButtons(
   style: BarStyle | null | undefined,
@@ -265,27 +269,38 @@ export function styledWithButtons(
   phrases: string[] = [],
   turnedOn: readonly BarButton[] = BAR_BUTTONS,
   reviews: ReviewLabels = NO_REVIEWS,
-): { styled: StyledBar; showFork: boolean; showSkills: boolean; phraseCount: number } {
+): FittedBar {
   if (busy) {
     const styled = styledBar(style, facts, Math.max(MIN_TEXT_COLUMNS, columns - busy.length - 1), locale)
-    return { styled, showFork: false, showSkills: false, phraseCount: 0 }
+    return { styled, showFork: false, showSkills: false, showAlerts: false, showUpdate: false, phraseCount: 0 }
   }
   const labels = styledBar(style, facts, columns, locale)
   const on = (button: BarButton, label: string) => (turnedOn.includes(button) ? [label] : [])
-  const some = (label: string | null) => (label ? [label] : [])
-  const always = roomOf([...on('summarize', labels.compact), ...on('restart', labels.handoff), ...some(update), ...some(reviews.alerts)], chrome)
-  const skills = roomOf(some(reviews.skills), chrome)
-  const fork = roomOf(on('fork', labels.fork), chrome)
-  const fitted = (room: number) => styledBar(style, facts, Math.max(MIN_TEXT_COLUMNS, columns - room), locale)
-  const showSkills = reviews.skills !== null
-  for (let phraseCount = phrases.length; phraseCount >= 0; phraseCount--) {
-    const room = always + skills + fork + roomOf(phrases.slice(0, phraseCount), chrome)
-    const styled = fitted(room)
-    if (lineWidth(styled) + room <= columns) return { styled, showFork: turnedOn.includes('fork'), showSkills, phraseCount }
+  const some = (isShown: boolean, label: string | null) => (isShown && label ? [label] : [])
+  // What shows, from everything to the least: the first that fits wins.
+  const all = { showFork: turnedOn.includes('fork'), showSkills: reviews.skills !== null, showAlerts: reviews.alerts !== null, showUpdate: update !== null }
+  const noFork = { ...all, showFork: false }
+  const noSkills = { ...noFork, showSkills: false }
+  const steps = [
+    ...phrases.map((_, i) => ({ ...all, phraseCount: phrases.length - i })),
+    ...[all, noFork, noSkills, ...(all.showAlerts ? [{ ...noSkills, showUpdate: false }, { ...noSkills, showAlerts: false }] : [])].map(shown => ({ ...shown, phraseCount: 0 })),
+  ]
+  let last: FittedBar | undefined
+  for (const step of steps) {
+    const names = [
+      ...on('summarize', labels.compact),
+      ...on('restart', labels.handoff),
+      ...some(step.showAlerts, reviews.alerts),
+      ...some(step.showSkills, reviews.skills),
+      ...some(step.showFork, labels.fork),
+      ...some(step.showUpdate, update),
+      ...phrases.slice(0, step.phraseCount),
+    ]
+    const room = roomOf(names, chrome)
+    last = { ...step, styled: styledBar(style, facts, Math.max(MIN_TEXT_COLUMNS, columns - room), locale) }
+    if (lineWidth(last.styled) + room <= columns) return last
   }
-  const withSkills = fitted(always + skills)
-  if (showSkills && lineWidth(withSkills) + always + skills <= columns) return { styled: withSkills, showFork: false, showSkills, phraseCount: 0 }
-  return { styled: fitted(always), showFork: false, showSkills: false, phraseCount: 0 }
+  return last as FittedBar
 }
 
 /**

@@ -420,13 +420,13 @@ function onlineDigest(store, digest, { key, owner, projectId }) {
     if (!digest) return null;
     if (projectId && digest.projectAccess === RESTRICTED) {
         blockProject(store, key, owner);
-        return { restricted: true };
+        return { restricted: true, reviews: reviewsOf(digest) };
     }
     // Nothing is saved: on a case-insensitive disk this folder is the other project's.
-    if (projectId && digest.nameConflict) return { nameConflict: { projectId, ...digest.nameConflict } };
+    if (projectId && digest.nameConflict) return { nameConflict: { projectId, ...digest.nameConflict }, reviews: reviewsOf(digest) };
     if (projectId) saveAccessSafely(store, key, digest.projectAccess || null, owner);
     store.saveDigest(key, digest.observations, { owner });
-    return { digest, offline: null, access: digest.projectAccess || null };
+    return { digest, offline: null, access: digest.projectAccess || null, reviews: reviewsOf(digest) };
 }
 
 /** The Claude Code event; a missing or invalid input becomes `{}` (the project falls back to the environment). */
@@ -459,7 +459,7 @@ function recordAccessForBar(sessionId, loaded, deps) {
  */
 function recordReviewsForBar(sessionId, loaded, deps) {
     try {
-        if (sessionId && loaded && !loaded.offline) (deps.barState || barState).recordReviews(sessionId, loaded.digest || {});
+        if (sessionId && loaded?.reviews) (deps.barState || barState).recordReviews(sessionId, loaded.reviews);
     } catch {
         // the bar goes without the buttons; the session start carries on
     }

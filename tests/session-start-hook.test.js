@@ -509,6 +509,23 @@ describe("session-start hook — the project for the session bar", () => {
         expect(barState.recordReviews).toHaveBeenCalledTimes(1);
     });
 
+    it.each([
+        ["a restricted project", { projectAccess: "none" }],
+        ["a new project whose name is taken", { projectAccess: "open", projectNameConflict: { projectId: "Khala" } }],
+    ])("leaves it for the bar in %s too: it is about the org, not the project", async (_name, extra) => {
+        // Arrange
+        const alerts = { pending: 3, url: "https://khala.p4f.example/alerts" };
+        global.fetch = jest.fn().mockResolvedValue({ ok: true, status: 200, json: async () => ({ observations: [], alerts, ...extra }) });
+        const barState = { prune: jest.fn(), recordProject: jest.fn(), recordAccess: jest.fn(), recordReviews: jest.fn() };
+        const store = { ownerOf: () => "o", saveDigest: jest.fn(), loadAccess: () => null, saveAccess: jest.fn(), forgetProject: jest.fn(), drainQueue: jest.fn(async () => 0) };
+
+        // Act
+        await hook.run(process.env, sink, { input: JSON.stringify({ session_id: "s9", cwd: "/repos/khala" }), barState, store, privateTmp: { pruneOld: jest.fn() } });
+
+        // Assert
+        expect(barState.recordReviews).toHaveBeenCalledWith("s9", { alerts });
+    });
+
     it("skips the project without a session id, and never breaks when the bar write throws", async () => {
         global.fetch = jest.fn().mockResolvedValue({ ok: true, status: 200, json: async () => ({}) });
         const quiet = { prune: jest.fn(), recordProject: jest.fn() };
