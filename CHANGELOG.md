@@ -9,6 +9,8 @@
   out there, for the subagents too.
 - It stays when the API does not say (an older API, or Khala down), in a session of the memory control
   group, and in a folder that holds repositories, where the links are between their projects.
+- In a project with no indexed file, the model is no longer reminded of links between two other projects
+  either. `record_synapse` still takes them.
 
 ## 0.32.0
 
