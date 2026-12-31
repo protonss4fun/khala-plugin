@@ -40,6 +40,7 @@ const { withInstruction } = require("./session-alerts");
 const { DEFAULT_URL } = require("./default-url");
 const { cleanLine, cleanList } = require("./sanitize");
 const privateTmp = require("./private-tmp");
+const { startQuota } = require("./quota-start");
 const { NOTES_PREFIX, NOTES_MAX_AGE_MS } = require("./usage-account");
 const sessionContext = require("./session-context");
 const projectMap = require("./project-map");
@@ -525,7 +526,8 @@ async function repoObservations({ url, apiKey, event, env, root, store }) {
  * keeps the copy saved before. A session of the memory control group fetches no digest. A session the draw puts in the control group waits for
  * the refresh before its group is decided (and kept): an org that just turned the control group
  * off must not cost it a session without memory. The other nine in ten never wait.
- * @returns {Promise<{ control: boolean, loaded: (object|null) }>} `loaded`: what `loadDigest` returned
+ * @returns {Promise<{ control: boolean, loaded: (object|null), quotaNotice: string }>} `loaded`: what `loadDigest` returned;
+ *   `quotaNotice`: what the smart quota has to tell the person
  */
 async function loadWithSettings({ url, apiKey, projectId, event, root }, env, deps) {
     const sessionId = event.session_id;
@@ -538,17 +540,20 @@ async function loadWithSettings({ url, apiKey, projectId, event, root }, env, de
         .then(() => (deps.refreshAlertSettings || refreshAlertSettings)({ url, apiKey }, projectId, env, { store }))
         .catch(() => null);
     const refreshingVersion = refreshLatestVersion(env).catch(() => null);
+    // A cap is not memory either. After the settings: they say whether the quota is on.
+    const startingQuota = refreshing.then(() => (deps.startQuota || startQuota)({ auth: { url, apiKey }, projectId, sessionId }, env));
     if (memoryArm.drawnIntoControl(sessionId)) await refreshing;
     const control = memoryArm.isControl(sessionId, env, { url, apiKey });
-    const [loaded, others] = await Promise.all([
+    const [loaded, others, quotaNotice] = await Promise.all([
         control ? null : loadDigest({ url, apiKey, projectId, sessionId, store }),
         control ? [] : repoObservations({ url, apiKey, event, env, root, store }),
+        startingQuota,
         refreshing,
         refreshingAlerts,
         refreshingVersion,
     ]);
-    if (!loaded || !loaded.digest || others.length === 0) return { control, loaded };
-    return { control, loaded: { ...loaded, digest: { ...loaded.digest, observations: [...loaded.digest.observations, ...others] } } };
+    if (!loaded || !loaded.digest || others.length === 0) return { control, loaded, quotaNotice };
+    return { control, quotaNotice, loaded: { ...loaded, digest: { ...loaded.digest, observations: [...loaded.digest.observations, ...others] } } };
 }
 
 /**
@@ -597,10 +602,11 @@ function lastSessionOf(event, { projectId, loaded, auth }, env, deps) {
  * Puts before the memory what the last sessions left. The alert's notice comes first, for the person
  * and for the model with the order to open its first reply with it: it goes in every context mode,
  * `none` included, since it is no memory. Then the work to pick up (work-resume.js).
- * @param {object} output
- * @param {{ notice: string, work: ({ person: string, model: string }|null) }} left
+ * @param {object} start - the output so far
+ * @param {{ notice: string, work: ({ person: string, model: string }|null), quotaNotice: string }} left - `quotaNotice` is for the person only
  */
-function withLastSession(output, { notice, work }) {
+function withLastSession(start, { notice, work, quotaNotice }) {
+    const output = quotaNotice ? { ...start, systemMessage: [quotaNotice, start.systemMessage].filter(Boolean).join("\n") } : start;
     if (!notice && !work) return output;
     const given = output.hookSpecificOutput ? output.hookSpecificOutput.additionalContext : "";
     const forPerson = [notice, work && work.person, output.systemMessage];
@@ -684,10 +690,11 @@ async function run(env = process.env, out = process.stdout, deps = {}) {
         // A session of the memory control group (memory-arm.js) asks the API for no memory at all:
         // the digest request would count a delivery the model never got. Decided with the settings
         // saved before this start; the decision is kept for the session.
-        const { control, loaded } = await loadWithSettings({ url, apiKey, projectId, event, root }, env, deps);
+        const { control, loaded, quotaNotice } = await loadWithSettings({ url, apiKey, projectId, event, root }, env, deps);
         rememberConflict(sessionConflicts(event.session_id, { url, apiKey }), projectId, { control, loaded });
         const contextStore = deps.contextStore || sessionContext;
         const lastSession = {
+            quotaNotice,
             notice: lastSessionOf(event, { projectId, loaded, auth: { url, apiKey } }, env, deps),
             work: workOffer(event, { projectId, root: sessionRoot, auth: { url, apiKey }, wantsContext: resolveContextMode(env.KHALA_SESSION_CONTEXT) !== "none" }, env, { store: deps.store }),
         };

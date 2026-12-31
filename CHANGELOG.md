@@ -1,5 +1,22 @@
 # Changelog
 
+## 0.32.0
+
+### The smart quota pauses at the cap (preview)
+
+- With the smart quota on, Claude Code stops **before** a request that would go past the cap of its role, in
+  the task or in the day, and asks you whether to allow half of the cap again. Summing the conversation up
+  (`/compact`) waits too, so a paused task spends nothing.
+- The approval covers that exact request, once, for 10 minutes. A changed request is another one, and
+  writing "I approve" in the chat approves nothing.
+- Heavy work on an economy model, or a review on the model that wrote the code, also asks first. A
+  subagent starts on the model your org's policy gives its role.
+- When a cap stops a request, its text goes to Khala (the first 2,000 characters, with the credentials it
+  recognizes masked), so whoever answers sees what it is about.
+- A Claude Code that runs no modules gets a partial pause: only the caps, at the next prompt or tool, with
+  no question.
+- Off by default: Khala's team turns it on per org. `KHALA_SMART_QUOTA=0` turns it off on the machine.
+
 ## 0.31.0
 
 ### Usage by kind of work and by Claude account (preview)

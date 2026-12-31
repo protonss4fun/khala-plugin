@@ -1,0 +1,25 @@
+{
+  "about": "The cap of the smart quota. Every client of the policy copies this file and gives the same answers. Money: whole nano-dollars; caps in cents of US$ or in tokens.",
+  "spend": [
+    { "name": "each meter at its own price", "model": "claude-opus-5-6", "meters": { "inputTokens": 1000, "cacheWrite5mTokens": 1000, "cacheWrite1hTokens": 1000, "cacheReadTokens": 1000, "outputTokens": 1000 }, "nano": 37200000, "tokens": 5000 },
+    { "name": "a release date and a variant change nothing", "model": "claude-haiku-5-5-20260401[1m]", "meters": { "inputTokens": 1000000, "cacheWrite5mTokens": 0, "cacheWrite1hTokens": 0, "cacheReadTokens": 0, "outputTokens": 0 }, "nano": 100000000, "tokens": 1000000 },
+    { "name": "a model with no known price counts tokens only", "model": "other-model", "meters": { "inputTokens": 10, "cacheWrite5mTokens": 0, "cacheWrite1hTokens": 0, "cacheReadTokens": 0, "outputTokens": 5 }, "nano": 0, "tokens": 15 }
+  ],
+  "cap": [
+    { "name": "no cap, never stops", "caps": {}, "extra": {}, "spend": { "nano": 99000000000, "tokens": 99000000 }, "reached": null, "near": null },
+    { "name": "under the cap", "caps": { "usd_cents": 500 }, "extra": {}, "spend": { "nano": 3990000000, "tokens": 0 }, "reached": null, "near": null },
+    { "name": "80% warns", "caps": { "usd_cents": 500 }, "extra": {}, "spend": { "nano": 4000000000, "tokens": 0 }, "reached": null, "near": { "unit": "usd_cents", "cap": 500, "spent": 400 } },
+    { "name": "a part of a cent does not reach the cap", "caps": { "usd_cents": 500 }, "extra": {}, "spend": { "nano": 4999999999, "tokens": 0 }, "reached": null, "near": { "unit": "usd_cents", "cap": 500, "spent": 499 } },
+    { "name": "the cap itself stops, and asks for half of it", "caps": { "usd_cents": 500 }, "extra": {}, "spend": { "nano": 5000000000, "tokens": 0 }, "reached": { "unit": "usd_cents", "cap": 500, "spent": 500, "extra": 250 } },
+    { "name": "what was approved counts", "caps": { "usd_cents": 500 }, "extra": { "usd_cents": 250 }, "spend": { "nano": 5500000000, "tokens": 0 }, "reached": null, "near": null },
+    { "name": "far past the cap asks for enough to go on", "caps": { "usd_cents": 100 }, "extra": {}, "spend": { "nano": 1990000000, "tokens": 0 }, "reached": { "unit": "usd_cents", "cap": 100, "spent": 199, "extra": 100 } },
+    { "name": "tokens", "caps": { "tokens": 1000 }, "extra": {}, "spend": { "nano": 0, "tokens": 1000 }, "reached": { "unit": "tokens", "cap": 1000, "spent": 1000, "extra": 500 } }
+  ],
+  "change": [
+    { "name": "the first reading is the cap", "kept": null, "now": { "usd_cents": 500 }, "caps": { "usd_cents": 500 } },
+    { "name": "a lower cap counts at once", "kept": { "usd_cents": 500 }, "now": { "usd_cents": 300 }, "caps": { "usd_cents": 300 } },
+    { "name": "a higher cap waits for a new session", "kept": { "usd_cents": 500 }, "now": { "usd_cents": 900 }, "caps": { "usd_cents": 500 } },
+    { "name": "a cap removed stays until the session ends", "kept": { "usd_cents": 500 }, "now": {}, "caps": { "usd_cents": 500 } },
+    { "name": "a cap set during the session counts", "kept": {}, "now": { "tokens": 1000 }, "caps": { "tokens": 1000 } }
+  ]
+}

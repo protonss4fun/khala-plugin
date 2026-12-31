@@ -36,6 +36,7 @@ import { buttonChrome, isTerminal, styledBar, styledWithButtons } from './bar-st
 import type { StyledBar } from './bar-styles'
 import { connectedNote, debugLine, forkCommand, forkMessage, HANDOFF_PROMPT, handoffMessage } from './bar-text'
 import type { HandoffOutcome } from './bar-text'
+import { greet, holdCompact, holdStep, modelOfAgent, noteAgent, noteCompact, notePrompt, noteStep, pausedStep } from './quota-mod'
 import { claudeCandidates, failureText, installedVersion, isNewer, isReloaded, newVersionOf, UPDATE_COMMAND, UPDATE_STEPS } from './bar-update'
 
 /**
@@ -284,6 +285,18 @@ async function refreshSessionBar($: EngineInterface) {
     await update($, sessionBar, () => next)
     $.ui.invalidate('ui.render')
   }
+}
+
+/** Does the smart quota watch this session? `session-start.js` marks it in the state file (bar-state.js). */
+async function isQuotaWatched($: EngineInterface): Promise<boolean> {
+  const dir = await sessionBarDir($)
+  const id = String((await settled($.session.id())) || '')
+  if (!dir || !id) return false
+  return parseSessionBar(await $.fs.read(sessionBarFile(dir, id)).catch(() => ''))?.quota === true
+}
+
+async function quotaBroken($: EngineInterface): Promise<string> {
+  return barText(await localeNow($).catch(() => DEFAULT_LOCALE))('quotaBroken')
 }
 
 // Ticks in a row that found no key while the bar had one. A read that fails once (the file is
@@ -1090,6 +1103,14 @@ function actionButtons(
   ]
 }
 
+/** After every reply of the main chat, which keeps the cache warm for another TTL. */
+async function afterStep($: EngineInterface, usage: Parameters<typeof cacheTouched>[1] | null) {
+  if (usage) await cacheTouched($, usage).catch(() => undefined)
+  await refreshSessionBar($).catch(() => undefined)
+  // A `cd` or `git switch` in the turn shows right away, without waiting for the clock.
+  await refreshWhere($).catch(() => undefined)
+}
+
 export const register: Register = on => {
   on('session.start', async ($, e, next) => {
     const t = barText(await localeNow($).catch(() => DEFAULT_LOCALE))
@@ -1118,14 +1139,51 @@ export const register: Register = on => {
     }
   })
 
-  // Every reply of the main chat keeps the cache warm for another TTL.
+  // The smart quota (quota-mod.ts) holds the request back before it goes; after the reply, the bar takes its turn.
   on('turn.step', async function* ($, e, next) {
+    const held = (await isQuotaWatched($)) ? await holdStep($, e) : null
+    if (held && 'paused' in held) {
+      yield { kind: 'text', index: 0, text: held.paused }
+      return pausedStep(e, held.paused)
+    }
     const answer = yield* next(e)
-    if (e.agentId === undefined && answer?.usage) await cacheTouched($, answer.usage).catch(() => undefined)
-    if (e.agentId === undefined) await refreshSessionBar($).catch(() => undefined)
-    // A `cd` or `git switch` in the turn shows right away, without waiting for the clock.
-    if (e.agentId === undefined) await refreshWhere($).catch(() => undefined)
+    if (held && answer) await noteStep($, held.request, answer)
+    if (e.agentId === undefined) await afterStep($, answer?.usage ?? null)
     return answer
+  }).catch(async function* ($, e, next) {
+    // Already sent: the failure goes on as it came. On a stream, `next(e)` here would send the request again.
+    if (next.called) throw new Error('turn.step failed after the request was sent')
+    // Not sent, in a watched session: a check that failed never lets the request go.
+    if (!(await isQuotaWatched($))) return yield* next(e)
+    const text = await quotaBroken($)
+    yield { kind: 'text', index: 0, text }
+    return pausedStep(e, text)
+  })
+
+  // Summing up the conversation reaches the model outside `turn.step`.
+  on('session.compact', async ($, e, next) => {
+    const held = (await isQuotaWatched($)) ? await holdCompact($, e) : null
+    if (held && 'paused' in held) return { skip: held.paused }
+    const done = await next(e)
+    if (held) await noteCompact($, held.request, done)
+    return done
+  }).catch(async ($, e, next) => (next.called || !(await isQuotaWatched($)) ? next(e) : { skip: await quotaBroken($) }))
+
+  on('prompt.submit', async ($, e, next) => {
+    if (await isQuotaWatched($)) await greet($)
+    return next(e)
+  })
+
+  on('turn.start', ($, e, next) => {
+    notePrompt(e.turnId, e.text)
+    return next(e)
+  })
+
+  on('agent.spawn', async ($, e, next) => {
+    const model = (await isQuotaWatched($)) ? await modelOfAgent($, e) : undefined
+    const started = await next(model ? { ...e, model } : e)
+    noteAgent(started.agentId, e.subagentType)
+    return started
   })
 
   on('ui.render', { component: 'AbovePrompt' }, async ($, e, next) => {

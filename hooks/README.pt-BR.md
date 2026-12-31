@@ -33,6 +33,7 @@ O `hooks.json` registra estes hooks e um módulo:
 | `UserPromptSubmit` | todo pedido | `prompt-context.js` | 8 s | Injeta trechos relacionados. Desligado por padrão. |
 | `UserPromptSubmit` | todo pedido | `memory-answer.js` | 5 s | Injeta um fato verificado que responde ao pedido. Ligado por padrão. |
 | `SessionStart`, `UserPromptSubmit` | os mesmos de cima | `meeting-minutes.js` | 5 s | Escreve, num processo separado, a ata de reunião que a pessoa pediu no console. Ligado. |
+| `UserPromptSubmit`, `PreToolUse` | todo pedido; `Agent`, `Task`, `Bash`, `Edit`, `Write`, `NotebookEdit` | `quota-prompt.js` | 5 s | Para nos tetos da quota inteligente num Claude Code que não roda módulos. Desligado por padrão. |
 | `PreToolUse` | `Read`, `Bash` | `read-gate.js` | 5 s | Troca a leitura do arquivo inteiro pelo resumo da memória quando ela está fresca. Ligado por padrão. Com o custo por branch ligado, também marca a chamada Bash que pode fazer commit ou abrir pull request. |
 | `PostToolUseFailure` | toda ferramenta | `error-recall.js` | 5 s | Lembra como o time corrigiu este erro antes. Desligado por padrão. Também anota os commits de uma chamada Bash marcada que falhou. |
 | `PostToolUse` | `Bash` | `error-recall.js` | 5 s | O mesmo recall, para um teste ou build com pipe que saiu com 0 mas imprimiu uma falha. Desligado por padrão. Também anota os commits e o pull request de uma chamada Bash marcada. |
@@ -42,7 +43,7 @@ O `hooks.json` registra estes hooks e um módulo:
 | `PreCompact` | `manual`, `auto` | `session-distill.js` | 60 s | O mesmo, antes da compactação. |
 | `Stop` | todo | `capture-parts.js` | 5 s | O mesmo, para uma parte da sessão ainda em curso, quando uma está pronta. Desligado por padrão. |
 | `Stop`, `SessionEnd`, `StopFailure` | todo; no `StopFailure`, os erros de uma conta que bateu no limite ou perdeu o acesso | `work-capture.js` | 5 s | Entrega o evento a um processo destacado que guarda nesta máquina onde o trabalho parou. Ligado por padrão. |
-| módulo | — | `session-bar.tsx` | — | A barra da sessão acima do prompt, e o `/khala debug`. |
+| módulo | — | `session-bar.tsx` | — | A barra da sessão acima do prompt, o `/khala debug` e a pausa da quota inteligente. |
 
 > [!IMPORTANT]
 > **Falhar em silêncio é regra.** Sem credencial, API fora do ar, timeout, `4xx`/`5xx`, resposta
@@ -645,6 +646,58 @@ Sessão sem negação não envia nada. Cada relato grava uma linha na trilha de 
 (`read-gate followup`, com `n=` os arquivos enviados em relatos que o servidor aceitou). Ele roda junto com o relato de
 uso da sessão, então `KHALA_SESSION_USAGE=0` também o desliga: o console passa a mostrar essas
 negações como não medidas.
+
+## Quota inteligente — `quota-guard.js`
+
+> [!NOTE]
+> **TL;DR** — antes de cada requisição ao modelo, o plugin compara o que a tarefa gastou com o teto que a sua
+> org definiu para aquele tipo de trabalho. No teto, não manda nada e pergunta a você. Desligada por padrão
+> (`smartQuota`, ligada por org pela equipe do Khala; `KHALA_SMART_QUOTA` na máquina vence).
+
+| Peça | O que faz |
+| --- | --- |
+| `quota-start.js` | No início da sessão, traz a política da org e marca a sessão como vigiada. |
+| `quota-mod.ts` | Dentro do Claude Code (`turn.step`, `session.compact`, `agent.spawn`): segura a requisição, pergunta a você, informa o gasto. Registrado no `session-bar.tsx`. |
+| `quota-guard.js` | Decide: `node quota-guard.js <hello\|check\|decide\|record\|route>`, JSON na entrada e na saída. |
+| `quota-rules.js`, `quota-ledger.js`, `quota-policy.js` | A conta, o gasto guardado na máquina e a cópia da política. |
+| `quota-prompt.js` | A pausa parcial, onde os módulos não rodam. |
+
+**O que segura uma requisição**
+
+| Motivo | Quando |
+| --- | --- |
+| teto da tarefa | o que a sessão gastou naquele papel chegou ao `taskCap` da política |
+| teto do dia | o que você gastou hoje naquele papel neste projeto, em todas as sessões, chegou ao `dayCap` |
+| trabalho pesado em modelo econômico | plano, código ou revisão num modelo da faixa econômica, a não ser que a própria política dê um a esse papel |
+| revisão no modelo do autor | quem revisa roda no modelo que escreveu o código nesta sessão |
+
+- **A pergunta** oferece mais metade do teto, para a tarefa ou para o dia. Quando a sua org pede um motivo,
+  nenhum botão aprova: aprova o texto que você escreve.
+- **O que se aprova é uma impressão** da sessão, pasta, papel, modelo, conta, pedido exato e valor extra. Mudou
+  um deles, é outro pedido. A aprovação dura 10 minutos e vale uma vez.
+- **Mensagem não aprova nada.** Só a pergunta do próprio plugin, ou a aprovação no Khala.
+- **O papel** segue [a tabela acima](#uso-por-papel--usage-rolesjs-e-usage-accountjs). O trabalho que ela não
+  classifica conta aqui no teto de Construir, e o relato de uso continua a mandá-lo sem papel.
+- **Checagem quebrada pausa.** Um erro no guarda, ou um gasto que ele não conseguiu anotar, nunca deixa passar
+  a requisição seguinte.
+- **Khala fora do ar:** a cópia da política vale por 7 dias; depois a sessão segue sem a quota, com um aviso.
+  Você ainda responde pela sua tarefa; o teto do dia espera.
+- **Teto maior** na política vale para sessões novas; teto menor vale na hora.
+
+**Arquivos:** `~/.khala/quota/` (o gasto, 35 dias) e `~/.khala/quota-policy-<conta>-<projeto>.json`, todos 0600.
+O arquivo de gasto guarda o começo do texto do pedido em aberto e do de cada subagente (2.000 caracteres, com as credenciais que o plugin
+reconhece mascaradas), que é o que você aprova.
+
+**Limites conhecidos**
+
+- É um freio para trabalho honesto, não uma parede: um programa que roda como você pode mudar esses arquivos.
+- O dia é o dia UTC. Uma requisição que você interrompe não informa uso, então não é contada.
+- Sem módulos (`quota-prompt.js`), só os tetos param você, no próximo pedido ou ferramenta: sem pergunta, sem
+  escolha de modelo, e a requisição já a caminho passa. A conta começa quando o hook vê a sessão pela primeira vez.
+- Só o Claude Code pausa, não os outros agentes.
+
+[`docs/quota-guard-proof`](../docs/quota-guard-proof/README.md) roda tudo isso no Claude Code de verdade, contra
+um modelo na sua máquina, sem conta e sem custo.
 
 ## Trabalho a retomar — `work-capture.js` e `work-resume.js`
 

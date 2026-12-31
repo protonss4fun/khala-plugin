@@ -67,6 +67,7 @@ const barState = require("./bar-state");
 
 const EVENT_PREFIX = "khala-usage-";
 const MARK_PREFIX = "khala-usage-last-";
+const SENT_PREFIX = "khala-usage-sent-";
 const DEFAULT_INTERVAL_MS = 10 * 60 * 1000;
 const REPORT_TIMEOUT_MS = 10000;
 // Events that always report; `Stop` reports only when the interval has passed.
@@ -101,6 +102,20 @@ function markReported(sessionId, { dir, writeFile } = {}) {
         write(markPath(sessionId, dir || ensurePrivateTmpDir()));
     } catch {
         // no mark: at worst one extra report, which the server absorbs
+    }
+}
+
+/** The file whose modification time says up to when Khala has this session's usage by role (the smart quota's cap of the day). */
+const sentPath = (sessionId, dir = privateTmpDir()) => path.join(dir, `${SENT_PREFIX}${safe(sessionId)}`);
+
+/** Khala took what the transcript had at `readAt`. A failure only makes the cap count that spending twice until the next report. */
+function markSent(sessionId, readAt, dir) {
+    try {
+        const file = sentPath(sessionId, dir || ensurePrivateTmpDir());
+        fs.writeFileSync(file, "", { mode: 0o600 });
+        fs.utimesSync(file, new Date(readAt), new Date(readAt));
+    } catch {
+        // no mark
     }
 }
 
@@ -363,6 +378,7 @@ async function sendDroppingRefused(send, parts) {
 /** The session's totals: read the transcript, add up, send, write one audit line. */
 async function reportUsage(target, env, record, deps) {
     const { auth, projectId, sessionId } = target;
+    const readAt = Date.now();
     const byRole = wants("smartQuota", env, auth, deps) ? { byRole: { accountAt: await (deps.accountCodes || accountCodes)(sessionId, env, auth) } } : {};
     const { buckets, branches, roles = null } = await (deps.readUsage || readUsage)(target.transcriptPath, sessionId, { byBranch: wants("costByBranch", env, auth, deps), ...byRole });
     recordBarUsage(sessionId, buckets, deps);
@@ -378,10 +394,12 @@ async function reportUsage(target, env, record, deps) {
     // The server checks the roles against the totals it has: with totals still to come in another report, it would refuse them.
     const fitsOneReport = buckets.length <= MAX_BUCKETS;
     // The groups go in every report of the batch; the split by branch and the ids only with the first.
-    const send = (parts) => {
+    const send = async (parts) => {
         const { injectedObservationIds, ...group } = parts.memory;
         const first = { ...(parts.branches ? { branches: parts.branches } : {}), ...(parts.roles ? { roles: parts.roles } : {}), ...(injectedObservationIds ? { injectedObservationIds } : {}) };
-        return sendInBatches({ auth, projectId, sessionId, rows: buckets, size: MAX_BUCKETS, field: "buckets", extra: { ...parts.experiment, ...group }, first }, deps.postUsage || postUsage);
+        const sent = await sendInBatches({ auth, projectId, sessionId, rows: buckets, size: MAX_BUCKETS, field: "buckets", extra: { ...parts.experiment, ...group }, first }, deps.postUsage || postUsage);
+        if (parts.roles && sent.outcome === "recorded") markSent(sessionId, readAt, deps.tmpDir);
+        return sent;
     };
     const result = await sendDroppingRefused(send, { experiment, memory, branches, roles: fitsOneReport ? roles : null });
     record({ hook: "usage", step: "report", session: sessionId, project: projectId, ...result });
@@ -629,7 +647,7 @@ function main(env = process.env, deps = {}) {
         .catch(() => undefined);
 }
 
-module.exports = { main, dispatch, report, readUsage, barUsageOf, takeBarTurn, postUsage, memoryOf, postFollowups, deniedSizes, shouldReport, reportedRecently, markPath, isEventFile, readEventFile, isEnabled, DEFAULT_INTERVAL_MS };
+module.exports = { main, dispatch, report, readUsage, barUsageOf, takeBarTurn, postUsage, memoryOf, postFollowups, deniedSizes, shouldReport, reportedRecently, markPath, sentPath, isEventFile, readEventFile, isEnabled, DEFAULT_INTERVAL_MS };
 
 // Direct execution (Claude Code runs `node hooks/session-usage.js`).
 if (require.main === module) main();

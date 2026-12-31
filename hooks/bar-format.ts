@@ -195,6 +195,8 @@ export type SessionBar = {
   usage?: Record<string, UsageMeters>
   /** "none": the project is restricted for this person (the bar warns). Absent otherwise. */
   access?: 'none'
+  /** The smart quota watches this session (quota-mod.ts). */
+  quota?: true
 }
 
 /** Reads the session state JSON; anything odd becomes null (the bar just leaves those parts out). */
@@ -206,13 +208,14 @@ export function parseSessionBar(text: unknown): SessionBar | null {
     return null
   }
   if (!raw || typeof raw !== 'object') return null
-  const r = raw as { projectId?: unknown; saved?: { tokens?: unknown; reads?: unknown }; access?: unknown; usage?: unknown }
+  const r = raw as { projectId?: unknown; saved?: { tokens?: unknown; reads?: unknown }; access?: unknown; quota?: unknown; usage?: unknown }
   const n = (v: unknown) => (typeof v === 'number' && Number.isFinite(v) && v > 0 ? Math.floor(v) : 0)
   const usage = usageOf(r.usage, n)
   return {
     projectId: typeof r.projectId === 'string' && r.projectId ? r.projectId : null,
     saved: { tokens: n(r.saved?.tokens), reads: n(r.saved?.reads) },
     ...(r.access === 'none' ? { access: 'none' as const } : {}),
+    ...(r.quota === true ? { quota: true as const } : {}),
     ...(usage ? { usage } : {}),
   }
 }
