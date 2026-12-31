@@ -23,4 +23,12 @@ describe("synapse-hint", () => {
     it.each([null, undefined, ""])("is left out without a project (%p)", (projectId) => {
         expect(synapseHint(projectId)).toBe("");
     });
+
+    it("is left out when the API says the project has no indexed file: every link would be refused", () => {
+        expect(synapseHint("shop", { hasIndexedFiles: false })).toBe("");
+    });
+
+    it.each([true, undefined])("stays when it has one, or when the API does not say (%p)", (hasIndexedFiles) => {
+        expect(synapseHint("shop", { hasIndexedFiles })).toBe(synapseHint("shop"));
+    });
 });

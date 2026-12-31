@@ -162,7 +162,12 @@ function unwrapDigest(payload) {
     const list = Array.isArray(body.observations) ? body.observations : body[LEGACY_DIGEST_KEY];
     const projectAccess = accessOf(body);
     const nameConflict = nameConflictOf(body);
-    return { observations: toObservations(list), ...(projectAccess ? { projectAccess } : {}), ...(nameConflict ? { nameConflict } : {}) };
+    return {
+        observations: toObservations(list),
+        ...(projectAccess ? { projectAccess } : {}),
+        ...(nameConflict ? { nameConflict } : {}),
+        ...(typeof body.hasIndexedFiles === "boolean" ? { hasIndexedFiles: body.hasIndexedFiles } : {}),
+    };
 }
 
 // How much of the memory goes to the MODEL (`KHALA_SESSION_CONTEXT`). The default is `compact`:
@@ -475,13 +480,14 @@ function recordForBar(sessionId, projectId, deps) {
  * reminder to ask about a document.
  * @param {object} env
  * @param {{ stat?: Function, buildProjectMap?: Function }} deps
- * @param {{ root: string, sessionRoot: string, projectId: (string|null), offline: (object|null), auth: { url: string, apiKey: string } }} session
+ * @param {{ root: string, sessionRoot: string, projectId: (string|null), offline: (object|null), auth: { url: string, apiKey: string }, hasIndexedFiles?: boolean }} session
  * @returns {object}
  */
-function outputOptions(env, deps, { root, sessionRoot, projectId, offline, auth }) {
+function outputOptions(env, deps, { root, sessionRoot, projectId, offline, auth, hasIndexedFiles }) {
     const buildMap = deps.buildProjectMap || projectMap.buildProjectMap;
     // `none` keeps everything out of the prompt: do not read the repository for nothing.
     const wantsContext = resolveContextMode(env.KHALA_SESSION_CONTEXT) !== "none";
+    const isFolder = sessionRepos.isFolderSession(sessionRoot, env);
     return {
         // NO_COLOR (no-color.org): any non-empty value turns colors off.
         color: !env.NO_COLOR,
@@ -492,8 +498,9 @@ function outputOptions(env, deps, { root, sessionRoot, projectId, offline, auth 
         offline,
         env,
         projectMap: wantsContext ? buildMap(sessionRoot, { env, auth }) : "",
-        projectHint: wantsContext ? projectHint(projectId, { isFolder: sessionRepos.isFolderSession(sessionRoot, env) }) : "",
-        synapseHint: wantsContext ? synapseHint(projectId) : "",
+        projectHint: wantsContext ? projectHint(projectId, { isFolder }) : "",
+        // In a folder that holds repositories the links are between their projects: the folder's own says nothing.
+        synapseHint: wantsContext ? synapseHint(projectId, isFolder ? {} : { hasIndexedFiles }) : "",
         docOffer: wantsContext ? docOffer(env, projectId) : "",
     };
 }
@@ -708,7 +715,7 @@ async function run(env = process.env, out = process.stdout, deps = {}) {
             startWithoutDigest(env, out, { sessionId: event.session_id, loaded, contextStore, lastSession });
             return;
         }
-        const options = outputOptions(env, deps, { root, sessionRoot, projectId, offline: loaded.offline, auth: { url, apiKey } });
+        const options = outputOptions(env, deps, { root, sessionRoot, projectId, offline: loaded.offline, auth: { url, apiKey }, hasIndexedFiles: loaded.digest.hasIndexedFiles });
         const { output, forSubagents } = startOf(loaded.digest, projectId, options);
         // The memory and the map the model got, for this session's subagents (`subagent-start.js`).
         contextStore.saveSessionContext(event.session_id, forSubagents);

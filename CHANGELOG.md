@@ -1,6 +1,6 @@
 # Changelog
 
-## 0.32.1
+## 0.33.1
 
 ### `/khala:share` says what turning sharing off really does
 
@@ -8,6 +8,18 @@
   discarded. The AI still searches the memory, and what you ask it to save (`save_memory`, `/khala:doc`)
   still goes to the team. The command said that nothing came from the memory or went to it.
 - Only the text changed, in the three languages, to match the console. Sharing works as before.
+
+## 0.33.0
+
+### No reminder to record links where none can be recorded
+
+- At session start the model is reminded to record links between files with `record_synapse`, which only takes
+  files indexed in Khala. In a project with no indexed file every call was refused. Now the reminder is left
+  out there, for the subagents too.
+- It stays when the API does not say (an older API, or Khala down), in a session of the memory control
+  group, and in a folder that holds repositories, where the links are between their projects.
+- In a project with no indexed file, the model is no longer reminded of links between two other projects
+  either. `record_synapse` still takes them.
 
 ## 0.32.0
 
