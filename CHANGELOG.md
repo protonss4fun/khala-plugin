@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.30.0
+
+### Decisions taken in conversation reach the prompt
+
+- A decision that names no file used to be dropped from the answer to a prompt, because there is no file to
+  check. Now it is given when it reaches the same score and shares at least two relevant words with the
+  prompt. The text says that nothing was checked against the code, and to ignore it if it is about
+  something else. A fact with unchanged files still comes first.
+- The model gets the session's project id at the start, `claude -p` and subagents included. It used to
+  guess the id that `save_memory` requires, and the decision could end up not saved.
+
 ## 0.29.0
 
 ### Meeting minutes written by your own Claude Code

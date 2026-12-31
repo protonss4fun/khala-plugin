@@ -10,6 +10,7 @@ const path = require("path");
 jest.mock("../hooks/memory-arm", () => ({ ...jest.requireActual("../hooks/memory-arm"), drawnIntoControl: () => false, isControl: (_id, env) => env.CONTROL_GROUP === "1" }));
 
 const { docOffer } = require("../hooks/doc-offer");
+const { projectHint } = require("../hooks/project-hint");
 const { synapseHint } = require("../hooks/synapse-hint");
 const { createLocalStore, ownerOf } = require("../hooks/local-store");
 const sessionStart = require("../hooks/session-start");
@@ -17,6 +18,8 @@ const subagentStart = require("../hooks/subagent-start");
 const agentHook = require("../hooks/agent-hook");
 
 const TITLE = "Khala documents:";
+// What the model gets just before the reminder.
+const HINTS = `${projectHint("shop")}\n\n${synapseHint("shop")}`;
 
 describe("the text", () => {
     it("fits in one line, names the project and the skill, and asks for the person's yes", () => {
@@ -130,7 +133,7 @@ describe("the session start", () => {
     });
 
     it("gives it alone in a project with no memory yet", async () => {
-        expect(given(await start({ respond: digest({ observations: [] }) }))).toBe(`${synapseHint("shop")}\n\n${docOffer({}, "shop")}`);
+        expect(given(await start({ respond: digest({ observations: [] }) }))).toBe(`${HINTS}\n\n${docOffer({}, "shop")}`);
     });
 
     it("counts it in the tokens the person sees", async () => {
@@ -144,8 +147,8 @@ describe("the session start", () => {
         await start({ respond: digest({ projectAccess }) });
         saved = [];
 
-        expect(given(await start({ more: { CONTROL_GROUP: "1" } }))).toBe(`${synapseHint("shop")}\n\n${docOffer({}, "shop")}`);
-        expect(saved).toEqual([synapseHint("shop")]);
+        expect(given(await start({ more: { CONTROL_GROUP: "1" } }))).toBe(`${HINTS}\n\n${docOffer({}, "shop")}`);
+        expect(saved).toEqual([HINTS]);
     });
 
     it("the subagents do not get it, only what came before it", async () => {
@@ -153,7 +156,7 @@ describe("the session start", () => {
 
         expect(saved).toHaveLength(1);
         expect(saved[0]).toContain("Fix trace");
-        expect(saved[0].endsWith(`the map\n\n${synapseHint("shop")}`)).toBe(true);
+        expect(saved[0].endsWith(`the map\n\n${HINTS}`)).toBe(true);
         const out = { data: "", write(text) { this.data += text; } };
         await subagentStart.run({ KHALA_API_KEY: "p4f_live_abc" }, out, { input: JSON.stringify({ session_id: "s1" }), contextStore: { loadSessionContext: () => saved[0] } });
         expect(out.data).toContain("the map");

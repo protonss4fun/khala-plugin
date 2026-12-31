@@ -129,6 +129,47 @@ describe("memory-answer — sessionId e origem", () => {
     });
 });
 
+describe("memory-answer — a decision with no file to check", () => {
+    const ASK = "Implement the format the team already decided for the masked address in obfuscateEmail";
+    const decision = (extra = {}) => hit({
+        id: "d1", type: "decision", title: "New obfuscateEmail format", score: 0.82, filesRead: undefined,
+        text: "obfuscateEmail shows two letters, a tilde and the length; the address keeps only its suffix", ...extra,
+    });
+    const answerFor = async (hits, prompt = ASK) => {
+        const { out, deps } = harness({ hits });
+        await hook.run(ENV, out, { ...deps, input: promptEvent("s1", prompt) });
+        return out.data;
+    };
+
+    it("injects it, saying there is no file and that it may be about something else", async () => {
+        const { out, deps } = harness({ hits: [decision()] });
+        await hook.run(ENV, out, { ...deps, input: promptEvent("s1", ASK) });
+
+        const text = injected(out);
+        expect(text).toContain("New obfuscateEmail format");
+        expect(text).toContain("a tilde and the length");
+        expect(text).toMatch(/names no file/);
+        expect(text).toMatch(/ignore it/);
+        expect(text).not.toMatch(/have NOT changed/);
+        expect(text).not.toContain("Files:");
+    });
+
+    it.each([
+        ["shares only one relevant word with the prompt", [decision()], "Fix the lint error in the address form of the portal"],
+        ["scores below the cut", [decision({ score: 0.75 })], ASK],
+        ["is not a decision", [decision({ type: "discovery" })], ASK],
+        ["names a file that changed", [decision({ filesRead: ["a.js"] })], ASK],
+    ])("stays quiet when it %s", async (_label, hits, prompt) => {
+        expect(await answerFor(hits, prompt)).toBe("");
+    });
+
+    it("lets a fact with unchanged files win, even with a lower score", async () => {
+        const text = await answerFor([decision({ score: 0.95 }), hit({ score: 0.8 })]);
+        expect(text).toContain("Relevance cutoff 0.85");
+        expect(text).not.toContain("New obfuscateEmail format");
+    });
+});
+
 describe("memory-answer — when it stays quiet", () => {
     it.each([
         ["a file changed after the fact", { mtimes: { "/repo/api/config/validate-env.js": AFTER } }],
