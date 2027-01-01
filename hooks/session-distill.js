@@ -505,8 +505,8 @@ const DO_NOT_SAVE = [
     // Keep it out of Khala, or from everyone.
     /\bkeep (this|that|it) (out of|off) (khala|(the )?(team['’]?s )?memory)\b/,
     /\b(isso|isto|esto|eso) (nao|no) (vai|entra|va) (pra|para|na|no|a|en|al)( la)? (memoria|khala)\b(?! d[aeo])/,
-    /\bsem (grav|salv|guard|registr|anot)ar (isso|isto|nada)\b/,
-    /\b(melhor|prefiro|mejor|prefiero) (nao|no) (grav|salv|guard|registr|anot)ar\b/,
+    /\bsem (grav|salv|guard|registr|anot)ar (isso|isto|nada)(?=\W*$|[,.;!])/,
+    /\b(melhor|prefiro|mejor|prefiero) (nao|no) (grav|salv|guard|registr|anot)ar( (isso|isto|esto|eso|nada))?(?=\W*$|[,.;!])/,
     /\b(nao|no) (lo |la )?(quero|quiero|poe|ponha|coloca|coloque|bota|pongas|pon|deixa|deixe|adiciona|adicione) (isso |isto |esto |eso )?(no khala|en khala|(na|en la) memoria)(?! d[aeo])/,
     /\b(deixa|deixe|tira|tire|deja|mantenha|mantem) (isso |isto |esto |eso )?(fora|fuera) (da|do|de la|de) (memoria|khala)\b(?! d[aeo])/,
     /\b(do not|don['’]?t|never) (add|put|send) (this|that|it|any of this) (to|in|on|into) (khala|(the )?(team['’]?s )?memory)\b/,

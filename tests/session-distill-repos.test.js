@@ -443,6 +443,8 @@ describe("run — a decision made only in the conversation (no file) becomes mem
             ["The card number must not be stored anywhere in our database, not even for a minute: the auditor failed our partner for exactly that last week."],
             ["We never save this kind of token on the client, because the last audit found three of them in local storage and it took a week to rotate them all."],
             ["Não coloca o token na memória do navegador por mais de um minuto, porque a auditoria achou três deles lá e levou uma semana para trocar todos."],
+            ["O relatório fechava sem gravar nada no banco, por causa de uma transação que nunca recebia commit na rotina da madrugada."],
+            ["Na tela de rascunho, é melhor não salvar automaticamente, porque o cliente perdeu dados duas vezes na semana passada com isso."],
             ["A divisão do plantão entre a gente mudou: o Renato cobre a semana par e a Ivone a ímpar, a partir de segunda."],
             ["The latency between us and the bank doubled at noon because their proxy moved to another region, so our timeout had to follow it that same afternoon."],
         ])("a rule about data is no request for privacy: %s", (text) => {
