@@ -544,8 +544,28 @@ function saveKey(input) {
     return JSON.stringify(rest);
 }
 
+// "Don't store it in the database": where the product keeps its data, a rule to remember. Not when the sentence goes on to the
+// memory or to everywhere, nor when what is named is the talk itself. In doubt, it stays a request not to keep.
+const PRODUCT_RULE = new RegExp(
+    [
+        "\\b(nao|nem|no|sem|sin|never|do not|don['’]?t|(should|must|can) ?not|(shouldn|mustn|can)['’]?t)",
+        "( (me|se|lo|la|los|las|quero|quiero|precisa|e|es|era|pra|para|que|vai|va|deve|debe|pode|puede|ser|be)){0,4}",
+        " (grav|salv|guard|registr|anot|sav|stor|record|keep|kept|log|writ)\\w*",
+        "( (isso|isto|esto|eso|this|that|it|(o|a|os|as|el|la|los|las|the|ess[ea]s?|est[ea]s?|this|that|these|those)" +
+            "( (?!(conversa|decis|papo|chat|conversation|talk))[\\w-]+){1,2}))?",
+        " (no|na|nos|nas|num|numa|em|en|in|on|to|into)( (o|a|el|la|los|las|um|uma|un|una|the|an|any|our|your))?( (?!(khala|team|memory)\\b)[\\w-]+)?",
+        " (servidor(es)?|servers?|bancos?|base de da(d|t)os|databases?|db|discos?|disks?|logs?|cache|tabelas?|tablas?|tables?" +
+            "|arquivos?|archivos?|files?|(local|session)?storage|cookies?|redis|bucket|navegador|browser)\\b",
+        "(?![^.!?\\n]{0,200}\\b(memoria|memory|khala|lugar|lado|ningun|nenhum|anywhere|any other|else)\\b)",
+    ].join(""),
+    "g"
+);
+
 /** Did the person say to leave it out? */
-const refusesSaving = (folded) => DO_NOT_SAVE.some((marker) => marker.test(folded));
+const refusesSaving = (folded) => {
+    const asked = folded.replace(PRODUCT_RULE, " ");
+    return DO_NOT_SAVE.some((marker) => marker.test(asked));
+};
 
 /** Follows one message block: a save left waiting, or one that went through. */
 function followSave(block, waiting, confirming) {
@@ -599,11 +619,14 @@ function isRefusal(sentence) {
 const KEPT_THING = "(decisao|informacao|regra|aprendizado|fato|decision|informacion|information|fact|rule|learning)";
 const ASKS_TO_KEEP = new RegExp(
     [
-        "(?<!\\b(em|in) )\\b(memoria|memory|khala)\\b[^.!?\\n]*\\?\\W*$",
+        "(?<!\\b(em|en|in) )\\b(memoria|memory|khala)\\b[^.!?\\n]*\\?\\W*$",
         "\\b(grav|salv|guard|registr|anot|save|store|record)[a-z]*( (isso|isto|esto|eso|this|that|it))?" +
-            `( (ess[ea]|est[ea]|the|a|o))?( ${KEPT_THING})?( (como|as)( (uma?|an?))? ${KEPT_THING})?\\W*\\?\\W*$`,
+            `( (ess[ea]|est[ea]|the|a|o))?( ${KEPT_THING})?( (como|as)( (uma?|an?))? ${KEPT_THING})?( (em|en|in) (memoria|memory))?\\W*\\?\\W*$`,
+        "\\bkeep (this|that|it) in memory\\W*\\?\\W*$",
     ].join("|")
 );
+// The question is at the end, and the whole of a long answer would cost seconds.
+const LAST_QUESTION_CHARS = 600;
 const textOf = ({ entry } = {}) => (entry && entry.message ? foldText(capture.textFromMessage(entry.message)) : "");
 
 /** Is this message of the person a "no" to the agent's offer to keep what was said? */
@@ -611,7 +634,7 @@ function isNoToKeeping(entries, index) {
     const { entry } = entries[index];
     if (!entry || entry.type !== "user" || !BARE_NO.test(textOf(entries[index]))) return false;
     const asked = entries.slice(0, index).reverse().find((item) => textOf(item).trim());
-    return Boolean(asked && asked.entry.type === "assistant" && ASKS_TO_KEEP.test(textOf(asked).trim()));
+    return Boolean(asked && asked.entry.type === "assistant" && ASKS_TO_KEEP.test(textOf(asked).trim().slice(-LAST_QUESTION_CHARS)));
 }
 
 /** Sentences and what separates them, so that joining gives the text back. */
@@ -723,7 +746,7 @@ function asksToRemember(text) {
     const asked = DO_NOT_SAVE.reduce((rest, marker) => rest.replace(marker, " "), folded);
     if (REMEMBER_MARKERS.some((marker) => marker.test(asked))) return true;
     if (refusesSaving(folded)) return false;
-    const stated = folded.replace(/,? (ok|okay|certo|ta|right|vale)\?/g, ".").replace(/[^.!?\n]*\?/g, " ").trim();
+    const stated = folded.replace(/,? (ok|okay|certo|ta|right|vale)\?/g, ".").replace(/(?<![^.!?\n])[^.!?\n]*\?/g, " ").trim();
     return REQUEST_MARKERS.some((marker) => marker.test(stated));
 }
 

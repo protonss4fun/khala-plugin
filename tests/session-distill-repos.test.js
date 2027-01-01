@@ -807,6 +807,65 @@ describe("run — a stretch without files: the extractor decides once it is long
             expect(transcript).toContain("45 MB");
         });
 
+        it.each([
+            ["15 minutos", "O token expira em 15 minutos. Não salve isso no servidor."],
+            ["mascarado", "O CPF vai mascarado no retorno. Não registre esse campo no log."],
+            ["22 caracteres", "A chave tem 22 caracteres. Isso não deve ser salvo no banco."],
+            ["6 digits", "The PIN has 6 digits. Don't store it in the database."],
+            ["40 chars", "The key has 40 chars. This should not be stored in the production database."],
+            ["15 minutos", "El token vence en 15 minutos. No guardes eso en la base de datos."],
+            ["4 cifras", "La clave tiene 4 cifras. No lo registres en el log."],
+        ])("a rule about where the product stores things stays, with what came before it: %s", async (fact, text) => {
+            const { transcript } = await read(say("user", text));
+            expect(transcript).toContain(fact);
+            expect(transcript).not.toContain("left out");
+        });
+
+        it.each([
+            ["Cortei o bônus da equipe pra 5%. Não salve isso no servidor nem na memória."],
+            ["Cortei o bônus da equipe pra 5%. Não registre isso no log, isso é confidencial."],
+            ["Cortei o bônus da equipe pra 5%. Não salve isso que falei do bônus da equipe no log."],
+            ["Cortei o bônus da equipe pra 5%. Não salve essa conversa no banco."],
+            ["We cut the team bonus to 5%. Don't store it in the database or anywhere else."],
+            ["We cut the team bonus to 5%. Don't save this in the Khala database."],
+            ["Bajamos el bono del equipo al 5%. No guardes eso en la base de datos de la memoria."],
+        ])("a place of the product in the sentence does not hide a request not to keep: %s", async (text) => {
+            const { transcript } = await read(say("user", text));
+            expect(transcript).not.toContain("5%");
+        });
+
+        it.each([
+            ["Posso guardar isso em memória?", "Não."],
+            ["Quer que eu registre essa decisão em memória?", "Não."],
+            ["Should I keep this in memory?", "No."],
+            ["¿Guardo esto en memoria?", "No."],
+        ])("a no to keeping it 'in memory' goes: %s", async (question, answer) => {
+            const { transcript } = await read(say("user", "Cortei o bônus da equipe pra 5%."), reply(question), say("user", answer));
+            expect(transcript).not.toContain("5%");
+        });
+
+        it.each([
+            ["Posso salvar isso em memória no Redis?", "Não."],
+            ["Should I keep this in memory in Redis?", "No."],
+            ["¿Guardo esto en memoria en Redis?", "No."],
+        ])("a no about the product's memory leaves the conversation as it was: %s", async (question, answer) => {
+            const { transcript } = await read(say("user", "O limite de upload agora é 45 MB."), reply(question), say("user", answer));
+            expect(transcript).toContain("45 MB");
+        });
+
+        it("a very long answer of the agent does not hold the hook", async () => {
+            const started = Date.now();
+            await read(say("user", "O limite de upload agora é 45 MB."), reply("memoria ".repeat(40000)), say("user", "Não."));
+            expect(Date.now() - started).toBeLessThan(1000);
+        });
+
+        it("a very long sentence without a mark does not hold the hook", () => {
+            const jsonl = say("user", "agora " + "e so por favor ".repeat(16000));
+            const started = Date.now();
+            hook.conversationWorthDistilling(jsonl);
+            expect(Date.now() - started).toBeLessThan(1000);
+        });
+
         it("a rule about sharing is not a request not to keep", async () => {
             const { transcript } = await read(say("user", "Don't share this key between tenants."));
             expect(transcript).toContain("between tenants");
