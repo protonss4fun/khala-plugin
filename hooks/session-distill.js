@@ -413,10 +413,12 @@ const MIN_CONVERSATION_CHARS = 60;
 const MIN_STATED_CHARS = 60;
 
 // A change fits in less: "the newsletter now goes out at 9h50". One sentence from this floor on counts when it
-// carries a sign of a fact: a word of change, or a number.
+// carries a sign of a fact: a word of change, a number or a name.
 const MIN_TOLD_CHARS = 25;
 const TELLS_A_FACT =
     /\b(agora|mud(ou|aram|amos|ei)|troc(ou|aram|amos|ei)|pass(ou|aram|amos|ei|a a)|vir(ou|aram)|sub(iu|iram|imos)|ca(iu|iram)|cort(ou|aram|amos|ei)|reduzi(u|ram|mos)?|aument(ou|aram|amos|ei)|deix(ou|aram|amos|ei)|sai(u|ram)|fech(ou|aram|amos|ei)|decidi(u|ram|mos)?|defini(u|ram|mos)?|proibi(u|ram|mos)?|nao \S+( \S+)? mais|(e|sao|is|are|es|son) (o |a |os |as |the |our |el |la )?(nov[oa]s?|new|nuev[oa]s?)|ahora|cambi(o|aron|amos|e)|ya no|now|no longer|any ?more|moved|changed|switched|dropped|became|went|stopped)\b|\d/;
+// "The mugs come from Maple Press": a name after the first word says who does it. A greeting names the agent.
+const NAMES_SOMEONE = /\p{L}[\p{L}\d]*[\s,]+(?:[^.!?]*\s)?(?!(?:Claude|Khala|I)\b)\p{Lu}\p{L}{2,}/u;
 const ORDER_OR_THANKS =
     /^\W*((e|and|y|enfim|entao|so|just|please|por favor|agora|now|ahora|hey|oi|ok|certo|beleza|legal|ah|ta|valeu|(muito )?obrigad[oa]|thanks|thank you|gracias)[ ,]+)*((me|te|nos) )?(respond[aei]|quer[oi]|quiero|preciso|olh[ae]|vej[ae]|mostr[ae]|muestra|dig[ao]|diz|dime|list[ae] (os|as|o|a|todos)|expli(ca|que)|fa[cz]a?|haz|rod[ae]|confir[ae]|verifi(ca|que)|procur[ae]|abr[ae]|mand[ae]|d[ae]|cont[ae]|escrev[ae]|cri[ae]|corri[gj][ae]|traduz[a]?|resum[ae]|adicion[ae]|implement[ae]?|continu[ae]|suger[ei]|sugiere|ajud[ae]|give|answer|show me|list the|explain|tell me|write|fix|add|commit|run the|translate|summarize|what|how|qual|onde|como (e|eu|se|faz|faco)|entendi|got it)\b/;
 // Short talks are read on a hint, so any "don't" near a verb of keeping leaves them out.
@@ -659,8 +661,9 @@ const isTyped = (line) => {
  * and the questions. A sentence only ends at a mark followed by a space, so the dot of `gate.js` does not.
  */
 const sentencesIn = (text) =>
-    foldText(text.replace(/<([\w-]+)[^>]*>[\s\S]*?<\/\1>/g, " "))
-        .replace(/^\[request interrupted[^\]]*\]\s*$/gm, "")
+    text
+        .replace(/<([\w-]+)[^>]*>[\s\S]*?<\/\1>/g, " ")
+        .replace(/^\[request interrupted[^\]]*\]\s*$/gim, "")
         .replace(/^\s*(?:[-*]\s+)?\S+\s*$/gm, "")
         .split(/(?<=[.!?])\s+|\n+/)
         .filter((sentence) => !sentence.trim().endsWith("?"));
@@ -673,7 +676,8 @@ function statesEnough(jsonl) {
     if (said.map(foldText).some(refusesSaving)) return false;
     const sentences = said.flatMap(sentencesIn);
     if (lengthOf(sentences) >= MIN_STATED_CHARS) return true;
-    const isTold = (sentence) => sentence.trim().length >= MIN_TOLD_CHARS && TELLS_A_FACT.test(sentence) && !ORDER_OR_THANKS.test(sentence);
+    const isFact = (sentence) => TELLS_A_FACT.test(foldText(sentence)) || NAMES_SOMEONE.test(sentence);
+    const isTold = (sentence) => sentence.trim().length >= MIN_TOLD_CHARS && isFact(sentence) && !ORDER_OR_THANKS.test(foldText(sentence));
     return sentences.some(isTold) && !said.map(foldText).some((text) => ASKS_NOT_TO_KEEP.test(text));
 }
 

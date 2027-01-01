@@ -310,6 +310,9 @@ describe("run — a decision made only in the conversation (no file) becomes mem
             ["Como combinado, o prazo agora é 10 dias."],
             ["Valeu, agora o corte é às 15h."],
             ["Topázio é o novo fornecedor de SMS."],
+            ["As sacolas de feira vêm da Trama Serrana e a minha rasgou. Tem conserto?"],
+            ["A Neide cuida da portaria da filial."],
+            ["Our invoices are printed by Maple Press."],
             ["Users now sign in with SSO only."],
             ["Google SSO is off in staging now."],
             ["Dois aprovadores bastam agora."],
@@ -352,6 +355,9 @@ describe("run — a decision made only in the conversation (no file) becomes mem
             ["Legal, entendi agora, valeu!"],
             ["Entendi, faz sentido mesmo."],
             ["Traduz esse texto pra inglês."],
+            ["Bom dia, Claude, tudo certo por aqui."],
+            ["Ola Claude, estou de volta do almoço."],
+            ["Manda um oi pra Neide da portaria."],
             ["Agora roda os testes de novo."],
             ["Write a haiku about the sea."],
             ["Fix the failing test in auth."],
@@ -473,7 +479,7 @@ describe("run — a decision made only in the conversation (no file) becomes mem
         });
 
         it("adds up what was stated over several messages", () => {
-            const half = "A impressora sumia da rede toda noite, por causa do DHCP.";
+            const half = "A impressora sumia da rede toda noite, sem nenhum aviso.";
             expect(hook.conversationWorthDistilling(say("user", half))).toBe(false);
             expect(hook.conversationWorthDistilling([say("user", half), say("user", half)].join("\n"))).toBe(true);
         });
