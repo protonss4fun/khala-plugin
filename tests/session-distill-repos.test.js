@@ -429,6 +429,10 @@ describe("run — a decision made only in the conversation (no file) becomes mem
             ["Do not put this in memory."],
             ["No lo pongas en la memoria."],
             ["Don't tell anyone."],
+            ["Please keep this out of memory."],
+            ["Isso não vai pra memória."],
+            ["Sem salvar isso, por favor."],
+            ["Melhor não gravar."],
         ])("leaves out what the person wants kept private: %s", (refusal) => {
             const fact = "A impressora da filial sumia da rede porque o DHCP renovava o endereço dela toda noite, e só um IP fixo resolveu de vez o problema.";
             expect(hook.conversationWorthDistilling(say("user", `${fact} ${refusal}`))).toBe(false);
@@ -439,6 +443,7 @@ describe("run — a decision made only in the conversation (no file) becomes mem
             ["The card number must not be stored anywhere in our database, not even for a minute: the auditor failed our partner for exactly that last week."],
             ["We never save this kind of token on the client, because the last audit found three of them in local storage and it took a week to rotate them all."],
             ["Não coloca o token na memória do navegador por mais de um minuto, porque a auditoria achou três deles lá e levou uma semana para trocar todos."],
+            ["A divisão do plantão entre a gente mudou: o Renato cobre a semana par e a Ivone a ímpar, a partir de segunda."],
             ["The latency between us and the bank doubled at noon because their proxy moved to another region, so our timeout had to follow it that same afternoon."],
         ])("a rule about data is no request for privacy: %s", (text) => {
             expect(hook.conversationWorthDistilling(say("user", text))).toBe(true);

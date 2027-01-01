@@ -501,8 +501,12 @@ const DO_NOT_SAVE = [
     /\b(isso|isto|esto|eso) (nao|no) (se )?(deve|debe|pode|puede) (ser |se )?(grav|salv|guard|registr|anot|memoriz|apunt)/,
     /\bnever (save|record|store|keep) (this|that|it)(?! \w)/,
     /\b(this|that|it) (should not|shouldn['’]?t|must not|cannot|can['’]?t) be (saved|recorded|stored|kept)\b/,
-    /\b(off the record|em off|fica entre nos|que quede entre nosotros|(so )?entre a gente|(keep|stays?) (this |that |it )?between us|just between us|(isso|isto|esto|eso|this|that)( aqui)? (e|es|is) (confidencial|sigiloso|segredo|secreto|confidential|private))\b/,
+    /\b(off the record|em off|fica entre nos|que quede entre nosotros|(so|fica) entre a gente|(keep|stays?) (this |that |it )?between us|just between us|(isso|isto|esto|eso|this|that)( aqui)? (e|es|is) (confidencial|sigiloso|segredo|secreto|confidential|private))\b/,
     // Keep it out of Khala, or from everyone.
+    /\bkeep (this|that|it) (out of|off) (khala|(the )?(team['’]?s )?memory)\b/,
+    /\b(isso|isto|esto|eso) (nao|no) (vai|entra|va) (pra|para|na|no|a|en|al)( la)? (memoria|khala)\b(?! d[aeo])/,
+    /\bsem (grav|salv|guard|registr|anot)ar (isso|isto|nada)\b/,
+    /\b(melhor|prefiro|mejor|prefiero) (nao|no) (grav|salv|guard|registr|anot)ar\b/,
     /\b(nao|no) (lo |la )?(quero|quiero|poe|ponha|coloca|coloque|bota|pongas|pon|deixa|deixe|adiciona|adicione) (isso |isto |esto |eso )?(no khala|en khala|(na|en la) memoria)(?! d[aeo])/,
     /\b(deixa|deixe|tira|tire|deja|mantenha|mantem) (isso |isto |esto |eso )?(fora|fuera) (da|do|de la|de) (memoria|khala)\b(?! d[aeo])/,
     /\b(do not|don['’]?t|never) (add|put|send) (this|that|it|any of this) (to|in|on|into) (khala|(the )?(team['’]?s )?memory)\b/,
