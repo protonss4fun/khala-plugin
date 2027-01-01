@@ -412,11 +412,16 @@ const MIN_CONVERSATION_CHARS = 60;
 // the team has. At 120 (0.36.0 before its release), 3 of 18 conversations written for the test never got to it.
 const MIN_STATED_CHARS = 60;
 
-// A change fits in less: "the newsletter now goes out at 9h50". From this floor on a sentence counts when it tells
-// something, so orders ("answer in one line, please") and thanks are left out of this count.
+// A change fits in less: "the newsletter now goes out at 9h50". One sentence from this floor on counts when it
+// carries a sign of a fact: a word of change, or a number.
 const MIN_TOLD_CHARS = 25;
+const TELLS_A_FACT =
+    /\b(agora|mud(ou|aram|amos|ei)|troc(ou|aram|amos|ei)|pass(ou|aram|amos|ei|a a)|vir(ou|aram)|sub(iu|iram|imos)|ca(iu|iram)|cort(ou|aram|amos|ei)|reduzi(u|ram|mos)?|aument(ou|aram|amos|ei)|deix(ou|aram|amos|ei)|sai(u|ram)|fech(ou|aram|amos|ei)|decidi(u|ram|mos)?|defini(u|ram|mos)?|proibi(u|ram|mos)?|nao \S+( \S+)? mais|(e|sao|is|are|es|son) (o |a |os |as |the |our |el |la )?(nov[oa]s?|new|nuev[oa]s?)|ahora|cambi(o|aron|amos|e)|ya no|now|no longer|any ?more|moved|changed|switched|dropped|became|went|stopped)\b|\d/;
 const ORDER_OR_THANKS =
-    /^\W*(?:(?:e|and|y|enfim|entao|so|just|only|please|por favor)[ ,]+)*(?:(?:me|te|nos) )?(?:respond|quer[oi]|quiero|preciso|somente|apenas|solo|[oa] (?:nome|arquivo|linha|name|file)|the (?:name|file|line)|olh[ae]|vej[ae]|mostr|muestr|dig[ao]|diz|dime|list[ae]|expli[cq]|fac?[ac]a|faz|haz|rod[ae]|confir|verifi|procur|busc|abr[ae]|mand[ae]|us[ae]|segue|siga|pode|puedes|nao (?:alter|mex|mud|toq|toc)|no (?:toq|cambi)|sem (?:alter|mex|mud|toc)|sin (?:toc|cambi)|give|answer|show|list|explain|tell|look|find|check|run|open|use|go|keep|do|don['’]?t|no changes|i (?:want|need)|ok|okay|certo|beleza|valeu|obrigad|thank|thx|gracias|perfeito|perfect|otimo|great|nice|show|top|sim|yes|si|isso)/;
+    /^\W*((e|and|y|enfim|entao|so|just|please|por favor|agora|now|ahora|hey|oi|ok|certo|beleza)[ ,]+)*((me|te|nos) )?(respond[aei]|quer[oi]|quiero|preciso|olh[ae]|vej[ae]|mostr[ae]|muestra|dig[ao]|diz|dime|list[ae] (os|as|o|a|todos)|expli(ca|que)|fa[cz]a?|haz|rod[ae]|confir[ae]|verifi(ca|que)|procur[ae]|abr[ae]|mand[ae]|d[ae]|cont[ae]|escrev[ae]|cri[ae]|corri[gj][ae]|traduz[a]?|resum[ae]|adicion[ae]|implement[ae]?|continu[ae]|suger[ei]|sugiere|ajud[ae]|give|answer|show me|list the|explain|tell me|write|fix|add|commit|run the|translate|summarize|what|how|qual|onde|como)\b|\b(entendi|valeu|obrigad[oa]|thanks|thank you|gracias|got it)\b/;
+// Short talks are read on a hint, so any "don't" near a verb of keeping leaves them out.
+const ASKS_NOT_TO_KEEP =
+    /\b(nao|nem|no|not|never|sem|sin|do not|don['’]?t)\b[^.!?\n]{0,25}\b(grav|salv|guard|registr|anot|memoriz|apunt|escrev|escrib|save|record|store|keep|write|note|log|remember)|\b(esquec[ae]|olvida(lo)?|forget)\b/;
 
 // "This is to remember" markers. Text is compared lowercase and with accents folded, so the
 // Portuguese patterns are written without accents.
@@ -497,8 +502,10 @@ const WRITE_MEMORY_TOOL = /^mcp__((plugin_khala_)?khala|claude_ai_khala\w*|[0-9a
 // ("no painel de faturas vale a mesma regra").
 const BARE_NO = /^\W*(nao\b(?! (sei|entendi|lembro|achei|encontrei|consegui|vi)\b)|(no|nope)(\s*[,.!;:]|(\s+\S+){0,4}\s*$|\s+(need|way|please|thanks|thank you|thx|gracias|deixa)\b))/;
 const DO_NOT_SAVE = [
-    // The spoken Brazilian order ("não registra isso"). It is also the third person, so only where a clause starts with it.
-    /(^|[.,;:!?\n] *|\b(mas|e|so|entao|por favor) )nao (me )?(grava|salva|guarda|registra|anota|memoriza) (isso|isto|nada|ess[ea]|est[ea])\b/,
+    // The spoken Brazilian order ("não registra isso"). It is also the third person ("não salva isso no servidor"), so only
+    // where a clause starts with it and ends right after what it is about.
+    /(^|[.,;:!?\n] *|\b(mas|so|entao|por favor|ah) )(nao|nem) (me )?(vai )?(grava|salva|guarda|registra|anota|memoriza|escreve)r? (isso|isto|nada( d(isso|isto))?|ess[ea] \w+|est[ea] \w+)(?=\W*$| *[.,;!\n]| (ta|hein|viu|nao|por favor|em lugar|aqui|ai|no khala|na memoria)\b)/,
+    /\b(do not|don['’]?t) (write (this|that|it) down|(note|log) (this|that|it))\b/,
     /\b(nao|nem|no) (grav|salv|guard|registr|anot|memoriz|apunt)(e|es|em|en) (isso|isto|nada|esto|eso)\b/,
     // Not a rule about something else: "definimos que o aplicativo não salve o token".
     /(?<!\b(decid|defini|combina|acord|fecha|regra)[^.,;:!?\n]{0,30}\bque (o|a|os|as|el|la|los|las) [^.,;:!?\n]{1,60} )\b(nao|nem|no) ((o|a|os|as|lo|la|los|las|me|nos) )?(grav|salv|guard|registr|anot|memoriz|apunt)(e|es|em|en)\b/,
@@ -572,6 +579,26 @@ function readSaves(jsonl) {
     return { isUnconfirmed: waiting.size > 0, afterRefusal: lines.slice(from).join("\n") };
 }
 
+const LEFT_OUT = "[left out: the person asked not to keep it]";
+// An order this short ("não registra isso.") points at what was said right before it.
+const MAX_BARE_ORDER_CHARS = 45;
+
+/**
+ * The transcript without what the person asked not to keep. A session that touched files is always read, and telling the
+ * extractor about the request did not work (01/01/2027: the fact was kept in 6 of 6 runs), so the sentence never gets there.
+ * @param {string} transcript
+ * @param {string} jsonl
+ * @returns {string}
+ */
+function withoutRefused(transcript, jsonl) {
+    const sentences = userUtterances(jsonl).flatMap((text) => text.split(/(?<=[.!?])\s+|\n+/)).filter((sentence) => sentence.trim());
+    const refused = sentences.filter((sentence, index) => {
+        const next = sentences[index + 1] || "";
+        return refusesSaving(foldText(sentence)) || (next.length <= MAX_BARE_ORDER_CHARS && refusesSaving(foldText(next)));
+    });
+    return refused.reduce((rest, sentence) => rest.split(sentence).join(LEFT_OUT), transcript);
+}
+
 /** The compaction summary and the notes Claude Code writes as a user message: nobody typed them. */
 const isTyped = (line) => {
     const entry = parsedLine(line) || {};
@@ -597,7 +624,9 @@ function statesEnough(jsonl) {
     const said = userUtterances(jsonl.split("\n").filter(isTyped).join("\n"));
     if (said.map(foldText).some(refusesSaving)) return false;
     const sentences = said.flatMap(sentencesIn);
-    return lengthOf(sentences) >= MIN_STATED_CHARS || lengthOf(sentences.filter((sentence) => !ORDER_OR_THANKS.test(sentence))) >= MIN_TOLD_CHARS;
+    if (lengthOf(sentences) >= MIN_STATED_CHARS) return true;
+    const isTold = (sentence) => sentence.trim().length >= MIN_TOLD_CHARS && TELLS_A_FACT.test(sentence) && !ORDER_OR_THANKS.test(sentence);
+    return sentences.some(isTold) && !said.map(foldText).some((text) => ASKS_NOT_TO_KEEP.test(text));
 }
 
 /** Does the text ask to keep something, or state a decision? Questions only count for the older markers. */
@@ -791,7 +820,7 @@ async function distillSession({ env, deps, event, jsonl, transcript, auth, readF
         return skipUnworthy({ part, trail, projectId, lostChars: stretchChars(jsonl), blocked });
     }
     const since = sessionCommits.stretchStart(jsonl);
-    return distillAndIngest({ env, deps, event, transcript, auth, groups, errors, send, store, conflicts, handOff, trail, keepAlive, since });
+    return distillAndIngest({ env, deps, event, jsonl, transcript, auth, groups, errors, send, store, conflicts, handOff, trail, keepAlive, since });
 }
 
 /**
@@ -813,7 +842,7 @@ function skipUnworthy({ part, trail, projectId, lostChars, blocked }) {
 }
 
 /** The single `claude -p` of the session, then one ingest per project. */
-async function distillAndIngest({ env, deps, event, transcript, auth, groups, errors, send, store, conflicts, handOff, trail, keepAlive = () => undefined, since = NaN }) {
+async function distillAndIngest({ env, deps, event, jsonl, transcript, auth, groups, errors, send, store, conflicts, handOff, trail, keepAlive = () => undefined, since = NaN }) {
     // ONE distillation for the whole session, not one per repository: each `claude -p` costs.
     const filesBlock = files.filesPromptBlock(promptTouched(groups));
     const closingBlock = reposPromptBlock(groups);
@@ -822,7 +851,7 @@ async function distillAndIngest({ env, deps, event, transcript, auth, groups, er
     // The server infers for ONE project: the only repository of a folder session, when there is one.
     const only = defaultGroup(groups);
     const watch = watchSession({ auth, env, store, groups, home: groups[only].projectId, cwd: files.projectRoot(event, env), sessionId: event.session_id, deps, trail });
-    const distilled = (deps.distill || distillLocally)({ transcript, env, exec: deps.exec, filesBlock, errorsBlock, ...(closingBlock ? { closingBlock } : {}), ...watch.ask, report });
+    const distilled = (deps.distill || distillLocally)({ transcript: withoutRefused(transcript, jsonl), env, exec: deps.exec, filesBlock, errorsBlock, ...(closingBlock ? { closingBlock } : {}), ...watch.ask, report });
     keepAlive();
     // Before anything that ends the work: a session may have an alert and no observation.
     await watch.report();

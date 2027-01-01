@@ -305,6 +305,72 @@ describe("run — a decision made only in the conversation (no file) becomes mem
             expect(hook.conversationWorthDistilling(say("user", text))).toBe(true);
         });
 
+        it.each([
+            ["Checkout agora aceita Pix."],
+            ["Topázio é o novo fornecedor de SMS."],
+            ["Users now sign in with SSO only."],
+            ["Google SSO is off in staging now."],
+            ["Dois aprovadores bastam agora."],
+            ["Simone cuida do financeiro agora."],
+            ["Faturas vencem no dia 10 agora."],
+            ["Keep-alive caiu para 30 segundos."],
+            ["Sim, o limite agora é 40 MB."],
+            ["Do not ship on Fridays anymore."],
+            ["Go live moved to March 3rd."],
+            ["Sistema de notas saiu do ar às 3h."],
+            ["Pode parcelar em 12x agora."],
+            ["El respaldo ahora corre a las 3."],
+        ])("reads it whatever word the sentence starts with: %s", (text) => {
+            expect(hook.conversationWorthDistilling(say("user", text))).toBe(true);
+        });
+
+        it.each([
+            ["Don't write this down."],
+            ["Não escreve isso."],
+            ["Nem registra isso."],
+            ["Não salva."],
+            ["Não registra não."],
+            ["Não salvar isso."],
+            ["Esquece isso."],
+            ["Isso não é pra ficar salvo."],
+            ["No lo anotes."],
+            ["Don't note that."],
+            ["Forget I said it."],
+            ["Ah não registra isso."],
+            ["Não vai registrar isso."],
+            ["Não grava o que eu falei."],
+        ])("a short change followed by a request not to keep it makes no call: %s", (refusal) => {
+            expect(hook.conversationWorthDistilling(say("user", `O backup agora roda às 3h. ${refusal}`))).toBe(false);
+        });
+
+        it.each([
+            ["Legal, entendi agora, valeu!"],
+            ["Entendi, faz sentido mesmo."],
+            ["Traduz esse texto pra inglês."],
+            ["Agora roda os testes de novo."],
+            ["Write a haiku about the sea."],
+            ["Fix the failing test in auth."],
+            ["Me conta uma piada de elevador."],
+            ["Resume isso em três linhas."],
+            ["Muito obrigado, era isso que eu queria."],
+            ["Hmm, deixa eu pensar um pouco."],
+        ])("makes no call for a short order or thanks: %s", (text) => {
+            expect(hook.conversationWorthDistilling(say("user", text))).toBe(false);
+        });
+
+        it("does not add up scraps of several messages", () => {
+            const scraps = ["bom dia", "tudo bem", "vamos la agora", "entendi"].map((text) => say("user", text));
+            expect(hook.conversationWorthDistilling(scraps.join("\n"))).toBe(false);
+        });
+
+        it.each([
+            ["Mudou: o app agora só faz cache e não salva essa senha no disco por causa da auditoria."],
+            ["O coletor lê o cartão mas não registra esse número no log, por exigência do PCI."],
+            ["Regra nova do caixa: não registra nada antes do PIX cair, mesmo que o cliente mostre o comprovante."],
+        ])("does not take a rule about the product for a request not to keep it: %s", (text) => {
+            expect(hook.conversationWorthDistilling(say("user", text))).toBe(true);
+        });
+
         it.each([["ok, pode seguir assim"], ["Obrigado, ficou ótimo!"], ["thanks, looks good to me"], ["Onde fica o horário da newsletter?"]])("makes no call for: %s", (text) => {
             expect(hook.conversationWorthDistilling(say("user", text))).toBe(false);
         });
@@ -402,7 +468,7 @@ describe("run — a decision made only in the conversation (no file) becomes mem
         });
 
         it("adds up what was stated over several messages", () => {
-            const half = "O DHCP caía à noite.";
+            const half = "A impressora sumia da rede toda noite, por causa do DHCP.";
             expect(hook.conversationWorthDistilling(say("user", half))).toBe(false);
             expect(hook.conversationWorthDistilling([say("user", half), say("user", half)].join("\n"))).toBe(true);
         });
@@ -647,6 +713,20 @@ describe("run — a stretch without files: the extractor decides once it is long
         await hook.run(env, { input, readFile: () => lines.join("\n"), rootOf, distill, postIngest: jest.fn(async () => true), fallback: jest.fn() });
         return distill.mock.calls.length;
     }
+
+    it.each([
+        ["Cortei o bônus da equipe pra 5%, mas não registra isso em lugar nenhum. O limite de fotos agora é 6."],
+        ["Cortei o bônus da equipe pra 5%. Não registra isso. O limite de fotos agora é 6."],
+    ])("in a session with files, what the person asked not to keep never gets to the extractor: %s", async (said) => {
+        const edit = JSON.stringify({ type: "assistant", message: { content: [{ type: "tool_use", name: "Edit", input: { file_path: "/repos/my-app/a.js" } }] } });
+        const distill = jest.fn(() => []);
+        await hook.run(env, { input: event, readFile: () => [say("user", said), edit].join("\n"), rootOf, distill, postIngest: jest.fn(async () => true), fallback: jest.fn() });
+
+        const { transcript } = distill.mock.calls[0][0];
+        expect(transcript).not.toContain("5%");
+        expect(transcript).toContain("O limite de fotos agora é 6.");
+    });
+
 
     it("sends the real case to the extractor: a `!` apply and the agent's reading, with no file", async () => {
         // Arrange

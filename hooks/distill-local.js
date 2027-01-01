@@ -200,12 +200,13 @@ function sliceJson(raw, open, close) {
 
 /**
  * A plain array (old format) only counts when it holds real observations: a stray `[]` in a CLI
- * error message ("overloaded []") must not pass for "nothing durable".
+ * error message ("overloaded []") must not pass for "nothing durable". Nor does `told`, the sorting of
+ * what the person said, private talk included: cut short or malformed, it must not leave as a memory.
  * @param {unknown} value
  * @returns {boolean}
  */
 function isObservationList(value) {
-    return Array.isArray(value) && value.length > 0 && value.every((item) => item && typeof item === "object" && !Array.isArray(item));
+    return Array.isArray(value) && value.length > 0 && value.every((item) => item && typeof item === "object" && !Array.isArray(item) && !("quote" in item));
 }
 
 /** The observations of the answer. One with the alerts alone has none: that list must not pass for them. */
@@ -234,6 +235,7 @@ function readDistillation(text) {
     if (Array.isArray(observations)) return { request: requestOf(object), observations, alerts: Array.isArray(object.alerts) ? object.alerts : [] };
     // The old "nothing durable" form is the whole output being `[]`.
     if (raw === "[]") return { request: "", observations: [], alerts: [] };
+    if (/"told"\s*:/.test(raw)) return null;
     const array = sliceJson(raw, "[", "]");
     return isObservationList(array) ? { request: "", observations: array, alerts: [] } : null;
 }

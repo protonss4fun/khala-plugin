@@ -4,13 +4,13 @@
 
 ### A change told in one short sentence is kept
 
-- One sentence that tells something is enough to be read ("the backup window is 3am now"): at least 25 characters,
-  with questions, orders and thanks left out. Until now it took 60. More short sessions make one `claude -p` call
-  (Haiku by default) at the end.
+- One sentence that tells a change or a number is enough to be read ("the backup window is 3am now"): at least 25
+  characters, with questions, orders and thanks left out. Until now it took 60. More short sessions make one `claude -p`
+  call (Haiku by default) at the end.
 - A decision about the product told inside a story about a relative, a friend or a neighbour is no longer lost: the
   extractor now sorts what you told (product, private, open, keep out) before it answers. Each answer is a bit longer.
-- "não registra isso", "não guarda isso", "não salva essa parte", the spoken way of asking in Brazil, is now
-  understood as a request not to save.
+- More ways of asking not to keep something are understood ("não registra isso", "don't write this down"). In a session
+  that touched files, that sentence is now taken out before the extractor reads the conversation.
 
 ## 0.36.0
 
