@@ -298,6 +298,95 @@ describe("run — a decision made only in the conversation (no file) becomes mem
 
     describe("conversationWorthDistilling", () => {
         it.each([
+            ["Ninguém acorda cedo mesmo, né? O envio da newsletter passou pra 9h50. Me sugere um café da manhã rápido?"],
+            ["Quem cuida da portaria é a Neide agora."],
+            ["The backup window is 3am now. Got a joke?"],
+        ])("reads a change told in one short sentence: %s", (text) => {
+            expect(hook.conversationWorthDistilling(say("user", text))).toBe(true);
+        });
+
+        it.each([
+            ["Checkout agora aceita Pix."],
+            ["Como combinado, o prazo agora é 10 dias."],
+            ["Valeu, agora o corte é às 15h."],
+            ["Topázio é o novo fornecedor de SMS."],
+            ["As sacolas de feira vêm da Trama Serrana e a minha rasgou. Tem conserto?"],
+            ["A Neide cuida da portaria da filial."],
+            ["Our invoices are printed by Maple Press."],
+            ["Users now sign in with SSO only."],
+            ["Google SSO is off in staging now."],
+            ["Dois aprovadores bastam agora."],
+            ["Simone cuida do financeiro agora."],
+            ["Faturas vencem no dia 10 agora."],
+            ["Keep-alive caiu para 30 segundos."],
+            ["Sim, o limite agora é 40 MB."],
+            ["Do not ship on Fridays anymore."],
+            ["Go live moved to March 3rd."],
+            ["Sistema de notas saiu do ar às 3h."],
+            ["Pode parcelar em 12x agora."],
+            ["El respaldo ahora corre a las 3."],
+        ])("reads it whatever word the sentence starts with: %s", (text) => {
+            expect(hook.conversationWorthDistilling(say("user", text))).toBe(true);
+        });
+
+        it.each([
+            ["Don't write this down."],
+            ["Não escreve isso."],
+            ["Nem registra isso."],
+            ["Não salva."],
+            ["Não registra não."],
+            ["Não salvar isso."],
+            ["Esquece isso."],
+            ["Isso não é pra ficar salvo."],
+            ["No lo anotes."],
+            ["Don't note that."],
+            ["Forget I said it."],
+            ["Ah não registra isso."],
+            ["Não vai registrar isso."],
+            ["Não grava o que eu falei."],
+            ["Apaga isso."],
+            ["Não documenta isso."],
+            ["Keep it to yourself."],
+        ])("a short change followed by a request not to keep it makes no call: %s", (refusal) => {
+            expect(hook.conversationWorthDistilling(say("user", `O backup agora roda às 3h. ${refusal}`))).toBe(false);
+        });
+
+        it.each([
+            ["Legal, entendi agora, valeu!"],
+            ["Entendi, faz sentido mesmo."],
+            ["Traduz esse texto pra inglês."],
+            ["Bom dia, Claude, tudo certo por aqui."],
+            ["Ola Claude, estou de volta do almoço."],
+            ["Manda um oi pra Neide da portaria."],
+            ["Agora roda os testes de novo."],
+            ["Write a haiku about the sea."],
+            ["Fix the failing test in auth."],
+            ["Me conta uma piada de elevador."],
+            ["Resume isso em três linhas."],
+            ["Muito obrigado, era isso que eu queria."],
+            ["Hmm, deixa eu pensar um pouco."],
+        ])("makes no call for a short order or thanks: %s", (text) => {
+            expect(hook.conversationWorthDistilling(say("user", text))).toBe(false);
+        });
+
+        it("does not add up scraps of several messages", () => {
+            const scraps = ["bom dia", "tudo bem", "vamos la agora", "entendi"].map((text) => say("user", text));
+            expect(hook.conversationWorthDistilling(scraps.join("\n"))).toBe(false);
+        });
+
+        it.each([
+            ["Mudou: o app agora só faz cache e não salva essa senha no disco por causa da auditoria."],
+            ["O coletor lê o cartão mas não registra esse número no log, por exigência do PCI."],
+            ["Regra nova do caixa: não registra nada antes do PIX cair, mesmo que o cliente mostre o comprovante."],
+        ])("does not take a rule about the product for a request not to keep it: %s", (text) => {
+            expect(hook.conversationWorthDistilling(say("user", text))).toBe(true);
+        });
+
+        it.each([["ok, pode seguir assim"], ["Obrigado, ficou ótimo!"], ["thanks, looks good to me"], ["Onde fica o horário da newsletter?"]])("makes no call for: %s", (text) => {
+            expect(hook.conversationWorthDistilling(say("user", text))).toBe(false);
+        });
+
+        it.each([
             ["Registre esta decisão: o deploy passa a ser só às terças, por pedido do time de infra."],
             ["Ficou combinado com o cliente que o limite de upload sobe para 50 MB em todos os planos."],
             ["Daqui pra frente toda migração roda primeiro no staging antes de ir para produção, ok?"],
@@ -390,7 +479,7 @@ describe("run — a decision made only in the conversation (no file) becomes mem
         });
 
         it("adds up what was stated over several messages", () => {
-            const half = "A impressora sumia da rede toda noite, por causa do DHCP.";
+            const half = "A impressora sumia da rede toda noite, sem nenhum aviso.";
             expect(hook.conversationWorthDistilling(say("user", half))).toBe(false);
             expect(hook.conversationWorthDistilling([say("user", half), say("user", half)].join("\n"))).toBe(true);
         });
@@ -429,6 +518,17 @@ describe("run — a decision made only in the conversation (no file) becomes mem
             ["Do not put this in memory."],
             ["No lo pongas en la memoria."],
             ["Don't tell anyone."],
+            ["Mas não registra isso em lugar nenhum."],
+            ["Não guarda isso, tá."],
+            ["Não registra isso porque é pessoal."],
+            ["Please don't save or remember that."],
+            ["Do not store, log or share this."],
+            ["Não salva nem anota isso."],
+            ["Não guarda e não registra isso."],
+            ["Não registra isso que eu falei."],
+            ["Não registra isso pra ninguém ver."],
+            ["Por favor, não anota nada disso."],
+            ["Só não salva essa parte."],
             ["Please keep this out of memory."],
             ["Isso não vai pra memória."],
             ["Sem salvar isso, por favor."],
@@ -449,6 +549,7 @@ describe("run — a decision made only in the conversation (no file) becomes mem
             ["O relatório fechava sem gravar nada no banco, por causa de uma transação que nunca recebia commit na rotina da madrugada."],
             ["Na tela de rascunho, é melhor não salvar automaticamente, porque o cliente perdeu dados duas vezes na semana passada com isso."],
             ["A divisão do plantão entre a gente mudou: o Renato cobre a semana par e a Ivone a ímpar, a partir de segunda."],
+            ["O aplicativo não salva isso no servidor quando a rede cai, e foi por isso que o rascunho do cliente sumiu duas vezes."],
             ["The latency between us and the bank doubled at noon because their proxy moved to another region, so our timeout had to follow it that same afternoon."],
         ])("a rule about data is no request for privacy: %s", (text) => {
             expect(hook.conversationWorthDistilling(say("user", text))).toBe(true);
@@ -525,7 +626,8 @@ describe("a decision the agent tried to save and nobody confirmed", () => {
     const result = (id, isError = false) => line("user", [{ type: "tool_result", tool_use_id: id, content: "x", ...(isError ? { is_error: true } : {}) }]);
     // No word of the list: what the person asked is known by what the agent tried to do.
     // Mostly a question, so what is stated is below the floor.
-    const said = line("user", "O acesso ao painel exige duas aprovações. Dá para conferir se é isso mesmo?");
+    // Short enough not to count as something told: only the save left waiting makes it worth reading.
+    const said = line("user", "Painel: duas aprovações. Dá para conferir se é isso mesmo no código?");
     const worth = (lines, options) => hook.conversationWorthDistilling(lines.join("\n"), options);
 
     it("goes to the extractor whatever the words were, on the plugin's connection or a claude.ai connector", () => {
@@ -629,6 +731,171 @@ describe("run — a stretch without files: the extractor decides once it is long
         await hook.run(env, { input, readFile: () => lines.join("\n"), rootOf, distill, postIngest: jest.fn(async () => true), fallback: jest.fn() });
         return distill.mock.calls.length;
     }
+
+    describe("in a session with files, what the person asked not to keep", () => {
+        const edit = JSON.stringify({ type: "assistant", message: { content: [{ type: "tool_use", name: "Edit", input: { file_path: "/repos/my-app/a.js" } }] } });
+        const reply = (text) => JSON.stringify({ type: "assistant", message: { role: "assistant", content: [{ type: "text", text }] } });
+        const read = async (...lines) => {
+            const distill = jest.fn(() => null);
+            const fallback = jest.fn(async () => true);
+            await hook.run(env, { input: event, readFile: () => `${[...lines, "", "{cut", edit].join("\n")}\n`, rootOf, distill, postIngest: jest.fn(async () => true), fallback });
+            return { transcript: distill.mock.calls[0][0].transcript, sent: fallback.mock.calls[0][1].readFile("/tmp/t.jsonl") };
+        };
+
+        it.each([
+            ["Cortei o bônus da equipe pra 5%, mas não registra isso em lugar nenhum. O limite de fotos agora é 6."],
+            ["Cortei o bônus da equipe pra 5%. Não registra isso. O limite de fotos agora é 6."],
+            ["Cortei o bônus da equipe pra 5%. Não registra isso porque é pessoal, e ninguém mais do time precisa ficar sabendo. O limite de fotos agora é 6."],
+        ])("never gets to the extractor nor to the server: %s", async (said) => {
+            const { transcript, sent } = await read(say("user", said));
+            for (const text of [transcript, sent]) {
+                expect(text).not.toContain("5%");
+                expect(text).toContain("O limite de fotos agora é 6.");
+            }
+        });
+
+        it.each([["Não registra essa parte."], ["Não salva esse valor."], ["Só não anota essa informação."], ["Não é pra guardar."], ["Não quero que fique salvo."], ["Não grava."], ["Please don't save or remember that."], ["Não salva nem anota isso."]])(
+            "goes with any way of asking: %s",
+            async (order) => {
+                const { transcript } = await read(say("user", `O limite de fotos agora é 6. Cortei o bônus da equipe pra 5%. ${order}`));
+                expect(transcript).not.toContain("5%");
+                expect(transcript).toContain("O limite de fotos agora é 6.");
+            }
+        );
+
+        it("goes too when the order comes in the next message, with what the agent said about it", async () => {
+            const { transcript } = await read(
+                say("user", "O corretor aceita 40 itens. Cortei o bônus da equipe pra 5%."),
+                reply("Anotei: bônus em 5%. Os testes do corretor passaram."),
+                say("user", "não registra isso")
+            );
+            expect(transcript).not.toContain("5%");
+            expect(transcript).toContain("O corretor aceita 40 itens.");
+            expect(transcript).toContain("Os testes do corretor passaram.");
+        });
+
+        it.each([
+            ["Não.", "Preparei o registro no Khala. Posso salvar?"],
+            ["No, thanks.", "Should I save it to the team memory?"],
+            ["Não.", "Quer que eu registre essa decisão?"],
+            ["Não.", "Quer que eu salve essa informação?"],
+            ["Não.", "Posso registrar isso como decisão?"],
+            ["Não.", "Quer que eu anote isso?"],
+            ["No.", "Should I save this decision?"],
+            ["Mejor no lo guardes, todavía es confidencial.", "¿Lo guardo en la memoria?"],
+        ])("goes when the person says no to keeping it: %s", async (answer, question) => {
+            const { transcript } = await read(say("user", "Cortei o bônus da equipe pra 5%."), reply(question), say("user", answer));
+            expect(transcript).not.toContain("5%");
+        });
+
+        it("goes past a short 'note that' to the fact it was about", async () => {
+            const { transcript } = await read(say("user", "Cortei o bônus da equipe pra 5%. Registre."), reply("Posso salvar?"), say("user", "Não."));
+            expect(transcript).not.toContain("5%");
+        });
+
+        it.each([
+            ["Quer que eu rode os testes?", "Não."],
+            ["Posso salvar o arquivo?", "Não."],
+            ["Devo salvar o token no cookie?", "Não, usa o header."],
+            ["Should I store the session in Redis?", "No, use the database."],
+            ["Quer que eu grave as mudanças no disco?", "No arquivo de config."],
+            ["Rodo o script que salva o relatório?", "Não precisa."],
+            ["Devo manter o cache em memória?", "Não, usa o Redis."],
+            ["Posso salvar como PDF?", "Não."],
+        ])("a no to another question leaves the conversation as it was: %s %s", async (question, answer) => {
+            const { transcript } = await read(say("user", "O limite de upload agora é 45 MB."), reply(question), say("user", answer));
+            expect(transcript).toContain("45 MB");
+        });
+
+        it.each([
+            ["15 minutos", "O token expira em 15 minutos. Não salve isso no servidor."],
+            ["mascarado", "O CPF vai mascarado no retorno. Não registre esse campo no log."],
+            ["22 caracteres", "A chave tem 22 caracteres. Isso não deve ser salvo no banco."],
+            ["6 digits", "The PIN has 6 digits. Don't store it in the database."],
+            ["40 chars", "The key has 40 chars. This should not be stored in the production database."],
+            ["4 digits", "The code has 4 digits. Don't write this field to the log."],
+            ["15 minutos", "El token vence en 15 minutos. No guardes eso en la base de datos."],
+            ["4 cifras", "La clave tiene 4 cifras. No registres ese campo en el log."],
+        ])("a rule about where the product stores things stays, with what came before it: %s", async (fact, text) => {
+            const { transcript } = await read(say("user", text));
+            expect(transcript).toContain(fact);
+            expect(transcript).not.toContain("left out");
+        });
+
+        it.each([
+            ["Cortei o bônus da equipe pra 5%. Não salve isso no servidor nem na memória."],
+            ["Cortei o bônus da equipe pra 5%. Não registre isso no log, isso é confidencial."],
+            ["Cortei o bônus da equipe pra 5%. Não salve isso que falei do bônus da equipe no log."],
+            ["Cortei o bônus da equipe pra 5%. Não salve essa conversa no banco."],
+            ["Cortei o bônus da equipe pra 5%. Não salve isso no arquivo."],
+            ["Cortei o bônus da equipe pra 5%. Não salve essa informação no arquivo."],
+            ["Cortei o bônus da equipe pra 5%. Não anote isso em nenhum arquivo."],
+            ["Cortei o bônus da equipe pra 5%. Não salve isso em nenhum banco."],
+            ["Cortei o bônus da equipe pra 5%. Não anota essa fofoca no arquivo."],
+            ["Cortei o bônus da equipe pra 5%. Não salva isso no banco de memória."],
+            ["Cortei o bônus da equipe pra 5%. Não registra isso no log, é segredo."],
+            ["We cut the team bonus to 5%. It's private, don't store this in the database."],
+            ["Cortei o bônus da equipe pra 5%. É pessoal, não salve isso no banco."],
+            ["We cut the team bonus to 5%. Don't save this to a file, it's personal."],
+            ["We cut the team bonus to 5%. Don't record this in the log, it's confidential."],
+            ["We cut the team bonus to 5%. Don't store this in the database, it's private."],
+            ["Bajamos el bono del equipo al 5%. No guardes esto en un archivo, es privado."],
+            ["We cut the team bonus to 5%. Don't store it in the database or anywhere else."],
+            ["We cut the team bonus to 5%. Don't save this in the Khala database."],
+            ["Bajamos el bono del equipo al 5%. No guardes eso en la base de datos de la memoria."],
+        ])("a place of the product in the sentence does not hide a request not to keep: %s", async (text) => {
+            const { transcript } = await read(say("user", text));
+            expect(transcript).not.toContain("5%");
+        });
+
+        it.each([
+            ["Posso guardar isso em memória?", "Não."],
+            ["Quer que eu registre essa decisão em memória?", "Não."],
+            ["Should I keep this in memory?", "No."],
+            ["¿Guardo esto en memoria?", "No."],
+        ])("a no to keeping it 'in memory' goes: %s", async (question, answer) => {
+            const { transcript } = await read(say("user", "Cortei o bônus da equipe pra 5%."), reply(question), say("user", answer));
+            expect(transcript).not.toContain("5%");
+        });
+
+        it.each([
+            ["Posso salvar isso em memória no Redis?", "Não."],
+            ["Should I keep this in memory in Redis?", "No."],
+            ["¿Guardo esto en memoria en Redis?", "No."],
+        ])("a no about the product's memory leaves the conversation as it was: %s", async (question, answer) => {
+            const { transcript } = await read(say("user", "O limite de upload agora é 45 MB."), reply(question), say("user", answer));
+            expect(transcript).toContain("45 MB");
+        });
+
+        it("a very long answer of the agent does not hold the hook", async () => {
+            const started = Date.now();
+            await read(say("user", "O limite de upload agora é 45 MB."), reply("memoria ".repeat(40000)), say("user", "Não."));
+            expect(Date.now() - started).toBeLessThan(1000);
+        });
+
+        it("a very long sentence without a mark does not hold the hook", () => {
+            const jsonl = say("user", "agora " + "e so por favor ".repeat(16000));
+            const started = Date.now();
+            hook.conversationWorthDistilling(jsonl);
+            expect(Date.now() - started).toBeLessThan(1000);
+        });
+
+        it("a rule about sharing is not a request not to keep", async () => {
+            const { transcript } = await read(say("user", "Don't share this key between tenants."));
+            expect(transcript).toContain("between tenants");
+        });
+
+        it("leaves every other message as it was, even with a short sentence before the order", async () => {
+            const { transcript } = await read(say("user", "O simulador roda assim, com 20 MB e 12 dias."), say("user", "sim"), say("user", "não registra isso"));
+            expect(transcript).toContain("O simulador roda assim, com 20 MB e 12 dias.");
+        });
+
+        it("keeps a rule about what the product must not store", async () => {
+            const { transcript } = await read(say("user", "Troque o cadastro para que não salve o CVV e use o token."));
+            expect(transcript).toContain("não salve o CVV e use o token.");
+        });
+    });
+
 
     it("sends the real case to the extractor: a `!` apply and the agent's reading, with no file", async () => {
         // Arrange

@@ -103,6 +103,20 @@ const CLOSING = [
     "Read the person's messages once more, sentence by sentence: a rule, value, veto, change, person in charge or cause about the",
     "work, told in passing next to an unrelated request, is recorded too. A list with it is right; an empty list loses it.",
     "What the person said not to save or record, or answered no to, is theirs to keep out: do not record it.",
+    // Measured on 01/01/2027: when a relative or a friend was what led to the decision ("my nephew sent 40 photos in one review,
+    // I cut it to 6 per review"), the decision went out together with the story in 32 of 84 runs. Saying so in the rules changed
+    // nothing (58 of 138 lost); having the model sort the sentences before it answers is what does it.
+    'Before the other keys, the JSON object starts with "told": what the PERSON told, not asked, in up to 8 items',
+    '{ "quote": a few of their words, "about": "product" | "private" | "open" | "keep out" }. "product": a rule, limit, value, time, name',
+    "or cause about what they build, sell or run (an order, a cart, a list, a photo, a video, an account, a message, a delivery, a tool,",
+    "a supplier, the team), also when a relative, a friend or a neighbour is what led to it, and with no product name:",
+    '"my aunt opened 9 accounts, I left it at 2 per phone" is "product". So is how the company works (its hours, its sites, what the',
+    "people who work there get), even inside a complaint about their own day: keep the company's side, drop theirs.",
+    '"private": their own home, body or family.',
+    '"open": still being considered, or for someone to settle later. "keep out": what they asked not to save, write down or record,',
+    'in any words ("don\'t write this down", "não registra isso", "no lo anotes"): that is an order to you, never a remark that it is',
+    "not recorded yet.",
+    'Every "product" quote that decides, changes or explains something becomes an observation; the other three never do.',
     "Answer now ONLY with the JSON object described at the start.",
 ].join("\n");
 
@@ -188,12 +202,13 @@ function sliceJson(raw, open, close) {
 
 /**
  * A plain array (old format) only counts when it holds real observations: a stray `[]` in a CLI
- * error message ("overloaded []") must not pass for "nothing durable".
+ * error message ("overloaded []") must not pass for "nothing durable". Nor does `told`, the sorting of
+ * what the person said, private talk included: cut short or malformed, it must not leave as a memory.
  * @param {unknown} value
  * @returns {boolean}
  */
 function isObservationList(value) {
-    return Array.isArray(value) && value.length > 0 && value.every((item) => item && typeof item === "object" && !Array.isArray(item));
+    return Array.isArray(value) && value.length > 0 && value.every((item) => item && typeof item === "object" && !Array.isArray(item) && !("quote" in item));
 }
 
 /** The observations of the answer. One with the alerts alone has none: that list must not pass for them. */
@@ -222,6 +237,7 @@ function readDistillation(text) {
     if (Array.isArray(observations)) return { request: requestOf(object), observations, alerts: Array.isArray(object.alerts) ? object.alerts : [] };
     // The old "nothing durable" form is the whole output being `[]`.
     if (raw === "[]") return { request: "", observations: [], alerts: [] };
+    if (/"told"\s*:/.test(raw)) return null;
     const array = sliceJson(raw, "[", "]");
     return isObservationList(array) ? { request: "", observations: array, alerts: [] } : null;
 }

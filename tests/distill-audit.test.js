@@ -232,6 +232,28 @@ describe("distill audit — why the local claude -p failed", () => {
         expect(input).toContain('"seen" is the line where you saw it, copied as it was, with the value replaced by ••••.');
     });
 
+    it("has the model sort what the person told before it answers, and keeps that sorting on this machine", () => {
+        const told = '"told":[{"quote":"my cousin, {2} lists","about":"product"},{"quote":"a secret","about":"keep out"}]';
+        const exec = jest.fn(() => `{${told},"request":"r","observations":[{"type":"decision","title":"Wish list capped at 45"}]}`);
+
+        const found = distillLocal.distillLocally({ transcript: "the talk", env: binaryEnv, exec, report: jest.fn(), now: () => 0 });
+
+        const asked = exec.mock.calls[0][2].input.split("</transcript>")[1];
+        expect(asked).toContain('starts with "told"');
+        expect(found).toEqual([{ type: "decision", title: "Wish list capped at 45", request: "r" }]);
+    });
+
+    it.each([
+        ['{"told":[{"quote":"private talk","about":"private"}],"request":"r"}'],
+        ['{"told":[{"quote":"private talk","about":"private"}],"request":"r","observations":"none"}'],
+        ['{"told":[{"quote":"private talk","about":"private"}],"request":"r","observations":[{"type":"deci'],
+        ['[{"quote":"private talk","about":"private"}]'],
+    ])("never takes that sorting for the memories when the answer is malformed: %s", (answer) => {
+        const found = distillLocal.distillLocally({ transcript: "x", env: binaryEnv, exec: () => answer, report: jest.fn(), now: () => 0 });
+
+        expect(found).toBeNull();
+    });
+
     it("reports the exit code and only the class of the stderr error, captured instead of shown", () => {
         // Arrange
         const report = jest.fn();

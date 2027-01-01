@@ -404,13 +404,26 @@ const MIN_STRETCH_CHARS = captureParts.MIN_PART_CHARS;
 // Khala's own MCP tools: what they return is already memory, so calling them is not work to record.
 const KHALA_MCP_TOOL = /^mcp__(plugin_khala_)?khala__/;
 
-// Floor of user text (sum of their messages) for a session without files to be worth distilling.
+// Floor of user text (sum of their messages) for a marker or a save left waiting to be worth distilling.
 const MIN_CONVERSATION_CHARS = 60;
 
 // Floor of what the person stated (their messages without the questions) from which no marker is needed.
 // About one sentence: "the minimum order for the interior went up, it is R$ 112 now" already changes a memory
 // the team has. At 120 (0.36.0 before its release), 3 of 18 conversations written for the test never got to it.
 const MIN_STATED_CHARS = 60;
+
+// A change fits in less: "the newsletter now goes out at 9h50". One sentence from this floor on counts when it
+// carries a sign of a fact: a word of change, a number or a name.
+const MIN_TOLD_CHARS = 25;
+const TELLS_A_FACT =
+    /\b(agora|mud(ou|aram|amos|ei)|troc(ou|aram|amos|ei)|pass(ou|aram|amos|ei|a a)|vir(ou|aram)|sub(iu|iram|imos)|ca(iu|iram)|cort(ou|aram|amos|ei)|reduzi(u|ram|mos)?|aument(ou|aram|amos|ei)|deix(ou|aram|amos|ei)|sai(u|ram)|fech(ou|aram|amos|ei)|decidi(u|ram|mos)?|defini(u|ram|mos)?|proibi(u|ram|mos)?|nao \S+( \S+)? mais|(e|sao|is|are|es|son) (o |a |os |as |the |our |el |la )?(nov[oa]s?|new|nuev[oa]s?)|ahora|cambi(o|aron|amos|e)|ya no|now|no longer|any ?more|moved|changed|switched|dropped|became|went|stopped)\b|\d/;
+// "The mugs come from Maple Press": a name after the first word says who does it. A greeting names the agent.
+const NAMES_SOMEONE = /\p{L}[\p{L}\d]*[\s,]+(?:[^.!?]*\s)?(?!(?:Claude|Khala|I)\b)\p{Lu}\p{L}{2,}/u;
+const ORDER_OR_THANKS =
+    /^\W*((e|and|y|enfim|entao|so|just|please|por favor|agora|now|ahora|hey|oi|ok|certo|beleza|legal|ah|ta|valeu|(muito )?obrigad[oa]|thanks|thank you|gracias)[ ,]+)*((me|te|nos) )?(respond[aei]|quer[oi]|quiero|preciso|olh[ae]|vej[ae]|mostr[ae]|muestra|dig[ao]|diz|dime|list[ae] (os|as|o|a|todos)|expli(ca|que)|fa[cz]a?|haz|rod[ae]|confir[ae]|verifi(ca|que)|procur[ae]|abr[ae]|mand[ae]|d[ae]|cont[ae]|escrev[ae]|cri[ae]|corri[gj][ae]|traduz[a]?|resum[ae]|adicion[ae]|implement[ae]?|continu[ae]|suger[ei]|sugiere|ajud[ae]|give|answer|show me|list the|explain|tell me|write|fix|add|commit|run the|translate|summarize|what|how|qual|onde|como (e|eu|se|faz|faco)|entendi|got it)\b/;
+// Short talks are read on a hint, so any "don't" near a verb of keeping leaves them out.
+const ASKS_NOT_TO_KEEP =
+    /\b(nao|nem|no|not|never|sem|sin|do not|don['’]?t)\b[^.!?\n]{0,25}\b(grav|salv|guard|registr|anot|memoriz|apunt|escrev|escrib|document|save|record|store|keep|write|note|log|remember)|\b(esquec[ae]|apag[ae]|olvida(lo)?|borra(lo)?|forget|delete (this|that|it)|to yourself)\b/;
 
 // "This is to remember" markers. Text is compared lowercase and with accents folded, so the
 // Portuguese patterns are written without accents.
@@ -491,11 +504,15 @@ const WRITE_MEMORY_TOOL = /^mcp__((plugin_khala_)?khala|claude_ai_khala\w*|[0-9a
 // ("no painel de faturas vale a mesma regra").
 const BARE_NO = /^\W*(nao\b(?! (sei|entendi|lembro|achei|encontrei|consegui|vi)\b)|(no|nope)(\s*[,.!;:]|(\s+\S+){0,4}\s*$|\s+(need|way|please|thanks|thank you|thx|gracias|deixa)\b))/;
 const DO_NOT_SAVE = [
+    // The spoken Brazilian order ("não registra isso"). It is also the third person, so only where a clause starts with it.
+    /(^|[.,;:!?\n] *|\b(mas|so|entao|por favor|ah) )(nao|nem) (me )?(vai )?((grava|salva|guarda|registra|anota|memoriza|escreve|documenta)r? (nem|ou|e nao) )?(grava|salva|guarda|registra|anota|memoriza|escreve|documenta)r? ((isso|isto|nada d(isso|isto))\b|(nada|ess[ea] \w+|est[ea] \w+)(?=\W*$| *[.,;!\n]| (ta|hein|viu|nao|por favor|em|aqui|ai|no|na)\b))/,
+    /\b(do not|don['’]?t) (write (this|that|it) down|(note|log) (this|that|it))\b/,
     /\b(nao|nem|no) (grav|salv|guard|registr|anot|memoriz|apunt)(e|es|em|en) (isso|isto|nada|esto|eso)\b/,
     // Not a rule about something else: "definimos que o aplicativo não salve o token".
     /(?<!\b(decid|defini|combina|acord|fecha|regra)[^.,;:!?\n]{0,30}\bque (o|a|os|as|el|la|los|las) [^.,;:!?\n]{1,60} )\b(nao|nem|no) ((o|a|os|as|lo|la|los|las|me|nos) )?(grav|salv|guard|registr|anot|memoriz|apunt)(e|es|em|en)\b/,
     /\b(nao|no) (quero|quiero|precisa|preciso|hace falta) (que )?(grav|salv|guard|registr|anot)/,
-    /\b(do not|don['’]?t) (save|record|store|keep|remember) (this|that|it|any|anything)\b/,
+    /\b(do not|don['’]?t) ((save|record|store|keep|remember|log|note),?( (or|and|nor))? (share )?){1,3}(this|that|it|any|anything)\b/,
+    /\b(nao|no) (quero|quiero|e (para|pra)) (que )?(fique|ficar|quede) (grav|salv|guard|registr|anot)/,
     /\b(nao|no) (e|es|era) (para|pra) (grav|salv|guard|registr|anot|memoriz|apunt)/,
     // Only what points at the conversation: "o CVV não pode ser guardado" is a rule worth keeping.
     /\b(isso|isto|esto|eso) (nao|no) (se )?(deve|debe|pode|puede) (ser |se )?(grav|salv|guard|registr|anot|memoriz|apunt)/,
@@ -526,8 +543,43 @@ function saveKey(input) {
     return JSON.stringify(rest);
 }
 
+// "Don't store it in the database": where the product keeps its data, a rule to remember. A file can also be where the
+// agent writes, so it is not one of them, and for a log the sentence has to name what is stored ("esse campo no log"). In doubt, it stays a request not to keep.
+const KEEPING =
+    "\\b(nao|nem|no|sem|sin|never|do not|don['’]?t|(should|must|can) ?not|(shouldn|mustn|can)['’]?t)" +
+    "( (me|se|lo|la|los|las|quero|quiero|precisa|e|es|era|pra|para|que|vai|va|deve|debe|pode|puede|ser|be)){0,4}" +
+    " (grav|salv|guard|registr|anot|sav|stor|record|keep|kept|log|writ)\\w*";
+const NAMED_DATA =
+    "(o|a|os|as|el|la|los|las|the|ess[ea]s?|est[ea]s?|this|that|these|those)" +
+    "( (?!(conversa|decis|inform|assunto|historia|papo|chat|conversation|talk|story))[\\w-]+){1,2}";
+const IN_THE =
+    " (no|na|nos|nas|num|numa|em|en|in|on|to|into)( (o|a|el|la|los|las|um|uma|un|una|the|an|our|your))?" +
+    "( (?!(khala|team|memory|nenhum|nenhuma|ningun|ninguna|any|no)\\b)[\\w-]+)?";
+const STORE =
+    " (servidor(es)?|servers?|bancos?|base de da(d|t)os|databases?|db|discos?|disks?|cache|tabelas?|tablas?|tables?" +
+    "|(local|session)?storage|cookies?|redis|bucket|navegador|browser)\\b";
+const PRODUCT_RULE = new RegExp(
+    `${KEEPING}( (isso|isto|esto|eso|this|that|it|${NAMED_DATA}))?${IN_THE}${STORE}|${KEEPING} ${NAMED_DATA}${IN_THE} logs?\\b`,
+    "g"
+);
+const IS_PRIVATE = /\b(confiden[ct]ia|segredo|secret|pessoal|personal|privad|private|sigil|entre nos|between us)/;
+const GOES_ON_TO_MEMORY = /\b(memoria|memory|khala|lugar|lado|ningun|nenhum|anywhere|any other|else)\b/;
+
+/** The text without the rules about where the product stores things. */
+function withoutProductRules(folded) {
+    return folded.replace(PRODUCT_RULE, (rule, ...rest) => {
+        const at = rest.find((part) => typeof part === "number");
+        const before = folded.slice(Math.max(0, at - 200), at).split(/[.!?\n]/).pop();
+        const after = folded.slice(at + rule.length, at + rule.length + 200).split(/[.!?\n]/)[0];
+        return IS_PRIVATE.test(before) || IS_PRIVATE.test(after) || GOES_ON_TO_MEMORY.test(after) ? rule : " ";
+    });
+}
+
 /** Did the person say to leave it out? */
-const refusesSaving = (folded) => DO_NOT_SAVE.some((marker) => marker.test(folded));
+const refusesSaving = (folded) => {
+    const asked = withoutProductRules(folded);
+    return DO_NOT_SAVE.some((marker) => marker.test(asked));
+};
 
 /** Follows one message block: a save left waiting, or one that went through. */
 function followSave(block, waiting, confirming) {
@@ -564,6 +616,111 @@ function readSaves(jsonl) {
     return { isUnconfirmed: waiting.size > 0, afterRefusal: lines.slice(from).join("\n") };
 }
 
+const LEFT_OUT = "[left out: the person asked not to keep it]";
+// The order is about the conversation, not about what the product stores ("não salve o CVV").
+const ABOUT_THE_TALK = /\b(isso|isto|ess[ea]s?|est[ea]s?|(pra|para) (grav|salv|guard|registr|anot)\w*|fi(que|car) (grav|salv|guard|registr|anot)\w*|d[ie]sso|nada|aqui|esto|eso|lo|this|that|it|anything|memoria|memory|khala|ninguem|nadie|anyone|anybody|off the record|em off|entre (nos|a gente|nosotros)|between us)\b|\b(nao|no) \S+\W*$/;
+const ORDER_AT_START = /^\W*((mas|e|por favor|please|but|ah|so|entao|((isso|isto|esto|eso|this|that|it) ?)?(e|es|is|['’]s) (confidencial|confidential|segredo|secreto|pessoal|personal|privado|private|sigiloso))[ ,]+)*(nao|nem|no|do not|don['’]?t|never|melhor|mejor|prefiro|prefiero|isso|this|that)\b/;
+
+// The whole sentence is the order: "não grava."
+const LONE_ORDER = /^\W*(por favor[ ,]+)?(so )?(nao|nem) (me )?(grav|salv|guard|registr|anot)[a-z]{1,2}( (nao|ta|por favor))?\W*$/;
+
+function isRefusal(sentence) {
+    const folded = foldText(sentence);
+    return LONE_ORDER.test(folded) || (refusesSaving(folded) && ABOUT_THE_TALK.test(folded));
+}
+
+// The agent's last question was about keeping it in the memory, not about a file or the product's data: then a bare "no" is the order.
+const KEPT_THING = "(decisao|informacao|regra|aprendizado|fato|decision|informacion|information|fact|rule|learning)";
+const ASKS_TO_KEEP = new RegExp(
+    [
+        "(?<!\\b(em|en|in) )\\b(memoria|memory|khala)\\b[^.!?\\n]*\\?\\W*$",
+        "\\b(grav|salv|guard|registr|anot|save|store|record)[a-z]*( (isso|isto|esto|eso|this|that|it))?" +
+            `( (ess[ea]|est[ea]|the|a|o))?( ${KEPT_THING})?( (como|as)( (uma?|an?))? ${KEPT_THING})?( (em|en|in) (memoria|memory))?\\W*\\?\\W*$`,
+        "\\bkeep (this|that|it) in memory\\W*\\?\\W*$",
+    ].join("|")
+);
+// The question is at the end, and the whole of a long answer would cost seconds.
+const LAST_QUESTION_CHARS = 600;
+const textOf = ({ entry } = {}) => (entry && entry.message ? foldText(capture.textFromMessage(entry.message)) : "");
+
+/** Is this message of the person a "no" to the agent's offer to keep what was said? */
+function isNoToKeeping(entries, index) {
+    const { entry } = entries[index];
+    if (!entry || entry.type !== "user" || !BARE_NO.test(textOf(entries[index]))) return false;
+    const asked = entries.slice(0, index).reverse().find((item) => textOf(item).trim());
+    return Boolean(asked && asked.entry.type === "assistant" && ASKS_TO_KEEP.test(textOf(asked).trim().slice(-LAST_QUESTION_CHARS)));
+}
+
+/** Sentences and what separates them, so that joining gives the text back. */
+const splitSentences = (text) => text.split(/((?<=[.!?])\s+|\n+)/);
+
+const distinctiveWords = (text) => new Set(foldText(text).match(/\d+(?:[.,]\d+)*%?|[a-z]{5,}/g) || []);
+
+/** Does the agent's sentence repeat what was taken out? A number, or two of its words. */
+function echoes(sentence, removed) {
+    const shared = [...distinctiveWords(sentence)].filter((word) => removed.has(word));
+    return shared.some((word) => /\d/.test(word)) || shared.length > 1;
+}
+
+/** The transcript entry with each of its texts changed. */
+function mapTexts(entry, change) {
+    const { content } = entry.message;
+    const changed = typeof content === "string" ? change(content) : content.map((block) => (block && block.type === "text" ? { ...block, text: change(block.text || "") } : block));
+    return { ...entry, message: { ...entry.message, content: changed } };
+}
+
+/**
+ * The transcript (.jsonl) without what the person asked not to keep: the sentence with the order, the one before it when the
+ * order comes by itself ("não registra isso."), and what the agent repeated of it. A session that touched files is always
+ * read, and telling the extractor about the request did not work (01/01/2027: the fact was kept in 6 of 6 runs).
+ * @param {string} jsonl
+ * @returns {string}
+ */
+function withoutRefused(jsonl) {
+    if (typeof jsonl !== "string") return jsonl;
+    const entries = jsonl.split("\n").map((line) => ({ line, entry: parsedLine(line) }));
+    const noToKeeping = new Set(entries.filter((_item, index) => isNoToKeeping(entries, index)));
+    if (noToKeeping.size === 0 && !userUtterances(jsonl).flatMap(splitSentences).some(isRefusal)) return jsonl;
+    const removed = new Set();
+    let hasPendingOrder = false;
+    const leaveOut = (sentence) => {
+        distinctiveWords(sentence).forEach((word) => removed.add(word));
+        return LEFT_OUT;
+    };
+    // From the last sentence to the first: an order reaches back to what was said before it, in this message or the previous one.
+    const changeSaid = (text) => {
+        let isPastShort = false;
+        const changed = splitSentences(text)
+            .reverse()
+            .map((sentence) => {
+                if (!sentence.trim()) return sentence;
+                const isOrder = isRefusal(sentence);
+                if (!isOrder && !hasPendingOrder) return sentence;
+                // "Registre." says nothing by itself: the order reaches past it, within the same message.
+                isPastShort = !isOrder && sentence.trim().length < MIN_TOLD_CHARS;
+                hasPendingOrder = isPastShort || (isOrder && ORDER_AT_START.test(foldText(sentence)));
+                return leaveOut(sentence);
+            })
+            .reverse()
+            .join("");
+        if (isPastShort) hasPendingOrder = false;
+        return changed;
+    };
+    const hasText = ({ entry }, type) => Boolean(entry && entry.type === type && entry.message && (typeof entry.message.content === "string" || Array.isArray(entry.message.content)));
+    const said = entries
+        .reverse()
+        .map((item) => {
+            if (!hasText(item, "user")) return item;
+            const entry = mapTexts(item.entry, changeSaid);
+            if (noToKeeping.has(item)) hasPendingOrder = true;
+            return { ...item, entry };
+        })
+        .reverse();
+    const changeReply = (text) => splitSentences(text).map((sentence) => (sentence.trim() && echoes(sentence, removed) ? LEFT_OUT : sentence)).join("");
+    const written = ({ line, entry }) => (entry && entry.message ? JSON.stringify(entry) : line);
+    return said.map((item) => written(hasText(item, "assistant") ? { ...item, entry: mapTexts(item.entry, changeReply) } : item)).join("\n");
+}
+
 /** The compaction summary and the notes Claude Code writes as a user message: nobody typed them. */
 const isTyped = (line) => {
     const entry = parsedLine(line) || {};
@@ -571,24 +728,29 @@ const isTyped = (line) => {
 };
 
 /**
- * What the person stated in a message: without what comes in a tag (a `!` command and its output, a
+ * The sentences the person stated in a message: without what comes in a tag (a `!` command and its output, a
  * reminder, the file open in the editor), the interruption notice, a line that is a lone path or URL,
  * and the questions. A sentence only ends at a mark followed by a space, so the dot of `gate.js` does not.
  */
-const statedIn = (text) =>
-    foldText(text.replace(/<([\w-]+)[^>]*>[\s\S]*?<\/\1>/g, " "))
-        .replace(/^\[request interrupted[^\]]*\]\s*$/gm, "")
+const sentencesIn = (text) =>
+    text
+        .replace(/<([\w-]+)[^>]*>[\s\S]*?<\/\1>/g, " ")
+        .replace(/^\[request interrupted[^\]]*\]\s*$/gim, "")
         .replace(/^\s*(?:[-*]\s+)?\S+\s*$/gm, "")
         .split(/(?<=[.!?])\s+|\n+/)
-        .filter((sentence) => !sentence.trim().endsWith("?"))
-        .join(" ")
-        .trim();
+        .filter((sentence) => !sentence.trim().endsWith("?"));
+
+const lengthOf = (sentences) => sentences.join(" ").trim().length;
 
 /** Did the person state enough for the extractor to decide? Never when they said to leave something out. */
 function statesEnough(jsonl) {
     const said = userUtterances(jsonl.split("\n").filter(isTyped).join("\n"));
     if (said.map(foldText).some(refusesSaving)) return false;
-    return said.reduce((sum, text) => sum + statedIn(text).length, 0) >= MIN_STATED_CHARS;
+    const sentences = said.flatMap(sentencesIn);
+    if (lengthOf(sentences) >= MIN_STATED_CHARS) return true;
+    const isFact = (sentence) => TELLS_A_FACT.test(foldText(sentence)) || NAMES_SOMEONE.test(sentence);
+    const isTold = (sentence) => sentence.trim().length >= MIN_TOLD_CHARS && isFact(sentence) && !ORDER_OR_THANKS.test(foldText(sentence));
+    return sentences.some(isTold) && !said.map(foldText).some((text) => ASKS_NOT_TO_KEEP.test(text));
 }
 
 /** Does the text ask to keep something, or state a decision? Questions only count for the older markers. */
@@ -598,7 +760,7 @@ function asksToRemember(text) {
     const asked = DO_NOT_SAVE.reduce((rest, marker) => rest.replace(marker, " "), folded);
     if (REMEMBER_MARKERS.some((marker) => marker.test(asked))) return true;
     if (refusesSaving(folded)) return false;
-    const stated = folded.replace(/,? (ok|okay|certo|ta|right|vale)\?/g, ".").replace(/[^.!?\n]*\?/g, " ").trim();
+    const stated = folded.replace(/,? (ok|okay|certo|ta|right|vale)\?/g, ".").replace(/(?<![^.!?\n])[^.!?\n]*\?/g, " ").trim();
     return REQUEST_MARKERS.some((marker) => marker.test(stated));
 }
 
@@ -614,11 +776,11 @@ function asksToRemember(text) {
 function conversationWorthDistilling(jsonl, { blocked = false } = {}) {
     const said = userUtterances(jsonl);
     const total = said.reduce((sum, text) => sum + text.length, 0);
-    if (total < MIN_CONVERSATION_CHARS) return false;
-    if (said.some(asksToRemember)) return true;
+    const isLongEnough = total >= MIN_CONVERSATION_CHARS;
+    if (isLongEnough && said.some(asksToRemember)) return true;
     if (blocked) return false;
     const { isUnconfirmed, afterRefusal } = readSaves(jsonl);
-    return isUnconfirmed || statesEnough(afterRefusal);
+    return (isLongEnough && isUnconfirmed) || statesEnough(afterRefusal);
 }
 
 /**
@@ -964,7 +1126,8 @@ async function distillEvent(env, deps, progress) {
     }
 
     const { text: jsonl, size, isCut } = readNewPart(event, deps, readFile);
-    const transcript = capture.extractTranscript(jsonl);
+    const kept = withoutRefused(jsonl);
+    const transcript = capture.extractTranscript(kept);
     progress.isCut = isCut;
     if (!transcript) {
         passOver(progress, { isCut, size });
@@ -975,7 +1138,7 @@ async function distillEvent(env, deps, progress) {
     // handed to the server fallback or found not worth keeping). Only a throw leaves it to retry.
     progress.processed = size;
     // The server fallback reads the transcript itself: hand it the same new part, not the file.
-    const readNew = (file) => (file === event.transcript_path ? jsonl : readFile(file));
+    const readNew = (file) => (file === event.transcript_path ? kept : readFile(file));
     // The fallback swallows its own failures: the part counts as done only when it delivered,
     // or the next run (SessionEnd after PreCompact) would skip a part the server never got.
     const handOff = async (target = {}) => {
