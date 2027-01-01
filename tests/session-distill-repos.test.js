@@ -831,6 +831,7 @@ describe("run — a stretch without files: the extractor decides once it is long
             ["Cortei o bônus da equipe pra 5%. Não salve essa informação no arquivo."],
             ["Cortei o bônus da equipe pra 5%. Não anote isso em nenhum arquivo."],
             ["Cortei o bônus da equipe pra 5%. Não salve isso em nenhum banco."],
+            ["Cortei o bônus da equipe pra 5%. Não anota essa fofoca no arquivo."],
             ["Cortei o bônus da equipe pra 5%. Não salva isso no banco de memória."],
             ["Cortei o bônus da equipe pra 5%. Não registra isso no log, é segredo."],
             ["We cut the team bonus to 5%. It's private, don't store this in the database."],

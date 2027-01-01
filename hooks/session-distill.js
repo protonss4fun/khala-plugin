@@ -505,7 +505,7 @@ const WRITE_MEMORY_TOOL = /^mcp__((plugin_khala_)?khala|claude_ai_khala\w*|[0-9a
 const BARE_NO = /^\W*(nao\b(?! (sei|entendi|lembro|achei|encontrei|consegui|vi)\b)|(no|nope)(\s*[,.!;:]|(\s+\S+){0,4}\s*$|\s+(need|way|please|thanks|thank you|thx|gracias|deixa)\b))/;
 const DO_NOT_SAVE = [
     // The spoken Brazilian order ("não registra isso"). It is also the third person, so only where a clause starts with it.
-    /(^|[.,;:!?\n] *|\b(mas|so|entao|por favor|ah) )(nao|nem) (me )?(vai )?((grava|salva|guarda|registra|anota|memoriza|escreve|documenta)r? (nem|ou|e nao) )?(grava|salva|guarda|registra|anota|memoriza|escreve|documenta)r? ((isso|isto|nada d(isso|isto))\b|(nada|ess[ea] \w+|est[ea] \w+)(?=\W*$| *[.,;!\n]| (ta|hein|viu|nao|por favor|em lugar|aqui|ai|no khala|na memoria)\b))/,
+    /(^|[.,;:!?\n] *|\b(mas|so|entao|por favor|ah) )(nao|nem) (me )?(vai )?((grava|salva|guarda|registra|anota|memoriza|escreve|documenta)r? (nem|ou|e nao) )?(grava|salva|guarda|registra|anota|memoriza|escreve|documenta)r? ((isso|isto|nada d(isso|isto))\b|(nada|ess[ea] \w+|est[ea] \w+)(?=\W*$| *[.,;!\n]| (ta|hein|viu|nao|por favor|em|aqui|ai|no|na)\b))/,
     /\b(do not|don['’]?t) (write (this|that|it) down|(note|log) (this|that|it))\b/,
     /\b(nao|nem|no) (grav|salv|guard|registr|anot|memoriz|apunt)(e|es|em|en) (isso|isto|nada|esto|eso)\b/,
     // Not a rule about something else: "definimos que o aplicativo não salve o token".
@@ -543,8 +543,8 @@ function saveKey(input) {
     return JSON.stringify(rest);
 }
 
-// "Don't store it in the database": where the product keeps its data, a rule to remember. A file or a log can also be where
-// the agent writes, so there the sentence has to name what is stored ("esse campo no log"). In doubt, it stays a request not to keep.
+// "Don't store it in the database": where the product keeps its data, a rule to remember. A file can also be where the
+// agent writes, so it is not one of them, and for a log the sentence has to name what is stored ("esse campo no log"). In doubt, it stays a request not to keep.
 const KEEPING =
     "\\b(nao|nem|no|sem|sin|never|do not|don['’]?t|(should|must|can) ?not|(shouldn|mustn|can)['’]?t)" +
     "( (me|se|lo|la|los|las|quero|quiero|precisa|e|es|era|pra|para|que|vai|va|deve|debe|pode|puede|ser|be)){0,4}" +
@@ -559,7 +559,7 @@ const STORE =
     " (servidor(es)?|servers?|bancos?|base de da(d|t)os|databases?|db|discos?|disks?|cache|tabelas?|tablas?|tables?" +
     "|(local|session)?storage|cookies?|redis|bucket|navegador|browser)\\b";
 const PRODUCT_RULE = new RegExp(
-    `${KEEPING}( (isso|isto|esto|eso|this|that|it|${NAMED_DATA}))?${IN_THE}${STORE}|${KEEPING} ${NAMED_DATA}${IN_THE} (arquivos?|archivos?|files?|logs?)\\b`,
+    `${KEEPING}( (isso|isto|esto|eso|this|that|it|${NAMED_DATA}))?${IN_THE}${STORE}|${KEEPING} ${NAMED_DATA}${IN_THE} logs?\\b`,
     "g"
 );
 const IS_PRIVATE = /\b(confiden[ct]ia|segredo|secret|pessoal|personal|privad|private|sigil|entre nos|between us)/;
