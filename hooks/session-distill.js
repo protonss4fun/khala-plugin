@@ -596,8 +596,14 @@ function isRefusal(sentence) {
 }
 
 // The agent's last question was about keeping it in the memory, not about a file or the product's data: then a bare "no" is the order.
-const ASKS_TO_KEEP =
-    /\b(memoria|memory|khala)\b[^.!?\n]*\?\W*$|\b(grav|salv|guard|registr|save|store|record)[a-z]*( (isso|isto|esto|eso|this|that|it))?\W*\?\W*$/;
+const KEPT_THING = "(decisao|informacao|regra|aprendizado|fato|decision|informacion|information|fact|rule|learning)";
+const ASKS_TO_KEEP = new RegExp(
+    [
+        "(?<!\\b(em|in) )\\b(memoria|memory|khala)\\b[^.!?\\n]*\\?\\W*$",
+        "\\b(grav|salv|guard|registr|anot|save|store|record)[a-z]*( (isso|isto|esto|eso|this|that|it))?" +
+            `( (ess[ea]|est[ea]|the|a|o))?( ${KEPT_THING})?( (como|as)( (uma?|an?))? ${KEPT_THING})?\\W*\\?\\W*$`,
+    ].join("|")
+);
 const textOf = ({ entry } = {}) => (entry && entry.message ? foldText(capture.textFromMessage(entry.message)) : "");
 
 /** Is this message of the person a "no" to the agent's offer to keep what was said? */

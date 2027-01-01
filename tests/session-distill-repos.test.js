@@ -777,6 +777,11 @@ describe("run — a stretch without files: the extractor decides once it is long
         it.each([
             ["Não.", "Preparei o registro no Khala. Posso salvar?"],
             ["No, thanks.", "Should I save it to the team memory?"],
+            ["Não.", "Quer que eu registre essa decisão?"],
+            ["Não.", "Quer que eu salve essa informação?"],
+            ["Não.", "Posso registrar isso como decisão?"],
+            ["Não.", "Quer que eu anote isso?"],
+            ["No.", "Should I save this decision?"],
             ["Mejor no lo guardes, todavía es confidencial.", "¿Lo guardo en la memoria?"],
         ])("goes when the person says no to keeping it: %s", async (answer, question) => {
             const { transcript } = await read(say("user", "Cortei o bônus da equipe pra 5%."), reply(question), say("user", answer));
@@ -795,6 +800,8 @@ describe("run — a stretch without files: the extractor decides once it is long
             ["Should I store the session in Redis?", "No, use the database."],
             ["Quer que eu grave as mudanças no disco?", "No arquivo de config."],
             ["Rodo o script que salva o relatório?", "Não precisa."],
+            ["Devo manter o cache em memória?", "Não, usa o Redis."],
+            ["Posso salvar como PDF?", "Não."],
         ])("a no to another question leaves the conversation as it was: %s %s", async (question, answer) => {
             const { transcript } = await read(say("user", "O limite de upload agora é 45 MB."), reply(question), say("user", answer));
             expect(transcript).toContain("45 MB");
