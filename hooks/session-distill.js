@@ -511,6 +511,7 @@ const DO_NOT_SAVE = [
     /(?<!\b(decid|defini|combina|acord|fecha|regra)[^.,;:!?\n]{0,30}\bque (o|a|os|as|el|la|los|las) [^.,;:!?\n]{1,60} )\b(nao|nem|no) ((o|a|os|as|lo|la|los|las|me|nos) )?(grav|salv|guard|registr|anot|memoriz|apunt)(e|es|em|en)\b/,
     /\b(nao|no) (quero|quiero|precisa|preciso|hace falta) (que )?(grav|salv|guard|registr|anot)/,
     /\b(do not|don['’]?t) (save|record|store|keep|remember) (this|that|it|any|anything)\b/,
+    /\b(nao|no) (quero|quiero|e (para|pra)) (que )?(fique|ficar|quede) (grav|salv|guard|registr|anot)/,
     /\b(nao|no) (e|es|era) (para|pra) (grav|salv|guard|registr|anot|memoriz|apunt)/,
     // Only what points at the conversation: "o CVV não pode ser guardado" is a rule worth keeping.
     /\b(isso|isto|esto|eso) (nao|no) (se )?(deve|debe|pode|puede) (ser |se )?(grav|salv|guard|registr|anot|memoriz|apunt)/,
@@ -581,10 +582,16 @@ function readSaves(jsonl) {
 
 const LEFT_OUT = "[left out: the person asked not to keep it]";
 // The order is about the conversation, not about what the product stores ("não salve o CVV").
-const ABOUT_THE_TALK = /\b(isso|isto|d[ie]sso|nada|aqui|esto|eso|lo|this|that|it|anything|memoria|memory|khala|ninguem|nadie|anyone|anybody|off the record|em off|entre (nos|a gente|nosotros)|between us)\b|\b(nao|no) \S+\W*$/;
+const ABOUT_THE_TALK = /\b(isso|isto|ess[ea]s?|est[ea]s?|(pra|para) (grav|salv|guard|registr|anot)\w*|fi(que|car) (grav|salv|guard|registr|anot)\w*|d[ie]sso|nada|aqui|esto|eso|lo|this|that|it|anything|memoria|memory|khala|ninguem|nadie|anyone|anybody|off the record|em off|entre (nos|a gente|nosotros)|between us)\b|\b(nao|no) \S+\W*$/;
 const ORDER_AT_START = /^\W*((mas|e|por favor|please|but|ah|so|entao)[ ,]+)*(nao|nem|no|do not|don['’]?t|never|melhor|prefiro|isso|this|that)\b/;
 
-const isRefusal = (sentence) => refusesSaving(foldText(sentence)) && ABOUT_THE_TALK.test(foldText(sentence));
+// The whole sentence is the order: "não grava."
+const LONE_ORDER = /^\W*(por favor[ ,]+)?(so )?(nao|nem) (me )?(grav|salv|guard|registr|anot)[a-z]{1,2}( (nao|ta|por favor))?\W*$/;
+
+function isRefusal(sentence) {
+    const folded = foldText(sentence);
+    return LONE_ORDER.test(folded) || (refusesSaving(folded) && ABOUT_THE_TALK.test(folded));
+}
 
 /** Sentences and what separates them, so that joining gives the text back. */
 const splitSentences = (text) => text.split(/((?<=[.!?])\s+|\n+)/);
@@ -612,7 +619,7 @@ function mapTexts(entry, change) {
  * @returns {string}
  */
 function withoutRefused(jsonl) {
-    if (typeof jsonl !== "string" || !userUtterances(jsonl).some(isRefusal)) return jsonl;
+    if (typeof jsonl !== "string" || !userUtterances(jsonl).flatMap(splitSentences).some(isRefusal)) return jsonl;
     const entries = jsonl.split("\n").map((line) => ({ line, entry: parsedLine(line) }));
     const removed = new Set();
     let hasPendingOrder = false;
@@ -634,9 +641,10 @@ function withoutRefused(jsonl) {
             .reverse()
             .join("");
     const hasText = ({ entry }, type) => Boolean(entry && entry.type === type && entry.message && (typeof entry.message.content === "string" || Array.isArray(entry.message.content)));
-    const said = entries.reverse().map((item) => (hasText(item, "user") ? { entry: mapTexts(item.entry, changeSaid) } : item)).reverse();
+    const said = entries.reverse().map((item) => (hasText(item, "user") ? { ...item, entry: mapTexts(item.entry, changeSaid) } : item)).reverse();
     const changeReply = (text) => splitSentences(text).map((sentence) => (sentence.trim() && echoes(sentence, removed) ? LEFT_OUT : sentence)).join("");
-    return said.map((item) => (hasText(item, "assistant") ? JSON.stringify(mapTexts(item.entry, changeReply)) : item.line || JSON.stringify(item.entry))).join("\n");
+    const written = ({ line, entry }) => (entry && entry.message ? JSON.stringify(entry) : line);
+    return said.map((item) => written(hasText(item, "assistant") ? { ...item, entry: mapTexts(item.entry, changeReply) } : item)).join("\n");
 }
 
 /** The compaction summary and the notes Claude Code writes as a user message: nobody typed them. */

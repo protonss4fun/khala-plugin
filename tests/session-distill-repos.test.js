@@ -728,7 +728,7 @@ describe("run — a stretch without files: the extractor decides once it is long
         const read = async (...lines) => {
             const distill = jest.fn(() => null);
             const fallback = jest.fn(async () => true);
-            await hook.run(env, { input: event, readFile: () => [...lines, edit].join("\n"), rootOf, distill, postIngest: jest.fn(async () => true), fallback });
+            await hook.run(env, { input: event, readFile: () => `${[...lines, "", "{cut", edit].join("\n")}\n`, rootOf, distill, postIngest: jest.fn(async () => true), fallback });
             return { transcript: distill.mock.calls[0][0].transcript, sent: fallback.mock.calls[0][1].readFile("/tmp/t.jsonl") };
         };
 
@@ -743,6 +743,15 @@ describe("run — a stretch without files: the extractor decides once it is long
                 expect(text).toContain("O limite de fotos agora é 6.");
             }
         });
+
+        it.each([["Não registra essa parte."], ["Não salva esse valor."], ["Só não anota essa informação."], ["Não é pra guardar."], ["Não quero que fique salvo."], ["Não grava."]])(
+            "goes with any way of asking: %s",
+            async (order) => {
+                const { transcript } = await read(say("user", `O limite de fotos agora é 6. Cortei o bônus da equipe pra 5%. ${order}`));
+                expect(transcript).not.toContain("5%");
+                expect(transcript).toContain("O limite de fotos agora é 6.");
+            }
+        );
 
         it("goes too when the order comes in the next message, with what the agent said about it", async () => {
             const { transcript } = await read(
