@@ -418,10 +418,10 @@ const MIN_TOLD_CHARS = 25;
 const TELLS_A_FACT =
     /\b(agora|mud(ou|aram|amos|ei)|troc(ou|aram|amos|ei)|pass(ou|aram|amos|ei|a a)|vir(ou|aram)|sub(iu|iram|imos)|ca(iu|iram)|cort(ou|aram|amos|ei)|reduzi(u|ram|mos)?|aument(ou|aram|amos|ei)|deix(ou|aram|amos|ei)|sai(u|ram)|fech(ou|aram|amos|ei)|decidi(u|ram|mos)?|defini(u|ram|mos)?|proibi(u|ram|mos)?|nao \S+( \S+)? mais|(e|sao|is|are|es|son) (o |a |os |as |the |our |el |la )?(nov[oa]s?|new|nuev[oa]s?)|ahora|cambi(o|aron|amos|e)|ya no|now|no longer|any ?more|moved|changed|switched|dropped|became|went|stopped)\b|\d/;
 const ORDER_OR_THANKS =
-    /^\W*((e|and|y|enfim|entao|so|just|please|por favor|agora|now|ahora|hey|oi|ok|certo|beleza)[ ,]+)*((me|te|nos) )?(respond[aei]|quer[oi]|quiero|preciso|olh[ae]|vej[ae]|mostr[ae]|muestra|dig[ao]|diz|dime|list[ae] (os|as|o|a|todos)|expli(ca|que)|fa[cz]a?|haz|rod[ae]|confir[ae]|verifi(ca|que)|procur[ae]|abr[ae]|mand[ae]|d[ae]|cont[ae]|escrev[ae]|cri[ae]|corri[gj][ae]|traduz[a]?|resum[ae]|adicion[ae]|implement[ae]?|continu[ae]|suger[ei]|sugiere|ajud[ae]|give|answer|show me|list the|explain|tell me|write|fix|add|commit|run the|translate|summarize|what|how|qual|onde|como)\b|\b(entendi|valeu|obrigad[oa]|thanks|thank you|gracias|got it)\b/;
+    /^\W*((e|and|y|enfim|entao|so|just|please|por favor|agora|now|ahora|hey|oi|ok|certo|beleza|legal|ah|ta|valeu|(muito )?obrigad[oa]|thanks|thank you|gracias)[ ,]+)*((me|te|nos) )?(respond[aei]|quer[oi]|quiero|preciso|olh[ae]|vej[ae]|mostr[ae]|muestra|dig[ao]|diz|dime|list[ae] (os|as|o|a|todos)|expli(ca|que)|fa[cz]a?|haz|rod[ae]|confir[ae]|verifi(ca|que)|procur[ae]|abr[ae]|mand[ae]|d[ae]|cont[ae]|escrev[ae]|cri[ae]|corri[gj][ae]|traduz[a]?|resum[ae]|adicion[ae]|implement[ae]?|continu[ae]|suger[ei]|sugiere|ajud[ae]|give|answer|show me|list the|explain|tell me|write|fix|add|commit|run the|translate|summarize|what|how|qual|onde|como (e|eu|se|faz|faco)|entendi|got it)\b/;
 // Short talks are read on a hint, so any "don't" near a verb of keeping leaves them out.
 const ASKS_NOT_TO_KEEP =
-    /\b(nao|nem|no|not|never|sem|sin|do not|don['’]?t)\b[^.!?\n]{0,25}\b(grav|salv|guard|registr|anot|memoriz|apunt|escrev|escrib|save|record|store|keep|write|note|log|remember)|\b(esquec[ae]|olvida(lo)?|forget)\b/;
+    /\b(nao|nem|no|not|never|sem|sin|do not|don['’]?t)\b[^.!?\n]{0,25}\b(grav|salv|guard|registr|anot|memoriz|apunt|escrev|escrib|document|save|record|store|keep|write|note|log|remember)|\b(esquec[ae]|apag[ae]|olvida(lo)?|borra(lo)?|forget|delete (this|that|it)|to yourself)\b/;
 
 // "This is to remember" markers. Text is compared lowercase and with accents folded, so the
 // Portuguese patterns are written without accents.
@@ -502,9 +502,9 @@ const WRITE_MEMORY_TOOL = /^mcp__((plugin_khala_)?khala|claude_ai_khala\w*|[0-9a
 // ("no painel de faturas vale a mesma regra").
 const BARE_NO = /^\W*(nao\b(?! (sei|entendi|lembro|achei|encontrei|consegui|vi)\b)|(no|nope)(\s*[,.!;:]|(\s+\S+){0,4}\s*$|\s+(need|way|please|thanks|thank you|thx|gracias|deixa)\b))/;
 const DO_NOT_SAVE = [
-    // The spoken Brazilian order ("não registra isso"). It is also the third person ("não salva isso no servidor"), so only
-    // where a clause starts with it and ends right after what it is about.
-    /(^|[.,;:!?\n] *|\b(mas|so|entao|por favor|ah) )(nao|nem) (me )?(vai )?(grava|salva|guarda|registra|anota|memoriza|escreve)r? (isso|isto|nada( d(isso|isto))?|ess[ea] \w+|est[ea] \w+)(?=\W*$| *[.,;!\n]| (ta|hein|viu|nao|por favor|em lugar|aqui|ai|no khala|na memoria)\b)/,
+    // The spoken Brazilian order ("não registra isso"). It is also the third person, so only where a clause starts with it, and
+    // not when it says where the product stores things ("não salva isso no servidor").
+    /(^|[.,;:!?\n] *|\b(mas|so|entao|por favor|ah) )(nao|nem) (me )?(vai )?(grava|salva|guarda|registra|anota|memoriza|escreve|documenta)r? ((isso|isto|nada d(isso|isto))\b(?! (no|na|em|nos|nas) (servidor|banco|disco|log|cache|tabela|arquivo|storage)\w*)|(nada|ess[ea] \w+|est[ea] \w+)(?=\W*$| *[.,;!\n]| (ta|hein|viu|nao|por favor|em lugar|aqui|ai|no khala|na memoria)\b))/,
     /\b(do not|don['’]?t) (write (this|that|it) down|(note|log) (this|that|it))\b/,
     /\b(nao|nem|no) (grav|salv|guard|registr|anot|memoriz|apunt)(e|es|em|en) (isso|isto|nada|esto|eso)\b/,
     // Not a rule about something else: "definimos que o aplicativo não salve o token".
@@ -580,23 +580,63 @@ function readSaves(jsonl) {
 }
 
 const LEFT_OUT = "[left out: the person asked not to keep it]";
-// An order this short ("não registra isso.") points at what was said right before it.
-const MAX_BARE_ORDER_CHARS = 45;
+// The order is about the conversation, not about what the product stores ("não salve o CVV").
+const ABOUT_THE_TALK = /\b(isso|isto|d[ie]sso|nada|aqui|esto|eso|lo|this|that|it|anything|memoria|memory|khala|ninguem|nadie|anyone|anybody|off the record|em off|entre (nos|a gente|nosotros)|between us)\b|\b(nao|no) \S+\W*$/;
+const ORDER_AT_START = /^\W*((mas|e|por favor|please|but|ah|so|entao)[ ,]+)*(nao|nem|no|do not|don['’]?t|never|melhor|prefiro|isso|this|that)\b/;
+
+const isRefusal = (sentence) => refusesSaving(foldText(sentence)) && ABOUT_THE_TALK.test(foldText(sentence));
+
+/** Sentences and what separates them, so that joining gives the text back. */
+const splitSentences = (text) => text.split(/((?<=[.!?])\s+|\n+)/);
+
+const distinctiveWords = (text) => new Set(foldText(text).match(/\d+(?:[.,]\d+)*%?|[a-z]{5,}/g) || []);
+
+/** Does the agent's sentence repeat what was taken out? A number, or two of its words. */
+function echoes(sentence, removed) {
+    const shared = [...distinctiveWords(sentence)].filter((word) => removed.has(word));
+    return shared.some((word) => /\d/.test(word)) || shared.length > 1;
+}
+
+/** The transcript entry with each of its texts changed. */
+function mapTexts(entry, change) {
+    const { content } = entry.message;
+    const changed = typeof content === "string" ? change(content) : content.map((block) => (block && block.type === "text" ? { ...block, text: change(block.text || "") } : block));
+    return { ...entry, message: { ...entry.message, content: changed } };
+}
 
 /**
- * The transcript without what the person asked not to keep. A session that touched files is always read, and telling the
- * extractor about the request did not work (01/01/2027: the fact was kept in 6 of 6 runs), so the sentence never gets there.
- * @param {string} transcript
+ * The transcript (.jsonl) without what the person asked not to keep: the sentence with the order, the one before it when the
+ * order comes by itself ("não registra isso."), and what the agent repeated of it. A session that touched files is always
+ * read, and telling the extractor about the request did not work (01/01/2027: the fact was kept in 6 of 6 runs).
  * @param {string} jsonl
  * @returns {string}
  */
-function withoutRefused(transcript, jsonl) {
-    const sentences = userUtterances(jsonl).flatMap((text) => text.split(/(?<=[.!?])\s+|\n+/)).filter((sentence) => sentence.trim());
-    const refused = sentences.filter((sentence, index) => {
-        const next = sentences[index + 1] || "";
-        return refusesSaving(foldText(sentence)) || (next.length <= MAX_BARE_ORDER_CHARS && refusesSaving(foldText(next)));
-    });
-    return refused.reduce((rest, sentence) => rest.split(sentence).join(LEFT_OUT), transcript);
+function withoutRefused(jsonl) {
+    if (typeof jsonl !== "string" || !userUtterances(jsonl).some(isRefusal)) return jsonl;
+    const entries = jsonl.split("\n").map((line) => ({ line, entry: parsedLine(line) }));
+    const removed = new Set();
+    let hasPendingOrder = false;
+    const leaveOut = (sentence) => {
+        distinctiveWords(sentence).forEach((word) => removed.add(word));
+        return LEFT_OUT;
+    };
+    // From the last sentence to the first: an order reaches back to what was said before it, in this message or the previous one.
+    const changeSaid = (text) =>
+        splitSentences(text)
+            .reverse()
+            .map((sentence) => {
+                if (!sentence.trim()) return sentence;
+                const isOrder = isRefusal(sentence);
+                if (!isOrder && !hasPendingOrder) return sentence;
+                hasPendingOrder = isOrder && ORDER_AT_START.test(foldText(sentence));
+                return leaveOut(sentence);
+            })
+            .reverse()
+            .join("");
+    const hasText = ({ entry }, type) => Boolean(entry && entry.type === type && entry.message && (typeof entry.message.content === "string" || Array.isArray(entry.message.content)));
+    const said = entries.reverse().map((item) => (hasText(item, "user") ? { entry: mapTexts(item.entry, changeSaid) } : item)).reverse();
+    const changeReply = (text) => splitSentences(text).map((sentence) => (sentence.trim() && echoes(sentence, removed) ? LEFT_OUT : sentence)).join("");
+    return said.map((item) => (hasText(item, "assistant") ? JSON.stringify(mapTexts(item.entry, changeReply)) : item.line || JSON.stringify(item.entry))).join("\n");
 }
 
 /** The compaction summary and the notes Claude Code writes as a user message: nobody typed them. */
@@ -820,7 +860,7 @@ async function distillSession({ env, deps, event, jsonl, transcript, auth, readF
         return skipUnworthy({ part, trail, projectId, lostChars: stretchChars(jsonl), blocked });
     }
     const since = sessionCommits.stretchStart(jsonl);
-    return distillAndIngest({ env, deps, event, jsonl, transcript, auth, groups, errors, send, store, conflicts, handOff, trail, keepAlive, since });
+    return distillAndIngest({ env, deps, event, transcript, auth, groups, errors, send, store, conflicts, handOff, trail, keepAlive, since });
 }
 
 /**
@@ -842,7 +882,7 @@ function skipUnworthy({ part, trail, projectId, lostChars, blocked }) {
 }
 
 /** The single `claude -p` of the session, then one ingest per project. */
-async function distillAndIngest({ env, deps, event, jsonl, transcript, auth, groups, errors, send, store, conflicts, handOff, trail, keepAlive = () => undefined, since = NaN }) {
+async function distillAndIngest({ env, deps, event, transcript, auth, groups, errors, send, store, conflicts, handOff, trail, keepAlive = () => undefined, since = NaN }) {
     // ONE distillation for the whole session, not one per repository: each `claude -p` costs.
     const filesBlock = files.filesPromptBlock(promptTouched(groups));
     const closingBlock = reposPromptBlock(groups);
@@ -851,7 +891,7 @@ async function distillAndIngest({ env, deps, event, jsonl, transcript, auth, gro
     // The server infers for ONE project: the only repository of a folder session, when there is one.
     const only = defaultGroup(groups);
     const watch = watchSession({ auth, env, store, groups, home: groups[only].projectId, cwd: files.projectRoot(event, env), sessionId: event.session_id, deps, trail });
-    const distilled = (deps.distill || distillLocally)({ transcript: withoutRefused(transcript, jsonl), env, exec: deps.exec, filesBlock, errorsBlock, ...(closingBlock ? { closingBlock } : {}), ...watch.ask, report });
+    const distilled = (deps.distill || distillLocally)({ transcript, env, exec: deps.exec, filesBlock, errorsBlock, ...(closingBlock ? { closingBlock } : {}), ...watch.ask, report });
     keepAlive();
     // Before anything that ends the work: a session may have an alert and no observation.
     await watch.report();
@@ -1002,7 +1042,8 @@ async function distillEvent(env, deps, progress) {
     }
 
     const { text: jsonl, size, isCut } = readNewPart(event, deps, readFile);
-    const transcript = capture.extractTranscript(jsonl);
+    const kept = withoutRefused(jsonl);
+    const transcript = capture.extractTranscript(kept);
     progress.isCut = isCut;
     if (!transcript) {
         passOver(progress, { isCut, size });
@@ -1013,7 +1054,7 @@ async function distillEvent(env, deps, progress) {
     // handed to the server fallback or found not worth keeping). Only a throw leaves it to retry.
     progress.processed = size;
     // The server fallback reads the transcript itself: hand it the same new part, not the file.
-    const readNew = (file) => (file === event.transcript_path ? jsonl : readFile(file));
+    const readNew = (file) => (file === event.transcript_path ? kept : readFile(file));
     // The fallback swallows its own failures: the part counts as done only when it delivered,
     // or the next run (SessionEnd after PreCompact) would skip a part the server never got.
     const handOff = async (target = {}) => {
