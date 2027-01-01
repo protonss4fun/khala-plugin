@@ -420,7 +420,7 @@ sequenceDiagram
   (`node session-distill.js`) que sobrevive ao fim do Claude Code.
 - **Vale destilar.** O processo só roda o `claude -p` quando a sessão tocou um arquivo, ou quando você
   escreveu um marcador explícito de "registre isto" (como "decidimos", "lembre que" ou "a partir de
-  agora") e texto suficiente, ou afirmou pelo menos 60 caracteres (sem contar as perguntas), ou quando a IA
+  agora") e texto suficiente, ou afirmou pelo menos 60 caracteres (sem contar as perguntas), ou contou algo numa frase de pelo menos 25 (sem contar ordens e agradecimentos), ou quando a IA
   chamou o `save_memory` ou o `correct_memory` e nada foi gravado, a menos que você tenha dito não. Senão, nada roda e nada sai da máquina.
 - **Filho isolado.** O destilador roda com `--model $KHALA_DISTILL_MODEL` (padrão `haiku`), sem
   ferramentas, sem servidores MCP e sem nenhuma variável `KHALA_*` nem credencial no ambiente. Ele

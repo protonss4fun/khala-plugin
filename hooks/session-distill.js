@@ -404,13 +404,19 @@ const MIN_STRETCH_CHARS = captureParts.MIN_PART_CHARS;
 // Khala's own MCP tools: what they return is already memory, so calling them is not work to record.
 const KHALA_MCP_TOOL = /^mcp__(plugin_khala_)?khala__/;
 
-// Floor of user text (sum of their messages) for a session without files to be worth distilling.
+// Floor of user text (sum of their messages) for a marker or a save left waiting to be worth distilling.
 const MIN_CONVERSATION_CHARS = 60;
 
 // Floor of what the person stated (their messages without the questions) from which no marker is needed.
 // About one sentence: "the minimum order for the interior went up, it is R$ 112 now" already changes a memory
 // the team has. At 120 (0.36.0 before its release), 3 of 18 conversations written for the test never got to it.
 const MIN_STATED_CHARS = 60;
+
+// A change fits in less: "the newsletter now goes out at 9h50". From this floor on a sentence counts when it tells
+// something, so orders ("answer in one line, please") and thanks are left out of this count.
+const MIN_TOLD_CHARS = 25;
+const ORDER_OR_THANKS =
+    /^\W*(?:(?:e|and|y|enfim|entao|so|just|only|please|por favor)[ ,]+)*(?:(?:me|te|nos) )?(?:respond|quer[oi]|quiero|preciso|somente|apenas|solo|[oa] (?:nome|arquivo|linha|name|file)|the (?:name|file|line)|olh[ae]|vej[ae]|mostr|muestr|dig[ao]|diz|dime|list[ae]|expli[cq]|fac?[ac]a|faz|haz|rod[ae]|confir|verifi|procur|busc|abr[ae]|mand[ae]|us[ae]|segue|siga|pode|puedes|nao (?:alter|mex|mud|toq|toc)|no (?:toq|cambi)|sem (?:alter|mex|mud|toc)|sin (?:toc|cambi)|give|answer|show|list|explain|tell|look|find|check|run|open|use|go|keep|do|don['’]?t|no changes|i (?:want|need)|ok|okay|certo|beleza|valeu|obrigad|thank|thx|gracias|perfeito|perfect|otimo|great|nice|show|top|sim|yes|si|isso)/;
 
 // "This is to remember" markers. Text is compared lowercase and with accents folded, so the
 // Portuguese patterns are written without accents.
@@ -491,6 +497,8 @@ const WRITE_MEMORY_TOOL = /^mcp__((plugin_khala_)?khala|claude_ai_khala\w*|[0-9a
 // ("no painel de faturas vale a mesma regra").
 const BARE_NO = /^\W*(nao\b(?! (sei|entendi|lembro|achei|encontrei|consegui|vi)\b)|(no|nope)(\s*[,.!;:]|(\s+\S+){0,4}\s*$|\s+(need|way|please|thanks|thank you|thx|gracias|deixa)\b))/;
 const DO_NOT_SAVE = [
+    // The spoken Brazilian order ("não registra isso"). It is also the third person, so only where a clause starts with it.
+    /(^|[.,;:!?\n] *|\b(mas|e|so|entao|por favor) )nao (me )?(grava|salva|guarda|registra|anota|memoriza) (isso|isto|nada|ess[ea]|est[ea])\b/,
     /\b(nao|nem|no) (grav|salv|guard|registr|anot|memoriz|apunt)(e|es|em|en) (isso|isto|nada|esto|eso)\b/,
     // Not a rule about something else: "definimos que o aplicativo não salve o token".
     /(?<!\b(decid|defini|combina|acord|fecha|regra)[^.,;:!?\n]{0,30}\bque (o|a|os|as|el|la|los|las) [^.,;:!?\n]{1,60} )\b(nao|nem|no) ((o|a|os|as|lo|la|los|las|me|nos) )?(grav|salv|guard|registr|anot|memoriz|apunt)(e|es|em|en)\b/,
@@ -571,24 +579,25 @@ const isTyped = (line) => {
 };
 
 /**
- * What the person stated in a message: without what comes in a tag (a `!` command and its output, a
+ * The sentences the person stated in a message: without what comes in a tag (a `!` command and its output, a
  * reminder, the file open in the editor), the interruption notice, a line that is a lone path or URL,
  * and the questions. A sentence only ends at a mark followed by a space, so the dot of `gate.js` does not.
  */
-const statedIn = (text) =>
+const sentencesIn = (text) =>
     foldText(text.replace(/<([\w-]+)[^>]*>[\s\S]*?<\/\1>/g, " "))
         .replace(/^\[request interrupted[^\]]*\]\s*$/gm, "")
         .replace(/^\s*(?:[-*]\s+)?\S+\s*$/gm, "")
         .split(/(?<=[.!?])\s+|\n+/)
-        .filter((sentence) => !sentence.trim().endsWith("?"))
-        .join(" ")
-        .trim();
+        .filter((sentence) => !sentence.trim().endsWith("?"));
+
+const lengthOf = (sentences) => sentences.join(" ").trim().length;
 
 /** Did the person state enough for the extractor to decide? Never when they said to leave something out. */
 function statesEnough(jsonl) {
     const said = userUtterances(jsonl.split("\n").filter(isTyped).join("\n"));
     if (said.map(foldText).some(refusesSaving)) return false;
-    return said.reduce((sum, text) => sum + statedIn(text).length, 0) >= MIN_STATED_CHARS;
+    const sentences = said.flatMap(sentencesIn);
+    return lengthOf(sentences) >= MIN_STATED_CHARS || lengthOf(sentences.filter((sentence) => !ORDER_OR_THANKS.test(sentence))) >= MIN_TOLD_CHARS;
 }
 
 /** Does the text ask to keep something, or state a decision? Questions only count for the older markers. */
@@ -614,11 +623,11 @@ function asksToRemember(text) {
 function conversationWorthDistilling(jsonl, { blocked = false } = {}) {
     const said = userUtterances(jsonl);
     const total = said.reduce((sum, text) => sum + text.length, 0);
-    if (total < MIN_CONVERSATION_CHARS) return false;
-    if (said.some(asksToRemember)) return true;
+    const isLongEnough = total >= MIN_CONVERSATION_CHARS;
+    if (isLongEnough && said.some(asksToRemember)) return true;
     if (blocked) return false;
     const { isUnconfirmed, afterRefusal } = readSaves(jsonl);
-    return isUnconfirmed || statesEnough(afterRefusal);
+    return (isLongEnough && isUnconfirmed) || statesEnough(afterRefusal);
 }
 
 /**

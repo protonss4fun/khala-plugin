@@ -298,6 +298,18 @@ describe("run — a decision made only in the conversation (no file) becomes mem
 
     describe("conversationWorthDistilling", () => {
         it.each([
+            ["Ninguém acorda cedo mesmo, né? O envio da newsletter passou pra 9h50. Me sugere um café da manhã rápido?"],
+            ["Quem cuida da portaria é a Neide agora."],
+            ["The backup window is 3am now. Got a joke?"],
+        ])("reads a change told in one short sentence: %s", (text) => {
+            expect(hook.conversationWorthDistilling(say("user", text))).toBe(true);
+        });
+
+        it.each([["ok, pode seguir assim"], ["Obrigado, ficou ótimo!"], ["thanks, looks good to me"], ["Onde fica o horário da newsletter?"]])("makes no call for: %s", (text) => {
+            expect(hook.conversationWorthDistilling(say("user", text))).toBe(false);
+        });
+
+        it.each([
             ["Registre esta decisão: o deploy passa a ser só às terças, por pedido do time de infra."],
             ["Ficou combinado com o cliente que o limite de upload sobe para 50 MB em todos os planos."],
             ["Daqui pra frente toda migração roda primeiro no staging antes de ir para produção, ok?"],
@@ -390,7 +402,7 @@ describe("run — a decision made only in the conversation (no file) becomes mem
         });
 
         it("adds up what was stated over several messages", () => {
-            const half = "A impressora sumia da rede toda noite, por causa do DHCP.";
+            const half = "O DHCP caía à noite.";
             expect(hook.conversationWorthDistilling(say("user", half))).toBe(false);
             expect(hook.conversationWorthDistilling([say("user", half), say("user", half)].join("\n"))).toBe(true);
         });
@@ -429,6 +441,10 @@ describe("run — a decision made only in the conversation (no file) becomes mem
             ["Do not put this in memory."],
             ["No lo pongas en la memoria."],
             ["Don't tell anyone."],
+            ["Mas não registra isso em lugar nenhum."],
+            ["Não guarda isso, tá."],
+            ["Por favor, não anota nada disso."],
+            ["Só não salva essa parte."],
             ["Please keep this out of memory."],
             ["Isso não vai pra memória."],
             ["Sem salvar isso, por favor."],
@@ -449,6 +465,7 @@ describe("run — a decision made only in the conversation (no file) becomes mem
             ["O relatório fechava sem gravar nada no banco, por causa de uma transação que nunca recebia commit na rotina da madrugada."],
             ["Na tela de rascunho, é melhor não salvar automaticamente, porque o cliente perdeu dados duas vezes na semana passada com isso."],
             ["A divisão do plantão entre a gente mudou: o Renato cobre a semana par e a Ivone a ímpar, a partir de segunda."],
+            ["O aplicativo não salva isso no servidor quando a rede cai, e foi por isso que o rascunho do cliente sumiu duas vezes."],
             ["The latency between us and the bank doubled at noon because their proxy moved to another region, so our timeout had to follow it that same afternoon."],
         ])("a rule about data is no request for privacy: %s", (text) => {
             expect(hook.conversationWorthDistilling(say("user", text))).toBe(true);
@@ -525,7 +542,8 @@ describe("a decision the agent tried to save and nobody confirmed", () => {
     const result = (id, isError = false) => line("user", [{ type: "tool_result", tool_use_id: id, content: "x", ...(isError ? { is_error: true } : {}) }]);
     // No word of the list: what the person asked is known by what the agent tried to do.
     // Mostly a question, so what is stated is below the floor.
-    const said = line("user", "O acesso ao painel exige duas aprovações. Dá para conferir se é isso mesmo?");
+    // Short enough not to count as something told: only the save left waiting makes it worth reading.
+    const said = line("user", "Painel: duas aprovações. Dá para conferir se é isso mesmo no código?");
     const worth = (lines, options) => hook.conversationWorthDistilling(lines.join("\n"), options);
 
     it("goes to the extractor whatever the words were, on the plugin's connection or a claude.ai connector", () => {
