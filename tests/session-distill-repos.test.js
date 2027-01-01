@@ -521,6 +521,10 @@ describe("run — a decision made only in the conversation (no file) becomes mem
             ["Mas não registra isso em lugar nenhum."],
             ["Não guarda isso, tá."],
             ["Não registra isso porque é pessoal."],
+            ["Please don't save or remember that."],
+            ["Do not store, log or share this."],
+            ["Não salva nem anota isso."],
+            ["Não guarda e não registra isso."],
             ["Não registra isso que eu falei."],
             ["Não registra isso pra ninguém ver."],
             ["Por favor, não anota nada disso."],
@@ -750,7 +754,7 @@ describe("run — a stretch without files: the extractor decides once it is long
             }
         });
 
-        it.each([["Não registra essa parte."], ["Não salva esse valor."], ["Só não anota essa informação."], ["Não é pra guardar."], ["Não quero que fique salvo."], ["Não grava."]])(
+        it.each([["Não registra essa parte."], ["Não salva esse valor."], ["Só não anota essa informação."], ["Não é pra guardar."], ["Não quero que fique salvo."], ["Não grava."], ["Please don't save or remember that."], ["Não salva nem anota isso."]])(
             "goes with any way of asking: %s",
             async (order) => {
                 const { transcript } = await read(say("user", `O limite de fotos agora é 6. Cortei o bônus da equipe pra 5%. ${order}`));
@@ -768,6 +772,25 @@ describe("run — a stretch without files: the extractor decides once it is long
             expect(transcript).not.toContain("5%");
             expect(transcript).toContain("O corretor aceita 40 itens.");
             expect(transcript).toContain("Os testes do corretor passaram.");
+        });
+
+        it.each([
+            ["Não.", "Preparei o registro no Khala. Posso salvar?"],
+            ["No, thanks.", "Should I save it to the team memory?"],
+            ["Mejor no lo guardes, todavía es confidencial.", "¿Lo guardo en la memoria?"],
+        ])("goes when the person says no to keeping it: %s", async (answer, question) => {
+            const { transcript } = await read(say("user", "Cortei o bônus da equipe pra 5%."), reply(question), say("user", answer));
+            expect(transcript).not.toContain("5%");
+        });
+
+        it("goes past a short 'note that' to the fact it was about", async () => {
+            const { transcript } = await read(say("user", "Cortei o bônus da equipe pra 5%. Registre."), reply("Posso salvar?"), say("user", "Não."));
+            expect(transcript).not.toContain("5%");
+        });
+
+        it("a no to any other question leaves the conversation as it was", async () => {
+            const { transcript } = await read(say("user", "Cortei o bônus da equipe pra 5%."), reply("Quer que eu rode os testes?"), say("user", "Não."));
+            expect(transcript).toContain("5%");
         });
 
         it("leaves every other message as it was, even with a short sentence before the order", async () => {

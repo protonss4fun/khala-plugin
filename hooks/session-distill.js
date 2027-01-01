@@ -506,13 +506,13 @@ const BARE_NO = /^\W*(nao\b(?! (sei|entendi|lembro|achei|encontrei|consegui|vi)\
 const DO_NOT_SAVE = [
     // The spoken Brazilian order ("não registra isso"). It is also the third person, so only where a clause starts with it, and
     // not when it says where the product stores things ("não salva isso no servidor").
-    /(^|[.,;:!?\n] *|\b(mas|so|entao|por favor|ah) )(nao|nem) (me )?(vai )?(grava|salva|guarda|registra|anota|memoriza|escreve|documenta)r? ((isso|isto|nada d(isso|isto))\b(?! (no|na|em|nos|nas) (servidor|banco|disco|log|cache|tabela|arquivo|storage)\w*)|(nada|ess[ea] \w+|est[ea] \w+)(?=\W*$| *[.,;!\n]| (ta|hein|viu|nao|por favor|em lugar|aqui|ai|no khala|na memoria)\b))/,
+    /(^|[.,;:!?\n] *|\b(mas|so|entao|por favor|ah) )(nao|nem) (me )?(vai )?((grava|salva|guarda|registra|anota|memoriza|escreve|documenta)r? (nem|ou|e nao) )?(grava|salva|guarda|registra|anota|memoriza|escreve|documenta)r? ((isso|isto|nada d(isso|isto))\b(?! (no|na|em|nos|nas) (servidor|banco|disco|log|cache|tabela|arquivo|storage)\w*)|(nada|ess[ea] \w+|est[ea] \w+)(?=\W*$| *[.,;!\n]| (ta|hein|viu|nao|por favor|em lugar|aqui|ai|no khala|na memoria)\b))/,
     /\b(do not|don['’]?t) (write (this|that|it) down|(note|log) (this|that|it))\b/,
     /\b(nao|nem|no) (grav|salv|guard|registr|anot|memoriz|apunt)(e|es|em|en) (isso|isto|nada|esto|eso)\b/,
     // Not a rule about something else: "definimos que o aplicativo não salve o token".
     /(?<!\b(decid|defini|combina|acord|fecha|regra)[^.,;:!?\n]{0,30}\bque (o|a|os|as|el|la|los|las) [^.,;:!?\n]{1,60} )\b(nao|nem|no) ((o|a|os|as|lo|la|los|las|me|nos) )?(grav|salv|guard|registr|anot|memoriz|apunt)(e|es|em|en)\b/,
     /\b(nao|no) (quero|quiero|precisa|preciso|hace falta) (que )?(grav|salv|guard|registr|anot)/,
-    /\b(do not|don['’]?t) (save|record|store|keep|remember) (this|that|it|any|anything)\b/,
+    /\b(do not|don['’]?t) ((save|record|store|keep|remember|log|note|share),?( (or|and|nor))? ){1,3}(this|that|it|any|anything)\b/,
     /\b(nao|no) (quero|quiero|e (para|pra)) (que )?(fique|ficar|quede) (grav|salv|guard|registr|anot)/,
     /\b(nao|no) (e|es|era) (para|pra) (grav|salv|guard|registr|anot|memoriz|apunt)/,
     // Only what points at the conversation: "o CVV não pode ser guardado" is a rule worth keeping.
@@ -585,7 +585,7 @@ function readSaves(jsonl) {
 const LEFT_OUT = "[left out: the person asked not to keep it]";
 // The order is about the conversation, not about what the product stores ("não salve o CVV").
 const ABOUT_THE_TALK = /\b(isso|isto|ess[ea]s?|est[ea]s?|(pra|para) (grav|salv|guard|registr|anot)\w*|fi(que|car) (grav|salv|guard|registr|anot)\w*|d[ie]sso|nada|aqui|esto|eso|lo|this|that|it|anything|memoria|memory|khala|ninguem|nadie|anyone|anybody|off the record|em off|entre (nos|a gente|nosotros)|between us)\b|\b(nao|no) \S+\W*$/;
-const ORDER_AT_START = /^\W*((mas|e|por favor|please|but|ah|so|entao)[ ,]+)*(nao|nem|no|do not|don['’]?t|never|melhor|prefiro|isso|this|that)\b/;
+const ORDER_AT_START = /^\W*((mas|e|por favor|please|but|ah|so|entao)[ ,]+)*(nao|nem|no|do not|don['’]?t|never|melhor|mejor|prefiro|prefiero|isso|this|that)\b/;
 
 // The whole sentence is the order: "não grava."
 const LONE_ORDER = /^\W*(por favor[ ,]+)?(so )?(nao|nem) (me )?(grav|salv|guard|registr|anot)[a-z]{1,2}( (nao|ta|por favor))?\W*$/;
@@ -593,6 +593,18 @@ const LONE_ORDER = /^\W*(por favor[ ,]+)?(so )?(nao|nem) (me )?(grav|salv|guard|
 function isRefusal(sentence) {
     const folded = foldText(sentence);
     return LONE_ORDER.test(folded) || (refusesSaving(folded) && ABOUT_THE_TALK.test(folded));
+}
+
+// The agent's last question was about keeping it: then a bare "no" is the order.
+const ASKS_TO_KEEP = /\b(grav|salv|guard|registr|save|store|record)[^.!?\n]*\?\W*$/;
+const textOf = ({ entry } = {}) => (entry && entry.message ? foldText(capture.textFromMessage(entry.message)) : "");
+
+/** Is this message of the person a "no" to the agent's offer to keep what was said? */
+function isNoToKeeping(entries, index) {
+    const { entry } = entries[index];
+    if (!entry || entry.type !== "user" || !BARE_NO.test(textOf(entries[index]))) return false;
+    const asked = entries.slice(0, index).reverse().find((item) => textOf(item).trim());
+    return Boolean(asked && asked.entry.type === "assistant" && ASKS_TO_KEEP.test(textOf(asked).trim()));
 }
 
 /** Sentences and what separates them, so that joining gives the text back. */
@@ -621,8 +633,10 @@ function mapTexts(entry, change) {
  * @returns {string}
  */
 function withoutRefused(jsonl) {
-    if (typeof jsonl !== "string" || !userUtterances(jsonl).flatMap(splitSentences).some(isRefusal)) return jsonl;
+    if (typeof jsonl !== "string") return jsonl;
     const entries = jsonl.split("\n").map((line) => ({ line, entry: parsedLine(line) }));
+    const noToKeeping = new Set(entries.filter((_item, index) => isNoToKeeping(entries, index)));
+    if (noToKeeping.size === 0 && !userUtterances(jsonl).flatMap(splitSentences).some(isRefusal)) return jsonl;
     const removed = new Set();
     let hasPendingOrder = false;
     const leaveOut = (sentence) => {
@@ -630,20 +644,34 @@ function withoutRefused(jsonl) {
         return LEFT_OUT;
     };
     // From the last sentence to the first: an order reaches back to what was said before it, in this message or the previous one.
-    const changeSaid = (text) =>
-        splitSentences(text)
+    const changeSaid = (text) => {
+        let isPastShort = false;
+        const changed = splitSentences(text)
             .reverse()
             .map((sentence) => {
                 if (!sentence.trim()) return sentence;
                 const isOrder = isRefusal(sentence);
                 if (!isOrder && !hasPendingOrder) return sentence;
-                hasPendingOrder = isOrder && ORDER_AT_START.test(foldText(sentence));
+                // "Registre." says nothing by itself: the order reaches past it, within the same message.
+                isPastShort = !isOrder && sentence.trim().length < MIN_TOLD_CHARS;
+                hasPendingOrder = isPastShort || (isOrder && ORDER_AT_START.test(foldText(sentence)));
                 return leaveOut(sentence);
             })
             .reverse()
             .join("");
+        if (isPastShort) hasPendingOrder = false;
+        return changed;
+    };
     const hasText = ({ entry }, type) => Boolean(entry && entry.type === type && entry.message && (typeof entry.message.content === "string" || Array.isArray(entry.message.content)));
-    const said = entries.reverse().map((item) => (hasText(item, "user") ? { ...item, entry: mapTexts(item.entry, changeSaid) } : item)).reverse();
+    const said = entries
+        .reverse()
+        .map((item) => {
+            if (!hasText(item, "user")) return item;
+            const entry = mapTexts(item.entry, changeSaid);
+            if (noToKeeping.has(item)) hasPendingOrder = true;
+            return { ...item, entry };
+        })
+        .reverse();
     const changeReply = (text) => splitSentences(text).map((sentence) => (sentence.trim() && echoes(sentence, removed) ? LEFT_OUT : sentence)).join("");
     const written = ({ line, entry }) => (entry && entry.message ? JSON.stringify(entry) : line);
     return said.map((item) => written(hasText(item, "assistant") ? { ...item, entry: mapTexts(item.entry, changeReply) } : item)).join("\n");
