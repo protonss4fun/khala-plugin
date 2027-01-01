@@ -504,9 +504,8 @@ const WRITE_MEMORY_TOOL = /^mcp__((plugin_khala_)?khala|claude_ai_khala\w*|[0-9a
 // ("no painel de faturas vale a mesma regra").
 const BARE_NO = /^\W*(nao\b(?! (sei|entendi|lembro|achei|encontrei|consegui|vi)\b)|(no|nope)(\s*[,.!;:]|(\s+\S+){0,4}\s*$|\s+(need|way|please|thanks|thank you|thx|gracias|deixa)\b))/;
 const DO_NOT_SAVE = [
-    // The spoken Brazilian order ("não registra isso"). It is also the third person, so only where a clause starts with it, and
-    // not when it says where the product stores things ("não salva isso no servidor").
-    /(^|[.,;:!?\n] *|\b(mas|so|entao|por favor|ah) )(nao|nem) (me )?(vai )?((grava|salva|guarda|registra|anota|memoriza|escreve|documenta)r? (nem|ou|e nao) )?(grava|salva|guarda|registra|anota|memoriza|escreve|documenta)r? ((isso|isto|nada d(isso|isto))\b(?! (no|na|em|nos|nas) (servidor|banco|disco|log|cache|tabela|arquivo|storage)\w*)|(nada|ess[ea] \w+|est[ea] \w+)(?=\W*$| *[.,;!\n]| (ta|hein|viu|nao|por favor|em lugar|aqui|ai|no khala|na memoria)\b))/,
+    // The spoken Brazilian order ("não registra isso"). It is also the third person, so only where a clause starts with it.
+    /(^|[.,;:!?\n] *|\b(mas|so|entao|por favor|ah) )(nao|nem) (me )?(vai )?((grava|salva|guarda|registra|anota|memoriza|escreve|documenta)r? (nem|ou|e nao) )?(grava|salva|guarda|registra|anota|memoriza|escreve|documenta)r? ((isso|isto|nada d(isso|isto))\b|(nada|ess[ea] \w+|est[ea] \w+)(?=\W*$| *[.,;!\n]| (ta|hein|viu|nao|por favor|em lugar|aqui|ai|no khala|na memoria)\b))/,
     /\b(do not|don['’]?t) (write (this|that|it) down|(note|log) (this|that|it))\b/,
     /\b(nao|nem|no) (grav|salv|guard|registr|anot|memoriz|apunt)(e|es|em|en) (isso|isto|nada|esto|eso)\b/,
     // Not a rule about something else: "definimos que o aplicativo não salve o token".
@@ -544,26 +543,41 @@ function saveKey(input) {
     return JSON.stringify(rest);
 }
 
-// "Don't store it in the database": where the product keeps its data, a rule to remember. Not when the sentence goes on to the
-// memory or to everywhere, nor when what is named is the talk itself. In doubt, it stays a request not to keep.
+// "Don't store it in the database": where the product keeps its data, a rule to remember. A file or a log can also be where
+// the agent writes, so there the sentence has to name what is stored ("esse campo no log"). In doubt, it stays a request not to keep.
+const KEEPING =
+    "\\b(nao|nem|no|sem|sin|never|do not|don['’]?t|(should|must|can) ?not|(shouldn|mustn|can)['’]?t)" +
+    "( (me|se|lo|la|los|las|quero|quiero|precisa|e|es|era|pra|para|que|vai|va|deve|debe|pode|puede|ser|be)){0,4}" +
+    " (grav|salv|guard|registr|anot|sav|stor|record|keep|kept|log|writ)\\w*";
+const NAMED_DATA =
+    "(o|a|os|as|el|la|los|las|the|ess[ea]s?|est[ea]s?|this|that|these|those)" +
+    "( (?!(conversa|decis|inform|assunto|historia|papo|chat|conversation|talk|story))[\\w-]+){1,2}";
+const IN_THE =
+    " (no|na|nos|nas|num|numa|em|en|in|on|to|into)( (o|a|el|la|los|las|um|uma|un|una|the|an|our|your))?" +
+    "( (?!(khala|team|memory|nenhum|nenhuma|ningun|ninguna|any|no)\\b)[\\w-]+)?";
+const STORE =
+    " (servidor(es)?|servers?|bancos?|base de da(d|t)os|databases?|db|discos?|disks?|cache|tabelas?|tablas?|tables?" +
+    "|(local|session)?storage|cookies?|redis|bucket|navegador|browser)\\b";
 const PRODUCT_RULE = new RegExp(
-    [
-        "\\b(nao|nem|no|sem|sin|never|do not|don['’]?t|(should|must|can) ?not|(shouldn|mustn|can)['’]?t)",
-        "( (me|se|lo|la|los|las|quero|quiero|precisa|e|es|era|pra|para|que|vai|va|deve|debe|pode|puede|ser|be)){0,4}",
-        " (grav|salv|guard|registr|anot|sav|stor|record|keep|kept|log|writ)\\w*",
-        "( (isso|isto|esto|eso|this|that|it|(o|a|os|as|el|la|los|las|the|ess[ea]s?|est[ea]s?|this|that|these|those)" +
-            "( (?!(conversa|decis|papo|chat|conversation|talk))[\\w-]+){1,2}))?",
-        " (no|na|nos|nas|num|numa|em|en|in|on|to|into)( (o|a|el|la|los|las|um|uma|un|una|the|an|any|our|your))?( (?!(khala|team|memory)\\b)[\\w-]+)?",
-        " (servidor(es)?|servers?|bancos?|base de da(d|t)os|databases?|db|discos?|disks?|logs?|cache|tabelas?|tablas?|tables?" +
-            "|arquivos?|archivos?|files?|(local|session)?storage|cookies?|redis|bucket|navegador|browser)\\b",
-        "(?![^.!?\\n]{0,200}\\b(memoria|memory|khala|lugar|lado|ningun|nenhum|anywhere|any other|else)\\b)",
-    ].join(""),
+    `${KEEPING}( (isso|isto|esto|eso|this|that|it|${NAMED_DATA}))?${IN_THE}${STORE}|${KEEPING} ${NAMED_DATA}${IN_THE} (arquivos?|archivos?|files?|logs?)\\b`,
     "g"
 );
+const IS_PRIVATE = /\b(confiden[ct]ia|segredo|secret|pessoal|personal|privad|private|sigil|entre nos|between us)/;
+const GOES_ON_TO_MEMORY = /\b(memoria|memory|khala|lugar|lado|ningun|nenhum|anywhere|any other|else)\b/;
+
+/** The text without the rules about where the product stores things. */
+function withoutProductRules(folded) {
+    return folded.replace(PRODUCT_RULE, (rule, ...rest) => {
+        const at = rest.find((part) => typeof part === "number");
+        const before = folded.slice(Math.max(0, at - 200), at).split(/[.!?\n]/).pop();
+        const after = folded.slice(at + rule.length, at + rule.length + 200).split(/[.!?\n]/)[0];
+        return IS_PRIVATE.test(before) || IS_PRIVATE.test(after) || GOES_ON_TO_MEMORY.test(after) ? rule : " ";
+    });
+}
 
 /** Did the person say to leave it out? */
 const refusesSaving = (folded) => {
-    const asked = folded.replace(PRODUCT_RULE, " ");
+    const asked = withoutProductRules(folded);
     return DO_NOT_SAVE.some((marker) => marker.test(asked));
 };
 
@@ -605,7 +619,7 @@ function readSaves(jsonl) {
 const LEFT_OUT = "[left out: the person asked not to keep it]";
 // The order is about the conversation, not about what the product stores ("não salve o CVV").
 const ABOUT_THE_TALK = /\b(isso|isto|ess[ea]s?|est[ea]s?|(pra|para) (grav|salv|guard|registr|anot)\w*|fi(que|car) (grav|salv|guard|registr|anot)\w*|d[ie]sso|nada|aqui|esto|eso|lo|this|that|it|anything|memoria|memory|khala|ninguem|nadie|anyone|anybody|off the record|em off|entre (nos|a gente|nosotros)|between us)\b|\b(nao|no) \S+\W*$/;
-const ORDER_AT_START = /^\W*((mas|e|por favor|please|but|ah|so|entao)[ ,]+)*(nao|nem|no|do not|don['’]?t|never|melhor|mejor|prefiro|prefiero|isso|this|that)\b/;
+const ORDER_AT_START = /^\W*((mas|e|por favor|please|but|ah|so|entao|((isso|isto|esto|eso|this|that|it) ?)?(e|es|is|['’]s) (confidencial|confidential|segredo|secreto|pessoal|personal|privado|private|sigiloso))[ ,]+)*(nao|nem|no|do not|don['’]?t|never|melhor|mejor|prefiro|prefiero|isso|this|that)\b/;
 
 // The whole sentence is the order: "não grava."
 const LONE_ORDER = /^\W*(por favor[ ,]+)?(so )?(nao|nem) (me )?(grav|salv|guard|registr|anot)[a-z]{1,2}( (nao|ta|por favor))?\W*$/;
