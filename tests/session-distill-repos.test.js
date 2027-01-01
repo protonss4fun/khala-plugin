@@ -788,9 +788,21 @@ describe("run — a stretch without files: the extractor decides once it is long
             expect(transcript).not.toContain("5%");
         });
 
-        it("a no to any other question leaves the conversation as it was", async () => {
-            const { transcript } = await read(say("user", "Cortei o bônus da equipe pra 5%."), reply("Quer que eu rode os testes?"), say("user", "Não."));
-            expect(transcript).toContain("5%");
+        it.each([
+            ["Quer que eu rode os testes?", "Não."],
+            ["Posso salvar o arquivo?", "Não."],
+            ["Devo salvar o token no cookie?", "Não, usa o header."],
+            ["Should I store the session in Redis?", "No, use the database."],
+            ["Quer que eu grave as mudanças no disco?", "No arquivo de config."],
+            ["Rodo o script que salva o relatório?", "Não precisa."],
+        ])("a no to another question leaves the conversation as it was: %s %s", async (question, answer) => {
+            const { transcript } = await read(say("user", "O limite de upload agora é 45 MB."), reply(question), say("user", answer));
+            expect(transcript).toContain("45 MB");
+        });
+
+        it("a rule about sharing is not a request not to keep", async () => {
+            const { transcript } = await read(say("user", "Don't share this key between tenants."));
+            expect(transcript).toContain("between tenants");
         });
 
         it("leaves every other message as it was, even with a short sentence before the order", async () => {

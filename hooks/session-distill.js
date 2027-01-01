@@ -512,7 +512,7 @@ const DO_NOT_SAVE = [
     // Not a rule about something else: "definimos que o aplicativo não salve o token".
     /(?<!\b(decid|defini|combina|acord|fecha|regra)[^.,;:!?\n]{0,30}\bque (o|a|os|as|el|la|los|las) [^.,;:!?\n]{1,60} )\b(nao|nem|no) ((o|a|os|as|lo|la|los|las|me|nos) )?(grav|salv|guard|registr|anot|memoriz|apunt)(e|es|em|en)\b/,
     /\b(nao|no) (quero|quiero|precisa|preciso|hace falta) (que )?(grav|salv|guard|registr|anot)/,
-    /\b(do not|don['’]?t) ((save|record|store|keep|remember|log|note|share),?( (or|and|nor))? ){1,3}(this|that|it|any|anything)\b/,
+    /\b(do not|don['’]?t) ((save|record|store|keep|remember|log|note),?( (or|and|nor))? (share )?){1,3}(this|that|it|any|anything)\b/,
     /\b(nao|no) (quero|quiero|e (para|pra)) (que )?(fique|ficar|quede) (grav|salv|guard|registr|anot)/,
     /\b(nao|no) (e|es|era) (para|pra) (grav|salv|guard|registr|anot|memoriz|apunt)/,
     // Only what points at the conversation: "o CVV não pode ser guardado" is a rule worth keeping.
@@ -595,8 +595,9 @@ function isRefusal(sentence) {
     return LONE_ORDER.test(folded) || (refusesSaving(folded) && ABOUT_THE_TALK.test(folded));
 }
 
-// The agent's last question was about keeping it: then a bare "no" is the order.
-const ASKS_TO_KEEP = /\b(grav|salv|guard|registr|save|store|record)[^.!?\n]*\?\W*$/;
+// The agent's last question was about keeping it in the memory, not about a file or the product's data: then a bare "no" is the order.
+const ASKS_TO_KEEP =
+    /\b(memoria|memory|khala)\b[^.!?\n]*\?\W*$|\b(grav|salv|guard|registr|save|store|record)[a-z]*( (isso|isto|esto|eso|this|that|it))?\W*\?\W*$/;
 const textOf = ({ entry } = {}) => (entry && entry.message ? foldText(capture.textFromMessage(entry.message)) : "");
 
 /** Is this message of the person a "no" to the agent's offer to keep what was said? */
