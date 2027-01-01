@@ -433,6 +433,9 @@ describe("run — a decision made only in the conversation (no file) becomes mem
             ["Isso não vai pra memória."],
             ["Sem salvar isso, por favor."],
             ["Melhor não gravar."],
+            ["Melhor não salvar isso no Khala."],
+            ["Melhor não guardar isso não."],
+            ["Sem guardar nada disso."],
         ])("leaves out what the person wants kept private: %s", (refusal) => {
             const fact = "A impressora da filial sumia da rede porque o DHCP renovava o endereço dela toda noite, e só um IP fixo resolveu de vez o problema.";
             expect(hook.conversationWorthDistilling(say("user", `${fact} ${refusal}`))).toBe(false);
