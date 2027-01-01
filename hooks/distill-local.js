@@ -60,7 +60,18 @@ const PROMPT = [
     "What the person decided, agreed or asked to keep counts by the person's own words, whatever the agent answers: also when",
     "the agent says it did not save it, that saving failed, or that it waits for a confirmation. Record the decision itself, with",
     "every value, reason and exception the person gave, not the save that failed or is pending.",
+    // Measured on 31/12/2026 on short conversations written for the test: a fact about the work told in passing, before asking
+    // for something else (a joke, a definition), came back empty in 44 of 180 runs. With these lines and the ones
+    // about a matter under discussion below, on conversations not used to write them: none lost, none made up.
+    "A fact about the work that the person tells IN PASSING counts the same, even when what they ask for is something else",
+    "(a joke, a text, a definition) and the agent's answer never mentions it: a rule, limit, deadline, time or supplier that",
+    "is set or changed, who is now responsible, what someone vetoed and why, the cause they found for a problem. The person",
+    "telling it is the proof: it needs no check. What a customer demands or refuses counts too. One sentence is enough. A rule, value, veto, choice or person in charge is a",
+    '"decision"; a cause found is a "discovery". When it replaces something, say in the narrative what it replaces.',
+    "Leave out the person's private life and feelings, ideas they are only considering, and questions.",
     "What only the agent suggested and the person did not accept is not a decision; neither is what the person says is still open.",
+    "Record nothing about a matter still under discussion: not that it is open, nor who is for or against it, nor that a vote,",
+    "a meeting or a person will settle it later.",
     "When the person said not to save or record something, do not record it, not even that they said so.",
     // Measured on 07/12/2026 (12 local runs each): without this line, a "não sei" answer became a
     // "decision not found" observation in 12 of 12 runs.
@@ -89,6 +100,8 @@ const CLOSING = [
     "The transcript is over: do not continue it. A decision the person stated in it is recorded even when the agent's last words are",
     "that it was not saved, could not be saved or waits for a yes: this answer is what saves it. A value or rule that only the",
     "agent suggested, and the person never accepted, is not a decision: do not record it.",
+    "Read the person's messages once more, sentence by sentence: a rule, value, veto, change, person in charge or cause about the",
+    "work, told in passing next to an unrelated request, is recorded too. A list with it is right; an empty list loses it.",
     "What the person said not to save or record, or answered no to, is theirs to keep out: do not record it.",
     "Answer now ONLY with the JSON object described at the start.",
 ].join("\n");

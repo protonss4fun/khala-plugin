@@ -101,7 +101,7 @@ done in one session reaches the others: the hooks on their next event, the sessi
 | Smart quota | each request to the model | Pauses a task at the cap your org set for that kind of work, and asks you before going on. See [`hooks/README.md`](hooks/README.md#smart-quota--quota-guardjs). Off by default (a preview Khala's team turns on per org). |
 | `SessionStart` and `UserPromptSubmit` | session start and every prompt, at most once a minute | Writes, outside the conversation, the minutes of a meeting you asked for in the console. See [Meeting minutes](#meeting-minutes-with-your-own-claude-code). |
 | `PreToolUse` (`Read`, `Bash`) | before a file is read | **Prism**: before a large file is read whole, hands over its outline and, when memory covers the file as it is, what memory knows about it. |
-| `SessionEnd` and `PreCompact` | end of session and compaction | Distills the session into observations and uploads them. Any stretch with 2,000 characters of conversation or more goes to the model, which keeps only what is worth it. A shorter one is skipped when it touched no file, did fewer than 10 commands in repositories (yours with `!` count) and MCP calls, repeated no tool error and recorded nothing; `~/.khala/audit.log` says how many characters were left out. |
+| `SessionEnd` and `PreCompact` | end of session and compaction | Distills the session into observations and uploads them. Any stretch with 2,000 characters of conversation or more goes to the model, which keeps only what is worth it. A shorter one is skipped when it touched no file, did fewer than 10 commands in repositories (yours with `!` count) and MCP calls, repeated no tool error, recorded nothing and stated little (fewer than 60 characters of statements, questions left out); `~/.khala/audit.log` says how many characters were left out. |
 | `Stop` | end of a turn | With the capture in parts on (your org's setting, off by default), distills the session while it runs, every 30,000 characters of conversation or 15 minutes, so a long session does not lose its beginning. |
 | `Stop`, `StopFailure`, `PreCompact` and `SessionEnd` | end of a turn (at most every 10 minutes), compaction and end of session | Reports what the session really spent: token counts per day and model, numbers only. |
 | `Stop`, `StopFailure` and `SessionEnd` | end of a turn, account limit and end of session | Keeps on your machine where the work stopped. The next session in the same folder offers to go on, with any Claude account. See [Pick up where you stopped](#pick-up-where-you-stopped). |
@@ -364,7 +364,7 @@ Off by default. An org admin turns them on and chooses what to watch in the Khal
 - **The rest** (an open route, a customer's data, a secret someone typed): the model that distills the
   session looks for it, and the next session start in the project shows it to you once. A session
   that is not distilled (under 2,000 characters of conversation, no file touched, fewer than 10
-  commands and MCP calls, no repeated tool error and nothing recorded) is not looked at.
+  commands and MCP calls, no repeated tool error, nothing recorded and little stated) is not looked at.
 - **Who is told.** You, and the org's admins, who get the classification and the place, never the
   value. With your sharing off, or with the org's alerts off and `KHALA_SESSION_ALERTS=1` on your
   machine, only you. The plugin reads both settings once a day: an alert sent in the meantime is

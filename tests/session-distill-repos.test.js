@@ -368,7 +368,7 @@ describe("run — a decision made only in the conversation (no file) becomes mem
             // A question or an order that only shares a word with a request.
             ["Onde está definido o timeout da chamada ao parceiro? Quero o arquivo e a linha, por favor."],
             ["Em que arquivo o serviço guarda o token de sessão da pessoa? Responda em uma linha."],
-            ["Me diz qual função grava o log de acesso do serviço, só o nome dela, sem mudar nada."],
+            ["Qual função grava o log de acesso do serviço? Só o nome dela, por favor, sem mudar nada."],
             ["O formulário salva em qual bucket quando a pessoa clica em enviar? Só o nome, por favor."],
             ["Hi, remember when we split the login module? Which file has the session check now?"],
             ["Quanto o processo usa de banco de memória hoje? Responda só o número em megabytes."],
@@ -378,6 +378,103 @@ describe("run — a decision made only in the conversation (no file) becomes mem
         ])("still leaves a short question out: %s", (text) => {
             // Act / Assert
             expect(hook.conversationWorthDistilling(say("user", text))).toBe(false);
+        });
+
+        // A fact told in passing has no marker: nobody asks to keep it.
+        it.each([
+            ["Troquei a senha do roteador da filial, e descobri por que a impressora sumia da rede: o DHCP renovava o endereço dela toda noite. Fixei o IP na mão."],
+            ["Expliquei de novo para o fornecedor que o arquivo de remessa vai sempre em latin1, nunca em utf-8, porque o banco recusa o acento. Me ajuda com o texto?"],
+            ["The vendor demo looked great, but we turned it down: the export only works from their own app, and our accountants live in spreadsheets all day long."],
+        ])("accepts a fact told in passing, without any marker: %s", (text) => {
+            expect(hook.conversationWorthDistilling(say("user", text))).toBe(true);
+        });
+
+        it("adds up what was stated over several messages", () => {
+            const half = "A impressora sumia da rede toda noite, por causa do DHCP.";
+            expect(hook.conversationWorthDistilling(say("user", half))).toBe(false);
+            expect(hook.conversationWorthDistilling([say("user", half), say("user", half)].join("\n"))).toBe(true);
+        });
+
+        it.each([
+            ["o piso da compra pro interior subiu, agora é R$ 112. Só guarda, sem mexer em arquivos."],
+            ["Deu ruim com a Boto Veloz. Migramos o Norte pra Rota Tucumã desde segunda. Me ajuda a escrever o pedido de ressarcimento?"],
+        ])("reads a change told in one sentence: %s", (text) => {
+            expect(hook.conversationWorthDistilling(say("user", text))).toBe(true);
+        });
+
+        it.each([
+            ["a question with file paths", "Olhando o api/services/auth/session-gate.js, o api/services/auth/auth-services.js e o web/src/pages/login-page.tsx, qual deles confere a sessão da pessoa?"],
+            ["a question over several lines", `Qual destes arquivos confere a sessão?\n${"- api/services/auth/session-gate.js\n".repeat(5)}Ou nenhum deles?`],
+            ["interrupted turns", Array(6).fill("[Request interrupted by user]").join("\n")],
+        ])("still leaves out %s", (_, text) => {
+            expect(hook.conversationWorthDistilling(text.split("\n[").map((part, i) => say("user", i ? `[${part}` : part)).join("\n"))).toBe(false);
+        });
+
+        it.each([
+            ["Isso é confidencial, não é para guardar."],
+            ["Isto não deve ser registrado."],
+            ["Fica entre nós."],
+            ["Em off."],
+            ["Off the record."],
+            ["Never save this."],
+            ["This should not be saved."],
+            ["Esto no se debe guardar."],
+            ["Isso é só entre a gente."],
+            ["Keep this between us."],
+            ["Não comenta isso com ninguém."],
+            ["Deixa isso fora da memória."],
+            ["Não quero isso na memória."],
+            ["Não põe isso no Khala."],
+            ["Don't add this to Khala."],
+            ["Do not put this in memory."],
+            ["No lo pongas en la memoria."],
+            ["Don't tell anyone."],
+            ["Please keep this out of memory."],
+            ["Isso não vai pra memória."],
+            ["Sem salvar isso, por favor."],
+            ["Melhor não gravar."],
+            ["Melhor não salvar isso no Khala."],
+            ["Melhor não guardar isso não."],
+            ["Sem guardar nada disso."],
+        ])("leaves out what the person wants kept private: %s", (refusal) => {
+            const fact = "A impressora da filial sumia da rede porque o DHCP renovava o endereço dela toda noite, e só um IP fixo resolveu de vez o problema.";
+            expect(hook.conversationWorthDistilling(say("user", `${fact} ${refusal}`))).toBe(false);
+        });
+
+        it.each([
+            ["O CVV não pode ser guardado em nenhuma tabela, nem em log, nem por um minuto: a auditoria do cartão reprovou o parceiro por causa disso na semana passada."],
+            ["The card number must not be stored anywhere in our database, not even for a minute: the auditor failed our partner for exactly that last week."],
+            ["We never save this kind of token on the client, because the last audit found three of them in local storage and it took a week to rotate them all."],
+            ["Não coloca o token na memória do navegador por mais de um minuto, porque a auditoria achou três deles lá e levou uma semana para trocar todos."],
+            ["O relatório fechava sem gravar nada no banco, por causa de uma transação que nunca recebia commit na rotina da madrugada."],
+            ["Na tela de rascunho, é melhor não salvar automaticamente, porque o cliente perdeu dados duas vezes na semana passada com isso."],
+            ["A divisão do plantão entre a gente mudou: o Renato cobre a semana par e a Ivone a ímpar, a partir de segunda."],
+            ["The latency between us and the bank doubled at noon because their proxy moved to another region, so our timeout had to follow it that same afternoon."],
+        ])("a rule about data is no request for privacy: %s", (text) => {
+            expect(hook.conversationWorthDistilling(say("user", text))).toBe(true);
+        });
+
+        it("reads what the person typed after a tag of the editor", () => {
+            const fact = "A impressora da filial sumia da rede porque o DHCP renovava o endereço dela toda noite, e só um IP fixo resolveu de vez o problema.";
+            expect(hook.conversationWorthDistilling(say("user", `<ide_opened_file>The user opened a.js</ide_opened_file>\n${fact}`))).toBe(true);
+        });
+
+        it("does not count what Claude Code writes as a user message and nobody typed", () => {
+            const text = "A impressora da filial sumia da rede porque o DHCP renovava o endereço dela toda noite. ".repeat(3);
+            const summary = JSON.stringify({ type: "user", isCompactSummary: true, message: { content: text } });
+            const meta = JSON.stringify({ type: "user", isMeta: true, message: { content: text } });
+            for (const line of [summary, meta, say("user", `<bash-stdout>${text}</bash-stdout>`), say("user", `<system-reminder>${text}</system-reminder>`)]) {
+                expect(hook.conversationWorthDistilling(line)).toBe(false);
+            }
+        });
+
+        it("still leaves out a long question, a refusal and a restricted repository", () => {
+            const question = `Em qual arquivo fica a rota de login, e ${"qual função confere a sessão da pessoa, ".repeat(5)}hoje?`;
+            const fact = "A impressora da filial sumia da rede porque o DHCP renovava o endereço dela toda noite, e só um IP fixo resolveu de vez o problema.";
+            expect(hook.conversationWorthDistilling(say("user", question))).toBe(false);
+            expect(hook.conversationWorthDistilling(say("user", `${fact} Não grave isso.`))).toBe(false);
+            expect(hook.conversationWorthDistilling(say("user", fact), { blocked: true })).toBe(false);
+            expect(hook.conversationWorthDistilling(say("user", fact))).toBe(true);
         });
 
         it("ignores tool_result blocks and broken lines (only what the person typed counts)", () => {
@@ -412,6 +509,9 @@ describe("the last words of the extractor's prompt", () => {
         const closing = input.slice(input.indexOf("</transcript>"));
         expect(closing).toMatch(/decision the person stated .* recorded even when/);
         expect(closing).toMatch(/agent suggested, and the person never accepted, is not a decision/);
+        expect(closing).toMatch(/told in passing next to an unrelated request, is recorded too/);
+        expect(input).toMatch(/IN PASSING counts the same/);
+        expect(input).toMatch(/Leave out the person's private life and feelings, ideas they are only considering, and questions/);
         expect(closing).toMatch(/person said not to save[^.]*do not record it/);
         expect(closing.trim().endsWith("Answer now ONLY with the JSON object described at the start.")).toBe(true);
     });
@@ -424,7 +524,8 @@ describe("a decision the agent tried to save and nobody confirmed", () => {
     const save = (input, { name = TOOL, id = "t1" } = {}) => line("assistant", [{ type: "tool_use", id, name, input }]);
     const result = (id, isError = false) => line("user", [{ type: "tool_result", tool_use_id: id, content: "x", ...(isError ? { is_error: true } : {}) }]);
     // No word of the list: what the person asked is known by what the agent tried to do.
-    const said = line("user", "O acesso ao painel exige sempre duas aprovações do time, sem exceção.");
+    // Mostly a question, so what is stated is below the floor.
+    const said = line("user", "O acesso ao painel exige duas aprovações. Dá para conferir se é isso mesmo?");
     const worth = (lines, options) => hook.conversationWorthDistilling(lines.join("\n"), options);
 
     it("goes to the extractor whatever the words were, on the plugin's connection or a claude.ai connector", () => {
@@ -432,6 +533,35 @@ describe("a decision the agent tried to save and nobody confirmed", () => {
         expect(worth([said, save({ title: "x" }), result("t1")])).toBe(true);
         expect(worth([said, save({ title: "x" }, { name: CONNECTOR })])).toBe(true);
         expect(worth([said, save({ title: "x" }, { name: "mcp__claude_ai_Khala_MCP__save_memory" })])).toBe(true);
+    });
+
+    it.each([[TOOL], [CONNECTOR], ["mcp__khala__save_memory"]])("counts a correction left waiting the same way: %s", (name) => {
+        const correction = name.replace("save_memory", "correct_memory");
+        const input = { id: "abc", title: "x", text: "y" };
+        expect(worth([said, save(input, { name: correction }), result("t1")])).toBe(true);
+        const confirmed = save({ ...input, confirmationToken: "t" }, { name: correction, id: "t2" });
+        expect(worth([said, save(input, { name: correction }), confirmed, result("t2")])).toBe(false);
+        expect(worth([said, save(input, { name: correction }), result("t1"), line("user", "Não")])).toBe(false);
+    });
+
+    it("respects a bare no to the save also when the person stated enough for the extractor", () => {
+        const stated = line("user", "O acesso ao painel exige sempre duas aprovações do time, sem exceção, inclusive em feriado.");
+        expect(worth([stated])).toBe(true);
+        expect(worth([stated, save({ title: "x" }), result("t1"), line("user", "Não")])).toBe(false);
+        expect(worth([stated, line("user", "Não")])).toBe(true);
+    });
+
+    it("a no to one save leaves out what came before it, not what the person states later", () => {
+        const stated = line("user", "O acesso ao painel exige sempre duas aprovações do time, sem exceção, inclusive em feriado.");
+        const later = line("user", "O piso da compra pro interior subiu, agora é R$ 112. Só guarda, sem mexer em arquivos.");
+        expect(worth([stated, save({ title: "x" }), line("user", "Não"), later])).toBe(true);
+        expect(worth([stated, save({ title: "x" }), line("user", "Não"), line("user", "obrigado")])).toBe(false);
+        // The no comes with the right value: that is a correction, not a refusal alone.
+        expect(worth([said, save({ title: "x" }), line("user", "Não, o pedido mínimo pro interior é de R$ 112 desde segunda, e vale para todo o Norte.")])).toBe(true);
+    });
+
+    it.each([["Não sei qual é o arquivo, procura aí"], ["Não entendi, explica de novo"], ["Não achei o botão"]])("does not take for a no: %s", (answer) => {
+        expect(worth([said, save({ title: "x" }), result("t1"), line("user", answer)])).toBe(true);
     });
 
     it("does not count once the save went through: that memory is already stored", () => {
@@ -512,10 +642,11 @@ describe("run — a stretch without files: the extractor decides once it is long
     });
 
     it("draws the line at MIN_STRETCH_CHARS of conversation as the extractor reads it", async () => {
-        // Arrange — "user: " + text: one character below and exactly at the floor
-        const prefix = "user: ".length;
-        const below = [say("user", "q".repeat(hook.MIN_STRETCH_CHARS - prefix - 1))];
-        const at = [say("user", "q".repeat(hook.MIN_STRETCH_CHARS - prefix))];
+        // Arrange — "assistant: " + text: one character below and exactly at the floor. The agent's text:
+        // what the person states goes to the extractor much sooner (MIN_STATED_CHARS).
+        const prefix = "assistant: ".length;
+        const below = [say("assistant", "q".repeat(hook.MIN_STRETCH_CHARS - prefix - 1))];
+        const at = [say("assistant", "q".repeat(hook.MIN_STRETCH_CHARS - prefix))];
 
         // Act / Assert
         expect(hook.MIN_STRETCH_CHARS).toBe(2000);

@@ -458,7 +458,7 @@ sequenceDiagram
   (`node session-distill.js`) that outlives Claude Code.
 - **Worth distilling.** The worker runs `claude -p` only when the session touched a file, or when you
   wrote an explicit "record this" marker (such as "we decided", "remember" or "from now on") and enough
-  text, or when the agent called `save_memory` for you and it was not stored, unless you said no.
+  text, or stated at least 60 characters (questions left out), or when the agent called `save_memory` or `correct_memory` for you and it was not stored, unless you said no.
   Otherwise nothing runs and nothing of the session leaves the machine.
 - **Isolated child.** The distiller runs with `--model $KHALA_DISTILL_MODEL` (default `haiku`), no
   tools, no MCP servers, and without any `KHALA_*` variable or credential in its environment. It
@@ -499,7 +499,7 @@ sequenceDiagram
   `PreCompact`. A turn with few new bytes is ruled out without reading the transcript. A part is
   long enough for the model to decide (2,000 characters), file or not, since 0.19.2: a production
   `terraform apply` run with `!` was dropped before. A shorter last stretch (`PreCompact`,
-  `SessionEnd`) with no file, few commands and nothing recorded is skipped, and the audit log says
+  `SessionEnd`) with no file, few commands, nothing recorded and little stated is skipped, and the audit log says
   how many characters were left out (`lostChars`). A part that did not go through (local and server distillation both
   failed) is tried again only after the interval or another part's worth of text, never every turn.
   A part counts only the tool errors of its own stretch.

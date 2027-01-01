@@ -381,7 +381,11 @@ async function sendBatch({ batch, auth, send, store, owner, sessionId, conflicts
 // through Bash and never use a file tool. Measured on 16/12/2026 over the 36 sessions of one
 // machine that only ran commands in repositories: 9 had 1 to 7 of them, nearly all short questions
 // or tests; the other 27 had 14 or more, nearly all long work, and were dropped.
-// A session with no file, no marker and few commands still makes no call at all (zero cost).
+// A session with no file, no marker, few commands and little stated still makes no call at all.
+//
+// Since 0.36.0 what the person STATED is enough, without a marker: a list of words only covers what
+// someone foresaw, and a fact told in passing has none of them. Questions are taken out before counting
+// (MIN_STATED_CHARS), so asking still costs nothing.
 //
 // Since 17/12/2026 a stretch with at least MIN_PART_CHARS of conversation goes to the extractor
 // too, file or not: the extractor already answers an empty list when nothing is worth keeping
@@ -402,6 +406,11 @@ const KHALA_MCP_TOOL = /^mcp__(plugin_khala_)?khala__/;
 
 // Floor of user text (sum of their messages) for a session without files to be worth distilling.
 const MIN_CONVERSATION_CHARS = 60;
+
+// Floor of what the person stated (their messages without the questions) from which no marker is needed.
+// About one sentence: "the minimum order for the interior went up, it is R$ 112 now" already changes a memory
+// the team has. At 120 (0.36.0 before its release), 3 of 18 conversations written for the test never got to it.
+const MIN_STATED_CHARS = 60;
 
 // "This is to remember" markers. Text is compared lowercase and with accents folded, so the
 // Portuguese patterns are written without accents.
@@ -474,19 +483,35 @@ function userUtterances(jsonl) {
         .filter((text) => text.length > 0);
 }
 
-// Khala's own `save_memory`: the plugin's connection, or a claude.ai connector (named by an id or `claude_ai_`).
-const SAVE_MEMORY_TOOL = /^mcp__((plugin_khala_)?khala|claude_ai_khala\w*|[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12})__save_memory$/i;
+// Khala's own `save_memory` and `correct_memory`: the plugin's connection, or a claude.ai connector (named by an id or `claude_ai_`).
+const WRITE_MEMORY_TOOL = /^mcp__((plugin_khala_)?khala|claude_ai_khala\w*|[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12})__(save|correct)_memory$/i;
 
 // The person does not want it saved: a bare "no" to the agent's question, or "don't save it" anywhere.
 // "No" before a pause, in a short answer or in a set phrase: in Portuguese it also means "in the"
 // ("no painel de faturas vale a mesma regra").
-const BARE_NO = /^\W*(nao\b|(no|nope)(\s*[,.!;:]|(\s+\S+){0,4}\s*$|\s+(need|way|please|thanks|thank you|thx|gracias|deixa)\b))/;
+const BARE_NO = /^\W*(nao\b(?! (sei|entendi|lembro|achei|encontrei|consegui|vi)\b)|(no|nope)(\s*[,.!;:]|(\s+\S+){0,4}\s*$|\s+(need|way|please|thanks|thank you|thx|gracias|deixa)\b))/;
 const DO_NOT_SAVE = [
     /\b(nao|nem|no) (grav|salv|guard|registr|anot|memoriz|apunt)(e|es|em|en) (isso|isto|nada|esto|eso)\b/,
     // Not a rule about something else: "definimos que o aplicativo não salve o token".
     /(?<!\b(decid|defini|combina|acord|fecha|regra)[^.,;:!?\n]{0,30}\bque (o|a|os|as|el|la|los|las) [^.,;:!?\n]{1,60} )\b(nao|nem|no) ((o|a|os|as|lo|la|los|las|me|nos) )?(grav|salv|guard|registr|anot|memoriz|apunt)(e|es|em|en)\b/,
     /\b(nao|no) (quero|quiero|precisa|preciso|hace falta) (que )?(grav|salv|guard|registr|anot)/,
     /\b(do not|don['’]?t) (save|record|store|keep|remember) (this|that|it|any|anything)\b/,
+    /\b(nao|no) (e|es|era) (para|pra) (grav|salv|guard|registr|anot|memoriz|apunt)/,
+    // Only what points at the conversation: "o CVV não pode ser guardado" is a rule worth keeping.
+    /\b(isso|isto|esto|eso) (nao|no) (se )?(deve|debe|pode|puede) (ser |se )?(grav|salv|guard|registr|anot|memoriz|apunt)/,
+    /\bnever (save|record|store|keep) (this|that|it)(?! \w)/,
+    /\b(this|that|it) (should not|shouldn['’]?t|must not|cannot|can['’]?t) be (saved|recorded|stored|kept)\b/,
+    /\b(off the record|em off|fica entre nos|que quede entre nosotros|(so|fica) entre a gente|(keep|stays?) (this |that |it )?between us|just between us|(isso|isto|esto|eso|this|that)( aqui)? (e|es|is) (confidencial|sigiloso|segredo|secreto|confidential|private))\b/,
+    // Keep it out of Khala, or from everyone.
+    /\bkeep (this|that|it) (out of|off) (khala|(the )?(team['’]?s )?memory)\b/,
+    /\b(isso|isto|esto|eso) (nao|no) (vai|entra|va) (pra|para|na|no|a|en|al)( la)? (memoria|khala)\b(?! d[aeo])/,
+    /\bsem (grav|salv|guard|registr|anot)ar (isso|isto|nada d(isso|isto)|nada(?=\W*$|[,.;!]))/,
+    /\b(melhor|prefiro|mejor|prefiero) (nao|no) (grav|salv|guard|registr|anot)ar( (isso|isto|esto|eso)\b|( nada)?(?=\W*$|[,.;!]))/,
+    /\b(nao|no) (lo |la )?(quero|quiero|poe|ponha|coloca|coloque|bota|pongas|pon|deixa|deixe|adiciona|adicione) (isso |isto |esto |eso )?(no khala|en khala|(na|en la) memoria)(?! d[aeo])/,
+    /\b(deixa|deixe|tira|tire|deja|mantenha|mantem) (isso |isto |esto |eso )?(fora|fuera) (da|do|de la|de) (memoria|khala)\b(?! d[aeo])/,
+    /\b(do not|don['’]?t|never) (add|put|send) (this|that|it|any of this) (to|in|on|into) (khala|(the )?(team['’]?s )?memory)\b/,
+    /\b(nao|no) (comenta|comente|conta|conte|fala|fale|espalha|espalhe|cuentes|comentes|digas) (isso |isto |esto |eso |nada )?(com|para|pra|a|con) (ninguem|nadie)\b/,
+    /\b(do not|don['’]?t) (tell|share (this|that|it) with) (anyone|anybody)\b/,
 ];
 
 /** The message blocks of a transcript line, or an empty list. */
@@ -506,7 +531,7 @@ const refusesSaving = (folded) => DO_NOT_SAVE.some((marker) => marker.test(folde
 
 /** Follows one message block: a save left waiting, or one that went through. */
 function followSave(block, waiting, confirming) {
-    if (block.type === "tool_use" && SAVE_MEMORY_TOOL.test(block.name)) {
+    if (block.type === "tool_use" && WRITE_MEMORY_TOOL.test(block.name)) {
         waiting.add(saveKey(block.input));
         if (block.input && block.input.confirmationToken) confirming.set(block.id, saveKey(block.input));
     }
@@ -514,23 +539,56 @@ function followSave(block, waiting, confirming) {
 }
 
 /**
- * Did the agent try to save a memory that was never stored? The person asked for it, in whatever words
- * and language. `save_memory` only writes on the call with the `confirmationToken`, and that call can
+ * Did the agent try to save or correct a memory that was never stored? The person asked for it, in whatever
+ * words and language. Both tools only write on the call with the `confirmationToken`, and that call can
  * fail. When the person said no, it does not count.
  * @param {string} jsonl
- * @returns {boolean}
+ * @returns {{ isUnconfirmed: boolean, afterRefusal: string }} `afterRefusal`: the transcript from the last "no"
+ *   to a save on, or all of it; what came before that "no" is not to be kept.
  */
-function hasUnconfirmedSave(jsonl) {
-    if (typeof jsonl !== "string" || !jsonl.includes("__save_memory")) return false;
+function readSaves(jsonl) {
+    if (typeof jsonl !== "string" || !/__(save|correct)_memory/.test(jsonl)) return { isUnconfirmed: false, afterRefusal: jsonl };
     const waiting = new Set();
     const confirming = new Map();
-    for (const line of jsonl.split("\n")) {
+    const lines = jsonl.split("\n");
+    let from = 0;
+    for (const [index, line] of lines.entries()) {
         const answer = foldText(userUtterances(line)[0]);
-        if (refusesSaving(answer)) return false;
-        if (BARE_NO.test(answer)) waiting.clear();
+        if (refusesSaving(answer)) return { isUnconfirmed: false, afterRefusal: "" };
+        if (BARE_NO.test(answer) && waiting.size > 0) {
+            waiting.clear();
+            from = index;
+        }
         for (const block of contentOf(line)) followSave(block, waiting, confirming);
     }
-    return waiting.size > 0;
+    return { isUnconfirmed: waiting.size > 0, afterRefusal: lines.slice(from).join("\n") };
+}
+
+/** The compaction summary and the notes Claude Code writes as a user message: nobody typed them. */
+const isTyped = (line) => {
+    const entry = parsedLine(line) || {};
+    return !entry.isCompactSummary && !entry.isMeta;
+};
+
+/**
+ * What the person stated in a message: without what comes in a tag (a `!` command and its output, a
+ * reminder, the file open in the editor), the interruption notice, a line that is a lone path or URL,
+ * and the questions. A sentence only ends at a mark followed by a space, so the dot of `gate.js` does not.
+ */
+const statedIn = (text) =>
+    foldText(text.replace(/<([\w-]+)[^>]*>[\s\S]*?<\/\1>/g, " "))
+        .replace(/^\[request interrupted[^\]]*\]\s*$/gm, "")
+        .replace(/^\s*(?:[-*]\s+)?\S+\s*$/gm, "")
+        .split(/(?<=[.!?])\s+|\n+/)
+        .filter((sentence) => !sentence.trim().endsWith("?"))
+        .join(" ")
+        .trim();
+
+/** Did the person state enough for the extractor to decide? Never when they said to leave something out. */
+function statesEnough(jsonl) {
+    const said = userUtterances(jsonl.split("\n").filter(isTyped).join("\n"));
+    if (said.map(foldText).some(refusesSaving)) return false;
+    return said.reduce((sum, text) => sum + statedIn(text).length, 0) >= MIN_STATED_CHARS;
 }
 
 /** Does the text ask to keep something, or state a decision? Questions only count for the older markers. */
@@ -546,9 +604,9 @@ function asksToRemember(text) {
 
 /**
  * Is a session that touched no file worth distilling? Only when the person's text passes the floor
- * and either carries a "record this" marker (see the block above) or led the agent to a save nobody
- * confirmed. The latter not when one of its repositories is restricted: a save refused there could be
- * stored in an open one.
+ * and carries a "record this" marker (see the block above), states enough by itself, or led the agent to
+ * a save nobody confirmed. The last two not when one of its repositories is restricted: what belongs
+ * there could be stored in an open one.
  * @param {string} jsonl
  * @param {{ blocked?: boolean }} [session]
  * @returns {boolean}
@@ -557,7 +615,10 @@ function conversationWorthDistilling(jsonl, { blocked = false } = {}) {
     const said = userUtterances(jsonl);
     const total = said.reduce((sum, text) => sum + text.length, 0);
     if (total < MIN_CONVERSATION_CHARS) return false;
-    return said.some(asksToRemember) || (!blocked && hasUnconfirmedSave(jsonl));
+    if (said.some(asksToRemember)) return true;
+    if (blocked) return false;
+    const { isUnconfirmed, afterRefusal } = readSaves(jsonl);
+    return isUnconfirmed || statesEnough(afterRefusal);
 }
 
 /**
@@ -732,7 +793,7 @@ async function distillSession({ env, deps, event, jsonl, transcript, auth, readF
  * a drop is never silent.
  */
 function skipUnworthy({ part, trail, projectId, lostChars, blocked }) {
-    const reason = blocked ? "restricted repository, no file touched" : "no file touched, few commands, nothing recorded, short stretch";
+    const reason = blocked ? "restricted repository, no file touched" : "no file touched, few commands, little stated, short stretch";
     if (!part.active) {
         trail("skip", { outcome: "not worth", project: projectId, reason, lostChars });
         return undefined;
