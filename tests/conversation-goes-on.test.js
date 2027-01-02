@@ -166,9 +166,15 @@ describe("the distillation worker under a host that opens one process per messag
             expect(fs.existsSync(path.join(dir, `${agentIdle.PREFIX}s2.json`))).toBe(false);
         });
 
-        it("is never read with the login of another account", async () => {
+        it.each([
+            ["the login of another account", { CLAUDE_CONFIG_DIR: "/accounts/other" }],
+            ["another project", { CLAUDE_PROJECT_DIR: "/repos/payroll" }],
+            ["another Khala credential", { KHALA_API_KEY: "p4f_live_y" }],
+            ["another Khala server", { KHALA_URL: "http://localhost:5002" }],
+            ["another fixed Khala project", { KHALA_PROJECT: "payroll" }],
+        ])("is never read with %s", async (_name, other) => {
             // Arrange
-            await leave({ ...HOST, CLAUDE_CONFIG_DIR: "/accounts/other" });
+            await leave({ ...HOST, ...other });
             say("ok");
 
             // Act
@@ -178,6 +184,46 @@ describe("the distillation worker under a host that opens one process per messag
             expect(deps.distill).not.toHaveBeenCalled();
             expect(fs.existsSync(path.join(dir, `${agentIdle.PREFIX}s2.json`))).toBe(true);
         });
+    });
+
+    it("leaves a live conversation to its own worker", async () => {
+        // Arrange — s2 is being answered right now
+        const other = path.join(dir, "s2.jsonl");
+        fs.writeFileSync(other, "{}\n");
+        agentIdle.startTurn({ session_id: "s2", transcript_path: other, cwd: "/repos/khala", hook_event_name: "UserPromptSubmit" }, { name: "claude", idleMs: 15 * MINUTE }, { tmpDir: dir, now: () => clock, env: HOST });
+        say("ok");
+
+        // Act
+        await distill.work(ended(), HOST, deps);
+
+        // Assert
+        expect(fs.existsSync(path.join(dir, `${agentIdle.PREFIX}s2.json`))).toBe(true);
+        expect(deps.audit.mock.calls.some(([line]) => line.session === "s2" || line.sessionId === "s2")).toBe(false);
+    });
+
+    it("gives up a left conversation that keeps failing", async () => {
+        // Arrange
+        const other = path.join(dir, "s2.jsonl");
+        fs.writeFileSync(other, "{}\n");
+        const adapter = { name: "fake", idleMs: 15 * MINUTE };
+        const event = (id) => ({ session_id: id, transcript_path: id === "s2" ? other : transcript, cwd: dir });
+        say("ok");
+        agentIdle.startTurn({ ...event("s2"), hook_event_name: "UserPromptSubmit" }, adapter, { tmpDir: dir, now: () => clock - 2 * 60 * MINUTE, env: HOST });
+        const capture = jest.fn(async (read, _adapter, _env, { onOutcome }) => {
+            if (read.session_id === "s2") onOutcome({ outcome: "failed" });
+            return false;
+        });
+        const answer = async () => {
+            clock += 60 * MINUTE;
+            await agentIdle.follow({ ...event("s1"), hook_event_name: "Stop" }, adapter, HOST, { ...deps.idle, capture });
+        };
+
+        // Act
+        for (let turn = 0; turn < 6; turn++) await answer();
+
+        // Assert
+        const tries = capture.mock.calls.filter(([read]) => read.session_id === "s2").length;
+        expect(tries).toBe(3 * (agentIdle.IDLE_RETRIES + 1));
     });
 
     it("an error already distilled does not make a later trivial stretch worth it", async () => {

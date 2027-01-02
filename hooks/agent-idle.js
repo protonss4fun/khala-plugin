@@ -23,8 +23,8 @@
 // answer ends with a SessionEnd, and the conversation goes on in the next process. Such a host sets
 // KHALA_IDLE_MINUTES; each SessionEnd then counts as the end of a turn (`turnEnd`), and the session
 // ends, for the capture, when it stays quiet that long. The watcher dies with the machine: there the
-// stamp also says where the conversation is, and the next answer of the same agent and account
-// takes over the ones left without a watcher (`adoptOrphans`).
+// stamp also says where the conversation is, and the next answer of the same agent, account
+// and project takes over the ones left without a watcher (`adoptOrphans`).
 //
 // Native modules only (hooks/ has no node_modules).
 
@@ -33,6 +33,8 @@ const path = require("path");
 
 const { ensurePrivateTmpDir } = require("./private-tmp");
 const { positiveIntEnv } = require("./env-int");
+const localStore = require("./local-store");
+const { projectRoot } = require("./session-files");
 
 // `khala-`: the weekly prune at session start removes the files of sessions that never ended.
 const PREFIX = "khala-agent-idle-";
@@ -40,6 +42,7 @@ const IDLE_EVENT = "Idle";
 // A turn that never reaches its Stop (the agent crashed) stops holding the watcher after this.
 const BUSY_MAX_MS = 60 * 60 * 1000;
 const IDLE_RETRIES = 3;
+const MAX_ADOPTIONS = 3;
 const IDLE_ENV = "KHALA_IDLE_MINUTES";
 const MAX_IDLE_MINUTES = 120;
 const MINUTE_MS = 60 * 1000;
@@ -98,34 +101,45 @@ function markTurn(sessionId, at, dir, { busy = false, idleMs = 0, source } = {})
 }
 
 /**
- * Where the conversation is, for whoever takes it over; undefined without the host's variable. The
- * account goes along: a conversation is never distilled with the login of another one.
+ * Where the conversation is, for whoever takes it over; undefined without the host's variable.
  */
 function sourceOf(event, adapter, env) {
     if (!idleMsOf(env) || !event.transcript_path) return undefined;
-    return { sessionId: event.session_id, transcript: event.transcript_path, cwd: event.cwd, owner: ownerOf(adapter, env) };
+    return { sessionId: event.session_id, transcript: event.transcript_path, cwd: event.cwd, owner: ownerOf(event, adapter, env) };
 }
 
-function ownerOf(adapter, env) {
-    return [adapter.name, env.CLAUDE_CONFIG_DIR, env.CODEX_HOME].map((part) => part || "").join("|");
+/**
+ * Who may read a conversation left behind: the same agent, with the same login of the AI, the same
+ * Khala credential and the same project. The reader works with its own environment, so any
+ * difference here would store the conversation in the wrong project or organization.
+ */
+function ownerOf(event, adapter, env) {
+    const khala = localStore.ownerOf({ url: env.KHALA_URL, apiKey: env.KHALA_API_KEY });
+    const parts = [adapter.name, env.CLAUDE_CONFIG_DIR, env.CODEX_HOME, khala, env.KHALA_PROJECT, projectRoot(event, env), event.cwd];
+    return JSON.stringify(parts.map((part) => part || ""));
 }
 
-/** The other conversations of this agent and account that have a stamp: the watcher's claim says which are orphans. */
-function othersOf(event, adapter, env, dir) {
-    const owner = ownerOf(adapter, env);
+/** The turns of other conversations of the same owner whose wait is over: a live one is left to its own worker. */
+function orphansOf(event, adapter, env, opts) {
+    const owner = ownerOf(event, adapter, env);
+    const isLeft = ({ at, busy, source }) =>
+        source && source.owner === owner && source.sessionId !== event.session_id && at + (busy ? BUSY_MAX_MS : adapter.idleMs) <= opts.now();
     return fs
-        .readdirSync(dir)
+        .readdirSync(opts.dir)
         .filter((name) => name.startsWith(PREFIX) && name.endsWith(".json"))
-        .map((name) => (readTurn(name.slice(PREFIX.length, -".json".length), dir) || {}).source)
-        .filter((source) => source && source.owner === owner && source.sessionId !== event.session_id && fs.existsSync(source.transcript));
+        .map((name) => readTurn(name.slice(PREFIX.length, -".json".length), opts.dir))
+        .filter((turn) => turn && isLeft(turn) && (turn.source.adopted || 0) < MAX_ADOPTIONS && fs.existsSync(turn.source.transcript));
 }
 
-/** One at a time: each may cost a distillation. */
+/** One at a time: each may cost a distillation. One that keeps failing is given up after MAX_ADOPTIONS. */
 async function adoptOrphans(event, adapter, env, capture, opts) {
     if (!idleMsOf(env)) return;
-    for (const source of othersOf(event, adapter, env, opts.dir)) {
-        const left = { ...event, session_id: source.sessionId, transcript_path: source.transcript, cwd: source.cwd };
-        await captureWhenIdle(left, adapter, env, capture, opts);
+    for (const { at, busy, source } of orphansOf(event, adapter, env, opts)) {
+        const now = readTurn(source.sessionId, opts.dir);
+        // Resumed, or read by another worker, while the ones before it were read.
+        if (!now || now.at !== at) continue;
+        markTurn(source.sessionId, at, opts.dir, { busy, source: { ...source, adopted: (source.adopted || 0) + 1 } });
+        await captureWhenIdle({ ...event, session_id: source.sessionId, transcript_path: source.transcript }, adapter, env, capture, opts);
     }
 }
 
