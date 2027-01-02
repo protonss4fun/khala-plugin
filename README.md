@@ -484,6 +484,7 @@ at the plugin root.
 | `KHALA_AGENT_CAPTURE` | on | Other agents only (Codex, Devin, Copilot, Grok Build, Antigravity, OpenClaw): `0` or `false` stops sending their transcript to `POST /observations/infer`, where the server distills it. On by default, and not tied to the org's capture in parts: with no `claude -p` there, it is the only capture. | yes |
 | `KHALA_CAPTURE_PART_CHARS` | `30000` | Conversation text that makes a part (4,000 to 40,000). | yes |
 | `KHALA_CAPTURE_PART_MINUTES` | `15` | After this many minutes, a part goes with at least 2,000 characters (1 to 120). | yes |
+| `KHALA_IDLE_MINUTES` | unset | For an app that opens the agent once per message: the end of each answer no longer ends the session, and the conversation is read together when it stays quiet for this many minutes (1 to 120), or when a part is due. | no |
 | `KHALA_AUDIT` | on | `0` stops writing `~/.khala/audit.log`. | yes |
 | `CLAUDE_CODE_PATH` | `~/.claude/local/claude`, then `claude` on `PATH` | Path to the `claude` binary the local distillation runs. | no |
 | `NO_COLOR` | unset | Any non-empty value turns off colors in the terminal summary ([no-color.org](https://no-color.org)). | no |

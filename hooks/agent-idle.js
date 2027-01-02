@@ -19,12 +19,22 @@
 // Its pid file, touched at least every `idleMs`, says it is alive; one whose process is gone, or
 // that was not touched in twice that time (a pid reused after a crash), is taken over.
 //
+// The same wait serves a HOST that opens the agent once per message (Khala Smart Agents): there every
+// answer ends with a SessionEnd, and the conversation goes on in the next process. Such a host sets
+// KHALA_IDLE_MINUTES; each SessionEnd then counts as the end of a turn (`turnEnd`), and the session
+// ends, for the capture, when it stays quiet that long. The watcher dies with the machine: there the
+// stamp also says where the conversation is, and the next answer of the same agent, account
+// and project takes over the ones left without a watcher (`adoptOrphans`).
+//
 // Native modules only (hooks/ has no node_modules).
 
 const fs = require("fs");
 const path = require("path");
 
 const { ensurePrivateTmpDir } = require("./private-tmp");
+const { positiveIntEnv } = require("./env-int");
+const localStore = require("./local-store");
+const { projectRoot } = require("./session-files");
 
 // `khala-`: the weekly prune at session start removes the files of sessions that never ended.
 const PREFIX = "khala-agent-idle-";
@@ -32,6 +42,26 @@ const IDLE_EVENT = "Idle";
 // A turn that never reaches its Stop (the agent crashed) stops holding the watcher after this.
 const BUSY_MAX_MS = 60 * 60 * 1000;
 const IDLE_RETRIES = 3;
+const MAX_ADOPTIONS = 3;
+const IDLE_ENV = "KHALA_IDLE_MINUTES";
+const MAX_IDLE_MINUTES = 120;
+const MINUTE_MS = 60 * 1000;
+
+/** How long the host lets a conversation stay quiet before it counts as ended; 0 when it set nothing. */
+function idleMsOf(env = process.env) {
+    return Math.min(MAX_IDLE_MINUTES, positiveIntEnv(IDLE_ENV, 0, env)) * MINUTE_MS;
+}
+
+/** The adapter, waiting as long as the host asked. Without the variable, the adapter as it came. */
+function withHostIdle(adapter, env = process.env) {
+    const idleMs = idleMsOf(env);
+    return adapter && idleMs ? { ...adapter, idleMs } : adapter;
+}
+
+/** Under a host that opens the agent once per message, SessionEnd only ends a turn: the event as a Stop. */
+function turnEnd(event, env = process.env) {
+    return event && event.hook_event_name === "SessionEnd" && idleMsOf(env) ? { ...event, hook_event_name: "Stop" } : event;
+}
 
 function safeId(sessionId) {
     return String(sessionId).replace(/[^A-Za-z0-9_-]/g, "_");
@@ -45,11 +75,11 @@ function watcherFile(sessionId, dir) {
     return path.join(dir, `${PREFIX}${safeId(sessionId)}.pid`);
 }
 
-/** The session's last turn, `{ at, busy }`, or undefined when the session ended (or never had one). */
+/** The session's last turn, `{ at, busy, source }`, or undefined when the session ended (or never had one). */
 function readTurn(sessionId, dir) {
     try {
         const turn = JSON.parse(fs.readFileSync(turnFile(sessionId, dir), "utf8"));
-        return Number.isFinite(turn.at) ? { at: turn.at, busy: turn.busy === true } : undefined;
+        return Number.isFinite(turn.at) ? { at: turn.at, busy: turn.busy === true, ...(turn.source ? { source: turn.source } : {}) } : undefined;
     } catch {
         return undefined;
     }
@@ -58,16 +88,59 @@ function readTurn(sessionId, dir) {
 /**
  * Records a turn: ended (Stop) or in progress (`busy`, UserPromptSubmit). An older stamp never
  * replaces a newer one: a Stop worker that stamps late does not undo the next prompt. Tmp file +
- * rename: a reader never sees half of it.
+ * rename: a reader never sees half of it. `source`: see `sourceOf`.
  */
-function markTurn(sessionId, at, dir, busy = false, idleMs = 0) {
+function markTurn(sessionId, at, dir, { busy = false, idleMs = 0, source } = {}) {
     const current = readTurn(sessionId, dir);
     // A stamp further ahead than one idle period came from a clock that went back: it gives way.
     if (current && current.at > at && current.at <= at + idleMs) return;
     const file = turnFile(sessionId, dir);
     const tmp = `${file}.${process.pid}.tmp`;
-    fs.writeFileSync(tmp, JSON.stringify(busy ? { at, busy } : { at }), { mode: 0o600 });
+    fs.writeFileSync(tmp, JSON.stringify({ at, ...(busy ? { busy } : {}), ...(source ? { source } : {}) }), { mode: 0o600 });
     fs.renameSync(tmp, file);
+}
+
+/**
+ * Where the conversation is, for whoever takes it over; undefined without the host's variable.
+ */
+function sourceOf(event, adapter, env) {
+    if (!idleMsOf(env) || !event.transcript_path) return undefined;
+    return { sessionId: event.session_id, transcript: event.transcript_path, cwd: event.cwd, owner: ownerOf(event, adapter, env) };
+}
+
+/**
+ * Who may read a conversation left behind: the same agent, with the same login of the AI, the same
+ * Khala credential and the same project. The reader works with its own environment, so any
+ * difference here would store the conversation in the wrong project or organization.
+ */
+function ownerOf(event, adapter, env) {
+    const khala = localStore.ownerOf({ url: env.KHALA_URL, apiKey: env.KHALA_API_KEY });
+    const parts = [adapter.name, env.CLAUDE_CONFIG_DIR, env.CODEX_HOME, khala, env.KHALA_PROJECT, projectRoot(event, env), event.cwd];
+    return JSON.stringify(parts.map((part) => part || ""));
+}
+
+/** The turns of other conversations of the same owner whose wait is over: a live one is left to its own worker. */
+function orphansOf(event, adapter, env, opts) {
+    const owner = ownerOf(event, adapter, env);
+    const isLeft = ({ at, busy, source }) =>
+        source && source.owner === owner && source.sessionId !== event.session_id && at + (busy ? BUSY_MAX_MS : adapter.idleMs) <= opts.now();
+    return fs
+        .readdirSync(opts.dir)
+        .filter((name) => name.startsWith(PREFIX) && name.endsWith(".json"))
+        .map((name) => readTurn(name.slice(PREFIX.length, -".json".length), opts.dir))
+        .filter((turn) => turn && isLeft(turn) && (turn.source.adopted || 0) < MAX_ADOPTIONS && fs.existsSync(turn.source.transcript));
+}
+
+/** One at a time: each may cost a distillation. One that keeps failing is given up after MAX_ADOPTIONS. */
+async function adoptOrphans(event, adapter, env, capture, opts) {
+    if (!idleMsOf(env)) return;
+    for (const { at, busy, source } of orphansOf(event, adapter, env, opts)) {
+        const now = readTurn(source.sessionId, opts.dir);
+        // Resumed, or read by another worker, while the ones before it were read.
+        if (!now || now.at !== at) continue;
+        markTurn(source.sessionId, at, opts.dir, { busy, source: { ...source, adopted: (source.adopted || 0) + 1 } });
+        await captureWhenIdle({ ...event, session_id: source.sessionId, transcript_path: source.transcript }, adapter, env, capture, opts);
+    }
 }
 
 /** The pid file's owner is alive only when its process runs as this user (EPERM: someone else's). */
@@ -192,8 +265,11 @@ async function follow(event, adapter, env = process.env, deps) {
             return false;
         }
         const opts = { dir, now: deps.now || Date.now, sleep: deps.sleep || defaultSleep, isAlive: deps.isAlive || defaultIsAlive };
-        markTurn(event.session_id, Number.isFinite(deps.at) ? deps.at : opts.now(), dir, false, adapter.idleMs);
-        return await captureWhenIdle(event, adapter, env, deps.capture, opts);
+        markTurn(event.session_id, Number.isFinite(deps.at) ? deps.at : opts.now(), dir, { idleMs: adapter.idleMs, source: sourceOf(event, adapter, env) });
+        const orphans = adoptOrphans(event, adapter, env, deps.capture, opts).catch(() => undefined);
+        const sent = await captureWhenIdle(event, adapter, env, deps.capture, opts);
+        await orphans;
+        return sent;
     } catch {
         return false;
     }
@@ -204,12 +280,12 @@ async function follow(event, adapter, env = process.env, deps) {
  * waits for its Stop. Cheap and silent; never throws.
  * @param {object} event - the normalized event
  * @param {import("./agent-io").AgentAdapter} adapter
- * @param {{ tmpDir?: string, now?: Function }} [deps]
+ * @param {{ tmpDir?: string, now?: Function, env?: object }} [deps]
  */
 function startTurn(event, adapter, deps = {}) {
     try {
         if (!followed(event, adapter, ["UserPromptSubmit"])) return;
-        markTurn(event.session_id, (deps.now || Date.now)(), deps.tmpDir || ensurePrivateTmpDir(), true);
+        markTurn(event.session_id, (deps.now || Date.now)(), deps.tmpDir || ensurePrivateTmpDir(), { busy: true, source: sourceOf(event, adapter, deps.env || process.env) });
     } catch {
         // without the stamp the watcher only measures from the last Stop
     }
@@ -228,12 +304,22 @@ async function captureWhenIdle(event, adapter, env, capture, opts) {
         if (waited === undefined) return false;
         let seen = {};
         const sent = await capture({ ...event, hook_event_name: IDLE_EVENT }, adapter, env, { onOutcome: (entry) => (seen = entry) });
-        if (sent || attempt >= IDLE_RETRIES || !refused(seen)) return sent;
+        if (sent || !refused(seen)) {
+            forget(event.session_id, waited, env, opts.dir);
+            return sent;
+        }
+        if (attempt >= IDLE_RETRIES) return sent;
         // As if a turn ended now, unless a real one came during the capture (its stamp, busy or not, stays):
         // the next try comes after another quiet `idleMs`.
         const turn = readTurn(event.session_id, opts.dir);
-        if (turn && turn.at === waited) markTurn(event.session_id, opts.now(), opts.dir);
+        if (turn && turn.at === waited) markTurn(event.session_id, opts.now(), opts.dir, { source: turn.source });
     }
+}
+
+/** A conversation already read leaves no stamp, or every later answer would take it over again. */
+function forget(sessionId, waited, env, dir) {
+    const turn = idleMsOf(env) ? readTurn(sessionId, dir) : undefined;
+    if (turn && turn.at === waited) fs.rmSync(turnFile(sessionId, dir), { force: true });
 }
 
 /** Was the capture refused by the server, by an error or by the session's lock (worth a retry)? */
@@ -259,4 +345,4 @@ function defaultSleep(ms) {
     return new Promise((resolve) => setTimeout(resolve, ms));
 }
 
-module.exports = { follow, startTurn, IDLE_EVENT, PREFIX, BUSY_MAX_MS, IDLE_RETRIES };
+module.exports = { follow, startTurn, idleMsOf, withHostIdle, turnEnd, IDLE_ENV, IDLE_EVENT, PREFIX, BUSY_MAX_MS, IDLE_RETRIES };

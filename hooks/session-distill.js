@@ -42,6 +42,7 @@ const audit = require("./audit-log");
 const sessionSeen = require("./session-seen");
 const { tryLock, unlock, touch } = require("./file-lock");
 const captureParts = require("./capture-parts");
+const agentIdle = require("./agent-idle");
 const sessionCommits = require("./session-commits");
 const memorySettings = require("./memory-settings");
 const { isProjectBlocked, isRestrictedResponse, markRestricted } = require("./project-access");
@@ -936,8 +937,8 @@ async function distillSession({ env, deps, event, jsonl, transcript, auth, readF
     // A repeated error counts too: it is what the error recall needs to find later.
     // The error counts are the session's; a part only takes the errors that show up in its own
     // stretch (they have a sample there), or one early error would make every later part "worth it"
-    // and repeat the same block in each prompt.
-    const errors = sessionErrors(event.session_id, deps, jsonl, { stretchOnly: Boolean(part.active) });
+    // and repeat the same block in each prompt. The same for a conversation that went quiet and goes on.
+    const errors = sessionErrors(event.session_id, deps, jsonl, { stretchOnly: Boolean(part.goesOn) });
     const mainGroups = repoGroups({ jsonl, cwd, projectId, env, deps });
     const blocked = groups.some((group) => group.blocked);
     if (!sessionWorthDistilling(mainGroups, { jsonl, cwd, env, deps, blocked }) && !errorAloneWorthDistilling(errors)) {
@@ -952,11 +953,11 @@ async function distillSession({ env, deps, event, jsonl, transcript, auth, readF
  * the files it leads to in the next turns): its stretch stays for the next part or for SessionEnd.
  * The last stretch (PreCompact, SessionEnd) is never read again, so its trail says how many
  * characters of conversation were left out (`lostChars`, counted after the cap of `extractTranscript`):
- * a drop is never silent.
+ * a drop is never silent. A conversation that only went quiet may go on: its stretch stays too.
  */
 function skipUnworthy({ part, trail, projectId, lostChars, blocked }) {
     const reason = blocked ? "restricted repository, no file touched" : "no file touched, few commands, little stated, short stretch";
-    if (!part.active) {
+    if (!part.goesOn) {
         trail("skip", { outcome: "not worth", project: projectId, reason, lostChars });
         return undefined;
     }
@@ -1049,6 +1050,11 @@ function isPart(event) {
     return event.hook_event_name === "Stop";
 }
 
+/** A conversation that went quiet under a host that opens the agent once per message (agent-idle.js). */
+function isIdle(event) {
+    return event.hook_event_name === agentIdle.IDLE_EVENT;
+}
+
 /**
  * Takes this session's worker lock. A part gives up at once when another worker holds it (the
  * next turn tries again); PreCompact and SessionEnd wait for it, up to LOCK_WAIT_HOLDERS times the
@@ -1111,6 +1117,7 @@ async function distillEvent(env, deps, progress) {
     progress.lock = await acquireSessionLock(event.session_id, { wait: !isPart(event), env, deps });
     if (!progress.lock) {
         trail("skip", { outcome: "busy", reason: "another worker holds the session" });
+        progress.hasFailed = true;
         return undefined;
     }
     // Under the lock, a part checks again: a worker that finished meanwhile moved the offset.
@@ -1143,10 +1150,14 @@ async function distillEvent(env, deps, progress) {
     // or the next run (SessionEnd after PreCompact) would skip a part the server never got.
     const handOff = async (target = {}) => {
         trail("handoff", { outcome: "server inference" });
-        if ((await fallback(env, { input: raw, readFile: readNew, timeoutMs: SERVER_INFERENCE_TIMEOUT_MS, ...target })) !== true) progress.processed = undefined;
+        if ((await fallback(env, { input: raw, readFile: readNew, timeoutMs: SERVER_INFERENCE_TIMEOUT_MS, ...target })) !== true) {
+            progress.processed = undefined;
+            progress.hasFailed = true;
+        }
     };
     const part = {
-        active: isPart(event),
+        // More of the conversation may come: what is left out now is read with it.
+        goesOn: isPart(event) || isIdle(event),
         keepAlive: progress.lock.touch,
         defer: () => {
             progress.processed = undefined;
@@ -1161,7 +1172,8 @@ async function distillEvent(env, deps, progress) {
  * result. Without a usable distillation, hands off to `session-capture` (raw transcript → the
  * server's LLM), keeping the behaviour for whoever has no subscription.
  * @param {object} [env=process.env]
- * @param {object} [deps] - `input`, `readFile`, `exec`, `postIngest`, `fallback`, `store`, `audit` (tests)
+ * @param {object} [deps] - `input`, `readFile`, `exec`, `postIngest`, `fallback`, `store`, `audit` (tests);
+ *   `onOutcome`: told `failed` when the stretch is still to be read, so agent-idle.js tries again
  * @returns {Promise<void>}
  */
 async function run(env = process.env, deps = {}) {
@@ -1174,12 +1186,34 @@ async function run(env = process.env, deps = {}) {
         // Only the error's code or name: a message can carry a path or a piece of the event.
         progress.trail("error", { outcome: "failed", reason: audit.errorLabel(error) });
         progress.processed = undefined;
+        progress.hasFailed = true;
     } finally {
         if (progress.processed !== undefined && progress.isCut) closeSession(progress.sessionId, deps);
         if (progress.processed !== undefined) recordDistilled(progress.sessionId, progress.processed, deps);
         // After the offset is recorded: the next worker must start from it.
         if (progress.lock) progress.lock.release();
+        if (deps.onOutcome) deps.onOutcome({ outcome: progress.hasFailed ? "failed" : "done" });
     }
+    return undefined;
+}
+
+/**
+ * The detached worker. Under a host that opens Claude Code once per message (KHALA_IDLE_MINUTES), a
+ * SessionEnd only ends a turn: a part goes when it is due, and the rest waits, read together, for the
+ * conversation to stay quiet. Without the host's variable, the work runs once, as it always did.
+ * @param {string} input - the hook's raw event
+ * @param {object} [env=process.env]
+ * @param {object} [deps] - those of `run`, and `idle`: those of agent-idle.js `follow`
+ * @returns {Promise<void>}
+ */
+async function work(input, env = process.env, deps = {}) {
+    const given = parsedLine(input);
+    const event = agentIdle.turnEnd(given, env);
+    if (event === given) return run(env, { ...deps, input });
+    const at = Date.now();
+    await run(env, { ...deps, input: JSON.stringify(event) });
+    const capture = (idle, _adapter, _env, { onOutcome }) => run(env, { ...deps, input: JSON.stringify(idle), onOutcome });
+    await agentIdle.follow(event, { name: "claude", idleMs: agentIdle.idleMsOf(env) }, env, { capture, at, ...deps.idle });
     return undefined;
 }
 
@@ -1261,6 +1295,7 @@ module.exports = {
     outcomeOfStatus,
     INGEST,
     run,
+    work,
     conversationWorthDistilling,
     otherWork,
     MIN_CONVERSATION_CHARS,
@@ -1283,7 +1318,7 @@ if (require.main === module) {
         } catch {
             input = "";
         }
-        if (input) run(process.env, { input });
+        if (input) work(input);
         else audit.record({ hook: "distill", step: "worker", outcome: "no event" }, process.env);
     } else {
         // Hook: only dispatches and returns, SessionEnd has 1.5 s.

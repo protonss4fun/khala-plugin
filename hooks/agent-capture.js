@@ -36,6 +36,7 @@ const { distilledOffset, distilledAt, recordDistilled, readTranscriptFrom } = re
 const { settingsOf, dueReason, MIN_PART_CHARS } = require("./capture-parts");
 const { privateTmpDir, ensurePrivateTmpDir } = require("./private-tmp");
 const { tryLock, unlock } = require("./file-lock");
+const { idleMsOf } = require("./agent-idle");
 
 // The API reads at most 40,000 characters of `/observations/infer`: the most recent ones are kept.
 const MAX_SENT_CHARS = 40000;
@@ -43,6 +44,8 @@ const MAX_SENT_CHARS = 40000;
 const FINAL_EVENTS = new Set(["SessionEnd", "PreCompact"]);
 // The session went quiet (agent-idle.js): sent like a final event, but more of it may come.
 const IDLE_EVENT = "Idle";
+// See `minChars`.
+const MIN_QUIET_CHARS = 200;
 // `khala-`: the weekly prune at session start removes the files a dead worker never read.
 const EVENT_PREFIX = "khala-agent-capture-";
 // A worker holds the session for the read and the request (8 s, or 45 s when the server looks for
@@ -83,6 +86,14 @@ function completeLines(text, size) {
 }
 
 /**
+ * The least conversation worth sending. Under a host that opens the agent once per message, the quiet
+ * conversation is the whole of it: a few short messages count.
+ */
+function minChars(event, env) {
+    return event.hook_event_name === IDLE_EVENT && idleMsOf(env) ? MIN_QUIET_CHARS : MIN_PART_CHARS;
+}
+
+/**
  * Is a capture due for this event, given the conversation text that came since the last one?
  * @param {object} event - the normalized event (agent-io.js)
  * @param {number} newChars - characters of conversation text since the last capture
@@ -90,7 +101,7 @@ function completeLines(text, size) {
  * @returns {boolean}
  */
 function isDue(event, newChars, { env = process.env, deps = {}, now = Date.now() } = {}) {
-    if (FINAL_EVENTS.has(event.hook_event_name) || event.hook_event_name === IDLE_EVENT) return newChars >= MIN_PART_CHARS;
+    if (FINAL_EVENTS.has(event.hook_event_name) || event.hook_event_name === IDLE_EVENT) return newChars >= minChars(event, env);
     const last = distilledAt(event.session_id, deps);
     const sinceMs = last === undefined ? 0 : now - last;
     return dueReason({ newChars, sinceMs, settings: settingsOf(env) }) !== null;
@@ -120,7 +131,7 @@ async function sendNew(event, adapter, auth, env, deps) {
     const projectId = await capture.learnProjectId(event.cwd, env);
     const blocked = skipBlocked(event, adapter, { projectId, offset, auth }, deps);
     if (blocked) return { outcome: "skipped", reason: blocked };
-    const fresh = readNew(event, adapter, offset, deps);
+    const fresh = readNew(event, adapter, offset, env, deps);
     const reason = skipReason(event, fresh, { offset, now, env, deps });
     if (reason) return { outcome: "skipped", reason };
     if (!projectId) return { outcome: "skipped", reason: "no project" };
@@ -139,9 +150,9 @@ async function sendNew(event, adapter, auth, env, deps) {
  * The conversation since `offset`, in complete lines, and the byte it reaches; null at Stop when
  * too few bytes came to hold a part (a byte carries at most a character), so the file is not read.
  */
-function readNew(event, adapter, offset, deps) {
+function readNew(event, adapter, offset, env, deps) {
     const newBytes = (deps.fsImpl || fs).statSync(event.transcript_path).size - offset;
-    if (!FINAL_EVENTS.has(event.hook_event_name) && newBytes >= 0 && newBytes < MIN_PART_CHARS) return null;
+    if (!FINAL_EVENTS.has(event.hook_event_name) && newBytes >= 0 && newBytes < minChars(event, env)) return null;
     const read = readTranscriptFrom(event.transcript_path, offset, deps.fsImpl ? { fsImpl: deps.fsImpl } : {});
     // After SessionEnd or PreCompact no later capture may come: the last line goes as it is.
     const { text, size } = FINAL_EVENTS.has(event.hook_event_name) ? read : completeLines(read.text, read.size);

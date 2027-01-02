@@ -285,6 +285,6 @@ describe("agent-hook: the turn in progress (agent-idle.js)", () => {
         await entry.run(["prompt-context", "--agent", "fake"], {}, sink(), { input, adapters: ADAPTERS, startTurn, modules: { "prompt-context": fakeModule(null) } });
 
         // Assert
-        expect(startTurn).toHaveBeenCalledWith(expect.objectContaining({ hook_event_name: "UserPromptSubmit", session_id: "s1" }), FAKE);
+        expect(startTurn).toHaveBeenCalledWith(expect.objectContaining({ hook_event_name: "UserPromptSubmit", session_id: "s1" }), FAKE, { env: expect.any(Object) });
     });
 });
