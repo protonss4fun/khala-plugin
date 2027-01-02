@@ -19,12 +19,18 @@
 // Its pid file, touched at least every `idleMs`, says it is alive; one whose process is gone, or
 // that was not touched in twice that time (a pid reused after a crash), is taken over.
 //
+// The same wait serves a HOST that opens the agent once per message (Khala Smart Agents): there every
+// answer ends with a SessionEnd, and the conversation goes on in the next process. Such a host sets
+// KHALA_IDLE_MINUTES; each SessionEnd then counts as the end of a turn (`turnEnd`), and the session
+// ends, for the capture, when it stays quiet that long.
+//
 // Native modules only (hooks/ has no node_modules).
 
 const fs = require("fs");
 const path = require("path");
 
 const { ensurePrivateTmpDir } = require("./private-tmp");
+const { positiveIntEnv } = require("./env-int");
 
 // `khala-`: the weekly prune at session start removes the files of sessions that never ended.
 const PREFIX = "khala-agent-idle-";
@@ -32,6 +38,25 @@ const IDLE_EVENT = "Idle";
 // A turn that never reaches its Stop (the agent crashed) stops holding the watcher after this.
 const BUSY_MAX_MS = 60 * 60 * 1000;
 const IDLE_RETRIES = 3;
+const IDLE_ENV = "KHALA_IDLE_MINUTES";
+const MAX_IDLE_MINUTES = 120;
+const MINUTE_MS = 60 * 1000;
+
+/** How long the host lets a conversation stay quiet before it counts as ended; 0 when it set nothing. */
+function idleMsOf(env = process.env) {
+    return Math.min(MAX_IDLE_MINUTES, positiveIntEnv(IDLE_ENV, 0, env)) * MINUTE_MS;
+}
+
+/** The adapter, waiting as long as the host asked. Without the variable, the adapter as it came. */
+function withHostIdle(adapter, env = process.env) {
+    const idleMs = idleMsOf(env);
+    return adapter && idleMs ? { ...adapter, idleMs } : adapter;
+}
+
+/** Under a host that opens the agent once per message, SessionEnd only ends a turn: the event as a Stop. */
+function turnEnd(event, env = process.env) {
+    return event && event.hook_event_name === "SessionEnd" && idleMsOf(env) ? { ...event, hook_event_name: "Stop" } : event;
+}
 
 function safeId(sessionId) {
     return String(sessionId).replace(/[^A-Za-z0-9_-]/g, "_");
@@ -259,4 +284,4 @@ function defaultSleep(ms) {
     return new Promise((resolve) => setTimeout(resolve, ms));
 }
 
-module.exports = { follow, startTurn, IDLE_EVENT, PREFIX, BUSY_MAX_MS, IDLE_RETRIES };
+module.exports = { follow, startTurn, idleMsOf, withHostIdle, turnEnd, IDLE_ENV, IDLE_EVENT, PREFIX, BUSY_MAX_MS, IDLE_RETRIES };

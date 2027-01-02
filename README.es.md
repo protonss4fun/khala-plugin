@@ -488,6 +488,7 @@ raíz del plugin.
 | `KHALA_AGENT_CAPTURE` | activado | Solo en los otros agentes (Codex, Devin, Copilot, Grok Build, Antigravity, OpenClaw): `0` o `false` deja de enviar su transcript a `POST /observations/infer`, donde el servidor destila. Activado por defecto e independiente de la captura por partes de la org: sin `claude -p` ahí, es la única captura. | sí |
 | `KHALA_CAPTURE_PART_CHARS` | `30000` | Texto de conversación que forma una parte (4.000 a 40.000). | sí |
 | `KHALA_CAPTURE_PART_MINUTES` | `15` | Pasados esos minutos, la parte se envía con al menos 2.000 caracteres (1 a 120). | sí |
+| `KHALA_IDLE_MINUTES` | vacío | Para una app que abre el agente en cada mensaje: el fin de cada respuesta ya no cierra la sesión, y la conversación se lee entera cuando queda quieta esos minutos (1 a 120) o cuando una parte está lista. | sí |
 | `KHALA_AUDIT` | activado | `0` deja de escribir `~/.khala/audit.log`. | sí |
 | `CLAUDE_CODE_PATH` | `~/.claude/local/claude`, luego el `claude` del `PATH` | Ruta del binario `claude` que ejecuta la destilación local. | no |
 | `NO_COLOR` | ausente | Cualquier valor no vacío desactiva los colores del resumen en la terminal ([no-color.org](https://no-color.org)). | no |

@@ -111,7 +111,7 @@ function lastJson(text) {
 async function run(argv, env = process.env, out = process.stdout, deps = {}) {
     try {
         const args = parseArgs(argv);
-        const adapter = adapterOf(args.agent, deps.adapters);
+        const adapter = agentIdle.withHostIdle(adapterOf(args.agent, deps.adapters), env);
         if (!adapter || !HOOKS[args.hook]) return null;
         const raw = typeof deps.input === "string" ? deps.input : await capture.readStdin(process.stdin);
         const event = eventOf(raw, args, adapter, env);
@@ -147,10 +147,12 @@ async function answerOf(hook, event, adapter, env, deps) {
 /** The detached worker (capture or usage report): the event comes from the file the hook wrote. */
 function runWorker(argv, env = process.env, deps = {}) {
     const args = parseArgs(argv);
-    const adapter = adapterOf(args.agent, deps.adapters);
-    const event = agentCapture.readEventFile(env[agentCapture.EVENT_FILE_ENV], deps);
-    if (!adapter || !event) return Promise.resolve(false);
-    if (args.hook === "usage") return (deps.report || agentUsage.report)(event, adapter, env);
+    const adapter = agentIdle.withHostIdle(adapterOf(args.agent, deps.adapters), env);
+    const given = agentCapture.readEventFile(env[agentCapture.EVENT_FILE_ENV], deps);
+    if (!adapter || !given) return Promise.resolve(false);
+    // The usage report keeps the real event: a SessionEnd sends the totals at once.
+    if (args.hook === "usage") return (deps.report || agentUsage.report)(given, adapter, env);
+    const event = agentIdle.turnEnd(given, env);
     const captureRun = deps.capture || agentCapture.run;
     const at = Date.now();
     const sent = Promise.resolve().then(() => captureRun(event, adapter, env));
