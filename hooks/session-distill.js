@@ -937,8 +937,8 @@ async function distillSession({ env, deps, event, jsonl, transcript, auth, readF
     // A repeated error counts too: it is what the error recall needs to find later.
     // The error counts are the session's; a part only takes the errors that show up in its own
     // stretch (they have a sample there), or one early error would make every later part "worth it"
-    // and repeat the same block in each prompt.
-    const errors = sessionErrors(event.session_id, deps, jsonl, { stretchOnly: Boolean(part.active) });
+    // and repeat the same block in each prompt. The same for a conversation that went quiet and goes on.
+    const errors = sessionErrors(event.session_id, deps, jsonl, { stretchOnly: Boolean(part.goesOn) });
     const mainGroups = repoGroups({ jsonl, cwd, projectId, env, deps });
     const blocked = groups.some((group) => group.blocked);
     if (!sessionWorthDistilling(mainGroups, { jsonl, cwd, env, deps, blocked }) && !errorAloneWorthDistilling(errors)) {
@@ -957,7 +957,7 @@ async function distillSession({ env, deps, event, jsonl, transcript, auth, readF
  */
 function skipUnworthy({ part, trail, projectId, lostChars, blocked }) {
     const reason = blocked ? "restricted repository, no file touched" : "no file touched, few commands, little stated, short stretch";
-    if (!part.active && !part.idle) {
+    if (!part.goesOn) {
         trail("skip", { outcome: "not worth", project: projectId, reason, lostChars });
         return undefined;
     }
@@ -1156,8 +1156,8 @@ async function distillEvent(env, deps, progress) {
         }
     };
     const part = {
-        active: isPart(event),
-        idle: isIdle(event),
+        // More of the conversation may come: what is left out now is read with it.
+        goesOn: isPart(event) || isIdle(event),
         keepAlive: progress.lock.touch,
         defer: () => {
             progress.processed = undefined;
@@ -1213,7 +1213,7 @@ async function work(input, env = process.env, deps = {}) {
     const at = Date.now();
     await run(env, { ...deps, input: JSON.stringify(event) });
     const capture = (idle, _adapter, _env, { onOutcome }) => run(env, { ...deps, input: JSON.stringify(idle), onOutcome });
-    await agentIdle.follow(event, { idleMs: agentIdle.idleMsOf(env) }, env, { capture, at, ...deps.idle });
+    await agentIdle.follow(event, { name: "claude", idleMs: agentIdle.idleMsOf(env) }, env, { capture, at, ...deps.idle });
     return undefined;
 }
 

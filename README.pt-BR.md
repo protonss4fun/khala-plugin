@@ -483,7 +483,7 @@ com `KHALA_PROJECT_ENV=1` no ambiente), do `~/.khala/credentials` ou de um `.env
 | `KHALA_AGENT_CAPTURE` | ligado | Só nos outros agentes (Codex, Devin, Copilot, Grok Build, Antigravity, OpenClaw): `0` ou `false` para de mandar o transcript deles para `POST /observations/infer`, onde o servidor destila. Ligado por padrão e independente da captura em partes da org: sem `claude -p` ali, é a única captura. | sim |
 | `KHALA_CAPTURE_PART_CHARS` | `30000` | Texto de conversa que forma uma parte (4.000 a 40.000). | sim |
 | `KHALA_CAPTURE_PART_MINUTES` | `15` | Passados esses minutos, a parte vai com pelo menos 2.000 caracteres (1 a 120). | sim |
-| `KHALA_IDLE_MINUTES` | vazio | Para um app que abre o agente a cada mensagem: o fim de cada resposta deixa de encerrar a sessão, e a conversa é lida inteira quando fica parada por esses minutos (1 a 120) ou quando uma parte está pronta. | sim |
+| `KHALA_IDLE_MINUTES` | vazio | Para um app que abre o agente a cada mensagem: o fim de cada resposta deixa de encerrar a sessão, e a conversa é lida inteira quando fica parada por esses minutos (1 a 120) ou quando uma parte está pronta. | não |
 | `KHALA_AUDIT` | ligado | `0` para de gravar o `~/.khala/audit.log`. | sim |
 | `CLAUDE_CODE_PATH` | `~/.claude/local/claude`, depois o `claude` do `PATH` | Caminho do binário `claude` que a destilação local roda. | não |
 | `NO_COLOR` | ausente | Qualquer valor não vazio desliga as cores do resumo no terminal ([no-color.org](https://no-color.org)). | não |

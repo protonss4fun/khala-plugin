@@ -508,7 +508,8 @@ sequenceDiagram
   `SessionEnd` counts as the end of a turn: a part goes when it is due, and one worker per session
   (`agent-idle.js`) waits for the conversation to stay quiet that long and reads the rest together. If
   that is still too little to distill, the stretch waits for the next message. A worker lost with the
-  machine leaves the offset where it was, and the next answer starts another.
+  machine leaves the offset and the stamp where they were, and the next answer of the same agent and
+  account, in any conversation, reads what was left. Parts go even with `captureParts` off in the org.
 - **One worker per session.** A worker holds a lock per session while it distills. A part gives up
   when another worker holds it (the next turn tries again); `PreCompact` and `SessionEnd` wait for
   it, then read from where it stopped, so no stretch is distilled twice. The holder refreshes the

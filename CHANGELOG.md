@@ -8,7 +8,11 @@
   piece was judged alone, the short ones were dropped and never read again. Such an app now sets
   `KHALA_IDLE_MINUTES` (1 to 120), and the capture reads the conversation together when it stays quiet that
   long, or earlier when a part is due (30,000 characters, or 15 minutes with at least 2,000).
-- A short stretch left out when the conversation goes quiet is kept for the next message, not dropped.
+- A short stretch left out when the conversation goes quiet is kept for the next message, not dropped. In the
+  agents that send the conversation to the server, 200 characters are enough once it goes quiet.
+- The machine turned off while a conversation waited? The next answer of the same agent and account reads it.
+- Parts go under that variable even when the org did not turn on `captureParts`: without them nothing would be
+  read until the conversation goes quiet.
 - Works in Claude Code and in the other agents whose hooks run through `agent-hook.js`, Codex included.
 - Without the variable nothing changes.
 

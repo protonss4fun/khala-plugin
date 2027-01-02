@@ -142,6 +142,56 @@ describe("the distillation worker under a host that opens one process per messag
         expect(deps.postIngest).toHaveBeenCalledTimes(1);
     });
 
+    describe("a conversation whose worker died with the machine", () => {
+        const left = "The orders service owns the retry of the refunds from this week on, not the gateway.";
+        const other = () => path.join(dir, "s2.jsonl");
+        const leave = async (env) => {
+            fs.writeFileSync(other(), `${JSON.stringify({ type: "user", message: { content: left } })}\n`);
+            agentIdle.startTurn({ session_id: "s2", transcript_path: other(), cwd: "/repos/khala", hook_event_name: "UserPromptSubmit" }, { name: "claude", idleMs: 15 * MINUTE }, { tmpDir: dir, now: () => clock - 2 * 60 * MINUTE, env });
+        };
+
+        it("is read by the next answer of another conversation, once", async () => {
+            // Arrange
+            await leave(HOST);
+            say("ok");
+
+            // Act
+            await distill.work(ended(), HOST, deps);
+            await distill.work(ended(), HOST, deps);
+
+            // Assert
+            expect(deps.distill).toHaveBeenCalledTimes(1);
+            expect(deps.distill.mock.calls[0][0].transcript).toContain("owns the retry");
+            expect(distilledOffset("s2", deps)).toBe(fs.statSync(other()).size);
+            expect(fs.existsSync(path.join(dir, `${agentIdle.PREFIX}s2.json`))).toBe(false);
+        });
+
+        it("is never read with the login of another account", async () => {
+            // Arrange
+            await leave({ ...HOST, CLAUDE_CONFIG_DIR: "/accounts/other" });
+            say("ok");
+
+            // Act
+            await distill.work(ended(), HOST, deps);
+
+            // Assert
+            expect(deps.distill).not.toHaveBeenCalled();
+            expect(fs.existsSync(path.join(dir, `${agentIdle.PREFIX}s2.json`))).toBe(true);
+        });
+    });
+
+    it("an error already distilled does not make a later trivial stretch worth it", async () => {
+        // Arrange — the error is of an earlier stretch, and this one does not show it
+        deps.loadErrorCounts = () => ({ "0123456789abcdef": { tool: "Bash", count: 5 } });
+        say("ok");
+
+        // Act
+        await distill.work(ended(), HOST, deps);
+
+        // Assert
+        expect(deps.distill).not.toHaveBeenCalled();
+    });
+
     it("still distills before a compaction at once", async () => {
         // Arrange
         say("The orders service owns the retry of the refunds from this week on, not the gateway.");
@@ -184,6 +234,33 @@ describe("session start", () => {
         const file = path.join(dir, `${agentIdle.PREFIX}s1.json`);
         expect(fs.existsSync(file)).toBe(expected);
         if (expected) expect(JSON.parse(fs.readFileSync(file, "utf8")).busy).toBe(true);
+    });
+});
+
+describe("the least a quiet conversation must have in the agents that send it to the server", () => {
+    const idle = { session_id: "s1", hook_event_name: agentIdle.IDLE_EVENT };
+
+    it.each([
+        ["a few short messages", HOST, 200, true],
+        ["less than that", HOST, 199, false],
+        ["the same, without the variable", PLAIN, 1999, false],
+        ["a part's worth, without the variable", PLAIN, 2000, true],
+    ])("%s", (_name, env, chars, expected) => {
+        expect(agentCapture.isDue(idle, chars, { env })).toBe(expected);
+    });
+
+    it("sends the short conversation", async () => {
+        // Arrange
+        fs.writeFileSync(transcript, `${"a".repeat(300)}\n`);
+        const postInference = jest.fn(async () => true);
+        const adapter = { name: "fake", transcriptText: (text) => text };
+        const event = { ...idle, transcript_path: transcript, cwd: dir };
+
+        // Act
+        await agentCapture.run(event, adapter, HOST, { ...deps, postInference });
+
+        // Assert
+        expect(postInference).toHaveBeenCalledTimes(1);
     });
 });
 

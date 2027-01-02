@@ -22,7 +22,9 @@
 // The same wait serves a HOST that opens the agent once per message (Khala Smart Agents): there every
 // answer ends with a SessionEnd, and the conversation goes on in the next process. Such a host sets
 // KHALA_IDLE_MINUTES; each SessionEnd then counts as the end of a turn (`turnEnd`), and the session
-// ends, for the capture, when it stays quiet that long.
+// ends, for the capture, when it stays quiet that long. The watcher dies with the machine: there the
+// stamp also says where the conversation is, and the next answer of the same agent and account
+// takes over the ones left without a watcher (`adoptOrphans`).
 //
 // Native modules only (hooks/ has no node_modules).
 
@@ -70,11 +72,11 @@ function watcherFile(sessionId, dir) {
     return path.join(dir, `${PREFIX}${safeId(sessionId)}.pid`);
 }
 
-/** The session's last turn, `{ at, busy }`, or undefined when the session ended (or never had one). */
+/** The session's last turn, `{ at, busy, source }`, or undefined when the session ended (or never had one). */
 function readTurn(sessionId, dir) {
     try {
         const turn = JSON.parse(fs.readFileSync(turnFile(sessionId, dir), "utf8"));
-        return Number.isFinite(turn.at) ? { at: turn.at, busy: turn.busy === true } : undefined;
+        return Number.isFinite(turn.at) ? { at: turn.at, busy: turn.busy === true, ...(turn.source ? { source: turn.source } : {}) } : undefined;
     } catch {
         return undefined;
     }
@@ -83,16 +85,48 @@ function readTurn(sessionId, dir) {
 /**
  * Records a turn: ended (Stop) or in progress (`busy`, UserPromptSubmit). An older stamp never
  * replaces a newer one: a Stop worker that stamps late does not undo the next prompt. Tmp file +
- * rename: a reader never sees half of it.
+ * rename: a reader never sees half of it. `source`: see `sourceOf`.
  */
-function markTurn(sessionId, at, dir, busy = false, idleMs = 0) {
+function markTurn(sessionId, at, dir, { busy = false, idleMs = 0, source } = {}) {
     const current = readTurn(sessionId, dir);
     // A stamp further ahead than one idle period came from a clock that went back: it gives way.
     if (current && current.at > at && current.at <= at + idleMs) return;
     const file = turnFile(sessionId, dir);
     const tmp = `${file}.${process.pid}.tmp`;
-    fs.writeFileSync(tmp, JSON.stringify(busy ? { at, busy } : { at }), { mode: 0o600 });
+    fs.writeFileSync(tmp, JSON.stringify({ at, ...(busy ? { busy } : {}), ...(source ? { source } : {}) }), { mode: 0o600 });
     fs.renameSync(tmp, file);
+}
+
+/**
+ * Where the conversation is, for whoever takes it over; undefined without the host's variable. The
+ * account goes along: a conversation is never distilled with the login of another one.
+ */
+function sourceOf(event, adapter, env) {
+    if (!idleMsOf(env) || !event.transcript_path) return undefined;
+    return { sessionId: event.session_id, transcript: event.transcript_path, cwd: event.cwd, owner: ownerOf(adapter, env) };
+}
+
+function ownerOf(adapter, env) {
+    return [adapter.name, env.CLAUDE_CONFIG_DIR, env.CODEX_HOME].map((part) => part || "").join("|");
+}
+
+/** The other conversations of this agent and account that have a stamp: the watcher's claim says which are orphans. */
+function othersOf(event, adapter, env, dir) {
+    const owner = ownerOf(adapter, env);
+    return fs
+        .readdirSync(dir)
+        .filter((name) => name.startsWith(PREFIX) && name.endsWith(".json"))
+        .map((name) => (readTurn(name.slice(PREFIX.length, -".json".length), dir) || {}).source)
+        .filter((source) => source && source.owner === owner && source.sessionId !== event.session_id && fs.existsSync(source.transcript));
+}
+
+/** One at a time: each may cost a distillation. */
+async function adoptOrphans(event, adapter, env, capture, opts) {
+    if (!idleMsOf(env)) return;
+    for (const source of othersOf(event, adapter, env, opts.dir)) {
+        const left = { ...event, session_id: source.sessionId, transcript_path: source.transcript, cwd: source.cwd };
+        await captureWhenIdle(left, adapter, env, capture, opts);
+    }
 }
 
 /** The pid file's owner is alive only when its process runs as this user (EPERM: someone else's). */
@@ -217,8 +251,11 @@ async function follow(event, adapter, env = process.env, deps) {
             return false;
         }
         const opts = { dir, now: deps.now || Date.now, sleep: deps.sleep || defaultSleep, isAlive: deps.isAlive || defaultIsAlive };
-        markTurn(event.session_id, Number.isFinite(deps.at) ? deps.at : opts.now(), dir, false, adapter.idleMs);
-        return await captureWhenIdle(event, adapter, env, deps.capture, opts);
+        markTurn(event.session_id, Number.isFinite(deps.at) ? deps.at : opts.now(), dir, { idleMs: adapter.idleMs, source: sourceOf(event, adapter, env) });
+        const orphans = adoptOrphans(event, adapter, env, deps.capture, opts).catch(() => undefined);
+        const sent = await captureWhenIdle(event, adapter, env, deps.capture, opts);
+        await orphans;
+        return sent;
     } catch {
         return false;
     }
@@ -229,12 +266,12 @@ async function follow(event, adapter, env = process.env, deps) {
  * waits for its Stop. Cheap and silent; never throws.
  * @param {object} event - the normalized event
  * @param {import("./agent-io").AgentAdapter} adapter
- * @param {{ tmpDir?: string, now?: Function }} [deps]
+ * @param {{ tmpDir?: string, now?: Function, env?: object }} [deps]
  */
 function startTurn(event, adapter, deps = {}) {
     try {
         if (!followed(event, adapter, ["UserPromptSubmit"])) return;
-        markTurn(event.session_id, (deps.now || Date.now)(), deps.tmpDir || ensurePrivateTmpDir(), true);
+        markTurn(event.session_id, (deps.now || Date.now)(), deps.tmpDir || ensurePrivateTmpDir(), { busy: true, source: sourceOf(event, adapter, deps.env || process.env) });
     } catch {
         // without the stamp the watcher only measures from the last Stop
     }
@@ -253,12 +290,22 @@ async function captureWhenIdle(event, adapter, env, capture, opts) {
         if (waited === undefined) return false;
         let seen = {};
         const sent = await capture({ ...event, hook_event_name: IDLE_EVENT }, adapter, env, { onOutcome: (entry) => (seen = entry) });
-        if (sent || attempt >= IDLE_RETRIES || !refused(seen)) return sent;
+        if (sent || !refused(seen)) {
+            forget(event.session_id, waited, env, opts.dir);
+            return sent;
+        }
+        if (attempt >= IDLE_RETRIES) return sent;
         // As if a turn ended now, unless a real one came during the capture (its stamp, busy or not, stays):
         // the next try comes after another quiet `idleMs`.
         const turn = readTurn(event.session_id, opts.dir);
-        if (turn && turn.at === waited) markTurn(event.session_id, opts.now(), opts.dir);
+        if (turn && turn.at === waited) markTurn(event.session_id, opts.now(), opts.dir, { source: turn.source });
     }
+}
+
+/** A conversation already read leaves no stamp, or every later answer would take it over again. */
+function forget(sessionId, waited, env, dir) {
+    const turn = idleMsOf(env) ? readTurn(sessionId, dir) : undefined;
+    if (turn && turn.at === waited) fs.rmSync(turnFile(sessionId, dir), { force: true });
 }
 
 /** Was the capture refused by the server, by an error or by the session's lock (worth a retry)? */

@@ -707,7 +707,7 @@ async function run(env = process.env, out = process.stdout, deps = {}) {
         const event = parseEvent(deps.input);
         // A host that opens Claude Code once per message: an answer is on its way, so the watcher of
         // the quiet conversation waits for its end.
-        agentIdle.startTurn({ ...event, hook_event_name: "UserPromptSubmit" }, { idleMs: agentIdle.idleMsOf(env) }, { tmpDir: deps.tmpDir });
+        agentIdle.startTurn({ ...event, hook_event_name: "UserPromptSubmit" }, { name: "claude", idleMs: agentIdle.idleMsOf(env) }, { tmpDir: deps.tmpDir, env });
         const sessionRoot = projectRoot(event, env);
         const projectId = await learnProjectId(sessionRoot, env);
         const root = sessionRoot || process.cwd();

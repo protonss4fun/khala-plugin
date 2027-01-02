@@ -116,7 +116,7 @@ async function run(argv, env = process.env, out = process.stdout, deps = {}) {
         const raw = typeof deps.input === "string" ? deps.input : await capture.readStdin(process.stdin);
         const event = eventOf(raw, args, adapter, env);
         if (subagentSilences(args.hook, event)) return null;
-        (deps.startTurn || agentIdle.startTurn)(event, adapter);
+        (deps.startTurn || agentIdle.startTurn)(event, adapter, { env });
         const handOff = Object.prototype.hasOwnProperty.call(HAND_OFF, args.hook) ? HAND_OFF[args.hook] : null;
         if (handOff) {
             handOff(event, adapter, env, deps);
